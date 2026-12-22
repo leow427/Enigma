@@ -162,7 +162,9 @@ confirmation. Edits made before Stop remain and can be undone.
   grants access to what you choose, and that grant is saved with the chat as a
   security-scoped bookmark.
 - **Local stays local.** Local and Auto run the model on this Mac, bound to
-  `127.0.0.1` with a random access key and offline. The model is unloaded after the task.
+  `127.0.0.1` with a random access key and offline. The model stays
+  loaded for a minute after the task, as after any reply. An imported model
+  unloads as soon as the task ends, and any model does when you stop one.
   The rest of that chat stays here in Auto too, since the replies can quote your
   files; see [How Auto decides](Cloud-Model-Selection.md#how-auto-decides). Choosing **Cloud**
   sends the chat, those replies included.

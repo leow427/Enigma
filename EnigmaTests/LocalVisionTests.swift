@@ -1302,6 +1302,7 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertNotNil(pid)
     task.cancel()
     do { _ = try await task.value; XCTFail("Expected cancellation") } catch { }
+    // The server stays for the next turn, until it has been idle.
     try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
     if let pid { try await waitForRuntimeCondition { Darwin.kill(pid, 0) != 0 } }
     _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Retry")],
@@ -1339,7 +1340,7 @@ final class LocalVisionTests: XCTestCase {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let model = try controlledRuntimeModel(in: directory)
-    let deadline = ControlledLocalIdleSleep(expectedSleeps: 2)
+    let deadline = ControlledLocalIdleSleep(expectedSleeps: 3)
     let runtime = LlamaServerVisionEngine(idleSleep: { try await deadline.sleep($0) })
     addTeardownBlock { await runtime.unload(); await deadline.close() }
     _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
@@ -1358,16 +1359,17 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertEqual(activePID, originalPID)
     followup.cancel()
     do { _ = try await followup.value; XCTFail("Expected cancellation") } catch { }
-    try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
+    await fulfillment(of: [deadline.armed[1]], timeout: 2)
 
     _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Retry")],
       image: nil, model: model), maximumBytes: 100)
-    await fulfillment(of: [deadline.armed[1]], timeout: 2)
-    let replacementPID = await runtime.runtimeProcessIdentifier()
-    XCTAssertNotNil(replacementPID)
+    await fulfillment(of: [deadline.armed[2]], timeout: 2)
     await deadline.expire(1)
+    let retryPID = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(retryPID, originalPID, "A stop keeps the server, and its own deadline doesn't end the next turn's")
+    await deadline.expire(2)
     try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
-    if let replacementPID { try await waitForRuntimeCondition { Darwin.kill(replacementPID, 0) != 0 } }
+    if let retryPID { try await waitForRuntimeCondition { Darwin.kill(retryPID, 0) != 0 } }
   }
 
   func testApplicationTerminationDoesNotLeaveTheModelProcessRunning() async throws {
@@ -1447,7 +1449,7 @@ final class LocalVisionTests: XCTestCase {
             else:
                 self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
                 self.wfile.flush()
-    http.server.HTTPServer(('127.0.0.1', port), Handler).serve_forever()
+    http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
     """#
     try Data(script.utf8).write(to: server)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)

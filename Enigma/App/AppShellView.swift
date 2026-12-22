@@ -712,7 +712,7 @@ struct AppShellView: View {
       if new.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !dismissedInferences.isEmpty {
         dismissedInferences = []
       }
-      // A local model with tools loads while the question is typed (F32).
+      // A local model loads while the question is typed (F32).
       if !welcomeSetup.isPresented && !guidedTour.isActive {
         localChat.warmNativeTurn(draft: new, mode: shell.selectedMode, hasScreenshot: screen.attachment != nil)
       }

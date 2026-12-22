@@ -520,6 +520,32 @@ final class FileModeUITests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: project.appendingPathComponent("hello.txt"), encoding: .utf8), "Hello")
   }
 
+  /// Chat's own server stays loaded for the next message; an imported model's file server goes, as
+  /// chat runs that model elsewhere.
+  func testAFileTaskUnloadsOnlyAServerChatDoesNotUse() async throws {
+    var catalogue = FileTestEngine.defaultModel
+    catalogue.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                             serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    for (model, unloads) in [(catalogue, 0), (FileTestEngine.defaultModel, 1)] {
+      try Data("Hello".utf8).write(to: project.appendingPathComponent("hello.txt"))
+      let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+      let inference = UnloadCountingInference()
+      let chat = LocalChatViewModel(engine: FileTestEngine(model: model), files: files, fileInference: inference,
+        sessionStore: .init(applicationSupportDirectory: root))
+      sessionWriters.append(chat.sessionWriter)
+      await chat.refreshInstalledModel()
+      await files.activate(from: .menu)
+      let finished = expectation(description: "Local edit completed")
+      let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+      chat.submitFiles("Update hello.txt", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+      await fulfillment(of: [finished], timeout: 3)
+      token.cancel()
+      XCTAssertNil(files.error)
+      let counted = await inference.unloads
+      XCTAssertEqual(counted, unloads)
+    }
+  }
+
   func testProtectedEditOffersCloudDraftWithoutSendingOrChangingFiles() async throws {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
     let files = coordinator(FileTestPicker([project]))
@@ -861,8 +887,10 @@ private actor SummarizingFileInference: LocalToolInference {
 
 private actor FileTestEngine: LocalModelEngine {
   /// A family reviewed to change files (F27).
-  let model = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
-                         catalogDescriptor: BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+  static let defaultModel = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
+                                       catalogDescriptor: BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+  let model: LocalModel
+  init(model: LocalModel = FileTestEngine.defaultModel) { self.model = model }
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
   func installedModels() async -> [LocalModel] { [model] }
@@ -872,6 +900,16 @@ private actor FileTestEngine: LocalModelEngine {
     AsyncThrowingStream { $0.yield("Normal chat"); $0.finish() }
   }
   func unload() async {}
+}
+
+/// Counts unloads around a scripted file task.
+private actor UnloadCountingInference: LocalToolInference {
+  private let inner = FileUITestInference()
+  private(set) var unloads = 0
+  func unload() async { unloads += 1 }
+  func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
+    try await inner.completeTools(messages: messages, tools: tools, model: model)
+  }
 }
 
 private actor FileTestNoModelEngine: LocalModelEngine {
