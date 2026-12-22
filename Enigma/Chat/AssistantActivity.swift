@@ -47,6 +47,9 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   let id: UUID
   private(set) var phase: Phase = .analyzing
   private(set) var phases: [Phase] = [.analyzing]
+  /// The step running now, or the one the request ended in. `phases` lists each step once, so after
+  /// a tool call this is often not its last.
+  private(set) var currentStep: Phase = .analyzing
   private(set) var sources: [WebSearchSource] = []
   private(set) var selectedSourceIDs: Set<URL>?
   private(set) var notice: String?
@@ -69,6 +72,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case .phase(let next):
       guard phase != next else { return }
       phase = next
+      if !next.isTerminal { currentStep = next }
       if !phases.contains(next) { phases.append(next) }
     case .sourcesDiscovered(let found):
       for source in found where source.isSafeWebLink && (selectedSourceIDs?.contains(source.id) ?? true) {

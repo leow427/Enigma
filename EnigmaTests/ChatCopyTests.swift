@@ -72,6 +72,13 @@ final class ChatCopyTests: XCTestCase {
 
   // MARK: Whole replies
 
+  func testTasksAndLineBreaksCopyAsShown() {
+    func plain(_ source: String) -> String { ChatCopyPayload.reply(source).plain }
+    XCTAssertEqual(plain("- [ ] Buy milk\n- [x] Pay"), "☐ Buy milk\n☑ Pay")
+    XCTAssertEqual(plain("one<br>two"), "one\ntwo")
+    XCTAssertEqual(plain("|a|b|\n|-|-|\n|x<br>y|z|"), "a\tb\nx y\tz", "A new line would start a new row")
+  }
+
   private static let reply = """
   # Cover letter
 

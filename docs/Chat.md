@@ -133,8 +133,12 @@ closes an open menu or, with none open, hides the window.
   answer.
 - **Stop** keeps whatever text has already arrived.
 - Replies render Markdown: headings, lists, emphasis, inline and fenced code,
-  links, block quotes and tables. Code and tables scroll sideways when they're
-  wide. Reply and message text can be selected and copied.
+  links, block quotes, tables and task lists (☐ and ☑). Code and tables scroll
+  sideways when they're wide. A list item's later paragraphs and code line up
+  with its first, without the marker again. A `<br>` is a line break; other HTML
+  tags are shown as written. Images aren't shown, only their description, or
+  "Image". VoiceOver can jump between a reply's headings, and reads a list
+  marker with its item. Reply and message text can be selected and copied.
 - **Copy buttons.** Each code block has a header with its language on the left
   and a **Copy code** icon on the right that turns into a check mark for a
   moment. In a terminal block (`bash`, `sh`, `zsh`, `shell` or `console`) where
@@ -150,7 +154,8 @@ closes an open menu or, with none open, hides the window.
   Keyboard navigation on). It writes the reply as plain text, without
   Markdown marks, and as rich text that pastes cleanly into Mail or Pages.
   Plain text keeps list markers, writes block quotes as plain paragraphs and
-  writes tables as tab-separated rows, empty cells included. Rich text has
+  writes tables as tab-separated rows, empty cells included (a line break in a
+  cell becomes a space). Rich text has
   fonts, paragraph breaks, list markers, links and monospace code (Menlo) but
   no colours, so Ink's light text never pastes invisibly onto a white page.
   Copy reply copies the reply's own text only: after `/edit`, the revised
@@ -563,7 +568,9 @@ their own paths.
   line that can't continue a list) and parses only the rest on each update, so
   a long reply doesn't get slower to stream. Its blocks are the same as parsing
   the whole reply; link reference definitions and HTML blocks that span empty
-  lines fall back to parsing everything.
+  lines fall back to parsing everything. `ChatMarkdownStyle.parts` turns the
+  blocks into what is drawn and copied: tables with every cell in its column,
+  and list items with their markers.
 - `CodeHighlighter` (`Enigma/Chat/CodeHighlighter.swift`) is a small built-in
   tokenizer: it reads a code block one line at a time, carrying an open block
   comment or multi-line string to the next line. `CodeHighlightCache`, kept by

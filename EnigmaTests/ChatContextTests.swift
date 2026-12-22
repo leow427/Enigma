@@ -393,6 +393,24 @@ final class ChatMarkdownTests: XCTestCase {
     XCTAssertEqual(ChatResponseNormalizer.normalize(#"\[Example\]\(https://example.com\)"#), "[Example](https://example.com)")
   }
 
+  func testLineBreakTagsBecomeLineBreaksAndOtherTagsStay() {
+    func texts(_ source: String) -> [String] { ChatMarkdown.blocks(source).map { String($0.text.characters) } }
+    XCTAssertEqual(texts("a<br>b<br/>c<BR />d"), ["a\nb\nc\nd"])
+    XCTAssertEqual(texts("a<br><br>b"), ["a\n\nb"])
+    XCTAssertEqual(texts("one<br>\ntwo"), ["one\ntwo"], "The source's own line break adds no space")
+    XCTAssertEqual(texts("one<br> two"), ["one\ntwo"], "Nor does a space after the tag")
+    XCTAssertEqual(texts("one\n\n<br>\n\ntwo"), ["one", "two"])
+    XCTAssertEqual(texts("one\n\n<br>\n\n<div>x</div>\n\ntwo"), ["one", "<div>x</div>\n", "two"], "No blank lines are left")
+    XCTAssertEqual(texts("Use `<br>` and Array<String> or <b>x</b>"), ["Use `<br>` and Array<String> or <b>x</b>".replacingOccurrences(of: "`", with: "")])
+    XCTAssertEqual(texts("```html\n<br>\n```"), ["<br>\n"])
+  }
+
+  func testAnImageWithoutADescriptionIsNamed() {
+    func text(_ source: String) -> String { ChatMarkdown.blocks(source).map { String($0.text.characters) }.joined() }
+    XCTAssertEqual(text("See ![](https://example.com/a.png) here"), "See Image here")
+    XCTAssertEqual(text("![A chart](https://example.com/a.png)"), "A chart")
+  }
+
   func testNormalizationIsIdempotentAndStreamingSafe() {
     let source = "\\### Heading\n\n\\*\\*bold\\*\\*\n\n```swift\nlet path = #\"C:\\temp\"#\n```"
     for count in 0...source.count {
@@ -487,6 +505,7 @@ final class ChatMarkdownTests: XCTestCase {
     "| a | b |\n|---|---|\n| 1 | 2 |", "Inline `code` and a [link](https://example.com).", "`unfinished",
     "\\*\\*escaped\\*\\*", "C:\\Users\\leo\\notes.md", "2024 was a year.", "* star bullet", "+ plus bullet",
     "Term\n: definition-ish", "<div>html</div>", "",
+    "<br>", "one<br>\ntwo <br> three", "- [ ] task",
   ]
 
   func testFullMarkdownParserProducesSemanticBlocksAndInlineStyles() throws {
