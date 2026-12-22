@@ -43,8 +43,7 @@ struct LocalModelInstallationStore: Sendable {
 
   init(modelsDirectory: URL? = nil, fileOperations: FileOperations = FileOperations(),
        contextWindow: @escaping @Sendable (LocalModelDescriptor) -> Int? = LocalContextWindowChoice.current) {
-    let resolvedDirectory = modelsDirectory ?? FileManager.default
-      .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let resolvedDirectory = modelsDirectory ?? EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/Models", directoryHint: .isDirectory)
     self.modelsDirectory = resolvedDirectory
     recordURL = resolvedDirectory.appending(path: "installed-model.json")

@@ -40,7 +40,10 @@ struct MessagesSender: Sendable {
 
   static let osascript = URL(fileURLWithPath: "/usr/bin/osascript")
 
-  var run: Runner = MessagesSender.runProcess
+  /// A test that gives no runner of its own never sends anything.
+  var run: Runner = TestHost.isActive ? MessagesSender.refuse : MessagesSender.runProcess
+
+  private static let refuse: Runner = { _, _, _ in throw MessagesError.sendFailed("Tests never send.") }
 
   /// `-` makes osascript read the script from standard input and ends option parsing, so
   /// arguments that begin with a dash are passed through unchanged.

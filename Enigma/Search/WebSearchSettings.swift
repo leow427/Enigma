@@ -39,7 +39,7 @@ final class WebSearchSettings: ObservableObject {
   /// Resolved on the first `block(_:)`, so launch doesn't load the bundled lists (decision D54).
   private let publicSuffixes: () -> PublicSuffixList?
 
-  init(credentials: any WebSearchCredentialStore = KeychainSearchCredentialStore(), defaults: UserDefaults = .standard,
+  init(credentials: any WebSearchCredentialStore = KeychainSearchCredentialStore(), defaults: UserDefaults = EnigmaStorage.defaults,
        publicSuffixes: @autoclosure @escaping () -> PublicSuffixList? = SearchDataBundle.bundled?.publicSuffixes) {
     self.credentials = credentials
     self.defaults = defaults

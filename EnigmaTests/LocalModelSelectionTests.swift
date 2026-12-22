@@ -1327,9 +1327,9 @@ extension LocalModelSelectionTests {
                    size: size, name: "welcome-\(step)-\(Int(size.width))", roundedWindow: true)
       }
     }
-    try render(SettingsView(settings: cloud, updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
+    try render(SettingsView(settings: cloud, advisor: advisor, chat: chat, search: search, updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
                size: NSSize(width: 820, height: 680), name: "settings-permissions")
-    try render(SettingsView(settings: cloud, initialDestination: .selection,
+    try render(SettingsView(settings: cloud, initialDestination: .selection, advisor: advisor, chat: chat, search: search,
                             updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
                size: NSSize(width: 820, height: 680), name: "selection-permissions")
     setup.step = .welcome

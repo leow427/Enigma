@@ -16,8 +16,8 @@ struct WelcomeSetupView: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.enigmaAppearance) private var appearance
-  @AppStorage(SelectionShortcutMonitor.modifierKey) private var selectionModifier = SelectionModifier.option.rawValue
-  @AppStorage(SelectionShortcutMonitor.enabledKey) private var selectionShortcutEnabled = true
+  @AppStorage(SelectionShortcutMonitor.modifierKey, store: EnigmaStorage.defaults) private var selectionModifier = SelectionModifier.option.rawValue
+  @AppStorage(SelectionShortcutMonitor.enabledKey, store: EnigmaStorage.defaults) private var selectionShortcutEnabled = true
   @State private var selectedID: String?
   @State private var skipLocal = false
   /// Matches the window's corners, so the welcome covers the whole window.

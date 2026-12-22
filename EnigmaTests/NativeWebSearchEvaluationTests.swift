@@ -45,6 +45,7 @@ final class NativeWebSearchEvaluationTests: XCTestCase {
     guard environment["ENIGMA_NATIVE_SEARCH_LIVE"] == "1", let path = environment["ENIGMA_SEARCH_EVAL"], !path.isEmpty else {
       throw XCTSkip("Set TEST_RUNNER_ENIGMA_NATIVE_SEARCH_LIVE=1 and TEST_RUNNER_ENIGMA_SEARCH_EVAL to a folder outside the repository.")
     }
+    try TestHost.requireRealData()
     let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let folder = URL(fileURLWithPath: path).standardizedFileURL
     guard !NativeToolsProbeTests.isInside(folder, repository) else {

@@ -3,8 +3,8 @@ import Foundation
 enum LocalFileRuntime {
   static func executable(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
     let candidates = [model.visionConfiguration?.serverExecutableURL.path, LocalFileRuntimeSetup.executable.path,
-      environment["AI_SPOTLIGHT_LLAMA_SERVER_PATH"], "/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
-      .compactMap { $0 }
+      environment["AI_SPOTLIGHT_LLAMA_SERVER_PATH"]].compactMap { $0 }
+      + (TestHost.isIsolated ? [] : ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"])
       + LocalModelInstallationStore().installedModels().compactMap { $0.visionConfiguration?.serverExecutableURL.path }
     return candidates.first { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
       .map { URL(fileURLWithPath: $0) }

@@ -223,7 +223,7 @@ final class FileModeUITests: XCTestCase {
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
                                     detect: { _ in mac })
-    let view = NSHostingView(rootView: AppShellView(localChat: chat, screen: screen, modelAdvisor: advisor,
+    let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat, screen: screen, modelAdvisor: advisor, searchSettings: .offline(defaults: defaults),
       startPreferences: StartPreferences(defaults: defaults), welcomeSetup: WelcomeSetup(defaults: defaults),
       appearance: EnigmaAppearancePreference(defaults: defaults)))
     let controller = SpotlightPanelController(contentView: view)

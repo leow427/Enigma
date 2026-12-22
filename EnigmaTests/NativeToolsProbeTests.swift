@@ -16,6 +16,7 @@ final class NativeToolsProbeTests: XCTestCase {
     guard let path = environment["ENIGMA_F32_PROBE"], !path.isEmpty else {
       throw XCTSkip("Set TEST_RUNNER_ENIGMA_F32_PROBE to a folder outside the repository to run the F32 probes.")
     }
+    try TestHost.requireRealData()
     let folder = URL(fileURLWithPath: path).standardizedFileURL
     let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     guard !Self.isInside(folder, repository) else {

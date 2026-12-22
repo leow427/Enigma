@@ -19,7 +19,7 @@ final class WelcomeSetup: ObservableObject {
   /// The model step checks this Mac once per setup run, before it recommends.
   @Published private(set) var hasCheckedMac = false
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
     // A tour another test started doesn't carry into this one.
     if TestHost.isActive { GuidedTour.shared.end() }

@@ -68,9 +68,10 @@ To publish a release that installed copies update to through Sparkle, run
 builds and signs it in a temporary worktree and publishes nothing. Only the
 owner publishes releases. See `docs/Updates.md`.
 
-GitHub Actions currently runs `xcodebuild test` on `macos-26` for pushes to
-`main` and pull requests. It does not run the helper's separate `build` or
-`analyze` actions, so run those locally when they are relevant to the change.
+For pushes to `main` and pull requests, GitHub Actions runs `xcodebuild test` on
+`macos-26`, an unsigned Release build with Xcode 27.2, and the script tests with
+`shellcheck`. It does not run the helper's `analyze` action, so run that locally
+when it is relevant to the change.
 
 ## Agent Workflow
 

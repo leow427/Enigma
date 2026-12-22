@@ -141,7 +141,7 @@ final class SelectionShortcutMonitor {
       detector.reset(); return
     }
     if detector.modifier != modifier { detector.reset(); detector.modifier = modifier }
-    let configured = UserDefaults.standard.double(forKey: Self.intervalKey)
+    let configured = EnigmaStorage.defaults.double(forKey: Self.intervalKey)
     detector.interval = configured >= 0.2 && configured <= 0.6 ? configured : 0.35
     guard event.type == .flagsChanged else { detector.reset(); return }
     switch detector.tap(keyCode: event.keyCode, modifiers: event.modifierFlags, timestamp: event.timestamp) {

@@ -87,7 +87,7 @@ enum CodexError: LocalizedError, Equatable {
 
 struct CodexRuntimeConfiguration: Sendable {
   static let live = CodexRuntimeConfiguration(
-    directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    directory: EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/Codex", directoryHint: .isDirectory)
   )
 
@@ -99,6 +99,11 @@ struct CodexRuntimeConfiguration: Sendable {
   /// The developer override, then Enigma's pinned runtime (or, until it is
   /// upgraded, an older built-in one), then a Codex installed on this Mac, so
   /// people with a working Codex need no download.
+  static func executableURL() -> URL? {
+    // An isolated test host never finds, so never starts, the developer's own Codex.
+    TestHost.isIsolated ? nil : search().executableURL()
+  }
+
   static func executableURL(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,

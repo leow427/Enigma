@@ -377,20 +377,21 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testRecognizeCommandsSwitchIsOffByDefaultAndSavesOn() async throws {
     let fixture = try await Fixture(test: self)
-    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper).defaultAppStorage(fixture.defaults),
+    let defaults = try emptyAppDefaults()
+    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper),
                     size: Self.tall, test: self)
     try await waitForUI("the recognize switch", in: host.view) {
       host.shows("Recognize commands from your wording switch")
     }
-    XCTAssertNil(fixture.defaults.object(forKey: ComposerIntent.inferCommandsKey), "Off by default, with nothing saved")
+    XCTAssertNil(defaults.object(forKey: ComposerIntent.inferCommandsKey), "Off by default, with nothing saved")
     XCTAssertFalse(ComposerIntent.infersCommandsByDefault)
     try host.press("Recognize commands from your wording switch")
     try await waitForUI("recognition on", in: host.view) {
-      fixture.defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == true
+      defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == true
     }
     try host.press("Recognize commands from your wording switch")
     try await waitForUI("recognition off", in: host.view) {
-      fixture.defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == false
+      defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == false
     }
   }
 
@@ -602,8 +603,9 @@ final class EnigmaSettingsTests: XCTestCase {
                            fileURL: URL(fileURLWithPath: "/tmp/m.gguf"), catalogDescriptor: descriptor)
     let fixture = try await Fixture(test: self, engine: SettingsRecordingEngine(installed: [model], selected: model))
     await fixture.chat.refreshInstalledModel()
-    if let saved { fixture.defaults.set(saved.rawValue, forKey: LocalContextWindowPreference.key) }
-    let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper).defaultAppStorage(fixture.defaults),
+    let defaults = try emptyAppDefaults()
+    if let saved { defaults.set(saved.rawValue, forKey: LocalContextWindowPreference.key) }
+    let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper),
                     size: Self.tall, test: self)
     return (fixture, host)
   }
@@ -640,25 +642,25 @@ final class EnigmaSettingsTests: XCTestCase {
     try await waitForUI("the warning", in: host.view) { host.shows("Use It") }
     XCTAssertEqual(LocalContextSizeRow.warning, "This size may not fit in this Mac's memory alongside other apps. Use it anyway?")
     XCTAssertTrue(host.shows("Cancel"))
-    XCTAssertNil(fixture.defaults.string(forKey: LocalContextWindowPreference.key), "Nothing applies before the answer")
+    XCTAssertNil(EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key), "Nothing applies before the answer")
     try host.press("Cancel")
     try await waitForUI("the warning gone", in: host.view) { !host.shows("Use It") }
-    XCTAssertNil(fixture.defaults.string(forKey: LocalContextWindowPreference.key))
+    XCTAssertNil(EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key))
     try host.press("Context size: Larger (16K)")
     try await waitForUI("the warning again", in: host.view) { host.shows("Use It") }
     try host.press("Use It")
     try await waitForUI("the choice saved", in: host.view) {
-      fixture.defaults.string(forKey: LocalContextWindowPreference.key) == "larger"
+      EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key) == "larger"
     }
     XCTAssertFalse(host.shows("Use It"))
     XCTAssertTrue(LocalContextWindowPreference.isAccepted(.larger, modelID: "gemma-4-31b-iq3_xxs",
-      in: fixture.defaults.string(forKey: LocalContextWindowPreference.acceptedKey) ?? ""))
+      in: EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.acceptedKey) ?? ""))
     // A size not measured yet gets the performance check; the row waits for it.
     try await waitForUI("the check finished", in: host.view) { fixture.chat.canChangeModels }
     // A comfortable size applies at once.
     try host.press("Context size: Automatic")
     try await waitForUI("Automatic saved", in: host.view) {
-      fixture.defaults.string(forKey: LocalContextWindowPreference.key) == "automatic"
+      EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key) == "automatic"
     }
     XCTAssertFalse(host.shows("Use It"))
   }
@@ -666,27 +668,27 @@ final class EnigmaSettingsTests: XCTestCase {
   /// The preset is global: a model selected after it was chosen is asked before it runs over the line.
   @MainActor
   func testContextSizeAsksAgainForAModelNotYetAnswered() async throws {
-    let (fixture, host) = try await contextSizeHost(saved: .larger)
+    let (_, host) = try await contextSizeHost(saved: .larger)
     try await host.openAdvanced()
     try await waitForUI("the warning", in: host.view) { host.shows("Use It") }
     XCTAssertEqual(LocalContextSizeRow.waitingNote, "Until you choose Use It, this model runs at Automatic.")
     try host.press("Cancel")
     try await waitForUI("back to Automatic", in: host.view) {
-      fixture.defaults.string(forKey: LocalContextWindowPreference.key) == "automatic"
+      EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key) == "automatic"
     }
     XCTAssertFalse(host.shows("Use It"))
   }
 
   @MainActor
   func testContextSizeUseItForAModelNotYetAnswered() async throws {
-    let (fixture, host) = try await contextSizeHost(saved: .larger)
+    let (_, host) = try await contextSizeHost(saved: .larger)
     try await host.openAdvanced()
     try await waitForUI("the warning", in: host.view) { host.shows("Use It") }
     try host.press("Use It")
     try await waitForUI("the warning answered", in: host.view) { !host.shows("Use It") }
-    XCTAssertEqual(LocalContextWindowPreference.saved(in: fixture.defaults), .larger, "The preset is kept")
+    XCTAssertEqual(LocalContextWindowPreference.saved(in: EnigmaStorage.defaults), .larger, "The preset is kept")
     XCTAssertTrue(LocalContextWindowPreference.isAccepted(.larger, modelID: "gemma-4-31b-iq3_xxs",
-      in: fixture.defaults.string(forKey: LocalContextWindowPreference.acceptedKey) ?? ""))
+      in: EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.acceptedKey) ?? ""))
   }
 
   /// A saved preset the selected model rules out says why it runs at Automatic.
@@ -706,7 +708,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let size = SettingsView.windowSize
     for (appearance, palette) in [(EnigmaAppearance.paper, EnigmaPalette.paper), (.ink, .ink)] {
       let image = try EnigmaSnapshot.render(fixture.settings(.local, size: size, opensAdvanced: true)
-        .enigmaTheme(appearance).defaultAppStorage(fixture.defaults), size: size)
+        .enigmaTheme(appearance), size: size)
       try assertPixel(image, at: CGPoint(x: SettingsView.navigationWidth + 12, y: size.height / 2),
                       is: palette.background, "\(appearance)")
     }

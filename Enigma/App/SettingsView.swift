@@ -24,7 +24,7 @@ struct SettingsWindowContent<Settings: View>: View {
 
 extension SettingsWindowContent where Settings == SettingsView {
   init(appearance: EnigmaAppearancePreference) {
-    self.init(appearance: appearance, settings: { SettingsView(appearance: appearance) })
+    self.init(appearance: appearance, settings: { .live(appearance: appearance) })
   }
 }
 
@@ -191,11 +191,19 @@ struct SettingsView: View {
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
 
+  /// Settings on the app's own accounts, models and preferences.
+  static func live(appearance: EnigmaAppearancePreference = .shared,
+                   initialDestination: SettingsDestination = .general) -> SettingsView {
+    SettingsView(settings: .shared, appearance: appearance, initialDestination: initialDestination,
+                 advisor: .shared, chat: .shared, search: .shared)
+  }
+
+  /// The accounts, models and search settings have no defaults: see `AppShellView.init`.
   /// `size` is the area below the window's title bar, if it has one.
-  init(settings: CloudSettingsModel = .shared, appearance: EnigmaAppearancePreference = .shared,
+  init(settings: CloudSettingsModel, appearance: EnigmaAppearancePreference = .shared,
        initialDestination: SettingsDestination = .general,
-       advisor: LocalModelAdvisor = .shared, chat: LocalChatViewModel = .shared,
-       search: WebSearchSettings = .shared, screen: ScreenSettings = .shared,
+       advisor: LocalModelAdvisor, chat: LocalChatViewModel,
+       search: WebSearchSettings, screen: ScreenSettings = .shared,
        startPreferences: StartPreferences = .shared, selectionEditing: SelectionEditingSettings = .shared,
        location: LocationService = .shared, updater: AppUpdater = .shared,
        size: CGSize = SettingsView.windowSize, opensAdvanced: Bool = false) {
@@ -424,10 +432,10 @@ struct SettingsPageHeader: View {
 
 #if DEBUG
 #Preview("Settings, Paper") {
-  SettingsView().enigmaTheme(.paper)
+  SettingsView.live().enigmaTheme(.paper)
 }
 
 #Preview("Settings, Ink") {
-  SettingsView(initialDestination: .cloud).enigmaTheme(.ink)
+  SettingsView.live(initialDestination: .cloud).enigmaTheme(.ink)
 }
 #endif

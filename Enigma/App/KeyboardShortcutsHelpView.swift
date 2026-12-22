@@ -63,7 +63,7 @@ struct KeyboardShortcutsHelpView: View {
 /// Settings → Shortcuts.
 struct KeyboardShortcutsList: View {
   @ObservedObject private var selectionAccess = SelectionAccessibilityAccess.shared
-  @AppStorage(SelectionShortcutMonitor.intervalKey) private var doubleTapInterval = 0.35
+  @AppStorage(SelectionShortcutMonitor.intervalKey, store: EnigmaStorage.defaults) private var doubleTapInterval = 0.35
   @Environment(\.enigmaPalette) private var palette
 
   private var modifier: SelectionModifier {

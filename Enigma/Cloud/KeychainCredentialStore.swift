@@ -6,13 +6,17 @@ struct KeychainCredentialStore: CloudCredentialStore {
   typealias CopyMatching = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
   private let service: String
   private let copyMatching: CopyMatching
+  /// An isolated test host's default store: it holds nothing and refuses to save.
+  private let isInert: Bool
 
   init(
     service: String = "com.leow427.AISpotlight.cloud-api-keys",
-    copyMatching: @escaping CopyMatching = { SecItemCopyMatching($0, $1) }
+    copyMatching: CopyMatching? = nil
   ) {
     self.service = service
-    self.copyMatching = copyMatching
+    let isInert = copyMatching == nil && TestHost.isIsolated
+    self.isInert = isInert
+    self.copyMatching = copyMatching ?? { isInert ? errSecItemNotFound : SecItemCopyMatching($0, $1) }
   }
 
   func containsAPIKey(for provider: CloudProviderID) throws -> Bool {
@@ -59,6 +63,7 @@ struct KeychainCredentialStore: CloudCredentialStore {
   }
 
   func setAPIKey(_ apiKey: String, account: String) throws {
+    guard !isInert else { throw KeychainError(status: errSecNotAvailable) }
     let data = Data(apiKey.utf8)
     let query = baseQuery(account: account)
     let status = SecItemUpdate(
@@ -84,6 +89,7 @@ struct KeychainCredentialStore: CloudCredentialStore {
   }
 
   func removeAPIKey(account: String) throws {
+    guard !isInert else { return }
     let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw KeychainError(status: status)

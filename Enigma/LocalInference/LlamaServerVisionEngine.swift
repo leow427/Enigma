@@ -876,7 +876,7 @@ struct LocalVisionRuntime: Sendable {
 /// keep it as their parent, so only adopted ones under Enigma's own folder are stopped.
 enum OrphanedServers {
   static var root: String {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight").path
   }
 

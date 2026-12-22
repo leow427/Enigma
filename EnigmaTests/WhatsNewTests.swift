@@ -137,13 +137,13 @@ final class WhatsNewTests: XCTestCase {
   }
 
   func testWithoutDefaultsNothingIsReadOrRemembered() {
-    let standard = UserDefaults.standard
-    let saved = [WhatsNew.lastSeenBuildKey, WhatsNew.lastSeenVersionKey].map { standard.object(forKey: $0) }
+    let app = EnigmaStorage.defaults
+    let saved = [WhatsNew.lastSeenBuildKey, WhatsNew.lastSeenVersionKey].map { app.object(forKey: $0) }
     let inert = WhatsNew(version: "999.0.0", build: "999999", notes: allNotes, defaults: nil)
     XCTAssertFalse(inert.showsButton, "With no defaults it's a fresh install every time")
     inert.open()
-    XCTAssertEqual([WhatsNew.lastSeenBuildKey, WhatsNew.lastSeenVersionKey].map { standard.object(forKey: $0) as? String },
-                   saved.map { $0 as? String }, "It never falls back to the standard defaults")
+    XCTAssertEqual([WhatsNew.lastSeenBuildKey, WhatsNew.lastSeenVersionKey].map { app.object(forKey: $0) as? String },
+                   saved.map { $0 as? String }, "It never falls back to the app's defaults")
   }
 
   func testNotesLoadFromAFolderAndSkipOtherFiles() throws {

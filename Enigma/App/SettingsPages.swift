@@ -74,7 +74,7 @@ struct GeneralSettingsPage: View {
   @ObservedObject var startPreferences: StartPreferences
   /// Only Replay reads it, through `ReplayWelcomeButton`.
   let chat: LocalChatViewModel
-  @AppStorage(ComposerIntent.inferCommandsKey) private var infersCommands = ComposerIntent.infersCommandsByDefault
+  @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
 
   static let newChatsNote = "Used at launch, for each new chat, and for each selection chat."
   static let inferCommandsNote = "Turns on Messages, Think, Edit, and Translate when your wording asks for them, shown as a chip you can remove. Screen and Snapshot always need their command."

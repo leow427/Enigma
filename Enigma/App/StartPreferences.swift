@@ -15,7 +15,7 @@ final class StartPreferences: ObservableObject {
     didSet { defaults.set(showsSidebar, forKey: Self.sidebarKey) }
   }
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
     mode = defaults.string(forKey: Self.modeKey).flatMap(ChatMode.init(rawValue:)) ?? .auto
     showsSidebar = defaults.object(forKey: Self.sidebarKey) as? Bool ?? false

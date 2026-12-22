@@ -11,6 +11,7 @@ final class F35LiveTests: XCTestCase {
     guard ProcessInfo.processInfo.environment["ENIGMA_F35_LIVE"] == "1" else {
       throw XCTSkip("Set TEST_RUNNER_ENIGMA_F35_LIVE=1 to run F35's live checks on the installed models.")
     }
+    try TestHost.requireRealData()
   }
 
   /// CP1: a local model at 8K answers a question that searches several times.
@@ -50,8 +51,8 @@ final class F35LiveTests: XCTestCase {
     let store = LocalModelInstallationStore(modelsDirectory: nil)
     let hardware = LocalHardwareProfile.detect(modelsDirectory: store.modelsDirectoryURL)
     // The app's own choice: the saved preset and Use It answers, which the test host shares.
-    let preference = LocalContextWindowPreference.saved(in: .standard)
-    let accepted = UserDefaults.standard.string(forKey: LocalContextWindowPreference.acceptedKey) ?? ""
+    let preference = LocalContextWindowPreference.saved(in: EnigmaStorage.defaults)
+    let accepted = EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.acceptedKey) ?? ""
     let models = LocalModelInstallationStore(contextWindow: { descriptor in
       LocalContextWindowChoice.runtimeSize(for: descriptor, preference: preference, accepted: accepted, hardware: hardware)
     }).installedModels().filter { $0.catalogDescriptor != nil }

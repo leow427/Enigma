@@ -16,7 +16,7 @@ struct CloudPreferencesStore: @unchecked Sendable {
 
   private let defaults: UserDefaults
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
     if !defaults.bool(forKey: Key.didAdoptCodexDefault) {
       let previousModel = defaults.string(forKey: Key.preferredModel(.chatGPT))?

@@ -42,6 +42,7 @@ final class NativeToolsLatencyTests: XCTestCase {
 
   func testFirstToken() async throws {
     let run = try NativeToolsEval.Run.fromEnvironment()
+    try TestHost.requireRealData()
     let messages = try NativeToolsEval.MessagesWorld()
     let suite = "NativeToolsLatency-\(UUID())"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -46,6 +46,18 @@ scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests \
   -test-iterations 10 -test-repetition-relaunch-enabled YES
 ```
 
+### Isolated test host
+
+The test host has the installed app's bundle ID, so by default it could share the
+developer's data. `TestHost.isIsolated` (in `Enigma/App/EnigmaStorage.swift`)
+prevents that: `EnigmaStorage` gives it an empty temporary Application Support
+folder and an empty settings suite, the default Keychain store holds nothing and
+refuses to save, and it never finds an installed Codex, Claude Code or
+`llama-server`. Anything a test builds with default arguments is therefore safe,
+and results don't depend on the Mac. New code should take its default folder and
+settings from `EnigmaStorage`, never from `FileManager` or `UserDefaults.standard`
+directly; `TestIsolationTests` checks the defaults.
+
 ### Background test host
 
 By default the helper sets `TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1`. `xcodebuild`
@@ -69,8 +81,19 @@ ENIGMA_FOREGROUND_TESTS=1 scripts/verify-xcode.sh test
 
 ### What CI runs
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on `macos-26` for pushes to
-`main` and for pull requests. It runs only:
+GitHub Actions (`.github/workflows/ci.yml`) runs for pushes to `main` and for
+pull requests. A new push to a pull request cancels its earlier run; runs on
+`main` always finish. It has three jobs:
+
+- **build-and-test**, on `macos-26` with Xcode 26.6, runs the test suite (below).
+- **release-build**, on the `xcode-27` image with Xcode 27.2, compiles the
+  Release build for Apple silicon and Intel, unsigned, so optimized and
+  `#if !DEBUG` code is checked before a release. It runs no tests: the screen,
+  panel and Vision tests fail on that image.
+- **scripts**, on Linux, runs the [script tests](#script-tests) and
+  `shellcheck -s sh scripts/*.sh`.
+
+The test job runs:
 
 ```sh
 xcodebuild test -project Enigma.xcodeproj -scheme Enigma \
@@ -88,8 +111,8 @@ is uploaded as the `Enigma-xcresult-…` artifact on the run's summary page.
 Download it and open the `.xcresult` in Xcode to see each failure, its
 attachments, and any spindump.
 
-CI does not run the `build` or `analyze` actions, so run those locally when a
-change could affect them. GitHub's macOS runners have Reduce Motion turned on;
+CI does not run the `analyze` action, so run it locally when a change could
+affect it. GitHub's macOS runners have Reduce Motion turned on;
 tests that depend on animation set it explicitly with
 `enigmaTestReduceMotion(_:)`.
 
@@ -183,14 +206,20 @@ the ddgs watch with saved GitHub API responses
 (`scripts/tests/fixtures/ddgs-upstream/`), and `test_check_search_lists_age.py`
 the release warning about old lists.
 
-`-B` keeps Python from writing `__pycache__` folders into the checkout. CI does
-not run these tests; run them after changing any of these scripts.
+`-B` keeps Python from writing `__pycache__` folders into the checkout. CI runs
+them too.
 
 ## Opt-in real-model and CLI checks
 
 Some tests exercise real models, installed command-line tools, or signed-in
 accounts. They are skipped unless you provide a configuration file or
 environment variable, and they never run in CI.
+
+The ones that use this Mac's own installed models, Codex or Claude Code sign-in
+also need `TEST_RUNNER_ENIGMA_LIVE_TESTS=1`, which turns off the
+[isolated test host](#isolated-test-host) for that run. Use it only with
+`-only-testing:` and the test you mean: every other test would then share your
+real settings.
 
 - **Screen and vision:** the `ScreenNativeSmokeTests` and
   `ScreenSearchNativeSmokeTests` classes read JSON configuration files in `/tmp`.
@@ -202,7 +231,8 @@ environment variable, and they never run in CI.
   app-server check outside XCTest. See [File-Mode.md](File-Mode.md).
 - **Selection:** `SelectionContextTests/testInstalledGemmaHandlesSelectionCommands`
   runs an installed local model on synthetic text when
-  `TEST_RUNNER_ENIGMA_SELECTION_MODEL_SMOKE=1` is set. To see what a real app
+  `TEST_RUNNER_ENIGMA_SELECTION_MODEL_SMOKE=1` and
+  `TEST_RUNNER_ENIGMA_LIVE_TESTS=1` are set. To see what a real app
   exposes about its selection, run `swift scripts/selection-probe.swift` from a
   terminal that has Accessibility permission; it prints character counts unless
   given `--text`. See [Selection-Context.md](Selection-Context.md#the-selection-probe).
@@ -221,6 +251,7 @@ environment variable, and they never run in CI.
   outside the repository:
 
   ```sh
+  TEST_RUNNER_ENIGMA_LIVE_TESTS=1 \
   TEST_RUNNER_ENIGMA_F32_EVAL=local:gemma-4-12b-q5_k_m \
   TEST_RUNNER_ENIGMA_F32_REPORT=/tmp/f32-eval \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/NativeToolsEvalTests/testEval \
@@ -266,7 +297,8 @@ environment variable, and they never run in CI.
 - **Providers' own search (F30):** `NativeWebSearchLiveTests` asks one search
   question on ChatGPT and one on Claude Code through `submitNative`, with no
   search key, using the Mac's sign-ins, when
-  `TEST_RUNNER_ENIGMA_NATIVE_SEARCH_LIVE=1` is set
+  `TEST_RUNNER_ENIGMA_NATIVE_SEARCH_LIVE=1` and
+  `TEST_RUNNER_ENIGMA_LIVE_TESTS=1` are set
   (`TEST_RUNNER_ENIGMA_CHATGPT_MODEL` and `TEST_RUNNER_ENIGMA_CLAUDE_CODE_MODEL`
   choose the models). `NativeWebSearchEvaluationTests/testCompare`, the quality
   check, also needs `TEST_RUNNER_ENIGMA_SEARCH_EVAL`, a folder outside the
@@ -282,6 +314,7 @@ environment variable, and they never run in CI.
   both answers (`scripts/search_judge.py`):
 
   ```sh
+  TEST_RUNNER_ENIGMA_LIVE_TESTS=1 \
   TEST_RUNNER_ENIGMA_NATIVE_SEARCH_LIVE=1 TEST_RUNNER_ENIGMA_SEARCH_EVAL=/tmp/f30-compare \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/NativeWebSearchEvaluationTests/testCompare
   python3 -I -B scripts/evaluate-native-search.py /tmp/f30-compare \

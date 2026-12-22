@@ -14,6 +14,7 @@
 
 set -eu
 
+# shellcheck disable=SC1007 # CDPATH is emptied for this cd only.
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 install_directory=${ENIGMA_INSTALL_DIR:-/Applications}
 derived_data="$HOME/Library/Caches/Enigma-Install/DerivedData"

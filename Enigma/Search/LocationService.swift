@@ -308,7 +308,7 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
   private var requestID: UUID?
   private var timeout: Task<Void, Never>?
 
-  init(defaults: UserDefaults = .standard, makeManager: @escaping () -> CLLocationManager = { CLLocationManager() },
+  init(defaults: UserDefaults = EnigmaStorage.defaults, makeManager: @escaping () -> CLLocationManager = { CLLocationManager() },
        openSettings: @escaping (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
        promptTimeout: Duration = .seconds(60), fixTimeout: Duration = .seconds(20)) {
     self.defaults = defaults

@@ -37,6 +37,7 @@ final class FileModeRuntimeTests: XCTestCase {
     guard ProcessInfo.processInfo.environment["AI_SPOTLIGHT_CODEX_FILE_SMOKE"] == "1" else {
       throw XCTSkip("Set AI_SPOTLIGHT_CODEX_FILE_SMOKE=1 to test the signed-in Codex connection with synthetic RTF text.")
     }
+    try TestHost.requireRealData()
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -81,6 +82,7 @@ final class FileModeRuntimeTests: XCTestCase {
     guard let path = ProcessInfo.processInfo.environment["AI_SPOTLIGHT_FILE_TEST_MODEL_PATH"] else {
       throw XCTSkip("Set AI_SPOTLIGHT_FILE_TEST_MODEL_PATH to run the real local File Mode smoke test.")
     }
+    try TestHost.requireRealData()
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let project = root.appendingPathComponent("Fixture")
     try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
@@ -170,6 +172,7 @@ final class FileModeReliabilityEvaluationTests: XCTestCase {
     guard let output = environment["AI_SPOTLIGHT_FILE_EVAL_OUTPUT"] else {
       throw XCTSkip("Opt in with AI_SPOTLIGHT_FILE_EVAL_OUTPUT (a new JSONL path).")
     }
+    try TestHost.requireRealData()
     let model = try XCTUnwrap(LocalModelInstallationStore().installedModel())
     let limits = (environment["AI_SPOTLIGHT_FILE_EVAL_LIMITS"] ?? "1024,2048,4096").split(separator: ",").compactMap { Int($0) }
     let context = Int(environment["AI_SPOTLIGHT_FILE_EVAL_CONTEXT"] ?? "8192")!

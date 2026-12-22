@@ -59,6 +59,7 @@
 		F2A000000000000000000002 /* Enigma/Chat/MessageQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A000000000000000000001 /* Enigma/Chat/MessageQueue.swift */; };
 		F25A00000000000000000002 /* Enigma/App/WhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000001 /* Enigma/App/WhatsNew.swift */; };
 		F12A00000000000000000002 /* Enigma/App/EnigmaLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000001 /* Enigma/App/EnigmaLog.swift */; };
+		F1A2000000000000000D0002 /* Enigma/App/EnigmaStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2000000000000000D0001 /* Enigma/App/EnigmaStorage.swift */; };
 		F12A00000000000000000004 /* Enigma/App/BugReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000003 /* Enigma/App/BugReport.swift */; };
 		F12A00000000000000000006 /* Enigma/App/BugReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000005 /* Enigma/App/BugReportView.swift */; };
 		F12A00000000000000000008 /* BugReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000007 /* BugReportTests.swift */; };
@@ -70,6 +71,7 @@
 		F14A0000000000000000000C /* Enigma/App/ShortcutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14A0000000000000000000B /* Enigma/App/ShortcutStore.swift */; };
 		F14A0000000000000000000E /* Enigma/App/ShortcutEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14A0000000000000000000D /* Enigma/App/ShortcutEditor.swift */; };
 		F25A00000000000000000004 /* WhatsNewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000003 /* WhatsNewTests.swift */; };
+		F1A2000000000000000D0004 /* TestIsolationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2000000000000000D0003 /* TestIsolationTests.swift */; };
 		F25A00000000000000000006 /* release-notes in Resources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000005 /* release-notes */; };
 		CCBCDDA5026A66956CAF2521 /* Enigma/Chat/AssistantActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A5DED03482E1746C25AFB1 /* Enigma/Chat/AssistantActivityView.swift */; };
 		E70853FFCC557A14D16831EA /* Enigma/Chat/EnigmaMessageList.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7F0CAF9ABED510FB4737FA /* Enigma/Chat/EnigmaMessageList.swift */; };
@@ -365,6 +367,7 @@
 		F2A000000000000000000001 /* Enigma/Chat/MessageQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Chat/MessageQueue.swift"; sourceTree = SOURCE_ROOT; };
 		F25A00000000000000000001 /* Enigma/App/WhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/WhatsNew.swift"; sourceTree = SOURCE_ROOT; };
 		F12A00000000000000000001 /* Enigma/App/EnigmaLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/EnigmaLog.swift"; sourceTree = SOURCE_ROOT; };
+		F1A2000000000000000D0001 /* Enigma/App/EnigmaStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/EnigmaStorage.swift"; sourceTree = SOURCE_ROOT; };
 		F12A00000000000000000003 /* Enigma/App/BugReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/BugReport.swift"; sourceTree = SOURCE_ROOT; };
 		F12A00000000000000000005 /* Enigma/App/BugReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/BugReportView.swift"; sourceTree = SOURCE_ROOT; };
 		F12A00000000000000000007 /* BugReportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BugReportTests.swift; sourceTree = "<group>"; };
@@ -536,6 +539,7 @@
 		B30000000000000000000001 /* RequestLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestLifecycleTests.swift; sourceTree = "<group>"; };
 		F2A000000000000000000003 /* MessageQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageQueueTests.swift; sourceTree = "<group>"; };
 		F25A00000000000000000003 /* WhatsNewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNewTests.swift; sourceTree = "<group>"; };
+		F1A2000000000000000D0003 /* TestIsolationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestIsolationTests.swift; sourceTree = "<group>"; };
 		B34E3DA6304D813D00A724CF /* Enigma.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Enigma.xctestplan"; sourceTree = "<group>"; };
 		B60000000000000000000001 /* BraveSearchClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BraveSearchClient.swift; sourceTree = "<group>"; };
 		B60000000000000000000002 /* WebSearchSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSearchSettings.swift; sourceTree = "<group>"; };
@@ -697,6 +701,7 @@
 				F2A000000000000000000001 /* Enigma/Chat/MessageQueue.swift */,
 				F25A00000000000000000001 /* Enigma/App/WhatsNew.swift */,
 				F12A00000000000000000001 /* Enigma/App/EnigmaLog.swift */,
+				F1A2000000000000000D0001 /* Enigma/App/EnigmaStorage.swift */,
 				F12A00000000000000000003 /* Enigma/App/BugReport.swift */,
 				F12A00000000000000000005 /* Enigma/App/BugReportView.swift */,
 				F14A00000000000000000001 /* Enigma/App/GuidedTour.swift */,
@@ -902,6 +907,7 @@
 				B30000000000000000000001 /* RequestLifecycleTests.swift */,
 				F2A000000000000000000003 /* MessageQueueTests.swift */,
 				F25A00000000000000000003 /* WhatsNewTests.swift */,
+				F1A2000000000000000D0003 /* TestIsolationTests.swift */,
 				F12A00000000000000000007 /* BugReportTests.swift */,
 				B60000000000000000000401 /* WebSearchTests.swift */,
 				C20000000000000000000001 /* ChatContextTests.swift */,
@@ -1147,6 +1153,7 @@
 				F2A000000000000000000002 /* Enigma/Chat/MessageQueue.swift in Sources */,
 				F25A00000000000000000002 /* Enigma/App/WhatsNew.swift in Sources */,
 				F12A00000000000000000002 /* Enigma/App/EnigmaLog.swift in Sources */,
+				F1A2000000000000000D0002 /* Enigma/App/EnigmaStorage.swift in Sources */,
 				F12A00000000000000000004 /* Enigma/App/BugReport.swift in Sources */,
 				F12A00000000000000000006 /* Enigma/App/BugReportView.swift in Sources */,
 				F14A00000000000000000002 /* Enigma/App/GuidedTour.swift in Sources */,
@@ -1370,6 +1377,7 @@
 				B30000000000000000000002 /* RequestLifecycleTests.swift in Sources */,
 				F2A000000000000000000004 /* MessageQueueTests.swift in Sources */,
 				F25A00000000000000000004 /* WhatsNewTests.swift in Sources */,
+				F1A2000000000000000D0004 /* TestIsolationTests.swift in Sources */,
 				F12A00000000000000000008 /* BugReportTests.swift in Sources */,
 				B60000000000000000000402 /* WebSearchTests.swift in Sources */,
 				E7A25104ECB5240838E2D32E /* EnigmaTests/SearchRoutingTests.swift in Sources */,

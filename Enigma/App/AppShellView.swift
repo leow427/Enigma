@@ -47,7 +47,7 @@ struct AppShellView: View {
   /// The compact panel sits too low on its screen for lists and menus to open
   /// under it, so they open above its input.
   @State private var compactOpensOverlaysAbove = false
-  @AppStorage(ComposerIntent.inferCommandsKey) private var infersCommands = ComposerIntent.infersCommandsByDefault
+  @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
   /// Recognized commands turned off for the current draft. Cleared when the draft empties.
   @State private var dismissedInferences: Set<SlashCommand> = []
   /// The draft as it was sent, and the pending message it became: while that
@@ -55,17 +55,19 @@ struct AppShellView: View {
   /// keeps anything typed meanwhile.
   @State private var sentDraft: (text: String, messageID: UUID)?
 
+  /// The accounts, models and saved settings have no defaults, so a test cannot reach the app's own
+  /// by leaving one out.
   init(
     localEngine: (any LocalModelEngine)? = nil,
-    cloudSettings: CloudSettingsModel = .shared,
+    cloudSettings: CloudSettingsModel,
     cloudProviders: CloudProviderRegistry = .live,
     localChat: LocalChatViewModel? = nil,
     screen: ScreenComposerCoordinator = ScreenComposerCoordinator(),
     screenSettings: ScreenSettings = .shared,
-    modelAdvisor: LocalModelAdvisor = .shared,
-    searchSettings: WebSearchSettings = .shared,
-    startPreferences: StartPreferences = .shared,
-    welcomeSetup: WelcomeSetup = .shared,
+    modelAdvisor: LocalModelAdvisor,
+    searchSettings: WebSearchSettings,
+    startPreferences: StartPreferences,
+    welcomeSetup: WelcomeSetup,
     whatsNew: WhatsNew = .shared,
     updater: AppUpdater = .shared,
     appearance: EnigmaAppearancePreference = .shared,
@@ -493,7 +495,7 @@ struct AppShellView: View {
       #if !DEBUG
       if !TestHost.isActive {
         permissionsAgain = PermissionUpdateCleanup.run(
-          defaults: .standard, signer: PermissionUpdateCleanup.currentSigner(),
+          defaults: EnigmaStorage.defaults, signer: PermissionUpdateCleanup.currentSigner(),
           usedBefore: welcomeSetup.wasCompletedBeforeLaunch, isGranted: { $0.isGranted }, reset: MacPermission.resetEntry)
       }
       #endif
@@ -616,7 +618,7 @@ struct AppShellView: View {
   /// The test host shares the app's defaults, so it never shows the invite.
   private var showsTourInvite: Bool {
     !TestHost.isActive && !guidedTour.isActive && !guidedTour.inviteDismissed && !welcomeSetup.isPresented
-      && GuidedTour.showsInvite(defaults: .standard, setupCompleted: true,
+      && GuidedTour.showsInvite(defaults: EnigmaStorage.defaults, setupCompleted: true,
                                 isFreshSetup: !welcomeSetup.wasCompletedBeforeLaunch)
   }
 

@@ -70,7 +70,7 @@ enum ClaudeCodeError: LocalizedError, Equatable {
 /// unpersisted process with tools, MCP servers, hooks, plugins, and CLAUDE.md disabled.
 struct ClaudeCodeRuntime: Sendable {
   static let live = ClaudeCodeRuntime(
-    directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    directory: EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/Claude Code", directoryHint: .isDirectory),
     prepareLookup: { askAgain in
       if askAgain { LoginShellToolLookup.shared.forgetNotFound("claude") }
@@ -90,11 +90,16 @@ struct ClaudeCodeRuntime: Sendable {
   /// Where the lookup looks, for "not found".
   var lookedIn: @Sendable () -> String = { ClaudeCodeRuntime.search().lookedIn }
 
+  /// Nil in an isolated test host, so a test never runs the developer's own Claude Code.
+  static func executableURL() -> URL? {
+    TestHost.isIsolated ? nil : search().executableURL()
+  }
+
   static func executableURL(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,
     loginShellPath: String? = LoginShellToolLookup.shared.cachedPath(for: "claude"),
-    chosenPath: String? = UserDefaults.standard.string(forKey: chosenPathKey)
+    chosenPath: String? = EnigmaStorage.defaults.string(forKey: chosenPathKey)
   ) -> URL? {
     search(environment: environment, home: home, loginShellPath: loginShellPath, chosenPath: chosenPath).executableURL()
   }
@@ -103,7 +108,7 @@ struct ClaudeCodeRuntime: Sendable {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,
     loginShellPath: String? = LoginShellToolLookup.shared.cachedPath(for: "claude"),
-    chosenPath: String? = UserDefaults.standard.string(forKey: chosenPathKey)
+    chosenPath: String? = EnigmaStorage.defaults.string(forKey: chosenPathKey)
   ) -> CommandLineToolSearch {
     CommandLineToolSearch(
       name: "claude", preferred: [environment["AI_SPOTLIGHT_CLAUDE_PATH"]].compactMap { $0 },

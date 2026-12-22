@@ -141,12 +141,12 @@ enum LocalContextWindowChoice {
   /// the test host, whose defaults and hardware are the developer's; tests pass their own.
   static let current: @Sendable (LocalModelDescriptor) -> Int? = { descriptor in
     guard !TestHost.isActive else { return nil }
-    return runtimeSize(for: descriptor, preference: .saved(in: .standard),
-                       accepted: UserDefaults.standard.string(forKey: LocalContextWindowPreference.acceptedKey) ?? "",
+    return runtimeSize(for: descriptor, preference: .saved(in: EnigmaStorage.defaults),
+                       accepted: EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.acceptedKey) ?? "",
                        hardware: hardware)
   }
 
   /// Memory doesn't change while the app runs; the disk figure in it isn't read here.
   private static let hardware = LocalHardwareProfile.detect(
-    modelsDirectory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+    modelsDirectory: EnigmaStorage.applicationSupport)
 }

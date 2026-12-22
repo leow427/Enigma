@@ -14,7 +14,7 @@ struct PanelSizeStore {
 
   private let defaults: UserDefaults
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
   }
 
@@ -247,7 +247,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     panel.isMovableByWindowBackground = true
     panel.minSize = PanelSizeStore.minimumSize
     panel.contentView = contentView ?? NSHostingView(
-      rootView: AppShellView(screen: screen ?? ScreenComposerCoordinator())
+      rootView: AppShellView(cloudSettings: .shared, screen: screen ?? ScreenComposerCoordinator(), modelAdvisor: .shared,
+                             searchSettings: .shared, startPreferences: .shared, welcomeSetup: .shared)
     )
 
     NotificationCenter.default.addObserver(self, selector: #selector(beginScreenCapture), name: .screenCaptureBegan, object: nil)

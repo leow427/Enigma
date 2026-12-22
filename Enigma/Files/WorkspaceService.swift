@@ -80,7 +80,7 @@ actor WorkspaceService {
   }
 
   static var defaultJournalDirectory: URL {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/File Changes", directoryHint: .isDirectory)
   }
 

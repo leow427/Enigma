@@ -251,6 +251,7 @@ final class NativeToolsEvalTests: XCTestCase {
 
   func testEval() async throws {
     let run = try NativeToolsEval.Run.fromEnvironment()
+    try TestHost.requireRealData()
     let items = try NativeToolsEval.items()
     let messages = try NativeToolsEval.MessagesWorld()
     let engine = LlamaServerVisionEngine()

@@ -230,7 +230,7 @@ final class SelectionEditingSettings: ObservableObject {
   @Published var keepsChatsPrivate: Bool {
     didSet { defaults.set(keepsChatsPrivate, forKey: Self.privateChatsKey) }
   }
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
     automaticallyReplace = defaults.bool(forKey: Self.automaticKey)
     keepsChatsPrivate = defaults.bool(forKey: Self.privateChatsKey)

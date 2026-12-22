@@ -62,7 +62,7 @@ struct CodexRuntime: Sendable {
   }
 
   static var directory: URL {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/Codex Runtime", directoryHint: .isDirectory)
   }
 
@@ -164,7 +164,7 @@ struct CodexRuntime: Sendable {
   /// anyone in; the other copy keeps working meanwhile.
   @discardableResult
   static func maintainAtLaunch(
-    in directory: URL = directory, defaults: UserDefaults = .standard, now: Date = Date(),
+    in directory: URL = directory, defaults: UserDefaults = EnigmaStorage.defaults, now: Date = Date(),
     upgrade: @Sendable (URL) async throws -> Void = {
       _ = try await install(into: $0, activity: .background, progress: { _ in })
     }
@@ -309,7 +309,7 @@ struct CodexRuntime: Sendable {
   /// the step taken, and whether the install succeeded, so running app servers can switch.
   @discardableResult
   static func maintainDaily(
-    in directory: URL = directory, defaults: UserDefaults = .standard, now: Date = Date(),
+    in directory: URL = directory, defaults: UserDefaults = EnigmaStorage.defaults, now: Date = Date(),
     usesChatGPT: Bool, systemExecutable: URL?,
     systemVersion: @Sendable (URL) async -> [Int]? = { await reportedVersion(of: nativeExecutable(for: $0)) },
     systemSignedByOpenAI: @Sendable (URL) -> Bool = { isSignedByOpenAI(nativeExecutable(for: $0)) },

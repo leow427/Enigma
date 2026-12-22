@@ -64,7 +64,7 @@ final class WhatsNew: ObservableObject {
 
   /// `notes` are every bundled note; only those since the last version seen
   /// are kept.
-  init(version: String, build: String, notes: [ReleaseNote], defaults: UserDefaults? = .standard) {
+  init(version: String, build: String, notes: [ReleaseNote], defaults: UserDefaults? = EnigmaStorage.defaults) {
     self.version = version
     self.build = build
     self.defaults = defaults
