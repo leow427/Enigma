@@ -352,7 +352,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(calls, ["mode cloud", "local g", "mode local", "chatgpt-codex gpt", "mode cloud", "settings"])
 
     menu.mode = .cloud
-    XCTAssertEqual(menu.label, "sonnet")
+    XCTAssertEqual(menu.label, "Sonnet", "Its name, not its ID")
     XCTAssertEqual(selected(), ["Sonnet"])
     menu.selectedCloudID = "typed-by-hand"
     XCTAssertEqual(menu.sections(actions)[3].items.map(\.title), ["typed-by-hand", "Sonnet", "Haiku"], "In use, so it's listed")
@@ -393,6 +393,7 @@ final class EnigmaMainWindowTests: XCTestCase {
                               "○ Sent to ChatGPT, from your next message."])
     menu.hasActiveRequest = false
     menu.cloudProvider = .free
+    menu.clouds.append(.init(provider: .free, models: []))
     XCTAssertEqual(places().last, "○ Sent to \(CloudProviderID.free.recipientName).", "Google, not a pool's name")
     menu.autoCloudID = nil
     XCTAssertEqual(places().first, "● On this Mac. Auto isn’t using the cloud.", "It is connected")
@@ -508,12 +509,12 @@ final class EnigmaMainWindowTests: XCTestCase {
     try press("\u{F703}", 124)
     try await waitForUI("what Cloud would mean", in: host.view) { host.shows("Picker place Needs a cloud connection first.") }
     XCTAssertTrue(EnigmaMenuPresenter.dismissOpenMenu(in: window))
-    try await waitForUI("the picker closed", in: host.view) { !host.shows("Picker question") }
+    try await waitForUI("the picker closed", in: host.view) { !host.shows("Picker question") && window.firstResponder is SlashCommandTextView }
     // A number picks a mode.
     try await open()
     try await waitForUI("Local still, as looking changes nothing", in: host.view) { host.shows("Picker place Stays on this Mac.") }
     try press("1", 18)
-    try await waitForUI("the picker closed by its number", in: host.view) { !host.shows("Picker question") }
+    try await waitForUI("the picker closed by its number", in: host.view) { !host.shows("Picker question") && window.firstResponder is SlashCommandTextView }
     try await open()
     try await waitForUI("Auto chosen", in: host.view) { host.shows("Picker place On this Mac. Cloud isn’t connected.") }
   }
@@ -2330,18 +2331,15 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await clickTestControl("Mode and model", in: host.view)
     try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Auto") }
     try await waitForUI("a menu cut short saying there's more", in: host.view) { host.shows("Menu has more rows") }
-    // The keyboard reaches the last row, scrolling it into view.
+    // The keyboard reaches the last model, up past the footer from the modes, scrolling it into view.
     try await waitForOpenMenuToTakeFocus(in: host.view)
     let window = host.window
-    for _ in 0..<12 {
+    for _ in 0..<2 {
       for type: NSEvent.EventType in [.keyDown, .keyUp] {
         window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-          characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125)))
+          characters: "\u{F700}", charactersIgnoringModifiers: "\u{F700}", isARepeat: false, keyCode: 126)))
       }
-    }
-    try await waitForUI("the last row in view", in: host.view) {
-      host.shows("Menu item Manage models…")
     }
     try await waitForUI("the more-rows strip gone at the end", in: host.view) { !host.shows("Menu has more rows") }
   }
