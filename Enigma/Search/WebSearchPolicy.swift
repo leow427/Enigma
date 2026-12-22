@@ -23,7 +23,7 @@ enum WebSearchPolicy {
 
   /// The date window a question asks for. When several match, the shortest wins.
   static func recency(_ prompt: String, now: Date = Date()) -> SearchRecency? {
-    let text = questionText(prompt)
+    let text = withoutNewsNames(questionText(prompt))
     if matches(dayWindow, text) { return .day }
     if matches(weekWindow, text) { return .week }
     if matches(monthWindow, text) { return .month }
@@ -31,6 +31,20 @@ enum WebSearchPolicy {
     if matches(yearWindow, text) || fourDigitWord.matches(in: text, range: NSRange(text.startIndex..., in: text))
       .contains(where: { Range($0.range, in: text).map { text[$0] == year } ?? false }) { return .year }
     return nil
+  }
+
+  /// The window a search site is told to keep to, hiding every older page: only for news, where an old
+  /// page is the wrong answer. "latest stable node version" ranks recent pages higher instead.
+  static func dateFilter(_ query: String, recency: SearchRecency?) -> SearchRecency? {
+    recency.flatMap { matches(newsWording, withoutNewsNames(questionText(query))) ? $0 : nil }
+  }
+
+  /// Fewer pages than this under a date filter, and the search is asked again without it.
+  static let fewestFilteredResults = 3
+
+  /// "who founded fox news" isn't about the news.
+  private static func withoutNewsNames(_ text: String) -> String {
+    newsNames.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
   }
 
   static func questionText(_ prompt: String) -> String {
@@ -140,6 +154,8 @@ enum WebSearchPolicy {
   // "live" alone would filter "where do penguins live" to the past day.
   private static let dayWindow = expression(#"\b(?:today|tonight|right now|this (?:morning|afternoon|evening)|live (?:scores?|updates|results|coverage|blog))\b"#)
   private static let weekWindow = expression(#"\b(?:latest|recent|news|breaking|this week|yesterday)\b"#)
+  private static let newsWording = expression(#"\b(?:news|headlines?|breaking|happen(?:ed|ing|s)?|said|say|says|announced|live (?:scores?|updates|results|coverage|blog))\b"#)
+  private static let newsNames = expression(#"\b(?:fox|cbs|nbc|abc|bbc|sky|google|apple|hacker|yahoo|itv|gb|euro) ?news\b"#)
   private static let monthWindow = expression(#"\bthis month\b"#)
   private static let yearWindow = expression(#"\bthis year\b"#)
   private static let historicalTopic = expression(#"\b(?:world war|ancient|medieval|roman empire|historical|history of)\b"#)

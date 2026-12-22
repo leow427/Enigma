@@ -316,11 +316,26 @@ final class OnDeviceSearchTests: XCTestCase {
       harness.stubWikipedia(title: "Solar panel", text: "Solar panel cost text.")
       _ = try await harness.search(recency: recency)
       XCTAssertFalse(harness.client.requests.contains { $0.url?.host()?.hasSuffix("wikipedia.org") == true })
-      XCTAssertEqual(harness.engine.queries.first?.recency, recency)
+      XCTAssertEqual(harness.engine.queries.map(\.recency), [nil], "Not news: older pages aren't hidden")
     }
     let monthly = Harness([("alpha", .article(Self.article("alpha")))])
     _ = try? await monthly.search(recency: .month)
     XCTAssertTrue(monthly.client.requests.contains { $0.url?.host()?.hasSuffix("wikipedia.org") == true })
+  }
+
+  /// News keeps to its window, and asks again without it when hardly anything is that recent.
+  func testNewsIsFilteredByDateUnlessLittleIsThatRecent() async throws {
+    let names = ["alpha", "beta", "gamma"]
+    let query = "solar panel news"
+    let many = Harness(names.map { ($0, .article(Self.article($0, published: Self.now))) })
+    _ = try? await many.search(query, recency: .week)
+    XCTAssertEqual(many.engine.queries.map(\.recency), [.week])
+    let few = Harness([("alpha", .article(Self.article("alpha", published: Self.now)))])
+    _ = try? await few.search(query, recency: .week)
+    XCTAssertEqual(few.engine.queries.map(\.recency), [.week, nil])
+    let blocked = Harness([], engineOutcome: .blocked)
+    _ = try? await blocked.search(query, recency: .week)
+    XCTAssertFalse(blocked.engine.queries.contains { $0.recency == nil }, "Asking again wouldn't help")
   }
 
   // MARK: Failures

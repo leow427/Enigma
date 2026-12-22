@@ -2765,6 +2765,12 @@ Builds on F1's copy buttons.
   keystroke with no Save or Cancel, and its text isn't kept, so reuse only its
   look.
 
+### F40. Chat text in three sizes
+
+All text sizes are fixed today. Add **Text size** (Small, Default, Large) to
+Settings → General → Look, for the text of messages and replies only: the rest of
+the interface keeps its sizes. Check code blocks, tables and cards at each size.
+
 ### F24. Directions and travel times in Apple Maps (later)
 
 Places are done (F29: `find_places`, `/maps` and the map card). Left: travel

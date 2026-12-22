@@ -326,58 +326,11 @@ fi
 # so Gatekeeper accepts a downloaded copy even offline.
 say "notarizing (usually a few minutes; a team's first submissions can take hours)"
 ditto -c -k --keepParent "$app" "$temporary/notarize.zip"
-xcrun notarytool submit "$temporary/notarize.zip" --keychain-profile "$notary_profile" \
-  --output-format json > "$temporary/submission.json" || fail "uploading to Apple's notary service failed"
-submission_id=$(plutil -extract id raw -o - "$temporary/submission.json" 2>/dev/null || true)
-[ -n "$submission_id" ] || fail "the notary service returned no submission ID"
-keep_app=true
-say "submitted $submission_id; waiting for Apple"
-# Poll rather than `notarytool wait`, so a dropped connection costs one check
-# instead of the whole release. Gives up after about four hours.
-submission_status=""
-polls=0
-while :; do
-  xcrun notarytool info "$submission_id" --keychain-profile "$notary_profile" \
-    --output-format json > "$temporary/notarization.json" 2> "$temporary/notarization.err" || true
-  submission_status=$(plutil -extract status raw -o - "$temporary/notarization.json" 2>/dev/null || true)
-  case "$submission_status" in
-    Accepted | Invalid | Rejected) break ;;
-  esac
-  polls=$((polls + 1))
-  [ "$polls" -lt 480 ] \
-    || fail "still waiting on Apple after four hours; check later with: xcrun notarytool info $submission_id --keychain-profile $notary_profile"
-  if [ $((polls % 10)) -eq 0 ]; then
-    if [ -n "$submission_status" ]; then
-      say "still $submission_status after $((polls / 2)) minutes"
-    else
-      say "could not reach the notary service after $((polls / 2)) minutes: $(tail -n 1 "$temporary/notarization.err" | cut -c 1-200)"
-    fi
-  fi
-  sleep 30
-done
-if [ "$submission_status" != Accepted ]; then
-  cat "$temporary/notarization.json" >&2 || true
-  if [ -n "$submission_id" ]; then
-    xcrun notarytool log "$submission_id" --keychain-profile "$notary_profile" >&2 || true
-  fi
+if ! notarize "$temporary/notarize.zip"; then
   keep_app=false
   fail "notarization did not succeed (status: ${submission_status:-unknown})"
 fi
-say "notarized (submission $submission_id)"
-# Apple's ticket service can lag a moment behind an Accepted result, so retry.
-# stapler reports its errors on stdout.
-staples=0
-until xcrun stapler staple "$app" > "$temporary/staple.log" 2>&1; do
-  staples=$((staples + 1))
-  if [ "$staples" -ge 5 ]; then
-    cat "$temporary/staple.log" >&2
-    fail "stapling the notarization ticket failed; submission $submission_id is notarized, so stapling can be retried"
-  fi
-  say "stapling failed; trying again in 30 seconds ($staples of 5)"
-  sleep 30
-done
-xcrun stapler validate "$app" > "$temporary/staple.log" 2>&1 \
-  || { cat "$temporary/staple.log" >&2; fail "the stapled ticket does not validate"; }
+staple "$app"
 spctl --assess --type execute --verbose=2 "$app" 2>&1 | grep -q 'source=Notarized Developer ID' \
   || fail "Gatekeeper does not accept the app as notarized Developer ID"
 stapled=true
@@ -433,6 +386,12 @@ mount_point=""
 hdiutil convert -quiet "$temporary/layout.dmg" -format UDZO -o "$temporary/$dmg_name" \
   || fail "hdiutil could not compress the DMG"
 codesign -s "$signing_identity" --timestamp "$temporary/$dmg_name" || fail "signing the DMG failed"
+# The app inside is notarized already; its own ticket lets the disk image open without asking Apple.
+say "notarizing the DMG"
+notarize "$temporary/$dmg_name" || fail "Apple did not notarize the DMG (status: ${submission_status:-unknown})"
+staple "$temporary/$dmg_name"
+spctl --assess --type open --context context:primary-signature "$temporary/$dmg_name" \
+  || fail "Gatekeeper does not accept the DMG"
 say "packaged $archive_name for updates and $dmg_name for first installs"
 
 # MARK: 6. Appcast
@@ -461,7 +420,7 @@ if [ "$dry_run" = true ]; then
   mkdir -p "$output"
   cp "$feed/$archive_name" "$temporary/$dmg_name" "$temporary/$symbols_name" "$feed/appcast.xml" "$source/$project" "$output/"
   diff -u "$temporary/appcast.before" "$feed/appcast.xml" || true
-  say "dry run finished; the build was notarized, but nothing was committed, tagged, pushed or published."
+  say "dry run finished; the app and DMG were notarized, but nothing was committed, tagged, pushed or published."
   say "results: $output"
   keep_app=false
   exit 0

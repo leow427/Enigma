@@ -376,6 +376,18 @@ final class WebSearchTests: XCTestCase {
     for (question, hint) in cases {
       XCTAssertEqual(WebSearchPolicy.recency(question, now: now), hint, question)
     }
+    XCTAssertNil(WebSearchPolicy.recency("who founded fox news", now: now), "A company, not the news")
+  }
+
+  /// Only news hides older pages; other recent questions rank the newer ones higher.
+  func testOnlyNewsIsFilteredByDate() {
+    for question in ["latest news today", "what happened today", "breaking news", "what did the fed say yesterday", "live scores premier league"] {
+      XCTAssertEqual(WebSearchPolicy.dateFilter(question, recency: .day), .day, question)
+    }
+    for question in ["what's the latest stable version of node", "best laptops this month", "fox news owner", "weather today"] {
+      XCTAssertNil(WebSearchPolicy.dateFilter(question, recency: .week), question)
+    }
+    XCTAssertNil(WebSearchPolicy.dateFilter("latest news", recency: nil))
   }
 
   func testSearchCommandNearbyQuestionUsesPlacesRoute() async throws {

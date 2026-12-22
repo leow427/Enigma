@@ -305,10 +305,11 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     }
 
     // 1–2. The sites, one run per query at once (the sites pace themselves).
-    let runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { group in
+    let dateFilter = WebSearchPolicy.dateFilter(request.query, recency: request.recency)
+    var runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { group in
       for (index, query) in plan.queries.enumerated() {
         group.addTask { [sites] in
-          (index, await sites.run(EngineQuery(text: query, region: region, recency: request.recency)))
+          (index, await sites.run(EngineQuery(text: query, region: region, recency: dateFilter)))
         }
       }
       var results: [Int: [SearchEngineID: EngineOutcome]] = [:]
@@ -320,6 +321,15 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       for (engine, outcome) in run {
         siteOutcomes[engine.rawValue + (index == 0 ? "" : "#\(index + 1)")] = Self.outcomeName(outcome)
       }
+    }
+    // Hardly anything that recent: older pages still beat no answer.
+    let siteAnswers = runs.flatMap(\.values)
+    if dateFilter != nil, siteAnswers.contains(where: { $0 == .noResults || !Self.results($0).isEmpty }),
+       Set(siteAnswers.flatMap(Self.results).map { URLNormalizer.key($0.url) }).count < WebSearchPolicy.fewestFilteredResults {
+      let anyDate = await sites.run(EngineQuery(text: plan.queries[0], region: region, recency: nil))
+      try Task.checkCancellation()
+      for (engine, outcome) in anyDate { siteOutcomes[engine.rawValue + "#anyDate"] = Self.outcomeName(outcome) }
+      runs.append(anyDate)
     }
     trace?.recordSites(siteOutcomes)
     let foundLists = runs.map { $0.values.flatMap(Self.results) }
@@ -399,7 +409,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     if let assistant, request.isTypedQuestion {
       if let missing = await check(request.query, ordered: assembled.ordered, excerpts: excerpts, assistant: assistant) {
         let retryQuery = Self.siteQuery(plan.queries[0] + " " + missing)
-        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: request.recency))
+        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: dateFilter))
         try Task.checkCancellation()
         for outcome in retryRun.values { siteOutcomes["retry"] = Self.outcomeName(outcome) }
         trace?.recordSites(siteOutcomes)

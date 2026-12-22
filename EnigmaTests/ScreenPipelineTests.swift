@@ -360,6 +360,40 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.chat.state, .failed(ScreenRequestError.cloudUploadNotAllowed.localizedDescription))
   }
 
+  /// A follow-up can ask about a screenshot's text, which stays in memory and, read for a model on
+  /// this Mac, never goes to a cloud model later.
+  func testAFollowUpKeepsTheScreenshotsTextButOnlyOnThisMac() async throws {
+    let fixture = try makeFixture(withVision: true)
+    await fixture.chat.refreshInstalledModel()
+    func ask(_ send: () -> Void) async {
+      let done = finished(fixture.chat)
+      send()
+      await fulfillment(of: [done.expectation], timeout: 3)
+      done.token.cancel()
+    }
+    let screenshot = try attachment()
+    await ask { fixture.chat.submitScreen("What is this?", attachment: screenshot, decision: .vision(fixture.visual.screenModel),
+                                          selectedMode: .local, cloudUploadAllowed: { false }) }
+    await ask { fixture.chat.submit("What's the second line about?") }
+    let followUp = try XCTUnwrap(fixture.vision.requests.last)
+    XCTAssertEqual(followUp.last?.content, "What's the second line about?")
+    XCTAssertEqual(followUp.map(ConversationContextPrompt.expand).filter { $0.content.contains("screenshotText") }.count, 1)
+    XCTAssertEqual(fixture.chat.messages.first?.content, "What is this?", "The chat shows only the question")
+
+    await ask { fixture.chat.submitCloud("And in short?", provider: .openAI, modelID: "cloud-model") }
+    let cloud = try XCTUnwrap(fixture.cloud.requests.last)
+    XCTAssertFalse(cloud.messages.map(ConversationContextPrompt.expand).contains { $0.content.contains("screenshotText") || $0.content.contains(ocr) })
+    let saved = try JSONEncoder().encode(fixture.chat.messages)
+    XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains(ocr), "Never saved")
+  }
+
+  func testAScreenshotReadForTheCloudStaysWithACloudChat() throws {
+    var message = ChatMessage(role: .user, content: "What is this?")
+    message.screenText = ScreenText(text: "Line one", staysOnThisMac: false)
+    XCTAssertTrue(ConversationContextPrompt.expand(message).content.contains("Line one"))
+    XCTAssertNil(ConversationContextPrompt.expand(message).screenText, "Added once")
+  }
+
   func testAnEmptyLocalReplyDoesNotBlameAProvider() async throws {
     let fixture = try makeFixture(vision: PipelineVision(controlledStreams: [AsyncThrowingStream { $0.finish() }]), withVision: true)
     let done = finished(fixture.chat)

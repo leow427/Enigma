@@ -551,7 +551,9 @@ A web search on this Mac goes through these steps:
    scripts, images and every other subresource blocked, within 0.8 seconds,
    the shortest waiting page first.
    Pages that are too short, walled, duplicates, in another language or off
-   topic are dropped; stale pages count half for recency questions. When too
+   topic are dropped; stale pages count half for recency questions. Only news
+   questions tell the site to hide older pages, and when that leaves fewer than 3,
+   Enigma asks once more without the limit. When too
    few pages can be read, results' snippets stand in, up to 4 sources in all.
 5. **Passages.** Each page is split into passages of about 180 words and scored
    against the question (BM25, with a bonus for query words close together).
@@ -575,7 +577,8 @@ The files:
   the note.
 - `Enigma/Search/WebSearchPolicy.swift`: `needsFreshInformation`, the
   deterministic automatic-search decision on the question with quoted material
-  removed, and `recency`, the day, week, month or year hint.
+  removed, `recency`, the day, week, month or year hint, and `dateFilter`, whether a
+  site is told to keep to it.
 - `Enigma/App/ComposerIntent.swift`: `ComposerIntent.resolve` runs the policy on
   the typed draft for the `search` chip, and drops it for dismissals, attached
   files and Messages requests.
