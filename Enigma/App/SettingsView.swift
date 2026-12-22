@@ -274,7 +274,7 @@ struct SettingsView: View {
     .environment(\.enigmaSettingsStyle, true)
     // As tall as the window, which grows downward only.
     .frame(width: size.width)
-    .frame(minHeight: size.height, maxHeight: .infinity)
+    .frame(minHeight: size.height, idealHeight: size.height, maxHeight: .infinity)
     .background(palette.background.color)
     .tint(palette.accent.color)
     .enigmaMenuHost()

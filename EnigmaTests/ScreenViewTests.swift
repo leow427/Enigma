@@ -186,6 +186,15 @@ final class ScreenViewTests: XCTestCase {
     NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
     try await waitForScreenshotState { end.isAway }
     XCTAssertFalse(observer.followsLatest)
+    // Close to the end on the way back is the end; the same place on the way up isn't.
+    let bottom = document.bounds.maxY - scroll.contentView.bounds.height
+    for (start, stop, follows) in [(CGFloat(700), bottom - 20, true), (bottom, bottom - 20, false)] {
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: start))
+      NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: stop))
+      NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+      XCTAssertEqual(observer.followsLatest, follows, "from \(start)")
+    }
     observer.returnToTheEnd()
     try await waitForScreenshotState { !end.isAway && abs(scroll.contentView.bounds.maxY - document.bounds.maxY) < 2 }
     XCTAssertTrue(observer.followsLatest)
@@ -676,7 +685,7 @@ final class ScreenViewTests: XCTestCase {
       await Task.yield()
       view.layoutSubtreeIfNeeded()
       // Retargeted (CP8): /search and /maps are offered with no key.
-      XCTAssertEqual(field.completion?.commands, SlashCommand.allCases.filter { $0 != .compact })
+      XCTAssertEqual(field.completion?.commands, SlashCommand.available(hasChat: false))
       XCTAssertEqual(view.convert(field.bounds, from: field), composerFrame,
                      "Suggestions must not resize or move the compact composer")
       XCTAssertEqual(field.font?.pointSize, 15, "The composer's field is 15 pt at every width")

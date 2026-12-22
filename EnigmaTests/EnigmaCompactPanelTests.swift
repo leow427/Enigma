@@ -308,6 +308,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testAQuestionInTheDetailsTakesEscapeFirstAndGoesWithThem() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self)
     let messages = fixture.chat.appleMessages
     host.present("Please send the report today.")

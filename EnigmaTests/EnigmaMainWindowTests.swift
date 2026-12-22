@@ -978,7 +978,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       editor.string == "/" && fixture.screen.draft == "/" && editor.completion?.commands.isEmpty == false
     }
     XCTAssertTrue(host.window.firstResponder === editor, "The / button gives the field focus")
-    XCTAssertEqual(editor.completion?.commands, SlashCommand.available())
+    XCTAssertEqual(editor.completion?.commands, SlashCommand.available(hasChat: false), "No chat to shorten yet")
     XCTAssertEqual(editor.commandTextColor, EnigmaPalette.paper.accentText.nsColor, "Commands use accentText")
     editor.completion?.dismiss()
 
@@ -3243,7 +3243,7 @@ extension EnigmaMainWindowTests {
 
   @MainActor
   func testCompactIsListedWithDescription() {
-    XCTAssertEqual(SlashCommand.compact.description, "Summarize earlier messages to free up context")
+    XCTAssertEqual(SlashCommand.compact.description, "Shorten this chat to free up room")
     XCTAssertEqual(SlashCommand.completion(in: "/com", selection: NSRange(location: 4, length: 0))?.commands, [.compact])
     XCTAssertNil(SlashCommand.completion(in: "hi /com", selection: NSRange(location: 7, length: 0)),
                  "Offered only on its own")

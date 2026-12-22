@@ -352,7 +352,7 @@ final class EnigmaSettingsTests: XCTestCase {
   func testChoosingAFoundRowOpensItsPageAndAdvancedAndLightsIt() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    _ = try await type("blocked", intoFieldAt: 0, of: host)
+    try await search("blocked", in: host)
     try await waitForUI("the row under its page", in: host.view) { host.shows("Found Blocked sites") }
     try await clickTestControl("Found Blocked sites", in: host.view)
     try await waitForUI("the row, inside Advanced", in: host.view) {
@@ -390,7 +390,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.general).enigmaTheme(.paper), size: SettingsView.windowSize, test: self)
     let field = try XCTUnwrap(host.frame(of: "Search Settings"))
-    _ = try await type("a", intoFieldAt: 0, of: host)
+    try await search("a", in: host)
     try await waitForUI("rows found", in: host.view) { host.shows("Found Appearance") }
     XCTAssertEqual(host.frame(of: "Search Settings"), field)
   }
@@ -1435,6 +1435,16 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertTrue(EnigmaSnapshot.matches(color, expected), "\(message): \(color) at \(point)", file: file, line: line)
   }
 
+  /// Types into the Settings search field.
+  @MainActor
+  private func search(_ text: String, in host: Host) async throws {
+    try await waitForUI("the search field", in: host.view) { host.plainFields.first != nil }
+    let field = try XCTUnwrap(host.plainFields.first)
+    XCTAssertTrue(host.window.makeFirstResponder(field))
+    try await waitForUI("the field's editor", in: host.view) { field.currentEditor() != nil }
+    field.currentEditor()?.insertText(text)
+  }
+
   /// Types into the `index`th secure field on the page, as a person would.
   @MainActor @discardableResult
   private func type(_ text: String, intoFieldAt index: Int, of host: Host,
@@ -1605,6 +1615,15 @@ final class EnigmaSettingsTests: XCTestCase {
           eventNumber: 0, clickCount: 1, pressure: 1), file: file, line: line)
         targetWindow.sendEvent(event)
       }
+    }
+
+    /// The fields people type ordinary text in, top to bottom.
+    var plainFields: [NSTextField] {
+      func search(_ node: NSView) -> [NSTextField] {
+        if let field = node as? NSTextField, field.isEditable, !(field is NSSecureTextField) { return [field] }
+        return node.subviews.flatMap(search)
+      }
+      return search(view)
     }
 
     var secureFields: [NSSecureTextField] {

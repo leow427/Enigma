@@ -867,6 +867,8 @@ struct ConversationScrollObserver: NSViewRepresentable {
     private var hasPositionedInitially = false
     private(set) var followsLatest = true
     weak var end: ChatEnd?
+    /// How far from the end the reader was during this scroll, or before this step of it.
+    private var farthestFromEnd: CGFloat = 0
 
     override func setFrameSize(_ newSize: NSSize) {
       let changed = frame.size != newSize
@@ -923,7 +925,11 @@ struct ConversationScrollObserver: NSViewRepresentable {
       return document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
     }
 
-    private var isAtBottom: Bool { distanceFromEnd.map { $0 <= 24 } ?? false }
+    /// The least scroll away leaves the end. On the way back, 24 pt from it is close enough.
+    private var isAtBottom: Bool {
+      guard let distance = distanceFromEnd else { return false }
+      return distance <= 2 || (distance <= 24 && distance < farthestFromEnd - 2)
+    }
 
     func returnToTheEnd() {
       followsLatest = true
@@ -944,6 +950,8 @@ struct ConversationScrollObserver: NSViewRepresentable {
 
     private func rememberGeometry() {
       defer { reportWhetherAway() }
+      let distance = distanceFromEnd ?? 0
+      farthestFromEnd = isLiveScrolling ? max(farthestFromEnd, distance) : distance
       previousClipBounds = observedScroll?.contentView.bounds ?? .zero
       previousDocumentSize = observedScroll?.documentView?.bounds.size ?? .zero
     }
@@ -957,14 +965,15 @@ struct ConversationScrollObserver: NSViewRepresentable {
 
     @objc private func beginScrolling() {
       isLiveScrolling = true
+      farthestFromEnd = distanceFromEnd ?? 0
       followsLatest = false
       pendingScroll?.cancel()
       pendingScroll = nil
     }
 
     @objc private func endScrolling() {
-      isLiveScrolling = false
       followsLatest = isAtBottom
+      isLiveScrolling = false
       rememberGeometry()
       if followsLatest { scheduleScroll() }
     }
