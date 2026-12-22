@@ -347,6 +347,21 @@ final class ChatCopyTests: XCTestCase {
     XCTAssertTrue(host.shows("Copy code"))
   }
 
+  /// The icons under a reply are 18 points tall and take clicks over 24.
+  @MainActor
+  func testAShortIconTakesClicksJustOutsideIt() async throws {
+    var clicks = 0
+    let host = CopyHost(ChatIconButton(symbol: "pencil", label: "Edit") { clicks += 1 }.padding(40),
+                        pasteboard: scratchPasteboard(), test: self)
+    try await waitForUI("the icon", in: host.view) { host.shows("Edit") }
+    XCTAssertEqual(try XCTUnwrap(EnigmaMainWindowTests.Host.marker("Edit", in: host.view)).bounds.size, CGSize(width: 24, height: 18), "It takes no more room")
+    try await clickTestControl("Edit", in: host.view, below: 2)
+    try await waitForUI("the click just below it", in: host.view) { clicks == 1 }
+    try await clickTestControl("Edit", in: host.view, below: 6)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(clicks, 1, "Past its 24 points")
+  }
+
   @MainActor
   func testCopyReplyButtonRestsDimmedButClickableAndCopiesPlainAndRichText() async throws {
     let board = scratchPasteboard()

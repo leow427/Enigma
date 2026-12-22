@@ -371,8 +371,17 @@ struct AppShellView: View {
 
   private var selectionObservedShell: some View {
     observedShell
-    .onChange(of: localChat.state) { _, state in
+    .onChange(of: localChat.state) { old, state in
       if shell.isSelectionComposer, case .failed = state { shell.revealSelectionProblem() }
+      SpokenStatus.announce(SpokenStatus.reply(from: old, to: state,
+        phase: localChat.presentationMessages.last?.activity?.phase))
+    }
+    // A request waits on these cards, wherever VoiceOver is.
+    .onChange(of: toolPermissions.pending) { _, request in
+      SpokenStatus.announce(request.map(SpokenStatus.permission), isUrgent: true)
+    }
+    .onChange(of: messages.pendingSend) { _, approval in
+      SpokenStatus.announce(approval.map(SpokenStatus.send), isUrgent: true)
     }
     // Only on a change, never at launch, when the model arrives after the window (F27).
     .onChange(of: sensitiveToolsAllowed) { old, new in
@@ -381,12 +390,16 @@ struct AppShellView: View {
       if let notice = localChat.contextNotice { AccessibilityNotification.Announcement(notice).post() }
     }
     .onChange(of: screen.error) { _, error in
+      SpokenStatus.announce(error)
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
     .onChange(of: files.error) { _, error in
+      // A failed task's reason is said with its reply.
+      if error.map({ localChat.state != .failed($0) }) ?? false { SpokenStatus.announce(error) }
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
     .onChange(of: messages.issue) { _, issue in
+      SpokenStatus.announce(issue?.message)
       if shell.isSelectionComposer, issue != nil { shell.revealSelectionProblem() }
     }
   }

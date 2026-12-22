@@ -10,7 +10,7 @@ enum FileModeError: LocalizedError, Equatable {
 
   var errorDescription: String? {
     switch self {
-    case .outsideWorkspace: "That location is not attached. Choose it with + → Files first."
+    case .outsideWorkspace: "That location is not attached. Attach it with the + button first."
     case .unsafeFile: "File Mode cannot access links, special files, or protected project settings."
     case .readOnly: "This workspace has Read Only access. File changes are not allowed by its current permission grant."
     case .patchNotFound: "The old_text was not found. No change was made. Read the relevant excerpt and copy the exact text, including spaces and newlines."

@@ -311,6 +311,7 @@ struct ChatCopyButton: View {
         .font(EnigmaTypography.symbol(11.5))
     }
     .buttonStyle(EnigmaIconButtonStyle(isActive: copied, size: size, isFocused: isFocused))
+    .enigmaIconHitArea(size)
     .focused($isFocused)
     .focusEffectDisabled()
     .opacity(Self.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: copied))
