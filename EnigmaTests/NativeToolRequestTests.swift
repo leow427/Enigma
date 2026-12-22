@@ -690,6 +690,26 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(other.messages.last?.content, "Found.")
   }
 
+  /// V10-2: a query the model wrote asks for the location only for "near me", and a location that
+  /// is off never stops it.
+  func testModelSearchesWorkWithoutLocation() async throws {
+    let search = NativeSearchProvider(results: Self.searchResults)
+    let inference = NativeScriptedInference(steps: [
+      .call("web_search", #"{"query":"weather tomorrow"}"#), .text("Rain."),
+      .call("web_search", #"{"query":"cafes near me open today"}"#), .text("Found."),
+    ])
+    let location = NativeLocation(.failure(LocationError.unavailable))
+    let chat = makeChat(inference: inference, search: search, locationProvider: location)
+    await chat.refreshInstalledModel()
+    try await send("What should I plan for?", to: chat)
+    XCTAssertEqual(location.calls, 0, "Weather wording alone doesn't ask")
+    try await send("Find a cafe near me", to: chat)
+    XCTAssertEqual(location.calls, 1)
+    XCTAssertEqual(search.requests.map(\.query).count, 2, "The search still runs")
+    XCTAssertEqual(search.requests.map(\.city), [nil, nil])
+    XCTAssertEqual(chat.messages.last?.content, "Found.")
+  }
+
   /// F29 CP5: `web_search` asks for the web route, with the city for a nearby query, the
   /// recency, and F32's budget for the route.
   func testNativeSearchBuildsWebRequest() async throws {

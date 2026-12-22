@@ -1,10 +1,29 @@
 import Foundation
 
-/// The units Open-Meteo answers in: the Mac's measurement system (spec §6.4).
-enum MeasurementUnits: Equatable, Sendable {
-  case metric, us
+/// The units weather and distances use: the Mac's measurement system and temperature setting (spec §6.4).
+struct MeasurementUnits: Equatable, Sendable {
+  var miles = false
+  var inches = false
+  var fahrenheit = false
 
-  static var current: MeasurementUnits { Locale.current.measurementSystem == .us ? .us : .metric }
+  static let metric = Self()
+  static let us = Self(miles: true, inches: true, fahrenheit: true)
+  /// Miles, with rain in millimetres and degrees Celsius.
+  static let uk = Self(miles: true)
+
+  static var current: Self { Self(locale: .current) }
+
+  init(miles: Bool = false, inches: Bool = false, fahrenheit: Bool = false) {
+    self.miles = miles
+    self.inches = inches
+    self.fahrenheit = fahrenheit
+  }
+
+  /// The temperature unit is its own choice in System Settings.
+  init(locale: Locale) {
+    self = locale.measurementSystem == .us ? .us : locale.measurementSystem == .uk ? .uk : .metric
+    fahrenheit = UnitTemperature(forLocale: locale) == .fahrenheit
+  }
 }
 
 /// Open-Meteo's forecast response (spec §6.4). Date-times are local to the place, without an
@@ -178,11 +197,9 @@ struct OpenMeteoWeather: WeatherLooking {
       URLQueryItem(name: "timezone", value: "auto"),
       URLQueryItem(name: "forecast_days", value: "7"),
     ]
-    if units == .us {
-      items += [URLQueryItem(name: "temperature_unit", value: "fahrenheit"),
-                URLQueryItem(name: "wind_speed_unit", value: "mph"),
-                URLQueryItem(name: "precipitation_unit", value: "inch")]
-    }
+    if units.fahrenheit { items.append(URLQueryItem(name: "temperature_unit", value: "fahrenheit")) }
+    if units.miles { items.append(URLQueryItem(name: "wind_speed_unit", value: "mph")) }
+    if units.inches { items.append(URLQueryItem(name: "precipitation_unit", value: "inch")) }
     components.queryItems = items
     return components.url!
   }
@@ -211,11 +228,12 @@ protocol Geocoding: Sendable {
   func locate(_ place: String) async throws -> (coordinate: SearchCoordinate, name: String)?
 }
 
-/// Open-Meteo's geocoding (spec §6.4, CP0b's Q4), within 2 s. It asks for a few matches and
-/// prefers an exact name, since a typo otherwise resolves to another place (D81).
+/// Open-Meteo's geocoding (spec §6.4, CP0b's Q4), within 2 s in all. It asks for enough matches to
+/// find a named state or country among them, and prefers an exact name, since a typo otherwise
+/// resolves to another place (D81).
 struct OpenMeteoGeocoder: Geocoding {
   static let timeout: Duration = .seconds(2)
-  static let resultCount = 5
+  static let resultCount = 30
   static let maximumBytes = 256 * 1_024
 
   private let client: any SearchHTTPClient
@@ -237,68 +255,270 @@ struct OpenMeteoGeocoder: Geocoding {
     let country: String?
     let countryCode: String?
     let admin1: String?
+    var admin2: String? = nil
+    var admin3: String? = nil
+    var population: Int? = nil
+    /// GeoNames' kind of place: "PPL…" is a town, "PCL…" a whole country.
+    var featureCode: String? = nil
 
     enum CodingKeys: String, CodingKey {
-      case name, latitude, longitude, country, admin1
-      case countryCode = "country_code"
+      case name, latitude, longitude, country, admin1, admin2, admin3, population
+      case countryCode = "country_code", featureCode = "feature_code"
     }
 
     /// "Paris, Île-de-France Region, France": name, region and country as returned.
     var displayName: String {
       var parts = [name]
       if let admin1, !admin1.isEmpty, admin1 != name { parts.append(admin1) }
-      if let country, !country.isEmpty { parts.append(country) }
+      if let country, !country.isEmpty, country != name { parts.append(country) }
       return parts.joined(separator: ", ")
     }
   }
 
-  private struct Response: Decodable { let results: [Match]? }
+  private struct Response: Decodable {
+    let results: [Entry]?
+    /// A match without coordinates is skipped; the others still count.
+    struct Entry: Decodable {
+      let match: Match?
+      init(from decoder: Decoder) throws { match = try? Match(from: decoder) }
+    }
+  }
 
-  func url(for name: String) -> URL {
+  func url(for name: String, language: String? = nil) -> URL {
     var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
     components.queryItems = [URLQueryItem(name: "name", value: name),
                              URLQueryItem(name: "count", value: String(Self.resultCount)),
-                             URLQueryItem(name: "language", value: language),
+                             URLQueryItem(name: "language", value: language ?? self.language),
                              URLQueryItem(name: "format", value: "json")]
     return components.url!
   }
 
   func locate(_ place: String) async throws -> (coordinate: SearchCoordinate, name: String)? {
-    // Open-Meteo matches names only: "springfield, illinois" is searched as "springfield".
-    let parts = place.split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-    guard let name = parts.first, !name.isEmpty else { return nil }
-    let qualifier = parts.count > 1 ? parts[1] : nil
-    let url = url(for: name)
-    let data = try await LookupTimeLimit.run(Self.timeout, clock: clock, timeoutError: WeatherLookupError.timedOut) {
-      [client] in try await LookupTimeLimit.get(url, client: client, maximumBytes: Self.maximumBytes)
+    let best = try await LookupTimeLimit.run(Self.timeout, clock: clock, timeoutError: WeatherLookupError.timedOut) {
+      try await find(place)
     }
-    let matches: [Match]
+    return best.map { best in
+      (SearchCoordinate(latitude: (best.latitude * 100).rounded() / 100,
+                        longitude: (best.longitude * 100).rounded() / 100), best.displayName)
+    }
+  }
+
+  private func find(_ place: String) async throws -> Match? {
+    // Open-Meteo matches names only: "springfield, illinois" is searched as "springfield".
+    var parts = Self.parts(Self.alias(place) ?? place)
+    // "boston, and should i bring an umbrella": the question goes on after the place.
+    if let clause = parts.dropFirst().firstIndex(where: { part in
+      Self.folded(part).split(separator: " ").first.map { Self.clauseWords.contains(String($0)) } ?? true
+    }) { parts.removeSubrange(clause...) }
+    guard var name = parts.first else { return nil }
+    if parts.count > 1, let known = Self.alias(name).map(Self.parts) {
+      // "soho, london" is the alias itself; "LA, CA" only needs the full name.
+      if Self.folded(parts[1]) == Self.folded(known[0]) { parts = known; name = known[0] }
+      else if !Self.districts.contains(Self.folded(name)) { name = known[0] }
+    }
+    // A state or country is no single town: only a city of the same name has a forecast ("New York",
+    // "Washington", "Luxembourg"). "England" is also a town in Arkansas.
+    if parts.count == 1, Self.isRegion(name) {
+      return try await city(namedLike: name)
+    }
+    let words = name.split(separator: " ").map(String.init)
+    // "san francisco ca" also starts the name of a town in Mexico, so the state comes off first.
+    if parts.count == 1, words.count > 1, let state = words.last, Self.states[Self.folded(state)] != nil {
+      let town = words.dropLast().joined(separator: " ")
+      if let found = try await best(town, qualifiers: [state]), Self.isNamed(found, town) { return found }
+    }
+    if let found = try await best(name, qualifiers: Array(parts.dropFirst())) { return found }
+    // "portland maine", "sydney new south wales": the last words name the state or country.
+    guard parts.count == 1, words.count > 1 else { return nil }
+    for count in 1...min(3, words.count - 1) {
+      let qualifier = words.suffix(count).joined(separator: " ")
+      let town = words.dropLast(count).joined(separator: " ")
+      // "the uk", "northern england": nothing left that names a town.
+      guard !Self.notATown.contains(Self.folded(town)) else { continue }
+      // No comma says where the name ends, so the town must match exactly.
+      if let found = try await best(town, qualifiers: [qualifier]), Self.isNamed(found, town) { return found }
+    }
+    return nil
+  }
+
+  /// The city that answers for a state or country, judged by its English name ("Singapur" in a German list).
+  private func city(namedLike region: String) async throws -> Match? {
+    async let own = language == "en" ? [] : try? matches(region, language: language)
+    guard let city = Self.best(try await matches(region, language: "en"), name: region, qualifiers: []),
+          Self.standsForRegion(city, name: region) else { return nil }
+    return await own?.first { $0.latitude == city.latitude && $0.longitude == city.longitude } ?? city
+  }
+
+  /// The best match in the Mac's language and in English: "florence" and "cologne" name other
+  /// towns in a German list, and states have German names there. The larger place wins.
+  private func best(_ name: String, qualifiers: [String]) async throws -> Match? {
+    guard language != "en" else { return Self.best(try await matches(name, language: "en"), name: name, qualifiers: qualifiers) }
+    async let english = try? matches(name, language: "en")
+    let own = try await matches(name, language: language)
+    let local = Self.closest(own, name: name, qualifiers: qualifiers)
+    guard let (other, rank) = Self.closest(await english ?? [], name: name, qualifiers: qualifiers) else { return local?.match }
+    // "richmond, ca": California by its English name comes before Canada by its code.
+    if let local, local.rank < rank || local.rank == rank && (local.match.population ?? 0) >= (other.population ?? 0) {
+      return local.match
+    }
+    // The same place under its name in the Mac's language.
+    return own.first { $0.latitude == other.latitude && $0.longitude == other.longitude } ?? other
+  }
+
+  private func matches(_ name: String, language: String) async throws -> [Match] {
+    let data = try await LookupTimeLimit.get(url(for: name, language: language), client: client, maximumBytes: Self.maximumBytes)
     do {
-      matches = try JSONDecoder().decode(Response.self, from: data).results ?? []
+      return try JSONDecoder().decode(Response.self, from: data).results?.compactMap(\.match) ?? []
     } catch {
       throw WeatherLookupError.invalidResponse
     }
-    guard let best = Self.best(matches, name: name, qualifier: qualifier) else { return nil }
-    return (SearchCoordinate(latitude: (best.latitude * 100).rounded() / 100,
-                             longitude: (best.longitude * 100).rounded() / 100), best.displayName)
   }
 
-  /// An exact name that also matches the qualifier, then an exact name, then the first match.
-  static func best(_ matches: [Match], name: String, qualifier: String?) -> Match? {
-    let wanted = folded(name)
-    let exact = matches.filter { folded($0.name) == wanted }
-    if let qualifier = qualifier.map(folded), !qualifier.isEmpty,
-       let qualified = exact.first(where: { match in
-         [match.admin1, match.country, match.countryCode].compactMap { $0.map(folded) }.contains(qualifier)
-       }) {
-      return qualified
+  /// Among the matches in every named state or country, or nil when there is none: an exact name,
+  /// unless the first match is a far larger place ("Washington" is Washington D.C.).
+  static func best(_ matches: [Match], name: String, qualifiers: [String]) -> Match? {
+    closest(matches, name: name, qualifiers: qualifiers)?.match
+  }
+
+  private static func closest(_ matches: [Match], name: String, qualifiers: [String]) -> (match: Match, rank: Int)? {
+    let areas = qualifiers.map(area).filter { !$0.isEmpty }
+    let ranked = matches.compactMap { match -> (match: Match, rank: Int)? in
+      // A country is an area, not a place with one forecast.
+      guard match.featureCode?.hasPrefix("PCL") != true else { return nil }
+      var total = 0
+      for (index, qualifier) in areas.enumerated() {
+        if let rank = rank(match, in: qualifier) { total += rank; continue }
+        // "Kyoto, Kyoto Prefecture, Japan": a part Open-Meteo doesn't know can stand before the last one.
+        guard index < areas.count - 1, !isRegion(qualifier) else { return nil }
+        total += 3
+      }
+      return (match, total)
     }
-    return exact.first ?? matches.first
+    guard let closest = ranked.map(\.rank).min() else { return nil }
+    let fitting = ranked.filter { $0.rank == closest }.map(\.match)
+    guard let first = fitting.first else { return nil }
+    let wanted = folded(name)
+    guard let exact = fitting.first(where: { folded($0.name) == wanted }) else { return (first, closest) }
+    // Without a population there's nothing to compare, so only a large city comes first.
+    let farLarger = exact.population.map { 10 * max($0, 1) } ?? 100_000
+    return ((first.population ?? 0) > farLarger ? first : exact, closest)
   }
 
+  private static func isNamed(_ match: Match, _ name: String) -> Bool { folded(match.name) == folded(name) }
+
+  /// Whether a town can answer for the state or country it shares a name with: a large city, or a
+  /// capital such as Mexico City. Franceville isn't France, nor Indianapolis India.
+  private static func standsForRegion(_ match: Match, name: String) -> Bool {
+    if match.featureCode == "PPLC", folded(match.name).hasPrefix(withoutThe(folded(name)) + " ") { return true }
+    return isNamed(match, name) && ((match.population ?? 0) >= 100_000 || match.featureCode == "PPLC")
+  }
+
+  private static func parts(_ place: String) -> [String] {
+    place.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+  }
+
+  /// A state, country or city as `rank` compares it: "the bahamas" and "nyc" become "bahamas" and "new york".
+  private static func area(_ qualifier: String) -> String {
+    let name = withoutThe(folded(qualifier))
+    if states[name] == nil, let city = aliases[name].flatMap({ parts($0).first }) { return folded(city) }
+    return name
+  }
+
+  private static func withoutThe(_ name: String) -> String { name.hasPrefix("the ") ? String(name.dropFirst(4)) : name }
+
+  /// How closely a match fits a state, country or county: 0 is closest, nil isn't in it. A state
+  /// comes before a country code, so CA, DE and IN are California, Delaware and Indiana first.
+  private static func rank(_ match: Match, in qualifier: String) -> Int? {
+    func named(_ area: String?) -> Bool {
+      guard let area = area.map(folded) else { return false }
+      return area == qualifier || area.hasPrefix(qualifier + " ") || area == "the " + qualifier
+    }
+    func inCounty(_ area: String?) -> Bool {
+      guard let area = area.map(folded) else { return false }
+      return area == qualifier || area + " county" == qualifier || area == qualifier + " county"
+    }
+    let code = match.countryCode.map(folded)
+    if let states = states[qualifier], let admin1 = match.admin1.map(folded), states.contains(admin1) { return 0 }
+    if named(match.admin1) || named(match.country) { return 0 }
+    if let country = countries[qualifier] {
+      // Places people also give a neighbour's name: Hong Kong, China and Belfast, Ireland.
+      if code == country { return 0 }
+      if country == "cn", code == "hk" || code == "mo" { return 1 }
+      if country == "ie", match.admin1.map(folded) == "northern ireland" { return 1 }
+    }
+    if code == qualifier { return 1 }
+    // "hyde park, london", before London, Ontario.
+    if match.admin2.map(folded) == "greater " + qualifier { return 1 }
+    // "springfield, washington" is the state, not Washington County in Kentucky, and "amsterdam,
+    // holland" the country, not Holland Township in New Jersey.
+    if stateNames.contains(qualifier) || states[qualifier] != nil || countries[qualifier] != nil { return nil }
+    return inCounty(match.admin2) || inCounty(match.admin3) ? 2 : nil
+  }
+
+  /// Short and older names Open-Meteo doesn't know, or finds somewhere else.
+  private static let aliases = ["la": "Los Angeles, California", "sf": "San Francisco, California", "nyc": "New York, New York",
+    "dc": "Washington, DC", "philly": "Philadelphia, Pennsylvania", "vegas": "Las Vegas, Nevada", "kiev": "Kyiv",
+    "bombay": "Mumbai", "calcutta": "Kolkata", "saint louis": "St. Louis, Missouri", "soho": "London, England",
+    "bali": "Denpasar, Indonesia", "bangalore": "Bengaluru, India", "saigon": "Ho Chi Minh City", "rio": "Rio de Janeiro",
+    "goa": "Vasco da Gama, India", "xian": "Xi'an, China", "queenstown": "Queenstown, New Zealand", "santa fe": "Santa Fe, New Mexico",
+    "st paul": "Saint Paul, Minnesota", "quebec city": "Québec, Canada", "marrakech": "Marrakesh", "macau": "Macao",
+    "washington dc": "Washington, DC", "soho london": "London, England", "hyde park london": "London, England",
+    "galapagos": "Puerto Ayora, Ecuador", "galapagos islands": "Puerto Ayora, Ecuador"]
+  private static func alias(_ place: String) -> String? { aliases[withoutThe(folded(place))] }
+  /// Aliases for a part of a city: "soho, new york" is another one.
+  private static let districts: Set<String> = ["soho"]
+  /// What's left of "the uk" or "northern england" without its last word.
+  private static let notATown: Set<String> = ["the", "north", "south", "east", "west", "central", "northern", "southern", "eastern",
+    "western", "upstate", "downtown", "greater", "mainland", "rural", "all of", "most of", "parts of"]
+  /// Words that carry a question on after a comma.
+  private static let clauseWords: Set<String> = ["and", "or", "but", "so", "will", "should", "please", "do", "does", "is", "are",
+    "what", "how", "when", "can", "could", "i", "i'm", "we", "also", "if", "then", "because", "thanks", "thank", "just", "tell", "give"]
+  /// Country codes by English name. Open-Meteo has its own spellings ("Republic of Türkiye", "Czechia").
+  private static let countries: [String: String] = {
+    let english = Locale(identifier: "en_US")
+    var codes: [String: String] = [:]
+    for region in Locale.Region.isoRegions where region.identifier.count == 2 {
+      if let name = english.localizedString(forRegionCode: region.identifier) { codes[folded(name)] = region.identifier.lowercased() }
+    }
+    for (name, code) in ["usa": "us", "america": "us", "uk": "gb", "britain": "gb", "great britain": "gb", "uae": "ae",
+      "china": "cn", "congo": "cd", "turkey": "tr", "czech republic": "cz", "korea": "kr", "holland": "nl", "the netherlands": "nl", "burma": "mm",
+      "myanmar": "mm", "macedonia": "mk", "ivory coast": "ci", "cape verde": "cv", "swaziland": "sz", "hong kong": "hk",
+      "macau": "mo", "macao": "mo", "republic of ireland": "ie", "republic of korea": "kr", "the philippines": "ph", "palestine": "ps"] { codes[name] = code }
+    // Also a US state, which comes first.
+    codes["georgia"] = nil
+    return codes
+  }()
+  /// US states, Canadian provinces, Australian states and the UK's countries by their usual abbreviations.
+  private static let states: [String: [String]] = {
+    let list = """
+      AL Alabama;AK Alaska;AZ Arizona;AR Arkansas;CA California;CO Colorado;CT Connecticut;DE Delaware;FL Florida;GA Georgia;\
+      HI Hawaii;ID Idaho;IL Illinois;IN Indiana;IA Iowa;KS Kansas;KY Kentucky;LA Louisiana;ME Maine;MD Maryland;\
+      MA Massachusetts;MI Michigan;MN Minnesota;MS Mississippi;MO Missouri;MT Montana;NE Nebraska;NV Nevada;\
+      NH New Hampshire;NJ New Jersey;NM New Mexico;NY New York;NC North Carolina;ND North Dakota;OH Ohio;OK Oklahoma;\
+      OR Oregon;PA Pennsylvania;RI Rhode Island;SC South Carolina;SD South Dakota;TN Tennessee;TX Texas;UT Utah;VT Vermont;\
+      VA Virginia;WA Washington;WV West Virginia;WI Wisconsin;WY Wyoming;DC District of Columbia;BC British Columbia;\
+      ON Ontario;QC Quebec;AB Alberta;MB Manitoba;SK Saskatchewan;NS Nova Scotia;NB New Brunswick;\
+      NL Newfoundland and Labrador;PE Prince Edward Island;NSW New South Wales;VIC Victoria;QLD Queensland;\
+      WA Western Australia;SA South Australia;TAS Tasmania;ACT Australian Capital Territory;NT Northern Territory;\
+      NT Northwest Territories;YT Yukon;NU Nunavut;NI Northern Ireland;ENG England;SCO Scotland;WAL Wales;\
+      MASS Massachusetts;CALIF California;PENN Pennsylvania;CONN Connecticut
+      """
+    return Dictionary(grouping: list.split(separator: ";").map { $0.split(separator: " ", maxSplits: 1) },
+                      by: { folded(String($0[0])) }).mapValues { $0.map { folded(String($0[1])) } }
+  }()
+  private static let stateNames = Set(states.values.joined())
+
+  /// Whether `text` is a state or country, by name or abbreviation.
+  static func isRegion(_ text: String) -> Bool {
+    let area = withoutThe(folded(text))
+    return states[area] != nil || stateNames.contains(area) || countries[area] != nil || area == "georgia"
+  }
+
+  /// Lowercased words without accents or punctuation; "D.C.", "U.S.A." and "U.K." lose their dots.
   private static func folded(_ text: String) -> String {
     text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacing(/\b(?:[a-z]\.){2,}/) { $0.output.filter { $0 != "." } }
+      .split { !($0.isLetter || $0.isNumber) }.joined(separator: " ")
   }
 }
 
@@ -444,8 +664,8 @@ enum WeatherLookup {
         precipitation: amount(element(daily.precipitationSum, index), rain),
         uvIndex: number(element(daily.uvIndexMax, index), ""),
         maximumWind: number(element(daily.windSpeedMax, index), wind, spaced: true),
-        sunrise: element(daily.sunrise, index).flatMap(parse.date(from:)).map(clockLabel.string(from:)) ?? "unknown",
-        sunset: element(daily.sunset, index).flatMap(parse.date(from:)).map(clockLabel.string(from:)) ?? "unknown")
+        sunrise: sun(daily, index, parse).map { clockLabel.string(from: $0.rise) } ?? "none",
+        sunset: sun(daily, index, parse).map { clockLabel.string(from: $0.set) } ?? "none")
     }
     return WeatherReport(place: placeName, timeZone: forecast.timezone, now: nowLine, next24Hours: hours, next7Days: days)
   }
@@ -463,6 +683,15 @@ enum WeatherLookup {
       "- \(day.date): \(day.conditions), high \(day.high), low \(day.low), \(day.precipitationChance) chance of precipitation, \(day.precipitation), UV \(day.uvIndex), wind up to \(day.maximumWind), sunrise \(day.sunrise), sunset \(day.sunset)"
     }
     return WebSearchResult(source: source, snippets: [lines.joined(separator: "\n")], site: "Open-Meteo", kind: .weather)
+  }
+
+  /// The day's sunrise and sunset, or nil when it has none: Open-Meteo gives midnight for both in the
+  /// polar night, and midnights a day apart under the midnight sun.
+  static func sun(_ daily: WeatherForecast.Daily, _ index: Int, _ parse: DateFormatter) -> (rise: Date, set: Date)? {
+    guard let rise = element(daily.sunrise, index), let set = element(daily.sunset, index),
+          rise != set, !(rise.hasSuffix("T00:00") && set.hasSuffix("T00:00")),
+          let rise = parse.date(from: rise), let set = parse.date(from: set) else { return nil }
+    return (rise, set)
   }
 
   // MARK: Formatting
@@ -502,6 +731,12 @@ enum WeatherLookup {
 /// time words on the wording route. Days are the forecast's own dates, local to the place.
 enum WeatherDays: Equatable, Sendable {
   case today, tomorrow, weekend, week
+  /// Monday to Sunday after this week, and the weekend after the coming one.
+  case nextWeek, nextWeekend
+  /// "in 3 days", and "the next 3 days" from today.
+  case inDays(Int), first(Int)
+  /// "on the 25th", "December 25": the next such day.
+  case date(month: Int?, day: Int)
   /// The next day with this weekday, today included: 1 is Sunday, 7 Saturday, as `Calendar`.
   case weekday(Int)
   /// `get_weather`'s range, as `YYYY-MM-DD`.
@@ -509,12 +744,50 @@ enum WeatherDays: Equatable, Sendable {
 
   private static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 
-  /// "this weekend", "this week", "tomorrow" or a weekday name, also as "this weekend's" or
-  /// "tomorrow’s"; anything else is today.
+  private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+  private static let monthName = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"#
+  private static let ordinal = #"(\d{1,2})(?:st|nd|rd|th)?"#
+  private static let monthDay = try! NSRegularExpression(pattern: #"\b\#(monthName)\.? \#(ordinal)\b(?!:)"#)
+  private static let dayMonth = try! NSRegularExpression(pattern: #"\b\#(ordinal) (?:of )?\#(monthName)\b"#)
+  private static let dayOnly = try! NSRegularExpression(pattern: #"\bon the (\d{1,2})(?:st|nd|rd|th)\b"#)
+  private static let inSomeDays = try! NSRegularExpression(pattern: #"\bin (a|an|one|two|three|four|five|six|seven|\d{1,3}) (day|week)s?\b"#)
+  private static let nextDays = try! NSRegularExpression(pattern: #"\b(?:next|coming) (two|three|four|five|six|seven|\d{1,3}) days\b"#)
+
+  private static func count(_ word: String) -> Int? {
+    ["a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7][word] ?? Int(word)
+  }
+
+  /// A dated question's days, or nil when it names no date.
+  private static func dated(_ text: String) -> WeatherDays? {
+    func groups(_ pattern: NSRegularExpression) -> [String]? {
+      guard let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+      return (1..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: text).map { String(text[$0]) } }
+    }
+    func date(_ month: String?, _ day: String) -> WeatherDays? {
+      guard let day = Int(day), (1...31).contains(day) else { return nil }
+      return .date(month: month.flatMap { name in months.firstIndex { name.hasPrefix($0) } }.map { $0 + 1 }, day: day)
+    }
+    if text.contains(/\bday after tomorrow\b/) { return .inDays(2) }
+    if let found = groups(monthDay) { return date(found[0], found[1]) }
+    if let found = groups(dayMonth) { return date(found[1], found[0]) }
+    if let found = groups(dayOnly) { return date(nil, found[0]) }
+    if let found = groups(inSomeDays), let count = count(found[0]) { return .inDays(found[1] == "week" ? count * 7 : count) }
+    if let found = groups(nextDays), let count = count(found[0]), count > 0 { return .first(count) }
+    return nil
+  }
+
+  /// "this weekend", "next week", "in 3 days", "on the 25th", "tomorrow" or a weekday name, also as
+  /// "this weekend's" or "tomorrow’s"; anything else is today.
   init(question: String) {
     let text = question.replacingOccurrences(of: "’", with: "'").lowercased()
     // Simple word boundaries, so "weekend's" still has "weekend" as a word.
-    if text.contains(/\bweekend\b/.wordBoundaryKind(.simple)) {
+    if let dated = Self.dated(text) {
+      self = dated
+    } else if text.contains(/\bnext weekend\b/.wordBoundaryKind(.simple)) {
+      self = .nextWeekend
+    } else if text.contains(/\bnext week\b/.wordBoundaryKind(.simple)) {
+      self = .nextWeek
+    } else if text.contains(/\bweekend\b/.wordBoundaryKind(.simple)) {
       self = .weekend
     } else if text.contains(/\b(?:week|next (?:7|seven) days)\b/.wordBoundaryKind(.simple)) {
       self = .week
@@ -527,10 +800,41 @@ enum WeatherDays: Equatable, Sendable {
     }
   }
 
+  /// The days asked for, counted from the forecast's first, or nil when that isn't known. They can
+  /// run past the forecast.
+  private func asked(from first: String) -> ClosedRange<Int>? {
+    guard let start = WeatherLookup.dateParser.date(from: first), let weekday = Self.weekday(of: first) else { return nil }
+    // Days until Monday and Saturday; both count today as this week's.
+    let monday = weekday == 1 ? 1 : 9 - weekday, saturday = weekday == 1 ? -1 : 7 - weekday
+    switch self {
+    case .nextWeek: return monday...(monday + 6)
+    case .nextWeekend: return (saturday + 7)...(saturday + 8)
+    case .inDays(let count): return count...count
+    case .first(let count): return 0...(count - 1)
+    case .date(let month, let day):
+      let calendar = Calendar.gregorianGMT
+      let wanted = DateComponents(month: month, day: day)
+      if calendar.date(start, matchesComponents: wanted) { return 0...0 }
+      return calendar.nextDate(after: start, matching: wanted, matchingPolicy: .strict)
+        .flatMap { calendar.dateComponents([.day], from: start, to: $0).day }.map { $0...$0 }
+    default: return nil
+    }
+  }
+
+  /// Whether some of the days asked for are later than the forecast's last.
+  func runPast(_ dates: [String]) -> Bool {
+    if case .dates(_, let end) = self { return dates.last.map { end > $0 } ?? false }
+    guard let first = dates.first, let asked = asked(from: first) else { return false }
+    return asked.upperBound >= dates.count
+  }
+
   /// The days among the forecast's `dates`, or nil when none of them is in the forecast.
   func indices(in dates: [String]) -> ClosedRange<Int>? {
     guard let last = dates.indices.last else { return nil }
     switch self {
+    case .nextWeek, .nextWeekend, .inDays, .first, .date:
+      guard let asked = asked(from: dates[0]), asked.lowerBound <= last else { return nil }
+      return asked.lowerBound...min(asked.upperBound, last)
     case .today: return 0...0
     case .tomorrow: return last >= 1 ? 1...1 : nil
     case .week: return 0...last
@@ -555,7 +859,7 @@ enum WeatherDays: Equatable, Sendable {
 
 /// What a weather card shows. Every figure comes from the Open-Meteo forecast, never from the
 /// model's text, so the card can't show a made-up temperature. Session-only, like the map card.
-struct WeatherCardModel: Equatable, Sendable {
+struct WeatherCardModel: Equatable, Sendable, Identifiable {
   enum Sky: Equatable, Sendable, CaseIterable { case clear, partlyCloudy, overcast, fog, rain, snow, storm }
   /// Twilight is the 45 minutes either side of the day's sunrise and sunset.
   enum Light: Equatable, Sendable, CaseIterable { case day, twilight, night }
@@ -590,7 +894,11 @@ struct WeatherCardModel: Equatable, Sendable {
     case days([Day])
   }
 
+  /// The full place name, so two Portlands keep two cards.
+  var id: String
   var place: String
+  /// "Oregon, United States", for a place the question named.
+  var region: String?
   /// "Now · Tue 3 Nov", "This weekend · Sat 7 – Sun 8 Nov".
   var caption: String
   /// The sky's weather code: now's, the day's, or the first day's.
@@ -600,6 +908,7 @@ struct WeatherCardModel: Equatable, Sendable {
   var content: Content
 
   var sky: Sky { Self.sky(forCode: code) }
+  var fullPlace: String { region.map { "\(place), \($0)" } ?? place }
 
   /// Steps of the hourly strip: the next 6 hours today, 06:00 to 21:00 on a later day.
   static let hourCount = 6
@@ -607,7 +916,8 @@ struct WeatherCardModel: Equatable, Sendable {
   static let twilight: TimeInterval = 45 * 60
 
   /// The card for `days` of `forecast`, or nil when those days aren't in it or its figures are missing.
-  init?(forecast: WeatherForecast, placeName: String, days: WeatherDays, now: Date) {
+  /// `isNamed` shows the region of a place the question named, so a wrong match shows.
+  init?(forecast: WeatherForecast, placeName: String, isNamed: Bool = false, days: WeatherDays, now: Date) {
     let daily = forecast.daily
     guard let range = days.indices(in: daily.time) else { return nil }
     let offset = TimeZone(secondsFromGMT: forecast.utcOffsetSeconds) ?? .gmt
@@ -634,9 +944,13 @@ struct WeatherCardModel: Equatable, Sendable {
     }
 
     let first = range.lowerBound
-    let name = placeName.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? placeName
+    let parts = placeName.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    let name = parts.first ?? placeName
+    id = placeName
+    region = isNamed && parts.count > 1 ? parts.dropFirst().joined(separator: ", ") : nil
     place = name.prefix(1).uppercased() + name.dropFirst()
-    units = forecast.currentUnits.temperature == "°F" ? .us : .metric
+    units = MeasurementUnits(miles: forecast.currentUnits.windSpeed == "mp/h", inches: forecast.currentUnits.precipitation == "inch",
+                             fahrenheit: forecast.currentUnits.temperature == "°F")
     let dates = range.count == 1 ? dayLabel(first, "EEE d MMM")
       : (dayLabel(first, "MMM") == dayLabel(range.upperBound, "MMM") ? dayLabel(first, "EEE d")
         : dayLabel(first, "EEE d MMM")) + " – " + dayLabel(range.upperBound, "EEE d MMM")
@@ -671,8 +985,7 @@ struct WeatherCardModel: Equatable, Sendable {
       caption = "Now · " + dates
       self.code = code
       light = Self.light(isDay: current.isDay, now: now,
-                         sunrise: element(daily.sunrise, 0).flatMap(parse.date(from:)),
-                         sunset: element(daily.sunset, 0).flatMap(parse.date(from:)))
+                         sunrise: WeatherLookup.sun(daily, 0, parse)?.rise, sunset: WeatherLookup.sun(daily, 0, parse)?.set)
       content = .now(temperature: temperature, feelsLike: current.apparentTemperature ?? temperature, high: high, low: low,
                      rainChance: rainChance, wind: current.windSpeed, hours: Array(hours))
     } else {
@@ -688,11 +1001,12 @@ struct WeatherCardModel: Equatable, Sendable {
       content = .day(high: high, low: low, rainChance: rainChance,
                      amount: snowy ? element(daily.snowfallSum, first) : element(daily.precipitationSum, first),
                      wind: element(daily.windSpeedMax, first),
-                     sunset: element(daily.sunset, first).flatMap(parse.date(from:)).map(sunsetClock.string(from:)), hours: hours)
+                     sunset: WeatherLookup.sun(daily, first, parse).map { sunsetClock.string(from: $0.set) }, hours: hours)
     }
   }
 
   init(place: String, caption: String, code: Int, light: Light, units: MeasurementUnits = .metric, content: Content) {
+    id = place
     self.place = place
     self.caption = caption
     self.code = code
@@ -769,12 +1083,12 @@ struct WeatherCardModel: Equatable, Sendable {
 
   func speed(_ value: Double?) -> String {
     guard let value else { return "–" }
-    return "\(Int(value.rounded())) \(units == .us ? "mph" : "km/h")"
+    return "\(Int(value.rounded())) \(units.miles ? "mph" : "km/h")"
   }
 
   /// Rain in mm and snow in cm, or both in inches.
   func amount(_ value: Double) -> String {
-    if units == .us { return String(format: "%.2f in", locale: Locale(identifier: "en_US_POSIX"), value) }
+    if units.inches { return String(format: "%.2f in", locale: Locale(identifier: "en_US_POSIX"), value) }
     let unit = sky == .snow ? "cm" : "mm"
     return value > 0 && value < 1 ? String(format: "%.1f \(unit)", locale: Locale(identifier: "en_US_POSIX"), value)
       : "\(Int(value.rounded())) \(unit)"
@@ -784,6 +1098,7 @@ struct WeatherCardModel: Equatable, Sendable {
   var accessibilityLabel: String {
     let condition = Self.condition(forCode: code).lowercased()
     let when = caption.replacingOccurrences(of: " · ", with: ", ")
+    let place = fullPlace
     func whole(_ value: Double) -> Int { Int(value.rounded()) }
     func chanceOf(_ value: Int?, _ word: String) -> String {
       value.map { ", \($0) percent chance of \(word)" } ?? ""

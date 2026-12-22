@@ -463,6 +463,40 @@ final class WebSearchTests: XCTestCase {
     }
   }
 
+  /// V10-3: a time word alone doesn't make a question about the person, their day or their work
+  /// one for the web.
+  func testAutomaticSearchLeavesPersonalQuestionsAlone() {
+    let date = Date(timeIntervalSince1970: 1_788_825_600)
+    for prompt in ["how are you today", "what should my goals be for this week", "how do you feel today",
+                   "tell me a joke to brighten my day today", "what can i make with eggs and spinach tonight",
+                   "do you remember what we talked about yesterday", "write a haiku about today",
+                   "what's new in this file", "what's going on with me lately", "how do i improve my current resume",
+                   "a 27\" monitor or a 32\" one", "i lost my dad today what do i do", "what does this function in my code do today",
+                   "how do i open up to my therapist today", "how do i win her back this week",
+                   "sarah broke up with us yesterday, what should i say", "write a story about today",
+                   "my dad recently died, how do i cope", "we lost the baby last night, how do i cope",
+                   "i got bad news from my doctor today, what should i do", "what's the latest on my divorce",
+                   "latest news on my divorce", "i was recently diagnosed with cancer what should i do",
+                   "what should i get my wife for tonight", "when can i see my kids this weekend", "is mom down",
+                   "catch me up on what my team said today"] {
+      XCTAssertFalse(WebSearchPolicy.needsFreshInformation(prompt, now: date), prompt)
+    }
+    for prompt in ["what's new with openai", "what's going on in the middle east", "where can i watch the game tonight",
+                   "do i need a visa for brazil this year", "is github down", "what's the price of gold",
+                   "who is the uk prime minister", "how did my stocks do today", "is a 27\" monitor on sale today",
+                   // "us" is the country here, not the person.
+                   "who is the us secretary of state right now", "what did the us congress pass yesterday",
+                   "is tiktok banned in the us right now", "what are the us tariffs this year",
+                   "explain the supreme court ruling from yesterday", "give me a recap of last night's game",
+                   "what can i do this weekend in austin", "what movies can i see this weekend",
+                   "can i travel to japan right now", "gold price", "did the lakers win last night",
+                   "find me a hotel in rome tonight", "catch me up on the news today", "let me know who won today",
+                   "which iphone should i buy this year", "who is our governor right now", "when is our next election",
+                   "what's happening in my city this weekend", "news in my city", "when can i see the aurora tonight"] {
+      XCTAssertTrue(WebSearchPolicy.needsFreshInformation(prompt, now: date), prompt)
+    }
+  }
+
   func testAutomaticSearchAvoidsTimelessLocalQuotedAndOptedOutRequests() {
     let date = Date(timeIntervalSince1970: 1_788_825_600)
     for prompt in [

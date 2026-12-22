@@ -51,7 +51,12 @@ These don't search automatically:
 - Text in quotes, backticks or code blocks
 - Rewriting, translating, summarizing "this", writing code, and other tasks on
   text you supply
-- Questions about your own work, such as "the current file" or "my latest draft"
+- Questions about your own work, such as "the current file" or "my latest draft",
+  and about something in front of you: "what's new in this function"
+- Questions about you, your day or your people that only have a time word, such
+  as "how are you today" or "what should my goals be for this week". A word such
+  as "latest", "news", "scores", "price", "open", "tickets" or "where can I
+  watch" still searches
 - Historical questions, and requests such as "don't search" or "stay offline"
 - File Mode and Messages requests, typed or recognized
 - Questions about this chat, such as "the first message I sent you"
@@ -109,19 +114,50 @@ searched; it never adds a search the old reply didn't have. See
 **On models without native tools,** Enigma sorts each searched question on this
 Mac into one of three routes, from its wording alone:
 
-- **Weather** ("will it rain tomorrow", "weather in Lisbon this weekend"):
-  Open-Meteo's forecast for your approximate location, or for the named place,
-  which Open-Meteo's geocoder finds (an exact name preferred). No search site is
-  asked. If the place can't be found or Open-Meteo fails, a web search for
-  "weather ‹place›" runs instead. Questions such as "what is the temperature to
-  bake salmon" aren't weather.
-- **Places** ("cafes near me", "ramen in Soho"): Apple Maps and a web search run
+- **Weather** ("will it rain tomorrow", "weather in Lisbon this weekend",
+  "weather tokyo tomorrow", "do I need a jacket today"): Open-Meteo's forecast
+  for your approximate location, or for the named place (see
+  [Finding a named place](#finding-a-named-place)). No search site is asked. If
+  the place can't be found or Open-Meteo fails, a web search for "weather
+  ‹place›" runs instead. Questions such as "what is the temperature to bake
+  salmon" or "snow boots sale this week" aren't weather.
+- **Places** ("cafes near me", "nearest gas station", "ramen in Soho"): Apple Maps and a web search run
   side by side, and the places list comes first. Apple Maps looks within 5 km,
   widening to 20 km when it finds fewer than 3 places, and returns at most 10,
   with their category, address, distance, phone and website. If Apple Maps
   fails or finds nothing, the web results answer alone. For example,
-  `/search cafe near me` takes this route.
+  `/search cafe near me` takes this route. A question about places in general
+  ("gym culture in Japan", "why did restaurants in Chicago close") is a web
+  search.
 - **Web:** everything else.
+
+### Finding a named place
+
+Open-Meteo's geocoder matches names only, so Enigma asks it for 30 matches and
+picks one on this Mac:
+
+- A state, province, county or country after the name must match: "Portland, ME",
+  "Portland Maine", "Paris, TX", "Sydney New South Wales". US, Canadian and
+  Australian abbreviations work, and a state comes before a country code, so
+  "Richmond, CA" is in California. When nothing matches, there's no forecast for
+  another town of the same name; the web search runs instead.
+- An exact name wins, unless the first match has over 10 times the people:
+  "Washington" is Washington D.C. A match with no population on record gives way
+  only to a place of over 100,000.
+- A whole country or state ("the UK", "Texas") has no single forecast, so the web
+  search answers. The exceptions are a city of the same name with over 100,000
+  people ("New York") and a capital named like its country ("Luxembourg").
+- Short and older names such as LA, NYC, DC and Bombay are known, and so are
+  everyday country names Open-Meteo spells its own way, such as "Istanbul,
+  Turkey".
+- Without "in", "at" or "near", only a well-known city names a place ("weather
+  boston", "chicago snow this week"; `LocationIntent.knownCities`), then at most
+  its state or country. "Later", "Hard" and "Wedding" are towns too, so any
+  other word means your own area.
+- On a Mac in another language Enigma also asks in English, since "Florence" is
+  a town in South Carolina in the German list.
+
+### Commands and cards
 
 **/maps** asks for places directly: type `/maps bookshops` to look up bookshops
 near you, or name an area (`/maps ramen in Soho`). On small models it takes the
@@ -162,10 +198,14 @@ example reply (`TourScript.weather`), so the character dresses for it there too.
 
 Capable models pick the days with `get_weather`'s dates; on the wording route
 they come from the question's time words: "tomorrow", "this weekend", "this
-week" or a weekday, and otherwise today. Each place looked up gets its own
-card ("Lisbon or Porto this weekend?" shows two). A lookup that fails or falls
-back to a web search, or dates outside the 7-day forecast, show no card. Units
-follow the forecast's. VoiceOver reads a card as one summary, such as "Lisbon,
+week", "next week", "next weekend", a weekday, "in 3 days", "the next 3 days" or
+a date ("December 25", "on the 25th"), and otherwise today. Each place looked up
+gets its own card ("Lisbon or Porto this weekend?" shows two), also when two
+towns share a name, and the card of a named place shows its region. A lookup
+that fails or falls back to a web search, or days outside the 7-day forecast,
+show no card, and the model is told where the forecast ends. A day without a
+sunrise or sunset shows none. Units follow this Mac's region and its temperature
+setting: miles and inches in the US, miles, millimetres and °C in the UK. VoiceOver reads a card as one summary, such as "Lisbon,
 18 degrees, partly cloudy, high 21, low 14". Like the map card, it's for this
 session only: a chat reopened from Recents shows the text only.
 
@@ -221,8 +261,10 @@ about 1 km; the distances the model sees are measured from your exact location.
 - In Auto, a question that needs a lookup no longer stops with "Use /search…",
   since the model can search for itself.
 
-Enigma doesn't rewrite the model's query. A "near me" query gets your city added
-on this Mac before it goes to the search sites. Each call's results are sized
+Enigma doesn't rewrite the model's query. A "near me" query,
+"nearest gas station" included, gets your city added
+on this Mac before it goes to the search sites; no other `web_search` query asks
+for your location, and with location off the search runs without a city. Each call's results are sized
 to the room left in the turn's request: half of it, at most 2,048 tokens on
 local routes and 8,192 on cloud routes, so later calls in a long turn get less.
 With under 256 tokens to give, no search runs and the model is told:

@@ -114,6 +114,8 @@ final class WeatherCardTests: XCTestCase {
   func testSnowyDayShowsSnowfallInCentimetres() throws {
     let card = try card(.tomorrow) {
       Self.set(&$0, "current_units", "temperature_2m", "°C")
+      Self.set(&$0, "current_units", "wind_speed_10m", "km/h")
+      Self.set(&$0, "current_units", "precipitation", "mm")
       var codes = ($0["daily"] as? [String: Any])?["weather_code"] as? [Int] ?? []
       codes[1] = 73
       Self.set(&$0, "daily", "weather_code", codes)
@@ -169,6 +171,55 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(WeatherDays(question: "Weekly weather in Oslo"), .today, "Not a week: no word \"week\"")
   }
 
+  func testDatedQuestionsPickTheDays() {
+    for (question, days) in [
+      ("weather in Oslo the day after tomorrow", .inDays(2)), ("will it rain in 3 days", .inDays(3)),
+      ("weather in a week", .inDays(7)), ("forecast for the next 3 days", .first(3)),
+      ("weather next week in Berlin", .nextWeek), ("weather next weekend", .nextWeekend),
+      ("weather on December 25", .date(month: 12, day: 25)), ("weather on 25 December", .date(month: 12, day: 25)),
+      ("will it rain on the 30th", .date(month: nil, day: 30)),
+      ("weather in Oslo in may", .today), ("weather in 1066", .today),
+    ] as [(String, WeatherDays)] {
+      XCTAssertEqual(WeatherDays(question: question), days, question)
+    }
+  }
+
+  /// The fixture runs from Tuesday 27 October to Monday 2 November.
+  func testDatedCards() throws {
+    XCTAssertEqual(try card(.inDays(2)).caption, "Thu 29 Oct")
+    XCTAssertEqual(try card(.date(month: 10, day: 30)).caption, "Fri 30 Oct")
+    XCTAssertEqual(try card(.date(month: nil, day: 1)).caption, "Sun 1 Nov", "The next 1st")
+    guard case .days(let first)? = try card(.first(3)).content as WeatherCardModel.Content? else { return XCTFail("Columns") }
+    XCTAssertEqual(first.map(\.weekday), ["Today", "Wed", "Thu"])
+    let forecast = try Self.forecast()
+    for days in [WeatherDays.date(month: 12, day: 25), .inDays(9), .nextWeekend] {
+      XCTAssertNil(WeatherCardModel(forecast: forecast, placeName: "Chicago", days: days, now: Self.fixtureNow),
+                   "\(days): no card for days the forecast doesn't reach, and never today's in their place")
+    }
+  }
+
+  /// Open-Meteo gives midnight for a sunrise and sunset that don't happen.
+  func testPolarDaysHaveNoSunset() throws {
+    for (rise, set) in [("T00:00", "T00:00"), ("T00:00", "+1")] {
+      let polar = try Self.forecast { json in
+        let days = (json["daily"] as? [String: Any])?["time"] as? [String] ?? []
+        Self.set(&json, "daily", "sunrise", days.map { $0 + rise })
+        Self.set(&json, "daily", "sunset", set == "+1" ? Array(days.dropFirst()).map { $0 + "T00:00" } + ["2026-11-03T00:00"]
+                 : days.map { $0 + set })
+      }
+      let card = try XCTUnwrap(WeatherCardModel(forecast: polar, placeName: "Longyearbyen", days: .tomorrow, now: Self.fixtureNow))
+      guard case let .day(_, _, _, _, _, sunset, _) = card.content else { return XCTFail("One day") }
+      XCTAssertNil(sunset, "Not 12 AM")
+    }
+  }
+
+  /// Two towns of one name are two cards, and each says which it is.
+  func testTwoTownsOfOneNameAreTwoCards() throws {
+    let oregon = try card(place: "Portland, Oregon, United States"), maine = try card(place: "Portland, Maine, United States")
+    XCTAssertEqual(oregon.place, maine.place)
+    XCTAssertNotEqual(oregon.id, maine.id)
+  }
+
   // MARK: get_weather
 
   private final class Cards: @unchecked Sendable {
@@ -213,7 +264,7 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(cards.values.map(\.caption), ["Now · Tue 27 Oct"])
     let answer = try json(result.text)
     XCTAssertNotNil(answer["forecast"] as? [String: Any], "The model still gets the whole forecast")
-    XCTAssertEqual(answer["card"] as? String, "A weather card above your reply already shows the figures for Chicago, Now, Tue 27 Oct. Write a short, friendly description under it: what it's like, and what to bring or plan for. Don't recite every figure.")
+    XCTAssertEqual(answer["card"] as? String, "A weather card above your reply already shows the figures for Chicago, Illinois, United States, Now, Tue 27 Oct. Write a short, friendly description under it: what it's like, and what to bring or plan for. Don't recite every figure.")
   }
 
   func testGetWeatherWithARangeShowsThoseDays() async throws {
@@ -360,10 +411,13 @@ final class WeatherCardTests: XCTestCase {
     chat.addWeatherCards([portoAgain], messageID: replyID, requestID: request)
     XCTAssertEqual(chat.messages.last?.weatherCards?.map(\.place), ["Lisbon", "Porto"])
     XCTAssertEqual(chat.messages.last?.weatherCards?.last, portoAgain, "A second lookup for a place replaces its card")
+    let otherPorto = try card(.week, place: "Porto, Santa Catarina, Brazil")
+    chat.addWeatherCards([otherPorto], messageID: replyID, requestID: request)
+    XCTAssertEqual(chat.messages.last?.weatherCards?.map(\.place), ["Lisbon", "Porto", "Porto"], "Another town of that name keeps its own")
     _ = chat.stopStreaming()
     await engine.release()
     chat.addWeatherCards([try card()], messageID: replyID, requestID: request)
-    XCTAssertEqual(chat.messages.last?.weatherCards?.count, 2, "A card for a request that ended is dropped")
+    XCTAssertEqual(chat.messages.last?.weatherCards?.count, 3, "A card for a request that ended is dropped")
   }
 
   /// The reply row draws the cards above its text, one per place, even while it streams.
