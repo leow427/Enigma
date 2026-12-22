@@ -209,7 +209,7 @@ final class CloudModelSelectionTests: XCTestCase {
     settings.useTypedModel("typed")
     settings.chooseModel("typed", from: .openAI)
     settings.chooseModel("gpt-5.6-luna", from: .openAI)
-    try credentials.setAPIKey("test-key", for: .gemini)
+    try settings.saveAPIKey("test-key", for: .gemini)
     await settings.loadPickerModels()
     XCTAssertEqual(settings.pickerModels.map(\.0), [.openAI, .free], "A Gemini key also brings the free models; Gemini has no list yet")
   }

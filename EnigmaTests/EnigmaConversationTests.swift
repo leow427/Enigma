@@ -1279,9 +1279,17 @@ final class EnigmaConversationTests: XCTestCase {
     let context = ConversationContext(sourceName: "Mail", text: "send report now")
     fixture.selectionContext.remember(context, from: .current)
     fixture.chat.startTemporaryChat(context: context)
+    // A plain question can be edited; the first message, which carries the selection, can't.
+    for (index, question) in ["What is this?", "Is it polite?"].enumerated() {
+      fixture.chat.submit(question)
+      try await waitForUI("the answer's stream", in: host.view) { fixture.engine.requestCount == index + 1 }
+      fixture.engine.send("An answer.")
+      fixture.engine.finish()
+      try await waitForUI("the answer", in: host.view) { fixture.chat.activeRequest == nil }
+    }
     fixture.chat.submit("/edit Make it formal")
-    try await waitForUI("the reply's stream", in: host.view) { fixture.engine.requestCount == 1 }
-    fixture.engine.send(SelectionRevisionResponse.opening
+    try await waitForUI("the reply's stream", in: host.view) { fixture.engine.requestCount == 3 }
+    fixture.engine.send("Here it is, more formal.\n" + SelectionRevisionResponse.opening
       + "{\"operation\":\"replace_selection\",\"text\":\"Please send the report today.\"}" + SelectionRevisionResponse.closing)
     fixture.engine.finish()
     func canReplace() -> Bool { (host.marker("Replace text") as? TestControlMarker.Marker)?.isEnabled == true }
