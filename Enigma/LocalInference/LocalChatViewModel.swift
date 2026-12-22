@@ -837,12 +837,19 @@ final class LocalChatViewModel: ObservableObject {
           await self?.waitBeforeEngine(sessionID, requestID: active.id)
           // The inference-only bridge releases its model before the tool-capable runtime loads it.
           await engine.unload()
-          let owner = self
-          try await LocalFileAgent(inference: fileInference).run(messages: history.map(ConversationContextPrompt.expand), model: model, tools: fileTools) { text in
+          guard let owner = self else { throw CancellationError() }
+          let workspace = fileTools.workspace
+          let prepared = try await owner.compactedRequest(history, sessionID: sessionID, requestID: active.id,
+            prepare: { try LocalFileAgent.prepare($0, model: model, workspace: workspace) },
+            summary: { owner.toolRuntimeSummary($0, model: model) }).prepared
+          owner.show(prepared)
+          try await LocalFileAgent(inference: fileInference).run(messages: prepared.messages, model: model, tools: fileTools) { [weak owner] text in
             await owner?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
           }
         } else {
           let request = ChatRequest(sessionID: sessionID, messages: history.map(ConversationContextPrompt.expand), route: route)
+          // As the client prepares it.
+          self?.show(try CloudContext.prepare(request, fileMode: fileTools.workspace.selection))
           for try await event in fileCodex.stream(request, fileTools: fileTools) {
             try Task.checkCancellation()
             if case .activity(let update) = event { self?.receiveActivity(update, requestID: active.id) }
@@ -856,7 +863,10 @@ final class LocalChatViewModel: ObservableObject {
       // Finish closes the authority before enabling the composer, including Stop and late events.
       if local { await fileInference.unload() }
       let changedFiles = await files.finish(workspace: fileTools.workspace)
-      if let failure, self?.activeRequest?.id == active.id { files.error = failure.localizedDescription }
+      if let failure, self?.activeRequest?.id == active.id {
+        // The message is in the chat by now, so there's no draft to keep.
+        files.error = failure.localizedDescription.replacingOccurrences(of: " Your draft has been kept.", with: "")
+      }
       // An edit without a word is still an answer: the files, or the card asking about one, show it.
       await self?.finishGeneration(id: active.id, error: failure,
                                    needsReply: !changedFiles && files.protectedWrite == nil)
@@ -916,8 +926,9 @@ final class LocalChatViewModel: ObservableObject {
       return approved
     }
     let sendingOff = local && model?.allowsSensitiveTools != true
-    if sendingOff, var messages = toolbox as? MessagesTools {
-      messages.allowsSending = false
+    if var messages = toolbox as? MessagesTools {
+      messages.allowsSending = !sendingOff
+      messages.stepBudget = ToolStepBudget()
       toolbox = messages
     }
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
@@ -949,7 +960,7 @@ final class LocalChatViewModel: ObservableObject {
             prepare: { try LocalToolAgent.prepare($0, model: model, toolbox: toolbox) },
             summary: { chat.toolRuntimeSummary($0, model: model) }).prepared
           chat.show(prepared)
-          try await LocalToolAgent(inference: fileInference).run(messages: prepared.messages, model: model, toolbox: toolbox,
+          try await LocalToolAgent(inference: fileInference).runStreaming(messages: prepared.messages, model: model, toolbox: toolbox,
             onActivity: { event in await owner?.receiveActivity(event, requestID: active.id) }) { text in
             await owner?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
           }
@@ -1402,6 +1413,7 @@ final class LocalChatViewModel: ObservableObject {
         await self?.saveMessageTextMark(sessionID)
       }
       if let sendLedger { messages.ledger = sendLedger }
+      messages.stepBudget = stepBudget
       // Every local route runs on the installed model (F27).
       messages.allowsSending = destination != .thisMac || installedModel?.allowsSensitiveTools == true
       parts.append(messages)
@@ -3211,9 +3223,11 @@ final class LocalChatViewModel: ObservableObject {
   nonisolated static let compactionWait: Duration = .seconds(30)
   private struct CompactionSkipped: Error {}
 
-  /// After a reply: a chat at 90% or more of its budget is summarized now, so the next send needn't wait.
+  /// After a reply: a chat that fills 90% or more of what it may, the reply included, is summarized
+  /// now, so the next send needn't wait.
   func compactInBackground(route: Route) {
-    guard contextUsage?.level == .full, let sessionID = selectedSessionID, compactions[sessionID] == nil,
+    let reply = requestMessages.last.map { ContextEstimate.tokens($0.content) } ?? 0
+    guard contextUsage?.needsSummary(adding: reply) == true, let sessionID = selectedSessionID, compactions[sessionID] == nil,
           tourReply == nil, let session = selectedSession, messageTextMayGo(to: route) else { return }
     let localModel = route.mode == .local ? installedModel : nil
     if route.mode == .local, localModel == nil { return }

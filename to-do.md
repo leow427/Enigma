@@ -24,7 +24,7 @@
 
 ### B21. ✅ Done: A long chat moved to a smaller model drops turns instead of compacting
 
-> **Solved:** F35 already covers it: every send path except File Mode prepares
+> **Solved:** F35 already covers it: every send path but File Mode with Codex prepares
 > through the view model's one compaction step with the new route's own budget, so the first
 > request on a smaller model summarizes the chat with the "Summarizing earlier
 > messages…" status instead of dropping turns. A test moves a long chat from a

@@ -338,7 +338,8 @@ from it (see [Chat.md](Chat.md)).
 
 The selected text itself is never written to disk, even in a saved chat: the
 saved chat keeps your messages and the replies. Replies can still quote parts of
-the selection, such as an **/edit** draft or a translation; turn on
+the selection, such as an **/edit** draft or a translation, and so can the notes
+a long chat is summarized into (see [Compaction](Chat.md#compaction)); turn on
 **Keep selection chats private** to save nothing from selection chats. Once you
 leave a saved selection chat, its selection and **Replace text** are gone, and
 earlier revisions show as quoted text.

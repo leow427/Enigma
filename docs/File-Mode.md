@@ -212,7 +212,9 @@ flowchart TD
 
 The local loop asks for one tool call at a time at temperature zero and runs only
 the first call in a response, so an edit can't run before the model has seen what
-it read. It counts the prompt's tokens before each step and keeps room for a
+it read. The chat's earlier messages take at most half the room beside the
+instructions and tools, and are summarized when they don't fit (see
+[Compaction](Chat.md#compaction)); the rest is for what the model reads. It counts the prompt's tokens before each step and keeps room for a
 1,024-token response (2,048 with **/think**). A patch must use text the model
 actually read, and `write_file` replaces a file only once all of its text has been
 read (or written) in the task; a refusal comes with the file's start. A run stops

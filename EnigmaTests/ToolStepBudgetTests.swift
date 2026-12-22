@@ -173,7 +173,26 @@ final class ToolStepBudgetTests: XCTestCase {
     steps.add(1_000)
     XCTAssertEqual(steps.roomLeft, 2_000, "A result returned to a CLI counts as used")
     XCTAssertEqual(steps.evidenceTokens(cap: 2_048), 1_000)
-    XCTAssertEqual(steps.usage, ContextUsage(usedTokens: 6_144 - 2_000, limitTokens: 6_144))
+  }
+
+  /// A tool turn trims its chat below the budget, so the chat is full before the budget is.
+  func testAToolTurnsChatIsFullAtItsOwnLimit() throws {
+    let budget = ContextBudget(contextWindow: 8_192, outputTokens: 1_024, overheadTokens: 1_024)
+    let bytes = { (messages: [ChatMessage]) in messages.reduce(0) { $0 + $1.content.utf8.count } }
+    func usage(_ length: Int) throws -> ContextUsage {
+      try ChatContextPreparer.prepare([ChatMessage(role: .user, content: String(repeating: "x", count: length))],
+                                      budget: budget, reserving: 2_560, countTokens: bytes).usage
+    }
+    let limit = 6_144 - 2_560
+    let near = try usage(limit * 9 / 10 + 1)
+    XCTAssertEqual(near.limitTokens, 6_144, "The ring still shows the whole budget")
+    XCTAssertEqual(near.level, .normal)
+    XCTAssertTrue(near.needsSummary())
+    XCTAssertTrue(ContextRing.help(near).hasSuffix("Earlier messages will be summarized."))
+    let below = try usage(limit * 9 / 10 - 100)
+    XCTAssertFalse(below.needsSummary())
+    XCTAssertTrue(below.needsSummary(adding: 200), "The reply counts in the next request")
+    XCTAssertNil(try usage(limit + 1).historyLimitTokens, "Alone, a message may take the whole budget")
   }
 
   func testEvidenceTokensNilBelowSmallestResult() {

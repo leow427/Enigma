@@ -386,6 +386,15 @@ a second request is answered Don't allow) and `ToolPermissionCard.swift`.
 | `search_contacts(query)` | Name, phone, or email lookup across Contacts and known Messages handles. |
 | `send_message(recipient, text)` | Resolves the recipient (a `chat_id`, phone number, email, contact name, or group name), then waits for approval. Text is limited to 4,000 characters. Left out on a local model that may not send (`MessagesTools.allowsSending`), and a call to it is refused. |
 
+Each result but `send_message`'s is cut to half the room left in the
+conversation, and then says `truncated`. `get_messages` keeps the newest messages, and
+`next_before` continues from the oldest one kept; a search leaves out the context
+around its matches, then the oldest matches; lists drop their last entries. A
+single message too long for the room comes as its first 200 characters or fewer, and
+a large group's participants are cut to leave room for its messages. When
+less than 512 tokens would be left, the tool returns nothing and shows no card, and the
+model is told to answer from what it has.
+
 Tapbacks are left out of previews and search, and shown in `get_messages` as a
 short description such as "loved a message".
 

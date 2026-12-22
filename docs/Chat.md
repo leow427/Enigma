@@ -112,8 +112,7 @@ route can run). The empty page and the compact panel don't show it.
 - Choosing a mode or model while a request runs applies to the next request; the
   menu's mode section reads **Next request**. A local model picked then loads
   once the reply ends. A chat too long for the new model is compacted on it
-  (see [Compaction](#compaction)) instead of losing its oldest turns, except in
-  File Mode.
+  (see [Compaction](#compaction)) instead of losing its oldest turns.
 
 Other shortcuts in the window: **⌃Tab** opens the next recent chat, and **Esc**
 closes an open menu or, with none open, hides the window.
@@ -509,13 +508,20 @@ their own paths.
   step), the turn's earlier `web_search` results shrink: each source keeps its
   title, site and URL, and its excerpt becomes `(excerpt removed to save space)`.
   The newest results stay whole, as the model hasn't read them; other tools'
-  results are kept. If that still isn't enough, the step goes without tools:
+  results are kept, but what the Messages tools return is cut to half the room
+  left (see [Messages.md](Messages.md)). If that still isn't enough, the step goes without tools:
   local steps omit them, API steps keep them defined (so earlier calls stay
   valid) with a "none" tool choice, and the system prompt gains `You can't call
   any more tools in this turn. Answer now from the results you already have, and
-  say if something you needed is missing.` The step limit still applies. The
-  same budget sizes each `web_search` result (see Web Search). Codex's and
-  Claude Code's own loops, and a provider's own search, are outside it.
+  say if something you needed is missing.` The last of a turn's 12 steps goes
+  the same way, so it answers with what the tools found instead of failing at the
+  limit. The same budget sizes each `web_search` result (see Web Search). Codex
+  and Claude Code run their own loops, so Enigma counts their calls instead:
+  after 24 in a turn each is refused with the same instruction, and after 4 more
+  the turn ends. Codex's calls run one at a time, as only one card can
+  be open. A provider's own search is outside all this.
+- A tool call whose arguments aren't a JSON object fails, and later steps repeat
+  it with empty arguments: `llama-server` refuses a request it can't parse.
 - As on plain turns, the question shows as pending and the draft clears only
   once the request is under way: a cloud turn once it's prepared, a local turn
   at the model's first text or tool call. A failure before that keeps the draft.
@@ -805,9 +811,10 @@ evidence fits. See [Web-Search.md](Web-Search.md).
 When a chat doesn't fit, `ChatCompactor` (`Enigma/Chat/ChatCompaction.swift`)
 compacts the request copy the way Codex and Claude Code do (owner, 2026-11-03:
 as small as stays useful, so a long local chat keeps working). Every send path
-(local, local with tools, cloud, cloud with tools, Screen and search grounding)
-runs it through one preparation in `LocalChatViewModel`, with the route's own
-count, so compaction and the request always agree.
+(local, local with tools, local files, cloud, cloud with tools, Screen and search
+grounding) runs it through one preparation in `LocalChatViewModel`, with the
+route's own count, so compaction and the request always agree. Only files with
+Codex drop the oldest turns instead, with the omitted-messages notice.
 
 1. **Summarize everything.** Every turn, the newest too, is summarized by the
    route's own model, with no tools, into handoff notes of at most 300 words:
@@ -818,10 +825,10 @@ count, so compaction and the request always agree.
    their usual allowance). The status reads "Summarizing earlier messages…". When
    the turns are too many for one summary request, they go in at most two
    chunks of the newest turns, run oldest first, the second folding in the
-   first; older turns past them, or past a turn too big for a summary request
-   on its own, are left out, as Codex trims what it summarizes (when the newest
-   turn is that big, nothing is summarized). If a chunk fails, the summary covers
-   only the turns before it.
+   first; older turns past them are left out, as Codex trims what it summarizes.
+   A turn too big for a summary request is a chunk of its own, sent with the
+   middle of its long messages left out. If a chunk fails, the summary covers only
+   the turns before it.
    A summary that is empty, over 900 tokens by the route's count (beyond what a
    one-character message counts, so a system prompt or an image isn't charged to
    it), or fails is not used.
@@ -871,7 +878,8 @@ mode and model menu, fills clockwise from the top with the exact
 share of the input budget the chat's last prepared request used: green below
 70%, `contextHigh` yellow from 70%, `contextFull` red from 90%, the rest grey.
 Hovering shows "<N>% of context left", adding "Earlier messages will be
-summarized." from 90%; clicking it opens a popover with "<U> of <L> tokens
+summarized." once the chat fills 90% of what it may (less than the whole budget
+on a tool turn, which keeps room for results); clicking it opens a popover with "<U> of <L> tokens
 used" above the same line. VoiceOver reads "Context" with both lines. It
 updates after each send and compaction (animated over 0.25 s, at once with
 Reduce Motion), and is hidden on the empty page and in the tour.
@@ -879,8 +887,8 @@ Reduce Motion), and is hidden on the empty page and in the tour.
 ![The context ring before the mode and model menu](images/conversation-context-ring-paper.png)
 
 **In the background.** After a reply finishes normally (not on Stop or an
-error), a chat at 90% or more of its input budget is summarized right away, on
-the route that answered, so the next send needn't wait. One compaction runs per
+error), a chat that fills 90% or more of what it may, the reply included, is
+summarized right away, on the route that answered, so the next send needn't wait. One compaction runs per
 chat at a time. Its summary is kept only if the chat still exists and still
 starts with the messages it summarized; otherwise it's discarded silently. A
 send made while it runs waits for it with "Summarizing earlier messages…", for
