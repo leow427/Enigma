@@ -422,7 +422,7 @@ final class LocalContextWindowTests: XCTestCase {
     let imported = LocalModel(id: "imported", displayName: "Imported", fileURL: URL(fileURLWithPath: "/tmp/i.gguf"))
     XCTAssertEqual(LocalContextWindowPreference.allCases.map {
       LocalContextWindowChoice.size(for: $0, model: imported, hardware: mac(64))
-    }, [nil, 4_096, nil, nil])
+    }, [nil, 8_192, nil, nil])
   }
 
   /// A screenshot's image tokens don't fit in 4K, so only text packages offer Smaller.

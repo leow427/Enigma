@@ -137,9 +137,8 @@ final class ScreenProviderTests: XCTestCase {
     let thinking = ThinkCommand.message("/think solve this")
     XCTAssertEqual(thinking.content, "solve this")
     XCTAssertTrue(ThinkCommand.enabled(in: [thinking]))
-    let request = LocalModelRequest(messages: [thinking])
-    XCTAssertEqual(request.maximumTokenCount, 2_048)
-    let prepared = try ChatContextPreparer.prepare(request.messages,
+    XCTAssertEqual(ThinkCommand.localOutputTokens([thinking]), 2_048)
+    let prepared = try ChatContextPreparer.prepare([thinking],
       budget: ContextBudget(contextWindow: 4096, outputTokens: 2048, overheadTokens: 256),
       countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count } })
     XCTAssertTrue(prepared.messages.last!.content.hasPrefix(ThinkCommand.guidance))

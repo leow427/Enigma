@@ -340,7 +340,7 @@ final class WeatherCardTests: XCTestCase {
     let cloud = MapCardCloud()
     let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
                                   toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
-                                  visionEngine: MapCardVision(),
+                                  visionEngine: engine,
                                   cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
                                   webSearch: search, searchSettings: settings,
                                   sessionStore: store ?? ChatSessionStore(applicationSupportDirectory: root),

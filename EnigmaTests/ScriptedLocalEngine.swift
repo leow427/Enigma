@@ -39,6 +39,12 @@ extension ScriptedLocalEngine {
               temperature: Float) -> AsyncThrowingStream<String, Error> {
     stream(LocalModelRequest(messages: messages, maximumTokenCount: ThinkCommand.localOutputTokens(messages), temperature: temperature))
   }
+  func prepare(messages: [ChatMessage], model: LocalModel, maximumTokens: Int) async throws -> PreparedConversation {
+    try await prepare(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens))
+  }
+  func stream(messages: [ChatMessage], model: LocalModel, maximumTokens: Int, temperature: Float) -> AsyncThrowingStream<String, Error> {
+    stream(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens, temperature: temperature))
+  }
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { try await benchmark() }
 }
 

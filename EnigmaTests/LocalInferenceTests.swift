@@ -1137,10 +1137,10 @@ final class ConcurrentModelInstallTests: XCTestCase {
     return (advisor, mac)
   }
 
-  func testTheCommitUnloadsBothEnginesBeforeInstallingAndShowsWhatItWaitsFor() async throws {
+  func testTheCommitUnloadsTheServerBeforeInstallingAndShowsWhatItWaitsFor() async throws {
     let (reply, continuation) = AsyncThrowingStream<String, Error>.makeStream()
     let engine = InstallingEngine(stream: reply)
-    let chat = LocalChatViewModel(engine: engine, visionEngine: RecordingVision(engine: engine), sessionStore: makeSessionStore())
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
     await chat.refreshInstalledModel()
     chat.downloadModel(LocalModelManifest.bundled.models[0])
     try await until { engine.isDownloading }
@@ -1157,7 +1157,6 @@ final class ConcurrentModelInstallTests: XCTestCase {
     let events = engine.events
     let commit = try XCTUnwrap(events.firstIndex(of: "commit"))
     XCTAssertTrue(events[..<commit].contains("unload"), "\(events)")
-    XCTAssertTrue(events[..<commit].contains("vision-unload"), "\(events)")
   }
 
   func testCancellingWhileTheCommitWaitsKeepsThePreviousModelAndChat() async throws {
@@ -1423,14 +1422,6 @@ private final class InstallingEngine: ScriptedLocalEngine, @unchecked Sendable {
     lock.withLock { storedRequests.append(request) }
     return replies(request) ?? AsyncThrowingStream { $0.yield("Local reply"); $0.finish() }
   }
-}
-
-private struct RecordingVision: LocalVisionServing {
-  let engine: InstallingEngine
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async { engine.record("vision-unload") }
 }
 
 private struct DownloadFailure: LocalizedError {

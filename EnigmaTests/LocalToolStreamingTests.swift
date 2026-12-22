@@ -612,6 +612,21 @@ final class LocalToolStreamingTests: XCTestCase {
     }
   }
 
+  /// A summary and the search's own questions say how long their replies may be; a turn's stays its own.
+  func testAStepsOwnReplyLimitReachesTheServer() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let hello = [ChatMessage(role: .user, content: "Hello")]
+    let prepared = try await runtime.prepare(messages: hello, model: model, maximumTokens: ChatCompactor.summaryOutputTokens)
+    XCTAssertEqual(prepared.budget.outputTokens, ChatCompactor.summaryOutputTokens)
+    for try await _ in runtime.stream(messages: hello, model: model, maximumTokens: ChatCompactor.summaryOutputTokens, temperature: 0) {}
+    for try await _ in runtime.stream(messages: hello, model: model, maximumTokens: 60, temperature: 0) {}
+    for try await _ in runtime.stream(messages: hello, image: nil, model: model) {}
+    let limits = try requestLog().filter { $0["path"] == .string("/v1/chat/completions") }.map { $0["body"]["max_tokens"] }
+    XCTAssertEqual(limits, [.number(Double(ChatCompactor.summaryOutputTokens)), .number(60), .number(512)])
+  }
+
   func testWarmUpRereadsALoadedServerWhosePrefixChanged() async throws {
     let model = try stubModel(serving: "text")
     let runtime = LlamaServerVisionEngine()

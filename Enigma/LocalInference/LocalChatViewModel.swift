@@ -2026,9 +2026,18 @@ final class LocalChatViewModel: ObservableObject {
             // The original history: an offline retry must not compact the compacted copy again.
             let compaction = try await owner.compactedRequest(history, sessionID: compactedSession, requestID: active.id,
               prepare: { try await prepare($0, requestImage) },
-              prepareSummary: { try await prepare($0, nil) },
-              summary: { try await owner.screenOutput($0, image: nil, target: target, localModel: localModel, activeID: active.id,
-                                                      cloudUploadAllowed: cloudUploadAllowed, temperature: 0.2) })
+              prepareSummary: {
+                guard let localModel else { return try await prepare($0, nil) }
+                return try await owner.visionEngine.prepare(messages: $0, model: localModel, maximumTokens: ChatCompactor.summaryOutputTokens)
+              },
+              summary: {
+                if let localModel {
+                  return owner.visionEngine.stream(messages: $0.messages, model: localModel,
+                                                   maximumTokens: ChatCompactor.summaryOutputTokens, temperature: 0.2)
+                }
+                return try await owner.screenOutput($0, image: nil, target: target, localModel: localModel, activeID: active.id,
+                                                    cloudUploadAllowed: cloudUploadAllowed, temperature: 0.2)
+              })
             var prepared = compaction.prepared
             requestHistory = compaction.messages
             var sources: [WebSearchSource]?
@@ -3350,11 +3359,11 @@ final class LocalChatViewModel: ObservableObject {
                              prepareSummary: { try LocalToolAgent.prepare($0, model: model, toolbox: noTools) },
                              summary: { [unowned self] in toolRuntimeSummary($0, model: model) })
     } else if let model = localModel {
-      let prepare: ([ChatMessage]) async throws -> PreparedConversation = {
-        try await visionEngine.prepare(messages: $0, image: nil, model: model)
-      }
-      return CompactionSteps(prepare: prepare, prepareSummary: prepare,
-                             summary: { visionEngine.stream(messages: $0.messages, image: nil, model: model, temperature: 0.2) })
+      let limit = ChatCompactor.summaryOutputTokens
+      return CompactionSteps(
+        prepare: { try await visionEngine.prepare(messages: $0, image: nil, model: model) },
+        prepareSummary: { try await visionEngine.prepare(messages: $0, model: model, maximumTokens: limit) },
+        summary: { visionEngine.stream(messages: $0.messages, model: model, maximumTokens: limit, temperature: 0.2) })
     }
     guard let providerID = CloudProviderID(rawValue: route.providerID) else { throw CloudProviderError.invalidResponse }
     let provider = cloudProviders.provider(for: providerID)
@@ -3874,10 +3883,8 @@ private struct LocalModelSearchAssistant: SearchModelAssistant {
   func complete(_ prompt: String, maximumTokens: Int) async throws -> String {
     let message = ChatMessage(role: .user, content: prompt)
     var reply = ""
-    for try await fragment in server.stream(messages: [message], image: nil, model: model, temperature: 0) {
+    for try await fragment in server.stream(messages: [message], model: model, maximumTokens: maximumTokens, temperature: 0) {
       reply += fragment
-      // The server isn't told the limit, so a reply past it, at about 4 characters a token, is stopped here.
-      if reply.count > maximumTokens * 4 { break }
     }
     try Task.checkCancellation()
     return reply
