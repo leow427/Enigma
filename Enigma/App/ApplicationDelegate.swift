@@ -66,6 +66,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     Task.detached(priority: .utility) {
       OrphanedServers.reap()
       LocalModelInstallationStore().removeAbandonedStaging()
+      LocalModelInstallationStore().excludeCataloguePackagesFromBackup()
     }
     Task.detached(priority: .utility) { ScreenCaptureService.removeLeftovers() }
     NSApp.setActivationPolicy(.accessory)

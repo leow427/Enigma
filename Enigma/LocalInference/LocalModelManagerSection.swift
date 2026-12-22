@@ -65,7 +65,7 @@ struct LocalModelManagerSection: View {
 
       EnigmaSectionHeader("For this Mac")
       EnigmaNote("Picked for this Mac's memory and measured speed. Check performance measures the selected model here.")
-      if recommendations.roles.isEmpty {
+      if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
         VStack(alignment: .leading, spacing: 4) {
           EnigmaStatusLine(.problem, "No suitable model found")
           Text("No supported text-and-image model fits this Mac's memory or disk budget. All models below shows the specific limits. Cloud is also available.")
@@ -75,6 +75,7 @@ struct LocalModelManagerSection: View {
         }
         .padding(.vertical, 10)
       }
+      if let note = recommendations.needsDiskNote { EnigmaNote(note).enigmaTestMarker("Better model needs disk") }
       ForEach(recommendations.roles) { choice in modelRow(choice.assessment, badge: choice.tag) }
       EnigmaHairline()
 
@@ -109,7 +110,10 @@ struct LocalModelManagerSection: View {
     .task { await LocalModelSettingsLogic.prepare(advisor: advisor, chat: chat) }
     .fileImporter(isPresented: $isImporterPresented,
       allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data], allowsMultipleSelection: false) { result in
-      if case .success(let urls) = result, let url = urls.first { chat.installModel(from: url) }
+      switch result {
+      case .success(let urls): if let url = urls.first { chat.installModel(from: url) }
+      case .failure(let error): chat.reportImportFailure(error)
+      }
     }
     .alert(item: $pendingDeletion) { model in
       Alert(

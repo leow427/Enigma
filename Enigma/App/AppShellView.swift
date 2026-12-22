@@ -526,9 +526,12 @@ struct AppShellView: View {
       allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data],
       allowsMultipleSelection: false
     ) { result in
-      if case .success(let urls) = result, let url = urls.first {
+      switch result {
+      case .success(let urls):
+        guard let url = urls.first else { return }
         localChat.installModel(from: url)
         shell.selectedMode = .local
+      case .failure(let error): localChat.reportImportFailure(error)
       }
     }
     .task {

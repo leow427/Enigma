@@ -277,7 +277,7 @@ final class LocalModelSelectionTests: XCTestCase {
           }
           XCTAssertTrue(role.assessment.fit.canRun, label)
           XCTAssertLessThanOrEqual(role.assessment.model.estimatedRuntimeMemory, mac.inferenceMemoryBudget, label)
-          XCTAssertGreaterThanOrEqual(mac.availableDiskBytes, role.assessment.model.downloadByteCount * 2 + 2 * gib, label)
+          XCTAssertGreaterThanOrEqual(mac.availableDiskBytes, role.assessment.model.downloadByteCount + 2 * gib, label)
         }
         XCTAssertEqual(Set(recs.roles.map(\.id)).count, recs.roles.count, label)
       }
@@ -404,7 +404,7 @@ final class LocalModelSelectionTests: XCTestCase {
         for candidate in results.roles.map(\.assessment) {
           XCTAssertTrue(candidate.fit.canRun)
           XCTAssertLessThanOrEqual(candidate.model.estimatedRuntimeMemory, mac.inferenceMemoryBudget)
-          XCTAssertGreaterThanOrEqual(mac.availableDiskBytes, candidate.model.downloadByteCount * 2 + 2 * gib)
+          XCTAssertGreaterThanOrEqual(mac.availableDiskBytes, candidate.model.downloadByteCount + 2 * gib)
           XCTAssertGreaterThanOrEqual(candidate.model.recommendedContextSize, 4_096)
         }
         if let recommended = results.recommended {
@@ -445,10 +445,10 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertEqual(Set(first.roles.map(\.id)).count, first.roles.count)
   }
 
-  func testDiskCheckIncludesInstallerCopyButInstalledModelsRemainUsable() {
+  func testDiskCheckCountsTheDownloadButInstalledModelsRemainUsable() {
     var mac = hardware()
     let model = catalog.models[0]
-    mac.availableDiskBytes = model.downloadByteCount * 2 + 2 * gib - 1
+    mac.availableDiskBytes = model.downloadByteCount + 2 * gib - 1
     XCTAssertEqual(LocalModelSelector.assess(model, hardware: mac).fit, .disk)
     XCTAssertTrue(LocalModelSelector.assess(model, hardware: mac, installed: true).fit.canRun)
     mac.availableDiskBytes += 1
@@ -457,6 +457,25 @@ final class LocalModelSelectionTests: XCTestCase {
     mac.availableDiskBytes -= 1_000
     XCTAssertEqual(LocalModelSelector.assess(model, hardware: mac, keptBytes: 999).fit, .disk)
     XCTAssertTrue(LocalModelSelector.assess(model, hardware: mac, keptBytes: 1_000).fit.canRun)
+  }
+
+  func testABetterModelThatOnlyNeedsDiskIsNamed() throws {
+    var mac = hardware(memory: 24)
+    let roomy = LocalModelSelector.select(manifest: catalog, hardware: mac)
+    let best = try XCTUnwrap(roomy.recommended)
+    XCTAssertNil(roomy.needsDisk)
+    XCTAssertNil(roomy.needsDiskNote)
+    XCTAssertEqual(best.downloadByteCount, best.model.downloadByteCount)
+
+    let missing: Int64 = 500_000_000
+    mac.availableDiskBytes = best.model.downloadByteCount + 2 * gib - missing
+    let tight = LocalModelSelector.select(manifest: catalog, hardware: mac)
+    XCTAssertNotNil(tight.recommended)
+    XCTAssertNotEqual(tight.recommended?.id, best.id)
+    XCTAssertEqual(tight.needsDisk?.id, best.id)
+    XCTAssertEqual(tight.missingDisk, missing)
+    XCTAssertEqual(tight.needsDiskNote,
+      "\(best.model.displayName) would suit this Mac better. Free \(missing.formatted(.byteCount(style: .file))) more to install it.")
   }
 
   func testCompatibilityRejectsUnsupportedArchitectureTemplateQuantizationContextAndBuild() throws {

@@ -22,6 +22,53 @@ struct LocalModelInstallationStore: Sendable {
     let fileName: String
     var catalogDescriptor: LocalModelDescriptor? = nil
     var visionConfiguration: LocalVisionConfiguration? = nil
+    /// The whole record as it was saved, when this version can't read it (a newer one wrote it, or
+    /// it is damaged). It isn't listed, but it is saved again unchanged, and the ID and files that
+    /// could still be read keep those files from being removed. Installing the same model replaces it.
+    var unread: CodexValue? = nil
+
+    private enum CodingKeys: CodingKey { case id, displayName, fileName, catalogDescriptor, visionConfiguration }
+
+    init(id: String, displayName: String, fileName: String, catalogDescriptor: LocalModelDescriptor?,
+         visionConfiguration: LocalVisionConfiguration?) {
+      self.id = id
+      self.displayName = displayName
+      self.fileName = fileName
+      self.catalogDescriptor = catalogDescriptor
+      self.visionConfiguration = visionConfiguration
+    }
+
+    init(from decoder: Decoder) throws {
+      guard let values = try? decoder.container(keyedBy: CodingKeys.self) else {
+        // Not even an object.
+        self.init(id: "", displayName: "", fileName: "", catalogDescriptor: nil, visionConfiguration: nil)
+        unread = try CodexValue(from: decoder)
+        return
+      }
+      let isRead = (try? values.decode(String.self, forKey: .displayName)) != nil
+        && Self.reads(LocalModelDescriptor.self, .catalogDescriptor, in: values)
+        && Self.reads(LocalVisionConfiguration.self, .visionConfiguration, in: values)
+      let id = try? values.decode(String.self, forKey: .id), fileName = try? values.decode(String.self, forKey: .fileName)
+      self.init(id: id ?? "", displayName: (try? values.decode(String.self, forKey: .displayName)) ?? "",
+                fileName: fileName ?? "",
+                catalogDescriptor: try? values.decode(LocalModelDescriptor.self, forKey: .catalogDescriptor),
+                visionConfiguration: try? values.decode(LocalVisionConfiguration.self, forKey: .visionConfiguration))
+      if !isRead || id == nil || fileName == nil { unread = try CodexValue(from: decoder) }
+    }
+
+    private static func reads<T: Decodable>(_ type: T.Type, _ key: CodingKeys, in values: KeyedDecodingContainer<CodingKeys>) -> Bool {
+      (try? values.decodeIfPresent(type, forKey: key)) != nil || !values.contains(key) || (try? values.decodeNil(forKey: key)) == true
+    }
+
+    func encode(to encoder: Encoder) throws {
+      if let unread { return try unread.encode(to: encoder) }
+      var values = encoder.container(keyedBy: CodingKeys.self)
+      try values.encode(id, forKey: .id)
+      try values.encode(displayName, forKey: .displayName)
+      try values.encode(fileName, forKey: .fileName)
+      try values.encodeIfPresent(catalogDescriptor, forKey: .catalogDescriptor)
+      try values.encodeIfPresent(visionConfiguration, forKey: .visionConfiguration)
+    }
   }
 
   private struct Library: Codable {
@@ -54,10 +101,34 @@ struct LocalModelInstallationStore: Sendable {
     self.contextWindow = contextWindow
   }
 
-  func install(_ model: LocalModel) throws -> LocalModel {
+  /// Throws when the list of installed models can't be read, so nothing is downloaded or copied
+  /// that couldn't be installed.
+  func checkLibrary() throws {
     Self.libraryLock.lock()
     defer { Self.libraryLock.unlock() }
+    _ = try loadLibrary()
+  }
 
+  /// Sets an unreadable list aside, under a name nothing else has, so models can be installed again.
+  func startNewLibrary() throws {
+    Self.libraryLock.lock()
+    defer { Self.libraryLock.unlock() }
+    do {
+      _ = try loadLibrary()
+      return
+    } catch LocalInferenceError.unreadableLibrary {}
+    var kept = modelsDirectory.appending(path: "installed-model.unreadable.json")
+    var number = 2
+    while FileManager.default.fileExists(atPath: kept.path) {
+      kept = modelsDirectory.appending(path: "installed-model.unreadable-\(number).json")
+      number += 1
+    }
+    try fileOperations.moveItem(recordURL, kept)
+  }
+
+  /// Installs a copy of the model's files. `movesFiles` moves them instead, for a download already
+  /// in this folder, and puts them back if the install fails.
+  func install(_ model: LocalModel, movesFiles: Bool = false) throws -> LocalModel {
     try Task.checkCancellation()
     let sourceURL = model.fileURL.standardizedFileURL
     guard sourceURL.pathExtension.lowercased() == "gguf",
@@ -68,8 +139,7 @@ struct LocalModelInstallationStore: Sendable {
     if model.supportsVision { try LocalVisionModelValidation.validate(model) }
 
     // Refuse to replace unreadable/corrupt metadata with an empty library.
-    var library = try loadLibrary()
-    let replacedRecords = library.models.filter { $0.id == model.id }
+    try checkLibrary()
     try FileManager.default.createDirectory(
       at: modelsDirectory,
       withIntermediateDirectories: true
@@ -80,41 +150,42 @@ struct LocalModelInstallationStore: Sendable {
     let installationID = UUID().uuidString
     let fileName = "model-\(installationID).gguf"
     let destinationURL = modelsDirectory.appending(path: fileName)
-    let temporaryURL = modelsDirectory.appending(
-      path: ".installing-\(installationID).gguf"
-    )
-    defer { try? fileOperations.removeItem(temporaryURL) }
-
-    var installedVision = model.visionConfiguration
     let projectorDestination = modelsDirectory.appending(path: "mmproj-\(installationID).gguf")
-    let projectorTemporary = modelsDirectory.appending(path: ".installing-mmproj-\(installationID).gguf")
-    var committed = false
-    var movedModel = false
-    var movedProjector = false
-    defer {
-      try? fileOperations.removeItem(projectorTemporary)
-      if !committed {
-        if movedModel { try? fileOperations.removeItem(destinationURL) }
-        if movedProjector { try? fileOperations.removeItem(projectorDestination) }
+    var files = [(source: sourceURL, ready: sourceURL, destination: destinationURL)]
+    if let vision = model.visionConfiguration {
+      files.append((vision.projectorURL, vision.projectorURL, projectorDestination))
+    }
+    // A copy from another drive can take minutes, so nothing waits for the library meanwhile.
+    defer { if !movesFiles { for file in files where file.ready != file.source { try? fileOperations.removeItem(file.ready) } } }
+    if !movesFiles {
+      for index in files.indices {
+        files[index].ready = modelsDirectory.appending(
+          path: ".installing-\(index == 0 ? "" : "mmproj-")\(installationID).gguf")
+        try fileOperations.copyItem(files[index].source, files[index].ready)
+        try Task.checkCancellation()
       }
     }
-    try fileOperations.copyItem(sourceURL, temporaryURL)
-    try Task.checkCancellation()
-    try fileOperations.moveItem(temporaryURL, destinationURL)
-    movedModel = true
-    if let vision = installedVision {
-      try fileOperations.copyItem(vision.projectorURL, projectorTemporary)
-      try Task.checkCancellation()
-      try fileOperations.moveItem(projectorTemporary, projectorDestination)
-      movedProjector = true
-      installedVision = LocalVisionConfiguration(projectorURL: projectorDestination,
-        serverExecutableURL: vision.serverExecutableURL, contextWindow: vision.contextWindow,
-        managedRuntimeDirectory: vision.managedRuntimeDirectory, packageRevision: vision.packageRevision)
+    let installedVision = model.visionConfiguration.map {
+      LocalVisionConfiguration(projectorURL: projectorDestination,
+        serverExecutableURL: $0.serverExecutableURL, contextWindow: $0.contextWindow,
+        managedRuntimeDirectory: $0.managedRuntimeDirectory, packageRevision: $0.packageRevision)
     }
 
+    Self.libraryLock.lock()
+    defer { Self.libraryLock.unlock() }
+    // Another install may have finished during the copy.
+    var library = try loadLibrary()
+    let replacedRecords = library.models.filter { $0.id == model.id }
     let record = Record(id: model.id, displayName: model.displayName, fileName: fileName,
                         catalogDescriptor: model.catalogDescriptor, visionConfiguration: installedVision)
+    var moved: [(source: URL, ready: URL, destination: URL)] = []
     do {
+      for file in files {
+        try fileOperations.moveItem(file.ready, file.destination)
+        moved.append(file)
+      }
+      // An import may be the only copy; a catalogue package can be downloaded again.
+      if model.catalogDescriptor != nil { excludeFromBackup(record) }
       library.models.removeAll { $0.id == record.id }
       library.models.append(record)
       // Multimodal upgrades preserve the current selection. A new main package
@@ -125,9 +196,11 @@ struct LocalModelInstallationStore: Sendable {
       }
       try Task.checkCancellation()
       try saveLibrary(library)
-      committed = true
     } catch {
-      try? fileOperations.removeItem(destinationURL)
+      for file in moved.reversed() {
+        if movesFiles { try? fileOperations.moveItem(file.destination, file.source) }
+        else { try? fileOperations.removeItem(file.destination) }
+      }
       throw error
     }
 
@@ -265,6 +338,52 @@ struct LocalModelInstallationStore: Sendable {
     }
   }
 
+  /// The installed file with exactly these bytes by its record, which a package that shares it can
+  /// copy instead of downloading. The caller still checks what it copied.
+  func installedFile(matching artifact: VerifiedModelArtifact) -> URL? {
+    Self.file(matching: artifact, in: installedModels())
+  }
+
+  private static func file(matching artifact: VerifiedModelArtifact, in models: [LocalModel]) -> URL? {
+    for model in models {
+      guard let installed = model.catalogDescriptor?.visionDescriptor else { continue }
+      for (part, file) in [(installed.model, model.fileURL), (installed.projector, model.visionConfiguration?.projectorURL)] {
+        guard let file, part.checksumSHA256 == artifact.checksumSHA256, part.expectedByteCount == artifact.expectedByteCount,
+              FileManager.default.byteCount(atPath: file.path) == artifact.expectedByteCount else { continue }
+        return file
+      }
+    }
+    return nil
+  }
+
+  /// What installing each package wouldn't download, by its ID: files another installed package
+  /// shares with it, and what a stopped download left.
+  func bytesOnHand(for descriptors: [LocalModelDescriptor]) -> [String: Int64] {
+    let models = installedModels()
+    return descriptors.reduce(into: [:]) { bytes, descriptor in
+      bytes[descriptor.id] = [descriptor.visionDescriptor?.model, descriptor.visionDescriptor?.projector].compactMap { $0 }.reduce(0) {
+        $0 + (Self.file(matching: $1, in: models) == nil ? PartialDownload.byteCount(of: $1, in: modelsDirectory) : $1.expectedByteCount)
+      }
+    }
+  }
+
+  /// Keeps the files a catalogue package can download again out of Time Machine, in installs
+  /// made before that was done as they were installed.
+  func excludeCataloguePackagesFromBackup() {
+    Self.libraryLock.lock()
+    defer { Self.libraryLock.unlock() }
+    for record in (try? loadLibrary())?.models ?? [] where record.catalogDescriptor != nil { excludeFromBackup(record) }
+  }
+
+  private func excludeFromBackup(_ record: Record) {
+    for url in [modelFileURL(from: record), record.visionConfiguration?.projectorURL,
+                record.visionConfiguration?.managedRuntimeDirectory] {
+      if let url, url.deletingLastPathComponent().standardizedFileURL == modelsDirectory.standardizedFileURL {
+        FileManager.default.excludeFromBackup(url)
+      }
+    }
+  }
+
   private static let deletionPrefix = ".deleting-"
 
   /// Removes what a quit, a crash or an update in the middle of an install or a delete left behind:
@@ -314,7 +433,9 @@ struct LocalModelInstallationStore: Sendable {
     let name = String(rest.dropFirst(37))
     Self.libraryLock.lock()
     defer { Self.libraryLock.unlock() }
-    guard let library = try? loadLibrary() else { return }
+    guard let library = try? loadLibrary(),
+          // One this version can't read could be the one that names it.
+          library.models.allSatisfy({ $0.unread == nil || !$0.fileName.isEmpty && $0.visionConfiguration != nil }) else { return }
     let named = library.models.flatMap { record in
       [modelFileURL(from: record), record.visionConfiguration?.projectorURL, record.visionConfiguration?.managedRuntimeDirectory]
         .compactMap { $0 }
@@ -354,12 +475,35 @@ struct LocalModelInstallationStore: Sendable {
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       return Library(selectedModelID: nil, models: [])
     }
-    if let library = try? JSONDecoder().decode(Library.self, from: data) {
+    if var library = try? JSONDecoder().decode(Library.self, from: data) {
+      for index in library.models.indices {
+        library.models[index].visionConfiguration = library.models[index].visionConfiguration.map(inThisFolder)
+      }
       return library
     }
     // Checkpoint 3 stored a single record. Keep that model when upgrading.
-    let record = try JSONDecoder().decode(Record.self, from: data)
+    guard let record = try? JSONDecoder().decode(Record.self, from: data), record.unread == nil else {
+      throw LocalInferenceError.unreadableLibrary
+    }
     return Library(selectedModelID: record.id, models: [record])
+  }
+
+  /// Records keep whole paths, which are wrong once the home folder has another name. The projector
+  /// and the package's own runtime are always beside the model; a server elsewhere stays as it is.
+  private func inThisFolder(_ vision: LocalVisionConfiguration) -> LocalVisionConfiguration {
+    let folder = vision.projectorURL.deletingLastPathComponent().standardizedFileURL
+    guard folder != modelsDirectory.standardizedFileURL else { return vision }
+    var runtime = vision.managedRuntimeDirectory, server = vision.serverExecutableURL
+    if let recorded = runtime, recorded.lastPathComponent.hasPrefix("vision-runtime-"),
+       recorded.deletingLastPathComponent().standardizedFileURL == folder {
+      let moved = modelsDirectory.appending(path: recorded.lastPathComponent, directoryHint: .isDirectory)
+      let prefix = recorded.standardizedFileURL.path + "/", path = server.standardizedFileURL.path
+      if path.hasPrefix(prefix) { server = moved.appending(path: String(path.dropFirst(prefix.count))) }
+      runtime = moved
+    }
+    return LocalVisionConfiguration(projectorURL: modelsDirectory.appending(path: vision.projectorURL.lastPathComponent),
+      serverExecutableURL: server, contextWindow: vision.contextWindow, managedRuntimeDirectory: runtime,
+      packageRevision: vision.packageRevision)
   }
 
   private func modelFileURL(from record: Record) -> URL? {
@@ -373,7 +517,7 @@ struct LocalModelInstallationStore: Sendable {
   }
 
   private func localModel(from record: Record) -> LocalModel? {
-    guard let fileURL = modelFileURL(from: record),
+    guard record.unread == nil, let fileURL = modelFileURL(from: record),
           FileManager.default.isReadableFile(atPath: fileURL.path) else {
       return nil
     }
