@@ -634,7 +634,8 @@ name is kept so existing installs carry over.
 ### Runtimes
 
 Catalogue packages run in `llama-server` from llama.cpp build b11734
-(`LocalVisionRuntime`), launched on loopback with the model, projector,
+(`LocalVisionRuntime`), launched on loopback with a random key, passed in its
+environment so ordinary process listings don't show it, and with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
 `--no-context-shift`, `--cache-ram 0`, `--ctx-checkpoints 2`, `--reasoning-budget -1` and `--fit off`.
 The checkpoints are copies of a sliding-window or hybrid model's memory, which let

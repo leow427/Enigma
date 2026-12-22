@@ -753,18 +753,21 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   Imported models use their vision configuration, then a 4,096-token
   fallback.
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
-  model may think with 1,024, so there is always room for an answer.
+  model may think with 1,024, so there is always room for an answer. A llama-server
+  reply that ends at its limit says "This reply reached its length limit." beside it.
 - Text-only models run in the embedded engine (`LlamaCPPModelEngine.swift` and
   `Packages/LlamaBridge`). Tokens are counted exactly with the model's chat
   template, the context is capped at the model's training context, and one spare
   token is reserved. A model without a usable chat template is refused. Each
   completion clears the KV cache and replays only the prepared conversation.
 - Vision-capable models run in a local llama-server (`LlamaServerVisionEngine.swift`,
-  `LocalMultimodalClient.swift`) with a 256-token protocol reserve and 4,096 extra
-  tokens for an image. Tokens are counted with the server's `apply-template` and
+  `LocalMultimodalClient.swift`) with a 256-token protocol reserve and, for an image,
+  the most tokens the model gives one: 1,024 for the Gemma 4 models whose images are
+  capped there, 4,096 for the others. Tokens are counted with the server's `apply-template` and
   `tokenize` endpoints, using the same system message and thinking settings as
   generation. If those endpoints aren't available, it falls back to a byte
-  estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. Context
+  estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. One count that
+  is slow or fails is estimated from its bytes, and the next is exact again. Context
   shifting is off, and so is prompt caching, except on a flagged model's tool
   turns, which reuse the cached system prompt and tool definitions (see
   [Local models](Local-Model-Selection.md#runtimes)).

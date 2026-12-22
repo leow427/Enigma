@@ -175,6 +175,7 @@ extension LocalToolAgent {
                                          budget: budget, steps: steps)
       let text = CloudToolLoop.StepText(afterEarlierText: emittedText)
       var finished: AgentInferenceMessage?
+      var wasCutOff = false
       for try await event in inference.streamTools(messages: history, tools: offersTools ? toolbox.definitions : [], model: model,
                                                    requiredTool: step == 0 ? toolbox.offeredRequiredTool : nil,
                                                    temperature: temperature) {
@@ -184,6 +185,7 @@ extension LocalToolAgent {
           guard let shown = text.append(delta) else { continue }
           if !started { await onActivity(.phase(.generating)) }
           await onText(shown)
+        case .cutOff: wasCutOff = true
         case .message(let message): finished = message
         }
       }
@@ -194,7 +196,10 @@ extension LocalToolAgent {
         throw AgentToolError.invalidResponse("The local runtime ended a step without a response.")
       }
       guard response.role == "assistant" else { throw AgentToolError.invalidResponse("The local runtime returned an unexpected message role.") }
-      guard let first = response.toolCalls?.first else { return }
+      guard let first = response.toolCalls?.first else {
+        if wasCutOff && emittedText { await onActivity(.lengthLimit) }
+        return
+      }
       guard offersTools else { throw AgentToolError.stepLimit }
       // Discarded batch members never enter history and never run.
       let call = AgentToolCall(id: String(format: "tool%05d", step), function: first.function)

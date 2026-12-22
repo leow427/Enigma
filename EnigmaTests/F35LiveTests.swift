@@ -62,7 +62,7 @@ final class F35LiveTests: XCTestCase {
       let chosen = LocalContextWindowChoice.runtimeSize(for: descriptor, preference: preference, accepted: accepted,
                                                         hardware: hardware)
       XCTAssertEqual(model.contextWindow, chosen, model.id)
-      let arguments = try LlamaServerVisionEngine.arguments(model: model, port: 1, key: "k", alias: "a")
+      let arguments = try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a")
       XCTAssertEqual(arguments.drop { $0 != "--ctx-size" }.dropFirst().first, String(chosen), model.id)
       let engine = LlamaServerVisionEngine()
       let started = ContinuousClock.now

@@ -114,6 +114,18 @@ final class ScreenPipelineTests: XCTestCase {
     stream.continuation.finish()
   }
 
+  func testALocalReplyAtItsLengthLimitSaysSo() async throws {
+    let vision = PipelineVision()
+    vision.cutsOff = true
+    let fixture = try makeFixture(vision: vision, withVision: true)
+    await fixture.chat.refreshInstalledModel()
+    fixture.chat.submit("Write a long story")
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while fixture.chat.activeRequest != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(fixture.chat.messages.last?.content, "local vision answer")
+    XCTAssertEqual(fixture.chat.messages.last?.activity?.notice, "This reply reached its length limit.")
+  }
+
   func testPendingScreenshotIsVisibleAndClearsOnStopWithoutSavingUnacceptedTurn() async throws {
     let stream = AsyncThrowingStream<String, Error>.makeStream()
     let entered = expectation(description: "Model started")
@@ -346,6 +358,16 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(cloud.requests.count, 1)
     XCTAssertTrue(fixture.chat.messages.isEmpty)
     XCTAssertEqual(fixture.chat.state, .failed(ScreenRequestError.cloudUploadNotAllowed.localizedDescription))
+  }
+
+  func testAnEmptyLocalReplyDoesNotBlameAProvider() async throws {
+    let fixture = try makeFixture(vision: PipelineVision(controlledStreams: [AsyncThrowingStream { $0.finish() }]), withVision: true)
+    let done = finished(fixture.chat)
+    fixture.chat.submitScreen("Describe this image", attachment: try attachment(),
+      decision: .vision(fixture.visual.screenModel), selectedMode: .local, cloudUploadAllowed: { false })
+    await fulfillment(of: [done.expectation], timeout: 3)
+    done.token.cancel()
+    XCTAssertEqual(fixture.chat.state, .failed(ReplyEndingError.empty.localizedDescription))
   }
 
   private func planningStream(_ text: String) -> AsyncThrowingStream<String, Error> {
@@ -882,6 +904,20 @@ private final class PipelineVision: LocalVisionServing, @unchecked Sendable {
   let started: (@Sendable (Int) -> Void)?
   init(controlledStreams: [AsyncThrowingStream<String, Error>] = [], started: (@Sendable (Int) -> Void)? = nil) {
     self.controlledStreams = controlledStreams; self.started = started
+  }
+  /// Ends every reply at its length limit.
+  var cutsOff = false
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float,
+              onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
+    let stream = stream(messages: messages, image: image, model: model)
+    guard cutsOff else { return stream }
+    return AsyncThrowingStream { continuation in
+      Task {
+        for try await text in stream { continuation.yield(text) }
+        await onCutOff()
+        continuation.finish()
+      }
+    }
   }
   var requests: [[ChatMessage]] { lock.withLock { captured } }
   var imageCount: Int { lock.withLock { count } }

@@ -269,6 +269,8 @@ struct AgentInferenceMessage: Codable, Sendable, Equatable {
 /// One streamed inference step: answer text as it arrives, then the finished message.
 enum LocalToolStreamEvent: Sendable {
   case text(String)
+  /// The reply reached its length limit. Comes before the message.
+  case cutOff
   /// The finished assistant message, with any tool calls. Sent only after a complete stream.
   case message(AgentInferenceMessage)
 }

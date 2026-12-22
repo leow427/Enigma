@@ -2103,7 +2103,8 @@ final class LocalChatViewModel: ObservableObject {
             owner.receiveActivity(.phase(.thinking), requestID: active.id)
             let output = try await owner.screenOutput(prepared, image: requestImage, target: target,
               localModel: localModel, activeID: active.id, cloudUploadAllowed: cloudUploadAllowed,
-              temperature: searchEnabled ? 0.2 : 0.7)
+              temperature: searchEnabled ? 0.2 : 0.7,
+              onCutOff: { [weak owner] in await owner?.receiveActivity(.lengthLimit, requestID: active.id) })
             owner.show(prepared)
             owner.activeRequest = ActiveRequest(id: active.id, route: route,
                                                       modelDisplayName: owner.displayName(localModel?.displayName ?? target.id, on: route))
@@ -2126,7 +2127,9 @@ final class LocalChatViewModel: ObservableObject {
               }
               owner.append(fragment, to: responseID, in: acceptedSession!)
             }
-            guard acceptedSession != nil else { throw CloudProviderError.streamEndedUnexpectedly }
+            guard acceptedSession != nil else {
+              throw target.isLocal ? ReplyEndingError.empty : CloudProviderError.streamEndedUnexpectedly
+            }
             break
           } catch {
             // A genuinely offline cloud attempt can fall back before any reply is accepted.
@@ -2151,14 +2154,15 @@ final class LocalChatViewModel: ObservableObject {
   private func screenOutput(
     _ prepared: PreparedConversation, image: PreparedScreenImage?, target: ScreenModel,
     localModel: LocalModel?, activeID: UUID, cloudUploadAllowed: @MainActor () -> Bool,
-    temperature: Float = 0.7
+    temperature: Float = 0.7, onCutOff: @escaping @Sendable () async -> Void = {}
   ) async throws -> AsyncThrowingStream<String, Error> {
     try Task.checkCancellation()
     guard activeRequest?.id == activeID else { throw CancellationError() }
     if let localModel {
       if localModel.supportsVision {
         // The embedded engine was released before loading the tokenizer for preparation.
-        return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature)
+        return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature,
+                                   onCutOff: onCutOff)
       }
       guard await engine.installedModel()?.id == target.id else {
         throw LocalInferenceError.bridgeFailure("The selected local model changed. Please send your draft again.")

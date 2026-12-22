@@ -107,6 +107,12 @@ enum LocalInferenceError: LocalizedError, Equatable {
   case unreadableLibrary
   case bridgeFailure(String)
 
+  /// The local server answered with an error. Only a screenshot can be the projector's fault.
+  static func serverError(hasImage: Bool = false) -> LocalInferenceError {
+    .bridgeFailure(hasImage ? "The local model could not process the screenshot. Check the model and matching projector."
+      : "The local model returned an error. Try again, or choose another model in Settings → On this Mac.")
+  }
+
   var errorDescription: String? {
     switch self {
     case .noModelInstalled:
