@@ -1088,7 +1088,8 @@ final class SelectionContextTests: XCTestCase {
     let small = NSRect(x: -700, y: 40, width: 700, height: 500)
     for screen in [EnigmaCompactPanelTests.testScreen, small] {
       let field = NSTextField(string: "Draft")
-      let controller = SpotlightPanelController(contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen })
+      let controller = SpotlightPanelController(contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen },
+                                                activeVisibleFrame: { screen })
       controller.show()
       defer { controller.hide() }
       let window = try XCTUnwrap(field.window)
