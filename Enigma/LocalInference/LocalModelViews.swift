@@ -86,13 +86,31 @@ enum MeteredDownloadPrompt {
   }
 }
 
+/// What a performance check measured.
+struct LocalModelMetricsView: View {
+  let metrics: LocalBenchmarkMetrics
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.enigmaSettingsStyle) private var settingsStyle
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text("first token \(metrics.timeToFirstToken, specifier: "%.2f") s · generation \(metrics.generationTokensPerSecond, specifier: "%.1f") tokens/s")
+      Text("prompt \(metrics.promptTokensPerSecond, specifier: "%.0f") tokens/s · peak app memory \(metrics.peakMemoryBytes, format: .byteCount(style: .memory))")
+    }
+    .font(EnigmaTypography.detail(11, settings: settingsStyle))
+    .foregroundStyle(palette.textSecondary.color)
+    .enigmaTestMarker("Performance check")
+  }
+}
+
 /// What the local model runtime is doing: download progress, verification,
 /// the performance check, failures, and the last measured speed.
 struct LocalModelOperationView: View {
   @ObservedObject var chat: LocalChatViewModel
   @ObservedObject var advisor: LocalModelAdvisor
+  /// Off where the model's own details show the last check's numbers.
+  var showsMetrics = true
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -132,12 +150,7 @@ struct LocalModelOperationView: View {
         } else if let notice = chat.benchmarkNotice { note(notice) }
       }
       if let benchmark = advisor.latestBenchmark(for: chat.installedModel), chat.modelOperation == nil {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("first token \(benchmark.metrics.timeToFirstToken, specifier: "%.2f") s · generation \(benchmark.metrics.generationTokensPerSecond, specifier: "%.1f") tokens/s")
-          Text("prompt \(benchmark.metrics.promptTokensPerSecond, specifier: "%.0f") tokens/s · peak app memory \(benchmark.metrics.peakMemoryBytes, format: .byteCount(style: .memory))")
-        }
-        .font(EnigmaTypography.detail(11, settings: settingsStyle))
-        .foregroundStyle(palette.textTertiary.color)
+        if showsMetrics { LocalModelMetricsView(metrics: benchmark.metrics) }
         if benchmark.underperformed,
            let faster = advisor.recommendations(installedModels: chat.installedModels).fasterAlternative(to: benchmark.modelID) {
           EnigmaStatusLine(.attention, "This model ran slower than expected. For quicker replies, try \(faster.model.displayName) in the model manager.")

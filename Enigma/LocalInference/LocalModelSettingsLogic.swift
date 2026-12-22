@@ -25,20 +25,45 @@ enum LocalModelSettingsLogic {
     return "\(model.quantization) · \(size) token context · \(model.performanceClass)"
   }
 
-  /// The Mac details below the Local models summary, e.g.
-  /// "10 CPUs · Metal · 21.3 GB Metal working set".
+  /// The choices that aren't installed yet, or whose installed copy is out of date.
+  static func notInstalled(_ roles: [LocalModelRoleChoice], installed: [LocalModel]) -> [LocalModelRoleChoice] {
+    roles.filter { role in !installed.contains { $0.id == role.id && !role.assessment.model.requiresUpdate($0) } }
+  }
+
+  /// The three facts for choosing, e.g. "8.3 GB · about 26 tokens a second · fits well". A measured
+  /// speed isn't "about", and one that can't run has only its size: the reason has its own line.
+  static func facts(_ assessment: LocalModelAssessment) -> String {
+    let size = assessment.model.downloadByteCount.formatted(.byteCount(style: .file))
+    let fit: String
+    switch assessment.fit {
+    case .excellent: fit = "fits well"
+    case .good: fit = "fits"
+    case .slow: fit = "may be slow"
+    case .memory, .disk, .unsupported: return size
+    }
+    let speed = "\(Int(assessment.tokensPerSecond.rounded())) tokens a second"
+    return "\(size) · \(assessment.isMeasured ? speed : "about \(speed)") · \(fit)"
+  }
+
+  /// This Mac in one line, e.g. "Apple M3 Pro · 19.2 GB for models · 228 GB free".
+  static func hardwareSummary(_ hardware: LocalHardwareProfile) -> String {
+    [hardware.chip, "\(hardware.inferenceMemoryBudget.formatted(.byteCount(style: .memory))) for models",
+     "\(hardware.availableDiskBytes.formatted(.byteCount(style: .file))) free"].joined(separator: " · ")
+  }
+
+  /// The rest about this Mac, under Advanced, e.g.
+  /// "10 CPUs · Metal · 21.3 GB Metal working set · 267 GB/s memory bandwidth".
   static func hardwareDetails(_ hardware: LocalHardwareProfile) -> String {
     var parts = ["\(hardware.cpuCount) CPUs", hardware.hasMetal ? "Metal" : "CPU inference"]
     if hardware.hasMetal, let limit = hardware.metalRecommendedWorkingSet {
       parts.append("\(limit.formatted(.byteCount(style: .memory))) Metal working set")
     }
+    parts.append(hardware.measuredBandwidth.map { "\(Int($0.rounded())) GB/s memory bandwidth" } ?? "memory bandwidth not measured")
     return parts.joined(separator: " · ")
   }
 
-  /// F27: on each model, whether it may change files and send messages.
-  static func sensitiveToolsLine(allowed: Bool) -> String {
-    allowed ? "Can change files and send messages" : "Can't change files or send messages"
-  }
+  /// F27: said only of a model that may not, since most may.
+  static let noSensitiveToolsLine = "Can't change files or send messages"
 
   /// F27 (was F6): setup and Settings point Macs that only run small models at the cloud.
   static let smallModelsCloudNote = "The models that suit this Mac can't change files or send messages. Free models or another cloud provider can."
@@ -49,21 +74,12 @@ enum LocalModelSettingsLogic {
 
   static let memoryWarning = "Memory warning: this model may run slowly, use swap or fail to load on this Mac. You can still install it."
 
-  /// The measured bandwidth for the Local models summary.
-  static func bandwidthStat(_ hardware: LocalHardwareProfile) -> (value: String, label: String) {
-    guard let bandwidth = hardware.measuredBandwidth else { return ("Not measured", "memory bandwidth") }
-    return ("\(Int(bandwidth.rounded())) GB/s", "memory bandwidth")
-  }
-
-  /// The line under an installed model in On this Mac.
+  /// The line under an installed model the catalogue no longer offers as it is.
   static func installedSubtitle(for model: LocalModel, inCatalogue: Bool) -> String {
     if inCatalogue, let descriptor = model.catalogDescriptor {
-      return "\(descriptor.quantization) · \(descriptor.maker) · \(sensitiveToolsLine(allowed: model.allowsSensitiveTools))"
+      return descriptor.summary
     }
-    return (model.supportsVision
-      ? "Legacy/imported image model · Select to use for all requests"
-      : "Legacy/imported text-only model · OCR available, images unsupported") + " · "
-      + sensitiveToolsLine(allowed: model.allowsSensitiveTools)
+    return model.supportsVision ? "Imported or older model" : "Imported or older model · text only"
   }
 
   /// Local models: use or update an installed package, or install one. A
@@ -84,10 +100,11 @@ enum LocalModelSettingsLogic {
   /// The model sheet closes during a download; only work that holds the engines keeps it open.
   static func canDismissModelSheet(chat: LocalChatViewModel) -> Bool { !chat.isBusy }
 
-  /// Whether Local models shows the runtime's progress, notices, and benchmark.
+  /// Whether Local models shows the runtime's progress and notices. A check's numbers are under the
+  /// model's details, unless it ran slower than it should have.
   static func showsOperation(chat: LocalChatViewModel, advisor: LocalModelAdvisor) -> Bool {
     chat.modelOperation != nil || chat.modelFailure != nil || chat.benchmarkNotice != nil
-      || advisor.latestBenchmark(for: chat.installedModel) != nil || advisor.notice != nil
+      || advisor.latestBenchmark(for: chat.installedModel)?.underperformed == true || advisor.notice != nil
   }
 
   /// Loads what the model pages show: installed models, then the Mac and the catalog. The free
