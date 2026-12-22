@@ -73,7 +73,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private(set) var notice: String?
   private(set) var answeredBy: String?
   /// The steps whose tool worked, each once.
-  private var used: [Phase] = []
+  private(set) var used: [Phase] = []
 
   var sourceSummary: String { "\(sources.count) " + (sources.count == 1 ? "source" : "sources") }
 
