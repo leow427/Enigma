@@ -46,7 +46,8 @@ final class FileModeCoordinator: ObservableObject {
   /// A short note under the attachments, such as where a drop's images went.
   @Published private(set) var notice: String?
   @Published private(set) var changes: [WorkspaceChangeSet] = []
-  @Published private(set) var deletionPath: String?
+  /// The change waiting for an answer.
+  @Published private(set) var confirmation: WorkspaceConfirmation?
   @Published var review: WorkspaceChangeSet?
   @Published var conversationID: UUID?
   @Published private(set) var protectedWrite: ProtectedWriteNotice?
@@ -63,7 +64,7 @@ final class FileModeCoordinator: ObservableObject {
   private let picker: any WorkspacePicking
   let journalDirectory: URL
   private var selectionRevision = UUID()
-  private var deletionContinuation: CheckedContinuation<Bool, Never>?
+  private var confirmationContinuation: CheckedContinuation<Bool, Never>?
   private var activeWorkspace: WorkspaceService?
 
   init(picker: any WorkspacePicking = FinderWorkspacePicker(),
@@ -117,7 +118,7 @@ final class FileModeCoordinator: ObservableObject {
   }
 
   func restoreSelection(_ selection: WorkspaceSelection?) {
-    cancelPendingDeletion()
+    cancelPendingConfirmation()
     selectionRevision = UUID()
     self.selection = selection
     submittedSelection = nil
@@ -146,8 +147,8 @@ final class FileModeCoordinator: ObservableObject {
     protectedWrite = nil
     protectedWritePrompt = nil
     error = nil
-    return AgentFileTools(workspace: workspace, confirmDeletion: { [weak self] path in
-      await self?.confirmDeletion(path) ?? false
+    return AgentFileTools(workspace: workspace, confirm: { [weak self] change in
+      await self?.confirm(change) ?? false
     })
   }
 
@@ -173,14 +174,14 @@ final class FileModeCoordinator: ObservableObject {
       activeTaskID = nil
       isWorking = false
       if protectedWrite == nil { submittedSelection = nil }
-      cancelPendingDeletion()
+      cancelPendingConfirmation()
     }
     return changeSet.count > 0
   }
 
   func revoke() {
     activeTaskID = nil
-    cancelPendingDeletion()
+    cancelPendingConfirmation()
     if let workspace = activeWorkspace { Task { await workspace.revoke() } }
   }
 
@@ -221,22 +222,22 @@ final class FileModeCoordinator: ObservableObject {
     return (prompt, modelID)
   }
 
-  private func confirmDeletion(_ path: String) async -> Bool {
-    guard isWorking, deletionContinuation == nil, !Task.isCancelled else { return false }
+  private func confirm(_ change: WorkspaceConfirmation) async -> Bool {
+    guard isWorking, confirmationContinuation == nil, !Task.isCancelled else { return false }
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
-        deletionPath = path
-        deletionContinuation = continuation
+        confirmation = change
+        confirmationContinuation = continuation
       }
-    } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingDeletion() } }
+    } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingConfirmation() } }
   }
 
-  func answerDeletion(_ approved: Bool) {
-    let continuation = deletionContinuation
-    deletionContinuation = nil
-    deletionPath = nil
+  func answerConfirmation(_ approved: Bool) {
+    let continuation = confirmationContinuation
+    confirmationContinuation = nil
+    confirmation = nil
     continuation?.resume(returning: approved)
   }
 
-  private func cancelPendingDeletion() { answerDeletion(false) }
+  private func cancelPendingConfirmation() { answerConfirmation(false) }
 }

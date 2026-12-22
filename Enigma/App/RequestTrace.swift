@@ -174,6 +174,8 @@ extension EnigmaLog {
     case .tooLarge: "files-tooLarge"
     case .conflict: "files-conflict"
     case .inactive: "files-inactive"
+    case .notDownloaded: "files-notDownloaded"
+    case .unsupportedNewFile: "files-unsupportedNewFile"
     case .patchNotFound: "files-patchNotFound"
     case .partlyRead: "files-partlyRead"
     case .unsupportedText: "files-unsupportedText"

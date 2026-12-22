@@ -188,8 +188,8 @@ func save(name: String, content: SaveContent, folder: String?,
 **New mutation.** `WorkspaceMutation.saveData(path:data:replacingSaved:)`
 writes ready-made bytes (needed for `.docx` and `.pdf`). Host code only: no
 `AgentFileTools` tool maps to it. It creates the file with
-`createdBySpotlight: true` and mode `0o600` like `.create` (so scripts are
-never executable), or, when `replacingSaved` is true, replaces a file only if
+`createdBySpotlight: true` and mode `WorkspaceAccess.newFileMode` like `.create`
+(what any app's new file gets, usually `0o644`, so scripts are never executable), or, when `replacingSaved` is true, replaces a file only if
 its current bytes match the `after` state of a change this chat saved
 (matching `conversationID` and absolute path). Anything else is
 `FileModeError.alreadyExists`, and the service picks the next free name.
@@ -323,7 +323,7 @@ and anything else whose `UTType` conforms to `.image`, `.audiovisualContent`,
 in both columns: `command`, `tool`, `terminal`, `app`, `pkg`, `mpkg`,
 `workflow`, `scpt`, `applescript`, `webloc`, `inetloc`, `fileloc`, `url`,
 `desktop`. Reason text: "Enigma doesn't save .command files, because they can
-run when opened." Together with mode `0o600`, this stops a model that read an
+run when opened." Together with a mode that is never executable, this stops a model that read an
 injected web page from leaving a double-click launcher.
 
 **Order:** launchers first, then `.docx`/`.pdf`/`.rtf`, then recognized text
