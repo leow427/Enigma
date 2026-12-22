@@ -43,8 +43,8 @@ struct ScreenAttachment: Identifiable {
   /// The image itself, which may draw on demand, stays on it.
   static func make(image: NSImage, source: Source) async throws -> ScreenAttachment {
     guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw ScreenCaptureError.invalidImage }
-    let preview = await Task.detached(priority: .userInitiated) { () -> Data? in preview(of: pixels) }.value
-    return try ScreenAttachment(image: image, source: source, preview: preview)
+    let made = await Task.detached(priority: .userInitiated) { () -> Data? in ScreenAttachment.preview(of: pixels) }.value
+    return try ScreenAttachment(image: image, source: source, preview: made)
   }
 
   init(image: NSImage, source: Source = .screenRegion, preview: Data? = nil) throws {
