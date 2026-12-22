@@ -35,6 +35,8 @@ struct EnigmaMessageList<Revision: View>: View {
   /// An edit whose reply never started, which reopens that message's editor, and how to take it.
   var returnedEdit: LocalChatViewModel.ReturnedEdit? = nil
   var takeReturnedEdit: (UUID) -> Void = { _ in }
+  /// What that card shows, so its row is drawn again when it changes.
+  var revisionState: (ChatMessage) -> SelectionRevisionState? = { _ in nil }
   /// The /edit revision card under a reply, if it has one.
   @ViewBuilder let revision: (ChatMessage) -> Revision
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,28 +93,84 @@ struct EnigmaMessageList<Revision: View>: View {
     return Self.exchangeSpacing
   }
 
-  @ViewBuilder private func rowView(_ row: ConversationTranscript.Row) -> some View {
+  private func rowView(_ row: ConversationTranscript.Row) -> some View {
+    var key = EnigmaMessageRowKey(row: row, canRegenerate: canRegenerate, regenerates: regenerate != nil)
+    var expansion: Binding<Bool>?
     switch row {
     case .message(let message):
+      key.edits = edit != nil && transcript.editableMessageIDs.contains(message.id)
+      key.editKeepsActions = transcript.editsKeepActions.contains(message.id)
+      key.returnedText = returnedEdit?.messageID == message.id ? returnedEdit?.text : nil
+    case .reply(let reply):
+      let binding = activityExpansion(reply.activity?.id ?? reply.id)
+      key.isActivityExpanded = binding.wrappedValue
+      key.revision = reply.message.flatMap(revisionState)
+      expansion = binding
+    case .summaryMarker: break
+    }
+    return EnigmaMessageRow(key: key, expandedActivity: expansion, regenerate: regenerate, edit: edit,
+                            takeReturnedEdit: takeReturnedEdit, revision: revision)
+      .equatable()
+      .transition(transition(for: row))
+  }
+
+  private func transition(for row: ConversationTranscript.Row) -> AnyTransition {
+    guard !reduceMotion else { return .opacity }
+    switch row {
+    case .message: return .opacity.combined(with: .offset(y: 18))
+    case .summaryMarker: return .opacity
+    // The reply follows its question a moment later, as in the mockup.
+    case .reply: return .opacity.combined(with: .offset(y: 8)).animation(EnigmaMotion.rowEnter.animation.delay(0.14))
+    }
+  }
+}
+
+/// Everything a row shows. A field missing here leaves a row out of date.
+struct EnigmaMessageRowKey: Equatable, Sendable {
+  let row: ConversationTranscript.Row
+  var canRegenerate = false
+  var regenerates = false
+  var edits = false
+  var editKeepsActions = false
+  var returnedText: String?
+  var isActivityExpanded = false
+  var revision: SelectionRevisionState?
+}
+
+/// What the /edit card under a reply shows.
+struct SelectionRevisionState: Equatable, Sendable {
+  let revision: SelectionRevision
+  let isDisabled: Bool
+}
+
+/// One row of the chat, drawn again only when its key changes, so typing in the composer or a reply
+/// streaming below leaves it alone. Its closures aren't compared: they read the chat when called.
+struct EnigmaMessageRow<Revision: View>: View, Equatable {
+  let key: EnigmaMessageRowKey
+  let expandedActivity: Binding<Bool>?
+  let regenerate: ((UUID) -> Void)?
+  let edit: ((UUID, String) -> Void)?
+  let takeReturnedEdit: (UUID) -> Void
+  let revision: (ChatMessage) -> Revision
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+
+  var body: some View {
+    switch key.row {
+    case .message(let message):
       EnigmaUserMessage(message: message,
-                        edit: transcript.editableMessageIDs.contains(message.id) ? edit.map { edit in { edit(message.id, $0) } } : nil,
-                        canEdit: canRegenerate,
-                        returnedText: returnedEdit?.messageID == message.id ? returnedEdit?.text : nil,
+                        edit: key.edits ? edit.map { edit in { edit(message.id, $0) } } : nil,
+                        canEdit: key.canRegenerate,
+                        returnedText: key.returnedText,
                         takeReturnedText: { takeReturnedEdit(message.id) },
-                        editNote: transcript.editsKeepActions.contains(message.id)
-                          ? ConversationTranscript.editKeepsActionsNote : nil)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 18)))
+                        editNote: key.editKeepsActions ? ConversationTranscript.editKeepsActionsNote : nil)
     case .summaryMarker:
       EnigmaFootnote(text: ConversationTranscript.summaryMarkerText)
-        .transition(.opacity)
     case .reply(let reply):
-      EnigmaReplyView(reply: reply, expandedActivity: activityExpansion(reply.activity?.id ?? reply.id),
-                      regenerate: regenerate, canRegenerate: canRegenerate) {
+      EnigmaReplyView(reply: reply, expandedActivity: expandedActivity,
+                      regenerate: regenerate, canRegenerate: key.canRegenerate) {
         if let message = reply.message { revision(message) }
       }
-      // The reply follows its question a moment later, as in the mockup.
-      .transition(reduceMotion ? .opacity
-                  : .opacity.combined(with: .offset(y: 8)).animation(EnigmaMotion.rowEnter.animation.delay(0.14)))
     }
   }
 }
@@ -424,7 +482,7 @@ struct EnigmaReplyView<Revision: View>: View {
             // Right under the reply, at the start of its meta line (owner, 2026-11-04): a row of its
             // own made every reply taller.
             if let regenerate, let question = reply.regeneratesFrom {
-              ChatRegenerateButton(isEmphasized: isHovered) { regenerate(question) }
+              ChatRegenerateButton(removesLaterMessages: !reply.isLatest, isEmphasized: isHovered) { regenerate(question) }
                 .disabled(!canRegenerate)
             }
             Text(ReplyMetaLine.text(origin: message.origin, searched: reply.searched, date: message.createdAt))
@@ -462,11 +520,13 @@ struct EnigmaReplyView<Revision: View>: View {
 /// Regenerate reply (F3), beside Copy reply and styled like it: dimmed until hover or focus.
 struct ChatRegenerateButton: View {
   static let label = "Regenerate reply"
+  static let earlierLabel = "Regenerate reply and remove later messages"
+  var removesLaterMessages = false
   var isEmphasized = true
   let action: () -> Void
 
   var body: some View {
-    ChatIconButton(symbol: "arrow.clockwise", label: Self.label, isEmphasized: isEmphasized, action: action)
+    ChatIconButton(symbol: "arrow.clockwise", label: removesLaterMessages ? Self.earlierLabel : Self.label, isEmphasized: isEmphasized, action: action)
   }
 }
 

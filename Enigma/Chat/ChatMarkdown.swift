@@ -61,6 +61,8 @@ enum ChatResponseNormalizer {
     return result
   }
 
+  private static let longestRepairedLine = 2_048
+
   private static func repair(_ source: String, atLineStart: Bool) -> String {
     var text = source
     for scalar in ["\u{00a0}", "\u{2007}", "\u{202f}", "\u{2009}"] { text = text.replacingOccurrences(of: scalar, with: " ") }
@@ -77,6 +79,8 @@ enum ChatResponseNormalizer {
       replace(#"^( {0,3})\\([-+*>])(?=\s+\S)"#, "$1$2")
       replace(#"^( {0,3}\d{1,9})\\([.)])(?=\s+\S)"#, "$1$2")
     }
+    // The pairs below take quadratic time on a line full of openers, which only a looping model writes.
+    guard text.utf8.count <= longestRepairedLine else { return text }
     // Paired delimiters are evidence of formatting; unmatched escapes stay literal.
     replace(#"(?<![\\\w])\\\*\\\*(\S(?:.*?\S)?)\\\*\\\*(?!\w)"#, "**$1**")
     replace(#"(?<![\\\w])\\(\*\*|__)(\S(?:.*?\S)?)\\\1(?!\w)"#, "$1$2$1")
@@ -166,6 +170,8 @@ enum ChatMarkdown {
         // An image without alt text. Replies show no images, only their descriptions.
         text = AttributedString("Image", attributes: run.attributes)
       }
+      // A reply can carry a link a web page or message put there.
+      if let link = run.link, !link.isSafeWebLink, link.scheme?.lowercased() != "mailto" { text.link = nil }
       if identityOffset != 0, !components.isEmpty {
         for index in components.indices { components[index].identity += identityOffset }
         // The text keeps its intent too, numbered as if parsed with what came before.
@@ -265,7 +271,7 @@ final class ChatMarkdownStream {
   private struct Scan {
     var offset = 0
     var repair = ChatResponseNormalizer.LineState()
-    var fence: (character: Character, count: Int)?
+    var fence: (character: Character, count: Int, indent: Int)?
     var previousLineIsEmpty = false
     /// The start of the latest line that must begin a new top-level block.
     var boundary: Int?
@@ -324,7 +330,7 @@ final class ChatMarkdownStream {
     var start = unread.startIndex
     while let newline = unread[start...].firstIndex(of: UInt8(ascii: "\n")) {
       let line = String(Substring(unread[start..<newline]))
-      if Self.reachesAcrossBlocks(line) { parsesWholeText = true; return }
+      if reachesAcrossBlocks(line) { parsesWholeText = true; return }
       if scan.previousLineIsEmpty, scan.repair.isInitial, scan.fence == nil, Self.startsTopLevelBlock(line) {
         scan.boundary = scan.offset
       }
@@ -334,7 +340,16 @@ final class ChatMarkdownStream {
       scan.offset += line.utf8.count + 1
       start = unread.index(after: newline)
     }
-    if Self.reachesAcrossBlocks(String(Substring(unread[start...]))) { parsesWholeText = true }
+    if reachesAcrossBlocks(String(Substring(unread[start...]))) { parsesWholeText = true }
+  }
+
+  /// Whether `line`, next to be read, needs the whole reply parsed. Code in a fence can't: `x[0]:` and
+  /// `<!DOCTYPE` are only text there. But text indented less than the fence can close a list item, and
+  /// the fence with it.
+  private func reachesAcrossBlocks(_ line: String) -> Bool {
+    guard let fence = scan.fence else { return Self.reachesAcrossBlocks(line) }
+    let indent = line.prefix(while: { $0 == " " }).count
+    return indent < fence.indent && !line.allSatisfy(\.isWhitespace)
   }
 
   /// A line that, after an empty line, starts a top-level block whatever came
@@ -363,7 +378,7 @@ final class ChatMarkdownStream {
 
   /// CommonMark's fenced code blocks: up to three spaces of indent, then three
   /// or more backticks or tildes, closed by at least as many of the same.
-  private static func updateFence(_ fence: inout (character: Character, count: Int)?, with line: String) {
+  private static func updateFence(_ fence: inout (character: Character, count: Int, indent: Int)?, with line: String) {
     let indent = line.prefix(while: { $0 == " " }).count
     guard indent <= 3 else { return }
     let rest = line.dropFirst(indent)
@@ -373,7 +388,7 @@ final class ChatMarkdownStream {
       if first == open.character, count >= open.count,
          rest.dropFirst(count).allSatisfy({ $0 == " " || $0 == "\t" }) { fence = nil }
     } else if count >= 3, first == "~" || !rest.dropFirst(count).contains("`") {
-      fence = (first, count)
+      fence = (first, count, indent)
     }
   }
 }

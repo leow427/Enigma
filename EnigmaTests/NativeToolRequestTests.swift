@@ -1610,7 +1610,7 @@ final class NativeToolRequestTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let database = MessagesDatabase(url: try MessagesFixture(directory: folder).url)
     let provider = ScriptedSearchProvider(runs: [
-      [.activity(.phase(.searching)), .activity(.sourcesSelected(pageSources(1...1))), .token("Searching first."),
+      [.activity(.phase(.searching)), .activity(.sourcesSelected(pageSources(1...1))), .token("Searching "), .token("first."),
        .call("get_messages", Self.aliceRead), .token("Never shown.")],
       second,
     ] + later)

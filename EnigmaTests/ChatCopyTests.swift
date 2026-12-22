@@ -430,7 +430,7 @@ final class ChatCopyTests: XCTestCase {
       CopyHost(EnigmaReplyView(reply: $0, regenerate: { _ in }, canRegenerate: true) { EmptyView() }, pasteboard: board, test: self)
     }
     for host in hosts { try await waitForUI("the reply", in: host.view) { host.shows("Copy reply") } }
-    XCTAssertTrue(hosts[0].shows(ChatRegenerateButton.label), "An earlier reply can be regenerated")
+    XCTAssertTrue(hosts[0].shows(ChatRegenerateButton.earlierLabel), "An earlier reply can be regenerated, and says what goes")
     XCTAssertTrue(hosts[1].shows(ChatRegenerateButton.label))
     XCTAssertEqual(replies.map(\.regeneratesFrom), [messages[0].id, messages[2].id])
   }

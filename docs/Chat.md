@@ -191,7 +191,8 @@ budget or a higher reasoning effort.
 Every reply has a **Regenerate reply** icon (↻) right under it, at the start
 of its meta line, styled like **Copy reply**: dimmed at rest, brighter on hover, reachable with Tab and
 VoiceOver. It gets a new answer to the same question. On an earlier reply, it
-also drops every message after that reply once the new one starts:
+also drops every message after that reply once the new one starts, and its label
+says so ("Regenerate reply and remove later messages"):
 
 - Only for a plain chat turn in Local, Cloud or Auto, with or without `/search`
   or `/think`. It isn't shown for Files, `/messages`, Screen or selection
@@ -556,7 +557,10 @@ their own paths.
   row for a request that's still preparing. `ReplyMetaLine` formats the meta line
   from the reply's session-only `ReplyOrigin`.
 - `EnigmaMessageList` (`Enigma/Chat/EnigmaMessageList.swift`) lays out the rows
-  and is reused by the compact panel. It uses a plain `VStack` so the chat's
+  and is reused by the compact panel. Each row (`EnigmaMessageRow`) is drawn
+  again only when its `EnigmaMessageRowKey` changes, so typing or a streaming
+  reply leaves the other rows alone; anything new a row shows belongs in that
+  key. It uses a plain `VStack` so the chat's
   height is exact: a lazy stack estimates rows it hasn't drawn, which can leave
   empty space below the messages for following to scroll into. Its
   `ConversationScrollObserver` watches the native scroll view: it follows only
@@ -578,7 +582,10 @@ their own paths.
   `ChatMarkdownStream` keeps the reply parsed up to the last point where a new
   top-level block must start (an empty line outside code, before an unindented
   line that can't continue a list) and parses only the rest on each update, so
-  a long reply doesn't get slower to stream. Its blocks are the same as parsing
+  a long reply doesn't get slower to stream; nothing inside a code fence forces a
+  whole parse, whatever it looks like. Links are kept only for web pages and
+  `mailto:`, so a quoted page can't add one that opens a file, another app, or a
+  sign-in address dressed up as another site. Its blocks are the same as parsing
   the whole reply; link reference definitions and HTML blocks that span empty
   lines fall back to parsing everything. `ChatMarkdownStyle.parts` turns the
   blocks into what is drawn and copied: tables with every cell in its column,
@@ -631,7 +638,10 @@ is then copied to `chats-unreadable.json`.
 
 `ChatSessionWriter` keeps saves off the main thread: one write at a time on a
 utility queue, and one replaceable pending snapshot so an older save can never
-overwrite a newer one. Streamed fragments are coalesced into a save every 500 ms.
+overwrite a newer one. A reply's text is shown as it arrives, at most about 30
+times a second (`append`, `textInterval`); Stop, the end of a reply, a new
+activity step, quitting and the app becoming inactive show what's waiting first.
+Streamed fragments are coalesced into a save every 500 ms.
 A chat's first message, later accepted messages, and attachment changes on a
 chat with messages save right away; Stop, completion, failure and the app
 becoming inactive flush pending changes. Quitting waits for them
@@ -897,9 +907,10 @@ only.
 - Every request's input is capped at 65,536 tokens for cloud models, however large
   the model's window.
 - Screenshots and request activity aren't saved, so they're gone after a relaunch.
-- The chat lays out every message on each update while a reply streams, so a
-  very long chat costs more per update (about 2 ms at 20 messages, 13 ms at 100
-  and 70 ms at 400). Enigma's chats are meant to be short.
+- Only the rows that change are drawn again while a reply streams, but the list
+  still places every row, so a very long chat costs more per update (in a debug
+  build on 2026-12-22, about 7 ms at 20 messages, 10 ms at 100 and 37 ms at 400).
+  Enigma's chats are meant to be short.
 
 ## Tests
 

@@ -109,6 +109,13 @@ enum EnigmaCharacterTuning {
   /// Without new events, the character is back to its idle loop after this many seconds.
   static let settleTime = 1.0
 
+  /// The idle loop eases to a stop after this many seconds without an event, and sooner in Low Power
+  /// Mode, so a window left open beside other work costs nothing (owner, 2026-12-21).
+  static let restAfter = 180.0
+  static let lowPowerRestAfter = 4.0
+  static let restEaseDuration = 2.0
+  static let wakeEaseDuration = 0.3
+
   // Springs that only the character uses. Position uses `EnigmaMotion.characterFollow`,
   // and squash and stretch use `EnigmaMotion.characterSquash`.
   static let growth = EnigmaSpring(response: 0.5, dampingFraction: 0.95)
@@ -390,6 +397,10 @@ struct EnigmaCharacterModel: Sendable {
   private var errorTint: Double = 0
   private var lastTokenTime = -Double.infinity
   private var quietTime: Double = 0
+  /// Low Power Mode is on.
+  var savesPower = false
+  /// How much the idle loop moves: 1 as usual, 0 once it rests.
+  private(set) var idleMotion: Double = 1
 
   init(seed: UInt64, reduceMotion: Bool = false) {
     self.seed = seed
@@ -429,9 +440,24 @@ struct EnigmaCharacterModel: Sendable {
     return !springs.allSatisfy(\.isSettled) || (errorTint != 0 && errorTint != 1)
   }
 
-  /// True when nothing moves at all. Without Reduce Motion, the idle loop
-  /// (the slow turn, the bob, and the hand-drawn outline) always runs.
-  var isAtRest: Bool { reduceMotion && fall == nil && drag == nil }
+  /// True while thinking is all that needs more than the idle loop. It looks the same at 60 fps.
+  var isOnlyThinking: Bool {
+    state == .thinking && fall == nil && drag == nil && throwTimer <= 0 && ripples.isEmpty && puffs.isEmpty
+      && impact == nil && quietTime >= EnigmaCharacterTuning.settleTime
+  }
+
+  /// True when nothing moves at all: under Reduce Motion, or once the idle loop (the slow turn, the
+  /// bob, and the hand-drawn outline) has eased to a stop.
+  var isAtRest: Bool {
+    guard fall == nil, drag == nil else { return false }
+    return reduceMotion || (idleMotion == 0 && !needsEveryFrame && tipX.isSettled && tipY.isSettled)
+  }
+
+  /// Whether the idle loop should stop: nothing is going on, and nothing has for a while.
+  private var shouldRest: Bool {
+    guard state != .thinking, state != .answering, !needsEveryFrame else { return false }
+    return quietTime >= (savesPower ? EnigmaCharacterTuning.lowPowerRestAfter : EnigmaCharacterTuning.restAfter)
+  }
 
   // MARK: Slots
 
@@ -626,14 +652,20 @@ struct EnigmaCharacterModel: Sendable {
   mutating func step(dt: Double) {
     let dt = max(0, dt)
     let moving = !reduceMotion
-    if moving { time += dt }
     quietTime += dt
+    if shouldRest {
+      idleMotion = max(0, idleMotion - dt / EnigmaCharacterTuning.restEaseDuration)
+    } else {
+      idleMotion = min(1, idleMotion + dt / EnigmaCharacterTuning.wakeEaseDuration)
+    }
+    // Its clock slows to a stop, so the pose never jumps.
+    if moving { time += dt * idleMotion }
     let mode = state.mode
     lobeDepth.target = mode.lobeDepth
     split.target = mode.split
     jitter.target = mode.jitter
     error.target = mode.error
-    if moving { rotation += mode.spin * dt }
+    if moving { rotation += mode.spin * dt * idleMotion }
 
     stepLobes(dt, moving: moving)
 

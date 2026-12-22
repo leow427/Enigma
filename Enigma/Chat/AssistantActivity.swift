@@ -98,11 +98,15 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   }
 }
 
-extension WebSearchSource {
+extension URL {
+  /// A web page, and not one that hides where it goes behind a user name (`https://bank.com@evil.example`).
   var isSafeWebLink: Bool {
-    ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host != nil
-      && url.user == nil && url.password == nil
+    ["http", "https"].contains(scheme?.lowercased() ?? "") && !(host ?? "").isEmpty && user == nil && password == nil
   }
+}
+
+extension WebSearchSource {
+  var isSafeWebLink: Bool { url.isSafeWebLink }
 
   var siteName: String {
     let host = url.host ?? url.absoluteString
