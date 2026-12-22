@@ -110,6 +110,7 @@ extension EnigmaLog {
     case .requestFailed(let statusCode, _): "requestFailed-\(statusCode)"
     case .streamEndedUnexpectedly: "streamEndedUnexpectedly"
     case .providerMessage: "providerMessage"
+    case .replyLimit: "replyLimit"
     case .webSearchUnavailable: "webSearchUnavailable"
     }
   }

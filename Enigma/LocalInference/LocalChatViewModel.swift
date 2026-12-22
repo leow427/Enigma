@@ -123,8 +123,11 @@ final class LocalChatViewModel: ObservableObject {
   /// The running request's message may have left this Mac before now, in an earlier try or on another
   /// route, so its failure can't say that nothing was sent.
   private var mayHaveLeft = false
-  /// The same for the last request, if it failed or was stopped: the next may be its message again.
-  private var lastTryMayHaveLeft = false
+  /// Questions in the open chats known not to have left this Mac. One from before this launch isn't
+  /// here, since nothing says where it went.
+  private var questionsKeptHere: Set<UUID> = []
+  /// A message that never reached its chat may have left, and may be sent again from the composer.
+  private var unsentMayHaveLeft = false
   /// When a request last started, streamed, or ended, failed or not. In
   /// memory only: a failure doesn't move its chat in Recents, but it still
   /// counts as use for the 5-minute return.
@@ -335,6 +338,7 @@ final class LocalChatViewModel: ObservableObject {
     contextNotice = nil
     autoRouteDecision = nil
     screenRouteDecision = nil
+    failureToRestore = nil
     let session = ChatSession(title: "Temporary chat")
     temporarySessionID = session.id
     selectionSessionID = isSelectionChat ? session.id : nil
@@ -2491,7 +2495,7 @@ final class LocalChatViewModel: ObservableObject {
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
     endTrace(.stopped)
-    lastTryMayHaveLeft = stoppedTryMayHaveLeft
+    noteWhatMayHaveLeft()
     // A stopped reply with text keeps its card (D146); finishGeneration won't run for it.
     attachReplyPlaces()
     restoreResend()
@@ -2672,6 +2676,10 @@ final class LocalChatViewModel: ObservableObject {
                                    modelName: activity?.answeredBy.map { cloudModelName?($0) ?? $0 } ?? activeRequest.modelDisplayName,
                                    braveSearch: braveSearchRequest == activeRequest.id)
       if let cards = pendingWeatherCards.removeValue(forKey: message.id) { message.weatherCards = cards }
+    }
+    if message.role == .user, activeRequest != nil {
+      if !mayHaveLeft { questionsKeptHere.insert(message.id) }
+      unsentMayHaveLeft = false
     }
     sessions[index].append(message)
     if pendingUserMessage?.id == message.id { pendingUserMessage = nil }
@@ -3163,7 +3171,7 @@ final class LocalChatViewModel: ObservableObject {
       let after = all[(question + 1)...]
       failure.replyID = after.first.flatMap { $0.role == .assistant ? $0.id : nil }
       if after.contains(where: { $0.role == .user }), failure.answers.contains(where: { [.tryAgain, .onThisMac].contains($0) }) {
-        failure.note = [failure.note, "Asking again removes the messages after this one."].compactMap(\.self).joined(separator: " ")
+        failure.note = [failure.note, ReplyFailure.removesLater].compactMap(\.self).joined(separator: " ")
       }
     }
     self.failure = failure
@@ -3202,23 +3210,21 @@ final class LocalChatViewModel: ObservableObject {
 
   /// Whether the message about to be sent may have left this Mac already.
   private var earlierTryMayHaveLeft: Bool {
-    guard !lastTryMayHaveLeft, let resend = pendingResend, resend.edit == nil else { return lastTryMayHaveLeft }
+    guard let resend = pendingResend else { return unsentMayHaveLeft }
     return resend.saved.messages.contains {
-      $0.role == .assistant && resend.replacedIDs.contains($0.id) && $0.mayHaveSentItsQuestion
+      $0.role == .user && resend.replacedIDs.contains($0.id) && !questionsKeptHere.contains($0.id)
     }
   }
 
-  /// The same for the running request, stopped now.
-  private var stoppedTryMayHaveLeft: Bool {
-    activeRequest?.route.mode != .local || failureContext().mayHaveSentElsewhere
-  }
-
-  /// Remembers, for a try that failed, whether its card knew that the message stayed.
-  private func rememberTry(stayedHere: Bool, replyID: UUID?) {
-    lastTryMayHaveLeft = !stayedHere
-    guard stayedHere, let replyID, let session = sessions.firstIndex(where: { $0.id == selectedSessionID }),
-          let index = sessions[session].messages.firstIndex(where: { $0.id == replyID }) else { return }
-    sessions[session].messages[index].origin?.stayedHere = true
+  /// Remembers, as the running request ends, whether it may have sent words somewhere. A request
+  /// takes the chat's earlier messages along, so that counts for all of them.
+  private func noteWhatMayHaveLeft(error: (any Error)? = nil) {
+    let context = failureContext()
+    let stayed = activeRequest?.route.mode == .local ? !context.mayHaveSentElsewhere
+      : error.map { ReplyFailure($0, context: context).place?.staysHere == true } ?? false
+    guard !stayed else { return }
+    questionsKeptHere.subtract((messages + (pendingResend?.saved.messages ?? [])).map(\.id))
+    if activityMessageID == nil, pendingResend == nil, !isCompactRequest { unsentMayHaveLeft = true }
   }
 
   /// `showsProblem` is false when a card already explains the error.
@@ -3281,8 +3287,7 @@ final class LocalChatViewModel: ObservableObject {
     receiveActivity(.phase(error == nil ? .completed : .failed), requestID: id)
     let failed = failureContext()
     let request = failedRequest()
-    let replyID = activityMessageID
-    lastTryMayHaveLeft = error != nil || (Task.isCancelled && stoppedTryMayHaveLeft)
+    noteWhatMayHaveLeft(error: error)
     // A regenerated reply that is only a card replaces the old one; one with nothing puts it back.
     if error == nil, !Task.isCancelled, !isReplyEmpty { commitResend() }
     restoreResend()
@@ -3293,10 +3298,7 @@ final class LocalChatViewModel: ObservableObject {
     activityMessageID = nil
     pendingUserMessage = nil
     generationTask = nil
-    if let error, showsProblem {
-      fail(error, failed, request: request)
-      rememberTry(stayedHere: failure?.place?.staysHere == true, replyID: replyID)
-    } else { state = .idle }
+    if let error, showsProblem { fail(error, failed, request: request) } else { state = .idle }
     trace = nil
     sessionWriter.flush()
     scheduleIdleUnload()
@@ -3371,11 +3373,12 @@ final class LocalChatViewModel: ObservableObject {
     // As on every send: a chat holding message text goes only where that was allowed, and Auto
     // sends no chat that used files on this Mac.
     guard messageTextMayGo(to: route) else {
-      fail(NativeToolsError.messageTextStays)
+      // `/compact` is neither a question nor a draft to send again.
+      fail(NativeToolsError.messageTextStays, request: FailedRequest())
       return
     }
     guard !localFilesStay(from: route) else {
-      fail(ReplyFailure(message: AutoRouter.localFilesStayNotice, isProblem: false))
+      fail(ReplyFailure(message: AutoRouter.localFilesStayNotice, isProblem: false), request: FailedRequest())
       return
     }
     let localModel = route.mode == .local ? installedModel : nil

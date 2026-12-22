@@ -1131,6 +1131,66 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.failure?.isProblem, false)
   }
 
+  /// What an earlier try sent stays known, whatever answered since.
+  func testAQuestionThatMayHaveLeftIsNeverSaidToHaveStayed() async throws {
+    let streams = (0..<8).map { _ in ControlledStream<ChatEvent>() }
+    let answer = ControlledStream<String>()
+    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [answer]),
+                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                       sessionStore: makeStore())
+    let cloud = { (prompt: String, searches: Bool) in
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+    }
+    let local = { (prompt: String, searches: Bool) in
+      viewModel.submit(prompt, searchEnabled: searches, allowsAutomaticSearch: false)
+    }
+    func fail(_ index: Int, _ error: CloudProviderError) async {
+      await fulfillment(of: [streams[index].started], timeout: 2)
+      streams[index].continuation.finish(throwing: error)
+      await waitUntil("the reply ends") { !viewModel.isBusy }
+    }
+    func question() throws -> UUID { try XCTUnwrap(viewModel.messages.last { $0.role == .user }?.id) }
+    let stayed = "Your message didn't leave this Mac."
+
+    // It timed out, was answered here, and is asked again with no connection.
+    cloud("A", false)
+    await fail(0, .timedOut)
+    viewModel.resend(fromUserMessage: try question(), send: local)
+    await fulfillment(of: [answer.started], timeout: 2)
+    answer.continuation.yield("Here")
+    answer.continuation.finish()
+    await waitUntil("the local reply") { !viewModel.isBusy }
+    XCTAssertNil(viewModel.failure)
+    viewModel.resend(fromUserMessage: try question(), send: cloud)
+    await fail(1, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+
+    // It stayed once, then reached the server, which broke.
+    viewModel.newChat()
+    cloud("B", false)
+    await fail(2, .offline)
+    XCTAssertEqual(viewModel.failure?.place?.text, stayed)
+    viewModel.resend(fromUserMessage: try question(), send: cloud)
+    await fail(3, .requestFailed(statusCode: 500, message: nil))
+    viewModel.resend(fromUserMessage: try question(), send: cloud)
+    await fail(4, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+    // Its text unchanged in the editor is the same question.
+    viewModel.resend(fromUserMessage: try question(), text: "B", send: cloud)
+    await fail(5, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+
+    // Stopped on its way. A new chat's first message is another one.
+    viewModel.newChat()
+    cloud("C", false)
+    await fulfillment(of: [streams[6].started], timeout: 2)
+    viewModel.stopStreaming()
+    viewModel.newChat()
+    cloud("D", false)
+    await fail(7, .offline)
+    XCTAssertEqual(viewModel.failure?.place?.text, stayed)
+  }
+
   func testAQueuedMessagesFailureIsNotAboutTheDraft() async throws {
     let streams = [ControlledStream<ChatEvent>()]
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),

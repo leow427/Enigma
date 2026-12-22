@@ -683,6 +683,38 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(fixture.chat.messages.map(\.content), ["Explain actors", "They protect state."])
   }
 
+  /// The card never sends what was typed since in place of the message that failed.
+  @MainActor
+  func testTryAgainSendsOnlyTheMessageThatFailed() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.engine.holdPreparation()
+    fixture.engine.preparationError = LocalInferenceError.bridgeFailure("It ran out of memory.")
+    try await send("Explain actors", in: host, fixture)
+    try await waitForUI("the held question", in: host.view) { fixture.engine.isHoldingPreparation }
+    fixture.screen.draft = "Something else"
+    fixture.engine.releasePreparation()
+    try await waitForUI("the card, with the message set aside", in: host.view) {
+      host.shows("Failure Fixture 8B couldn't answer.") && host.shows("Restore draft") && !fixture.chat.isBusy
+    }
+    XCTAssertEqual(fixture.chat.failure?.isDraft, true)
+    XCTAssertFalse(host.shows("Try again"))
+    XCTAssertEqual(fixture.screen.draft, "Something else")
+    try await waitForControlToSettle("Restore draft", in: host.view)
+    try await clickTestControl("Restore draft", in: host.view)
+    try await waitForUI("the failed message, which can be tried again", in: host.view) {
+      fixture.screen.draft == "Explain actors" && host.shows("Try again")
+    }
+    fixture.engine.preparationError = nil
+    try await waitForControlToSettle("Try again", in: host.view)
+    try await clickTestControl("Try again", in: host.view)
+    try await waitForUI("the question asked again", in: host.view) { fixture.engine.requestCount == 1 }
+    XCTAssertEqual(fixture.engine.lastRequest?.messages.last?.content, "Explain actors")
+    XCTAssertEqual(fixture.screen.heldDraft?.text, nil)
+    fixture.engine.finish()
+  }
+
   /// With no connection, one press answers the question here without leaving Cloud.
   @MainActor
   func testACloudFailureCanBeAnsweredOnThisMac() async throws {

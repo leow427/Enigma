@@ -303,7 +303,9 @@ for Codex and Claude Code, which don't report it, the line is left out.
 
 The answers depend on what failed:
 
-- **Try again** (**⌘R**) sends the same message on the same route. **Answer on this
+- **Try again** (**⌘R**) sends the same message on the same route. If you have typed
+  something else since, it isn't offered, and the message that failed waits under
+  **Restore draft**. **Answer on this
   Mac** answers this one with your local model and leaves the mode as it was (trying
   that again stays on this Mac too); it's
   offered when the message was for the cloud and a local model can take it.

@@ -9,7 +9,7 @@ struct ReplyFailure: Equatable, Sendable {
   enum Answer: Equatable, Sendable {
     /// Runs this one question on this Mac, in any mode.
     case onThisMac
-    case tryAgain, openSettings, openModelSettings, chooseModel, newChat
+    case tryAgain, openSettings, openModelSettings, openPermissions, chooseModel, newChat
     /// Changes the mode to Local.
     case continueWithLocal
 
@@ -17,7 +17,7 @@ struct ReplyFailure: Equatable, Sendable {
       switch self {
       case .onThisMac: "Answer on this Mac"
       case .tryAgain: "Try again"
-      case .openSettings, .openModelSettings: "Open Settings"
+      case .openSettings, .openModelSettings, .openPermissions: "Open Settings"
       case .chooseModel: "Choose a model…"
       case .newChat: "New chat"
       case .continueWithLocal: "Continue with Local"
@@ -101,7 +101,16 @@ struct ReplyFailure: Equatable, Sendable {
     case ReplyEndingError.empty: empty(context)
     case let error as CodexError: codex(error)
     case let error as ClaudeCodeError: claudeCode(error)
+    case is LocationError: answers = [.openPermissions]
+    // The same draft is refused again: shortening it makes another one.
+    case is ChatContextError where !context.isInChat: answers = []
     default: break
+    }
+    // Codex and Claude Code don't report whether a message left. Only part of a reply shows it did.
+    if !context.hasText, [CloudProviderID.chatGPT.rawValue, CloudProviderID.claudeCode.rawValue].contains(context.route?.providerID),
+       place?.staysHere != true {
+      trip = nil
+      place = nil
     }
     if context.isInChat { note = note?.replacing(Self.draftKept, with: "") }
   }
@@ -111,7 +120,11 @@ struct ReplyFailure: Equatable, Sendable {
     switch error {
     case is ChatContextError, ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
          WebSearchError.missingAPIKey, WebSearchError.noResults, WebSearchError.emptyQuery, WebSearchError.contextTooSmall,
-         WebSearchError.rateLimited, WebSearchError.braveRateLimited, CodexError.notInstalled: true
+         WebSearchError.rateLimited, WebSearchError.braveRateLimited, CodexError.notInstalled,
+         is LocationError, AgentToolError.stepLimit,
+         FileModeError.readOnly, FileModeError.tooLarge, FileModeError.contextExhausted, FileModeError.tooManyAttachments,
+         FileModeError.notDownloaded, FileModeError.unsupportedText, FileModeError.unsupportedNewFile,
+         FileModeError.protectedWriteRequiresCloud: true
     // The plans report a limit only in words.
     case CodexError.server(let message), CodexError.refused(let message), ClaudeCodeError.server(let message),
          ClaudeCodeError.exited(_, let message?): message.localizedCaseInsensitiveContains("limit")
@@ -120,6 +133,8 @@ struct ReplyFailure: Equatable, Sendable {
   }
 
   private static let draftKept = " Your draft has been kept."
+  /// Under an earlier question's card, while it offers to ask again.
+  static let removesLater = "Asking again removes the messages after this one."
 
   // MARK: Kinds
 
@@ -208,9 +223,13 @@ struct ReplyFailure: Equatable, Sendable {
       note = message.map { "\(name) said: “\($0)”" }
     case .providerMessage(let message):
       sentence = "\(name) couldn't answer."
-      // Codex and Claude Code can refuse before they send anything.
-      if ![CloudProviderID.chatGPT.rawValue, CloudProviderID.claudeCode.rawValue].contains(context.route?.providerID) { reached(name) }
+      reached(name)
       note = message
+    case .replyLimit:
+      sentence = "\(name) reached its reply limit before answering."
+      broke(name)
+      note = "Ask for a shorter answer, or a more specific one."
+      isProblem = false
     case .unsupportedModel(_, let modelID):
       sentence = "\(modelID) can't be used for chat."
       place = nothingSent

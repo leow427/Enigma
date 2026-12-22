@@ -191,6 +191,12 @@ final class ScreenComposerCoordinator: ObservableObject {
     draft = ""
   }
 
+  /// Sets aside a message that failed after the composer moved on to another. One already set aside stays.
+  func hold(_ text: String, attachment: ScreenAttachment?) {
+    guard heldDraft == nil, !text.allSatisfy(\.isWhitespace) else { return }
+    heldDraft = HeldDraft(text: text, attachment: attachment)
+  }
+
   /// Puts the held draft back. Anything in the composer now is set aside in its place.
   func restoreHeldDraft() {
     guard !isBusy, let held = heldDraft else { return }

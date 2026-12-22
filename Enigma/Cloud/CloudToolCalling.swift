@@ -29,11 +29,11 @@ enum CloudToolLoop {
     let reason: Reason
 
     /// The error of a reply with no text.
-    var message: String {
+    var error: CloudProviderError {
       switch reason {
-      case .length: "\(provider.displayName) reached its reply limit before answering."
-      case .refused: "\(provider.displayName) declined to answer this."
-      case .other(let reason): "\(provider.displayName) stopped before answering: \(reason)."
+      case .length: .replyLimit(provider)
+      case .refused: .providerMessage("\(provider.displayName) declined to answer this.")
+      case .other(let reason): .providerMessage("\(provider.displayName) stopped before answering: \(reason).")
       }
     }
   }
@@ -41,7 +41,7 @@ enum CloudToolLoop {
   /// Ends a reply with its last turn: cut-off text stays, with a notice saying so.
   private static func end(_ turn: Turn, showedText: Bool, emit: (ChatEvent) -> Void) throws {
     if let early = turn.earlyEnd {
-      guard showedText else { throw CloudProviderError.providerMessage(early.message) }
+      guard showedText else { throw early.error }
       emit(.activity(early.reason == .length ? .lengthLimit : .cutOff("\(early.provider.displayName) stopped this reply.")))
     }
     emit(.completed)

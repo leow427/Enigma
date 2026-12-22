@@ -127,9 +127,11 @@ private final class SentBytes: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-/// `error` from a request that was partly sent: one that says there is no network lost it on the way.
+/// `error` from a request that was partly sent: one that says the provider can't be reached lost it on the way.
 func laterNetworkError(_ error: any Error) -> any Error {
-  (error as? URLError)?.code == .notConnectedToInternet ? URLError(.networkConnectionLost) : error
+  guard let code = (error as? URLError)?.code,
+        [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(code) else { return error }
+  return URLError(.networkConnectionLost)
 }
 
 /// The disk cache behind `URLSession.shared`. Versions up to 0.13.3 sent API-key chats through it,

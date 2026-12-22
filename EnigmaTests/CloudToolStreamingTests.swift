@@ -160,7 +160,7 @@ final class OpenAIToolStreamAssemblerTests: XCTestCase {
 
         """)).turn
       XCTAssertEqual(turn, .init(text: "", calls: [], earlyEnd: .init(provider: .openAI, reason: end)))
-      XCTAssertEqual(turn.earlyEnd?.message, message)
+      XCTAssertEqual(turn.earlyEnd?.error.errorDescription, message)
     }
   }
 
@@ -685,7 +685,7 @@ final class CloudReplyEndingTests: XCTestCase {
          Outcome(text: partial, notice: "\(name) stopped this reply.", completed: true)),
         ("unknown", Self.text(provider) + Self.end(provider, "novel"),
          Outcome(text: partial, notice: "\(name) stopped this reply.", completed: true)),
-        ("length, no text", Self.end(provider, length), Outcome(error: .providerMessage("\(name) reached its reply limit before answering."))),
+        ("length, no text", Self.end(provider, length), Outcome(error: .replyLimit(provider))),
         ("refused, no text", Self.end(provider, refused), Outcome(error: .providerMessage("\(name) declined to answer this."))),
         ("dropped", Self.text(provider), Outcome(text: partial, error: .streamEndedUnexpectedly)),
         ("dropped in a line", Self.text(provider) + "data: {\"type\":\"mess", Outcome(text: partial, error: .streamEndedUnexpectedly)),
