@@ -48,40 +48,10 @@ struct MessagesSendApprovalCard: View {
     for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       if line.allSatisfy(\.isWhitespace) { blank.append(String(line)); continue }
       endBlankLines()
-      lines.append(visible(line))
+      lines.append(VisibleText.visible(line))
     }
     endBlankLines()
     return lines.joined(separator: "\n")
-  }
-
-  static func visible(_ line: some StringProtocol) -> String {
-    line.reduce(into: "") { result, character in
-      let scalars = character.unicodeScalars
-      var previous: Unicode.Scalar?
-      for scalar in scalars {
-        let isHidden = scalar != "\t" && (CharacterSet.controlCharacters.contains(scalar)
-          || scalar.properties.isDefaultIgnorableCodePoint)
-        result.unicodeScalars.append(isHidden && !shapes(scalar, after: previous, in: character) ? "\u{FFFD}" : scalar)
-        previous = scalar
-      }
-    }
-  }
-
-  /// Whether a character that draws nothing itself shapes the one it's in: an emoji such as
-  /// 👨‍👩‍👧, 1️⃣ or a flag, or Arabic and Indic letters that do or don't connect. A run of them shapes
-  /// nothing, and could spell out hidden text.
-  private static func shapes(_ scalar: Unicode.Scalar, after previous: Unicode.Scalar?, in character: Character) -> Bool {
-    let scalars = character.unicodeScalars
-    guard scalars.count > 1, let first = scalars.first, let previous else { return false }
-    let isJoiner = (0x200C...0x200D).contains(previous.value), isSelector = (0xFE0E...0xFE0F).contains(previous.value)
-    let isEmoji = scalars.contains { ($0.properties.isEmoji && !$0.isASCII) || $0 == "\u{20E3}" }
-    return switch scalar.value {
-    case 0xFE0E, 0xFE0F: isEmoji && !isJoiner && !isSelector
-    case 0x200C, 0x200D: !isJoiner && (isEmoji || (0x0600...0x0DFF).contains(first.value))
-    // England, Scotland and Wales, the only flags spelled this way.
-    case 0xE0020...0xE007F: ["🏴󠁧󠁢󠁥󠁮󠁧󠁿", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🏴󠁧󠁢󠁷󠁬󠁳󠁿"].contains(character)
-    default: false
-    }
   }
 
   var body: some View {
@@ -113,6 +83,40 @@ struct MessagesSendApprovalCard: View {
   }
 }
 
+/// Text with nothing hidden in it: characters that draw nothing or turn text around show as �. Kept out
+/// of the cards' views, which belong to the main thread, since tools clean their text on others.
+enum VisibleText {
+  static func visible(_ line: some StringProtocol) -> String {
+    line.reduce(into: "") { result, character in
+      let scalars = character.unicodeScalars
+      var previous: Unicode.Scalar?
+      for scalar in scalars {
+        let isHidden = scalar != "\t" && (CharacterSet.controlCharacters.contains(scalar)
+          || scalar.properties.isDefaultIgnorableCodePoint)
+        result.unicodeScalars.append(isHidden && !shapes(scalar, after: previous, in: character) ? "\u{FFFD}" : scalar)
+        previous = scalar
+      }
+    }
+  }
+
+  /// Whether a character that draws nothing itself shapes the one it's in: an emoji such as
+  /// 👨‍👩‍👧, 1️⃣ or a flag, or Arabic and Indic letters that do or don't connect. A run of them shapes
+  /// nothing, and could spell out hidden text.
+  private static func shapes(_ scalar: Unicode.Scalar, after previous: Unicode.Scalar?, in character: Character) -> Bool {
+    let scalars = character.unicodeScalars
+    guard scalars.count > 1, let first = scalars.first, let previous else { return false }
+    let isJoiner = (0x200C...0x200D).contains(previous.value), isSelector = (0xFE0E...0xFE0F).contains(previous.value)
+    let isEmoji = scalars.contains { ($0.properties.isEmoji && !$0.isASCII) || $0 == "\u{20E3}" }
+    return switch scalar.value {
+    case 0xFE0E, 0xFE0F: isEmoji && !isJoiner && !isSelector
+    case 0x200C, 0x200D: !isJoiner && (isEmoji || (0x0600...0x0DFF).contains(first.value))
+    // England, Scotland and Wales, the only flags spelled this way.
+    case 0xE0020...0xE007F: ["🏴󠁧󠁢󠁥󠁮󠁧󠁿", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🏴󠁧󠁢󠁷󠁬󠁳󠁿"].contains(character)
+    default: false
+    }
+  }
+}
+
 /// Asks whom a name means. Picking sends nothing, since the send card follows, so here the arrow keys
 /// and Return answer too.
 struct MessagesRecipientCard: View {
@@ -140,7 +144,8 @@ struct MessagesRecipientCard: View {
 
   /// How many rows show at once: fewer where the card would scroll, so the highlighted one is in sight.
   static func rows(for count: Int, room: CGFloat) -> Int {
-    min(count, max(2, min(visibleRows, Int(max(0, (room - frameHeight) / rowHeight)))))
+    // Clamped before it becomes an Int: the room is infinite outside the main page.
+    min(count, Int(min(CGFloat(visibleRows), max(2, (room - frameHeight) / rowHeight))))
   }
 
   static func ask(_ choice: MessagesRecipientChoice) -> EnigmaAsk {

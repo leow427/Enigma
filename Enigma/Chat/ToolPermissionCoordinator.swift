@@ -103,7 +103,7 @@ struct ToolPermissionRequest: Sendable, Equatable, Identifiable {
     let flat = String(String.UnicodeScalarView(text.unicodeScalars.map { scalar -> Unicode.Scalar in
       CharacterSet.newlines.contains(scalar) || scalar == "\t" ? " " : scalar
     }))
-    return MessagesSendApprovalCard.visible(flat).trimmingCharacters(in: .whitespaces)
+    return VisibleText.visible(flat).trimmingCharacters(in: .whitespaces)
   }
 }
 
