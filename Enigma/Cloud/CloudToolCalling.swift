@@ -819,15 +819,19 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
             model: request.route.modelID, effort: selectedEffort, toolbox: toolbox, providerSearch: providerSearch),
             input: nil, interactive: true)
           process = running
-          try running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
+          try await running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
             "request": .object(["subtype": .string("initialize"), "hooks": .null,
               "sdkMcpServers": .array([.string(ClaudeCodeToolMode.server)])])]))
-          try running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
+          try await running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
             "message": .object(["role": .string("user"), "content": .array([
               .object(["type": .string("text"), "text": .string(prompt)])])])]))
           var parser = ClaudeCodeStreamParser()
           var completed = false
           var streamedText = false
+          var reconnecting = false
+          // Text before and after a tool call is separate paragraphs, as on the API-key routes.
+          var step = CloudToolLoop.StepText(afterEarlierText: false)
+          func startNextStep() { step = CloudToolLoop.StepText(afterEarlierText: step.started || step.afterEarlierText) }
           // A policy can withhold WebSearch; the `init` check comes before any text reaches the reply.
           var toolsChecked = providerSearch == nil
           var heldText: [String] = []
@@ -846,7 +850,15 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
               switch event {
               case .token(let text):
                 streamedText = true
-                show(text)
+                if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
+                if let text = step.append(text) { show(text) }
+              case .retrying:
+                reconnecting = true
+                continuation.yield(.activity(.phase(.reconnecting)))
+              case .responseStarted:
+                if reconnecting { continuation.yield(.activity(.phase(.thinking))) }
+                reconnecting = false
+              case .toolStarted: startNextStep()
               case .toolsListed(let tools):
                 guard !toolsChecked else { continue }
                 guard tools.contains(ClaudeCodeToolMode.webSearch) else {
@@ -854,6 +866,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
                 }
                 releaseHeldText()
               case .searchStarted:
+                startNextStep()
                 if providerSearch != nil { continuation.yield(.activity(.phase(.searching))) }
               case .searchResults(let found):
                 guard providerSearch != nil else { continue }
@@ -865,7 +878,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
                 }
                 try Task.checkCancellation()
                 if controlRequest["subtype"].string == "mcp_message" { continuation.yield(.activity(.phase(.thinking))) }
-                try running.send(response)
+                try await running.send(response)
               case .completed(let result):
                 releaseHeldText()
                 if !streamedText, let result, !result.isEmpty { show(result) }

@@ -162,6 +162,10 @@ struct CodexSubscriptionClient: ChatProvider {
         let providerSearch = toolbox == nil ? nil : request.providerSearch
         var sources = NativeWebSearchSources()
         var streamedText = false
+        var reconnecting = false
+        // Each message the model writes between its tool calls is a paragraph of its own.
+        var step = CloudToolLoop.StepText(afterEarlierText: false)
+        var stepItemID: String?
         // A turn that fails on web search before any text falls back like a refused thread.
         func searchError(_ message: String) -> Error {
           providerSearch != nil && !streamedText && Self.mentionsWebSearch(message)
@@ -248,12 +252,23 @@ struct CodexSubscriptionClient: ChatProvider {
               guard notification.params["turnId"].string == activeTurnID,
                     let delta = notification.params["delta"].string else { continue }
               streamedText = true
-              if providerSearch != nil { sources.answered(delta) }
-              continuation.yield(.token(delta))
-            case "item/started" where providerSearch != nil:
-              guard notification.params["turnId"].string == activeTurnID,
-                    notification.params["item"]["type"].string == "webSearch" else { continue }
-              continuation.yield(.activity(.phase(.searching)))
+              if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
+              let itemID = notification.params["itemId"].string
+              if itemID != stepItemID {
+                stepItemID = itemID
+                step = CloudToolLoop.StepText(afterEarlierText: step.started || step.afterEarlierText)
+              }
+              guard let text = step.append(delta) else { continue }
+              if providerSearch != nil { sources.answered(text) }
+              continuation.yield(.token(text))
+            case "item/started":
+              guard notification.params["turnId"].string == activeTurnID else { continue }
+              if providerSearch != nil, notification.params["item"]["type"].string == "webSearch" {
+                continuation.yield(.activity(.phase(.searching)))
+              } else if reconnecting {
+                continuation.yield(.activity(.phase(.thinking)))
+              }
+              reconnecting = false
             case "item/completed" where providerSearch != nil:
               guard notification.params["turnId"].string == activeTurnID,
                     notification.params["item"]["type"].string == "webSearch" else { continue }
@@ -268,6 +283,9 @@ struct CodexSubscriptionClient: ChatProvider {
               case "interrupted": throw CancellationError()
               default: throw searchError(result["error"]["message"].string ?? "Codex could not complete the response.")
               }
+            case "error" where notification.params["willRetry"].bool == true:
+              reconnecting = true
+              continuation.yield(.activity(.phase(.reconnecting)))
             case "error" where notification.params["willRetry"].bool == false:
               throw searchError(notification.params["error"]["message"].string ?? "The Codex request failed.")
             case "thread/closed":
