@@ -137,6 +137,9 @@ confirmation. Edits made before Stop remain and can be undone.
   security-scoped bookmark.
 - **Local stays local.** Local and Auto run the model on this Mac, bound to
   `127.0.0.1` with a random access key and offline. The model is unloaded after the task.
+  The rest of that chat stays here in Auto too, since the replies can quote your
+  files; see [How Auto decides](Cloud-Model-Selection.md#how-auto-decides). Choosing **Cloud**
+  sends the chat, those replies included.
 - **Cloud only when you choose it.** File contents go to Codex only in Cloud mode
   with ChatGPT, or after you approve **Use Codex** and send. Enigma never switches
   provider on its own.

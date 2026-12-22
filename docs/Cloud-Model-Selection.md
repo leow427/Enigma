@@ -30,8 +30,8 @@ chats start in (see [Welcome-and-Settings.md](Welcome-and-Settings.md)).
 
 Auto picks a route from the request itself, without asking another model:
 
-1. If no cloud provider is ready, Auto uses the local model and doesn't examine
-   the prompt. With no local model either, it says **Choose a local model or
+1. If no cloud provider is ready, or this Mac is offline and has a local model,
+   Auto uses the local model and doesn't examine the prompt. With no local model either, it says **Choose a local model or
    connect Cloud before using Auto.**
 2. If the prompt asks for a web lookup ("search the web", "latest news",
    "current price" and similar) and web search isn't on for the request, Auto
@@ -43,12 +43,18 @@ Auto picks a route from the request itself, without asking another model:
    longest it may become) won't fit the local model's context, Auto uses the
    cloud, provided it fits the cloud budget, and says so above the reply. Older
    turns alone keep a chat on this Mac, where they are compacted
-   (F35; see [Chat](Chat.md#compaction)).
+   (F35; see [Chat](Chat.md#compaction)). The size is an estimate (a token per
+   three bytes) compared with 85% of the room the model has left beside its
+   system prompt and tools; attached text counts. With earlier turns to keep,
+   the room is also less what a local tool turn sets aside for tool results.
 4. Coding requests (for example "write a function", "debug", "stack trace", or a
    language name such as Swift or Python) go to the cloud.
 5. Demanding reasoning goes to the cloud: words such as "analyze", "prove" or
    "troubleshoot", or a combination of comparison, depth and constraint words.
    Length alone never sends a request to the cloud.
+   Rules 2, 4 and 5 read only what you typed: a selection that contains code
+   doesn't pick the cloud when you ask what it means. Rules 4 and 5 match whole
+   words.
 6. Everything else stays on this Mac. With no local model installed, it goes to
    the cloud.
 
@@ -57,6 +63,13 @@ Screenshots follow the same decision, with extra rules for sending images; see
 
 A chat that holds text from your messages stays on this Mac in Auto, as a typed
 `/messages` does. See [Messages](Messages.md#message-text-in-a-chat).
+
+So does a chat in which File Mode worked on this Mac, because its replies can
+quote your files. When Auto would have picked the cloud, the reply says **Kept
+on this Mac because this chat used your files. Choose Cloud to send it.** With no
+local model, Auto says that and sends nothing. The mark (`usedLocalFiles`) is
+saved with the chat; a chat saved before it existed counts when files were
+attached to it. A chat whose files only ever went to ChatGPT isn't affected.
 
 ### Native tools
 

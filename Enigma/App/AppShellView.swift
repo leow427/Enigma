@@ -1435,7 +1435,7 @@ struct AppShellView: View {
         onAccepted: accepted
       )
     case .auto:
-      localChat.submitAuto(prompt, cloud: autoCloudConfiguration, searchEnabled: searchEnabled,
+      localChat.submitAuto(prompt, cloud: reachableAutoCloud, searchEnabled: searchEnabled,
                            allowsAutomaticSearch: false, onAccepted: accepted)
     }
   }
@@ -1510,13 +1510,20 @@ struct AppShellView: View {
     let automatic = shell.selectedMode == .auto ? AutoRouter.decide(AutoRouter.Request(
       selectedMode: .auto, webSearchEnabled: searchEnabled, prompt: prompt,
       contextMessages: localChat.autoRoutingContextMessages, localModel: localChat.installedModel,
-      additionalInputTokens: attachment.ocrText.utf8.count + 512
+      additionalInputTokens: ContextEstimate.tokens(attachment.ocrText) + 512
         + (ScreenRoutingPolicy.requiresVision(prompt: prompt, ocr: ScreenOCRResult(text: attachment.ocrText,
           confidence: attachment.ocrConfidence)) ? 4096 : 0),
-      cloud: connectivity.isOffline ? nil : autoCloudConfiguration,
+      cloud: reachableAutoCloud,
       summary: localChat.appliedSummary.map(ChatCompactor.rendered))) : nil
     if let limitation = automatic?.limitation {
       screen.error = limitation.message
+      return
+    }
+    // Auto keeps a chat that holds message text, or used files, on this Mac, as submitAuto does.
+    let staysLocal = automatic?.route.map { !localChat.autoMayUse($0) } ?? false
+    let filesStay = automatic?.route.map(localChat.localFilesStay) ?? false
+    if staysLocal, localChat.installedModel == nil {
+      screen.error = filesStay ? AutoRouter.localFilesStayNotice : NativeToolsError.messageTextStays.localizedDescription
       return
     }
     // Auto's cloud pick, not the Cloud-mode choice: for Free models they differ (F34).
@@ -1529,9 +1536,8 @@ struct AppShellView: View {
     }
     let request = ScreenRoutingPolicy.Request(
       prompt: prompt, ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
-      mode: shell.selectedMode, localText: localChat.installedModel?.screenModel, cloudText: cloudText,
-      // Auto keeps a chat holding message text on this Mac, as submitAuto does.
-      autoRoute: automatic?.route.flatMap { localChat.messageTextMayGo(to: $0) ? $0 : nil },
+      mode: shell.selectedMode, localText: localChat.installedModel?.screenModel, cloudText: staysLocal ? nil : cloudText,
+      autoRoute: staysLocal ? nil : automatic?.route,
       allowCloudScreenshots: screenSettings.allowCloudScreenshots,
       hasExplainedCloudPermission: screenSettings.hasExplainedCloudPermission, isOffline: connectivity.isOffline
     )
@@ -1544,6 +1550,7 @@ struct AppShellView: View {
     case .blocked(let reason):
       screen.error = reason
     case .text, .vision:
+      if filesStay { localChat.nextReplyNotice = AutoRouter.localFilesStayNotice }
       localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: shell.selectedMode,
         searchEnabled: searchEnabled, allowsAutomaticSearch: false,
         cloudUploadAllowed: { screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission }) {
@@ -1587,6 +1594,10 @@ struct AppShellView: View {
 
 
   private var autoCloudConfiguration: AutoRouter.CloudConfiguration? { cloudSettings.autoCloudConfiguration() }
+  /// What Auto may route to right now.
+  private var reachableAutoCloud: AutoRouter.CloudConfiguration? {
+    AutoRouter.reachableCloud(autoCloudConfiguration, isOffline: connectivity.isOffline, localModel: localChat.installedModel)
+  }
 
   private func openConnectionSettings() {
     shell.prepareForSettings()

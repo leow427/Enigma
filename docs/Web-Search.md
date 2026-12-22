@@ -403,8 +403,13 @@ and the answer.
   `/search /translate` with a selection, still searches, with a query written
   from the attached material alone. If the model can't write a usable query,
   Enigma says so, names the screen or the attached text, and keeps your draft.
-- **Never sent:** conversation history, attached files, Messages content,
-  model-provider credentials, precise coordinates (except to the model answering), and whole selections or
+- **Your chat and files.** A model that chooses its own tools writes its queries
+  after reading the conversation, including its replies about files or messages,
+  so a query can repeat words from them. In a chat that read your messages,
+  Enigma asks before the first search. With other models the query comes from
+  your question and any attached material, as above.
+- **Never sent as they are:** conversation history, attached files, Messages
+  content, model-provider credentials, precise coordinates (except to the model answering), and whole selections or
   screenshots.
 - **Compared with a keyed search service:** queries aren't tied to an account
   key, and coordinates don't go to a search site. More parties see your IP

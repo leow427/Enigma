@@ -294,11 +294,56 @@ final class AutoRouterTests: XCTestCase {
                                   outputTokens: ModelContextPolicy.localOutputTokens, overheadTokens: 256).availableInputTokens
     let history = [
       ChatMessage(role: .user, content: "Hi"), ChatMessage(role: .assistant, content: "Hello"),
-      ChatMessage(role: .user, content: String(repeating: "x", count: available - 1_000)), ChatMessage(role: .assistant, content: "OK"),
+      ChatMessage(role: .user, content: String(repeating: "x", count: Int(Double(available) * AutoRouter.localFitFraction) * 3 - 200)), ChatMessage(role: .assistant, content: "OK"),
     ]
     let decision = AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: "Continue", contextMessages: history,
                                                         localModel: localModel, cloud: cloud))
     XCTAssertEqual(decision.route?.mode, .local)
+  }
+
+  /// Counted in tokens, as local requests are, not in bytes: 10 KB of English easily fits 8K.
+  func testSizeIsCountedInTokensAgainstTheRoomTheLocalRouteHas() {
+    let small = AutoRouter.ModelCapabilities(maximumContextTokens: 8_192, supportsCoding: false, supportsWebSearch: false,
+                                             reasoningLevel: .basic)
+    func decide(bytes: Int, room: Int? = nil) -> AutoRouter.Decision {
+      let text = String(String(repeating: "The quarterly report covers revenue. ", count: bytes / 37 + 1).prefix(bytes))
+      return AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: text, question: "Summarize it", contextMessages: [],
+                                                  localModel: localModel, localCapabilities: small, localInputTokens: room,
+                                                  cloud: cloud))
+    }
+    XCTAssertEqual(decide(bytes: 10_000).route?.mode, .local)
+    XCTAssertEqual(decide(bytes: 24_000).reason, .exceedsLocalContext)
+    XCTAssertEqual(decide(bytes: 10_000, room: 3_500).reason, .exceedsLocalContext, "Tools take some of the window")
+    XCTAssertEqual(decide(bytes: 10_000, room: 4_500).route?.mode, .local)
+  }
+
+  /// Only the typed question asks for code or reasoning; words in the attached text don't.
+  func testWordsInTheAttachedTextDoNotPickTheCloud() {
+    let selection = "Write a function in Python, then analyze the stack trace and evaluate the design."
+    func decide(_ question: String) -> AutoRouter.Decision {
+      AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: question + "\n\n" + selection, question: question,
+                                           contextMessages: [], localModel: localModel, cloud: cloud))
+    }
+    XCTAssertEqual(decide("What does this mean?").route?.mode, .local)
+    XCTAssertEqual(decide("Rewrite this in Swift").reason, .requiresCoding)
+    XCTAssertEqual(decide("Analyze this").reason, .requiresAdvancedReasoning)
+  }
+
+  func testCodingWordsMatchWholeWordsOnly() {
+    for prompt in ["Reply swiftly and politely.", "Tell me about pythons.", "What are implements used for?"] {
+      XCTAssertEqual(AutoRouter.decide(request(prompt: prompt)).route?.mode, .local, prompt)
+    }
+    for prompt in ["Show me a Swift function", "a SwiftUI view with a list", "Is this python3?", "Help me debug", "Write code.",
+                   "Read these stack traces", "Two regular expressions for dates"] {
+      XCTAssertEqual(AutoRouter.decide(request(prompt: prompt)).reason, .requiresCoding, prompt)
+    }
+  }
+
+  func testOfflineAutoUsesTheLocalModelWhenThereIsOne() {
+    XCTAssertNil(AutoRouter.reachableCloud(cloud, isOffline: true, localModel: localModel))
+    XCTAssertEqual(AutoRouter.reachableCloud(cloud, isOffline: true, localModel: nil), cloud)
+    XCTAssertEqual(AutoRouter.reachableCloud(cloud, isOffline: false, localModel: localModel), cloud)
+    XCTAssertEqual(AutoRouter.reachableCloud(cloud, isOffline: false, localModel: nil), cloud)
   }
 
   private let localModel = LocalModel(

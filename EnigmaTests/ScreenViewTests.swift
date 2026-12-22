@@ -1280,6 +1280,25 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertNotNil(fixture.screen.attachment)
   }
 
+  /// A screenshot in Auto follows the chat: one that used files on this Mac stays here.
+  func testAScreenshotInAutoStaysOnThisMacAfterALocalFileTask() async throws {
+    for usedFiles in [true, false] {
+      var saved = ChatSession(title: "Files")
+      saved.append(ChatMessage(role: .user, content: "Summarize notes.txt"))
+      saved.append(ChatMessage(role: .assistant, content: "The notes say the code is 4821."))
+      saved.usedLocalFiles = usedFiles
+      let fixture = try await makeScreenshotComposer(mode: .auto, savedChat: saved)
+      defer { fixture.controller.hide(); fixture.window.contentView = nil }
+      fixture.chat.selectSession(id: saved.id)
+      try await editScreenshotComposer("/screen Write a Python function that prints this text", in: fixture)
+      try submitComposer(in: fixture.view)
+      try await waitForScreenshotState { fixture.chat.messages.count == 4 && !fixture.chat.isBusy }
+      XCTAssertEqual(fixture.cloudProvider.requests.isEmpty, usedFiles)
+      XCTAssertEqual(fixture.engine.requests.isEmpty, !usedFiles)
+      XCTAssertEqual(fixture.chat.messages.last?.activity?.notice, usedFiles ? AutoRouter.localFilesStayNotice : nil)
+    }
+  }
+
   /// An Auto question in the panel that Auto can't route starts no request:
   /// the chat stays in the panel, and its details open with the limitation.
   func testAutoLimitationInThePanelOpensTheDetailsWithTheProblem() async throws {
@@ -1528,7 +1547,7 @@ final class ScreenViewTests: XCTestCase {
                                       provider: CloudProviderID = .openAI,
                                       sessionWriter: ChatSessionWriter? = nil,
                                       response: AsyncThrowingStream<String, Error>? = nil, hasSearchKey: Bool = false,
-                                      automaticSearch: Bool = true,
+                                      automaticSearch: Bool = true, savedChat: ChatSession? = nil,
                                       streamStarted: @escaping @Sendable () -> Void = {}) async throws -> ScreenshotComposerFixture {
     let suite = "ScreenshotComposer-\(UUID())"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -1547,10 +1566,12 @@ final class ScreenViewTests: XCTestCase {
       : PanelSearchCredentials(), defaults: defaults)
     search.automaticallySearch = automaticSearch
     let webSearch = PanelSearch()
+    let store = ChatSessionStore(applicationSupportDirectory: directory)
+    if let savedChat { try store.save([savedChat]) }
     // Today's plain cloud request: `ComposerScreenProvider` records `stream` only, not a tool loop.
     let chat = LocalChatViewModel(engine: engine,
       cloudProviders: CloudProviderRegistry(openAI: cloudProvider, anthropic: cloudProvider, chatGPT: cloudProvider, gemini: cloudProvider),
-      webSearch: webSearch, searchSettings: search, sessionStore: ChatSessionStore(applicationSupportDirectory: directory),
+      webSearch: webSearch, searchSettings: search, sessionStore: store,
       sessionWriter: sessionWriter, nativeToolsEnabled: false)
     addTeardownBlock { @MainActor in
       await chat.stopStreaming()?.value

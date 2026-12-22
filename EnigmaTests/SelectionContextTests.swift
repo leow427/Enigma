@@ -2061,7 +2061,7 @@ final class SelectionContextTests: XCTestCase {
       cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
       sessionStore: temporaryStore())
     await chat.refreshInstalledModel()
-    let passage = String(repeating: "The quarterly report covers revenue and costs. ", count: 130)
+    let passage = String(repeating: "The quarterly report covers revenue and costs. ", count: 500)
     let context = ConversationContext(sourceName: "Notes", text: passage)
     chat.startTemporaryChat(context: context)
     await completeRevisionRequest(chat, prompt: "Summarize it", cloud: true)

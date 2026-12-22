@@ -480,6 +480,107 @@ final class FileModeUITests: XCTestCase {
     XCTAssertNil(files.protectedWrite)
   }
 
+  // MARK: Auto after a file task
+
+  private func session(title: String = "Files", usedLocalFiles: Bool?, attachments: [MessageAttachment]?) -> ChatSession {
+    var saved = ChatSession(title: title)
+    var question = ChatMessage(role: .user, content: "Summarize notes.txt")
+    question.attachments = attachments
+    saved.append(question)
+    saved.append(ChatMessage(role: .assistant, content: "The notes say the code is 4821."))
+    saved.usedLocalFiles = usedLocalFiles
+    return saved
+  }
+
+  private func chat(with saved: ChatSession, provider: any ChatProvider, engine: any LocalModelEngine = FileTestEngine()) async throws -> LocalChatViewModel {
+    let store = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent(UUID().uuidString))
+    try store.save([saved])
+    let chat = LocalChatViewModel(engine: engine,
+      cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
+      sessionStore: store, nativeToolsEnabled: false)
+    sessionWriters.append(chat.sessionWriter)
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: saved.id)
+    return chat
+  }
+
+  private static let coding = "Write a Python function that parses it"
+  private static let cloud = AutoRouter.CloudConfiguration(provider: .openAI, modelID: "gpt-4o-mini")
+  private static let attachment = [MessageAttachment(name: "notes.txt", isDirectory: false)]
+
+  func testAutoKeepsAChatThatUsedLocalFilesOnThisMac() async throws {
+    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let provider = FileTestCloud()
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    let chat = LocalChatViewModel(engine: FileTestEngine(),
+      files: files, fileInference: FileUITestInference(),
+      cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
+      sessionStore: store, nativeToolsEnabled: false)
+    sessionWriters.append(chat.sessionWriter)
+    await chat.refreshInstalledModel()
+    await files.activate(from: .menu)
+    chat.submitFiles("Please edit hello.txt", mode: .auto, cloudProvider: .chatGPT, cloudModelID: "unused")
+    try await waitUntilIdle(chat)
+    XCTAssertEqual(chat.selectedSession?.usedLocalFiles, true)
+    chat.submitAuto(Self.coding, cloud: Self.cloud)
+    try await waitUntilIdle(chat)
+    XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .local)
+    XCTAssertEqual(chat.messages.last?.content, "Normal chat")
+    XCTAssertEqual(chat.messages.last?.activity?.notice, AutoRouter.localFilesStayNotice)
+    XCTAssertTrue(provider.requests.isEmpty)
+    // Saved with the chat, so it holds after a relaunch.
+    await chat.sessionWriter.waitForPendingWrites()
+    XCTAssertEqual(store.load().first?.usedLocalFiles, true)
+    // Choosing Cloud still sends it.
+    chat.submitCloud("Go on", provider: .openAI, modelID: "gpt-4o-mini")
+    try await waitUntilIdle(chat)
+    XCTAssertEqual(provider.requests.count, 1)
+  }
+
+  func testAChatSavedBeforeTheMarkStaysHereOnlyIfItHadFiles() async throws {
+    for (attachments, expected) in [(Self.attachment, ChatMode.local), (nil, .cloud)] {
+      let provider = FileTestCloud()
+      let chat = try await chat(with: session(usedLocalFiles: nil, attachments: attachments), provider: provider)
+      chat.submitAuto(Self.coding, cloud: Self.cloud)
+      try await waitUntilIdle(chat)
+      XCTAssertEqual(chat.autoRouteDecision?.route?.mode, expected)
+      XCTAssertEqual(provider.requests.count, expected == .cloud ? 1 : 0)
+    }
+  }
+
+  func testAChatWhoseFilesWentToChatGPTRoutesNormally() async throws {
+    let provider = FileTestCloud()
+    let chat = try await chat(with: session(usedLocalFiles: false, attachments: Self.attachment), provider: provider)
+    chat.submitAuto(Self.coding, cloud: Self.cloud)
+    try await waitUntilIdle(chat)
+    XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .cloud)
+    XCTAssertEqual(provider.requests.count, 1)
+  }
+
+  func testWithoutALocalModelAutoSaysWhyItSendsNothing() async throws {
+    let provider = FileTestCloud()
+    let chat = try await chat(with: session(usedLocalFiles: true, attachments: Self.attachment), provider: provider,
+                              engine: FileTestNoModelEngine())
+    var accepted = false
+    chat.submitAuto("Thanks", cloud: Self.cloud) { accepted = true }
+    XCTAssertNil(chat.autoRouteDecision?.route)
+    XCTAssertEqual(chat.autoRouteDecision?.limitation, .localFilesStay)
+    XCTAssertFalse(accepted, "The draft stays")
+    // Nor does /compact send it to Auto's cloud.
+    await chat.compactNow(route: Route(mode: .cloud, providerID: CloudProviderID.openAI.rawValue, modelID: "gpt-4o-mini",
+                                       usesNetwork: true, isAuto: true))
+    XCTAssertEqual(chat.state, .failed(AutoRouter.localFilesStayNotice))
+    XCTAssertTrue(provider.requests.isEmpty)
+  }
+
+  private func waitUntilIdle(_ chat: LocalChatViewModel) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while chat.isBusy || chat.activeRequest != nil {
+      guard ContinuousClock.now < deadline else { return XCTFail("The reply didn't finish") }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+
   func testProtectedLocalFallbackIsVisibleAndUndoableWhenCloudIsUnavailable() async throws {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
     let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
@@ -604,6 +705,29 @@ private actor FileTestEngine: LocalModelEngine {
     AsyncThrowingStream { $0.yield("Normal chat"); $0.finish() }
   }
   func unload() async {}
+}
+
+private actor FileTestNoModelEngine: LocalModelEngine {
+  func install(_ model: LocalModel) async throws {}
+  func installedModel() async -> LocalModel? { nil }
+  func installedModels() async -> [LocalModel] { [] }
+  func selectModel(id: String) async throws {}
+  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    throw CancellationError()
+  }
+  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
+  func unload() async {}
+}
+
+private final class FileTestCloud: ChatProvider, @unchecked Sendable {
+  private let lock = NSLock()
+  private var recorded: [ChatRequest] = []
+  var requests: [ChatRequest] { lock.withLock { recorded } }
+
+  func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
+    lock.withLock { recorded.append(request) }
+    return AsyncThrowingStream { $0.yield(.token("Cloud reply")); $0.yield(.completed); $0.finish() }
+  }
 }
 
 private actor FileTranslationInference: LocalToolInference {
