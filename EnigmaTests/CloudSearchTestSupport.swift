@@ -68,7 +68,10 @@ final class ScriptedSearchProvider: ChatProvider, ToolCallingChatProvider, @unch
             try Task.checkCancellation()
             switch event {
             case .token(let text): continuation.yield(.token(text))
-            case .activity(let update): continuation.yield(.activity(update))
+            case .activity(let update):
+              continuation.yield(.activity(update))
+              // A provider's next event comes over the network, after this one is read.
+              try await Task.sleep(for: .milliseconds(20))
             case .call(let name, let arguments):
               let result = await toolbox.execute(name: name, jsonArguments: arguments)
               if let error = result.stopError {
