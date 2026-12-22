@@ -206,3 +206,15 @@ private final class ResumeOnce: @unchecked Sendable {
     pending?.resume(returning: value)
   }
 }
+
+extension Process {
+  /// Ends a child that may ignore a polite request: SIGTERM, then SIGKILL if it's still running.
+  func terminateThenKill(after delay: Duration = .seconds(2)) {
+    guard isRunning else { return }
+    terminate()
+    Task.detached {
+      try? await Task.sleep(for: delay)
+      if self.isRunning { Darwin.kill(self.processIdentifier, SIGKILL) }
+    }
+  }
+}

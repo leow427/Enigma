@@ -604,6 +604,41 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertFalse(requests.contains { $0.method == "turn/interrupt" })
   }
 
+  func testEachMessageOfATurnIsItsOwnParagraphAndARetryShows() async throws {
+    let retry = CodexNotification(method: "error", params: .object([
+      "threadId": .string("thread-one"), "turnId": .string("turn-one"), "willRetry": .bool(true),
+      "error": .object(["message": .string("Reconnecting… 1/5")])]))
+    let transport = MockCodexTransport(turnNotifications: [
+      delta("Let me "), delta("check."), retry, delta("The weather", item: "message-two"),
+      delta(" is fine.", item: "message-two"), completion("completed"),
+    ])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(request()))
+    XCTAssertEqual(events, [.token("Let me"), .token(" check."), .activity(.phase(.reconnecting)),
+                            .activity(.phase(.generating)), .token("\n\nThe weather"), .token(" is fine."), .completed])
+  }
+
+  /// "Reconnecting…" ends as Codex starts its next item, though the model may think for a while first.
+  func testReconnectingEndsBeforeCodexsNextThinking() async throws {
+    let ids: [String: CodexValue] = ["threadId": .string("thread-one"), "turnId": .string("turn-one")]
+    let retry = CodexNotification(method: "error", params: .object(ids.merging(["willRetry": .bool(true)]) { $1 }))
+    let thinking = CodexNotification(method: "item/started", params: .object(ids.merging([
+      "item": .object(["type": .string("reasoning"), "id": .string("r1")])]) { $1 }))
+    let transport = MockCodexTransport(turnNotifications: [thinking, retry, thinking, thinking, delta("Fine."), completion("completed")])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(request()))
+    XCTAssertEqual(events, [.activity(.phase(.reconnecting)), .activity(.phase(.thinking)), .token("Fine."), .completed])
+  }
+
+  /// A link that ends one message doesn't run into the next message's first word.
+  func testALinkEndingAMessageStaysASource() async throws {
+    let transport = SearchCodexTransport(script: [
+      webSearchStarted(), webSearchCompleted(results: [result("https://www.swift.org/blog/", title: "Swift.org Blog")]),
+      delta("See https://www.swift.org/blog/"), delta("More follows.", item: "message-two"), completion("completed"),
+    ])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(searchRequest(), toolbox: SearchNoteToolbox()))
+    XCTAssertTrue(events.contains(.activity(.sourcesSelected([WebSearchSource(title: "Swift.org Blog",
+                                                                              url: URL(string: "https://www.swift.org/blog/")!)]))), "\(events)")
+  }
+
   func testPartialTextIsPreservedWhenCodexReportsFailure() async {
     let client = CodexSubscriptionClient(transport: MockCodexTransport(turnNotifications: [
       delta("Partial"), completion("failed", message: "Usage limit reached"),
@@ -959,9 +994,9 @@ final class CodexSubscriptionTests: XCTestCase {
     return .object(entry)
   }
 
-  private func delta(_ text: String, thread: String = "thread-one") -> CodexNotification {
+  private func delta(_ text: String, thread: String = "thread-one", item: String = "message-one") -> CodexNotification {
     CodexNotification(method: "item/agentMessage/delta", params: .object([
-      "threadId": .string(thread), "turnId": .string("turn-one"), "itemId": .string("message-one"), "delta": .string(text),
+      "threadId": .string(thread), "turnId": .string("turn-one"), "itemId": .string(item), "delta": .string(text),
     ]))
   }
 

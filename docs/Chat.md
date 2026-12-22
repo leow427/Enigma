@@ -251,7 +251,8 @@ leaves the chat exactly as it was.
 Each reply has a monospace status line that opens into its activity. While a
 request runs it shows the current step, such as **Analyzing query…**,
 **Searching…**, **Reading sources (3)…**, **Thinking…** or **Generating
-response…**. When it ends it reads **Activity**, **Stopped** or **Request
+response…**, or **Reconnecting…** while ChatGPT or Claude Code tries a lost
+connection again. When it ends it reads **Activity**, **Stopped** or **Request
 failed**, with the source count if web search was used.
 
 On a model that chooses its own tools, the status line also shows each tool as

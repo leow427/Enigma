@@ -295,16 +295,19 @@ final class ClaudeCodeProcess: @unchecked Sendable {
     }
   }
 
-  /// Writes one stream-json line in interactive mode.
-  func send(_ message: CodexValue) throws {
+  /// Writes one stream-json line in interactive mode. The write waits while the CLI isn't reading;
+  /// cancelling ends the CLI, which ends the write.
+  func send(_ message: CodexValue) async throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .withoutEscapingSlashes
     let data = try encoder.encode(message) + Data([0x0a])
     do {
-      try writeLock.withLock {
-        guard let writer else { throw ClaudeCodeError.invalidResponse }
-        try writer.write(contentsOf: data)
-      }
+      try await withTaskCancellationHandler {
+        try writeLock.withLock {
+          guard let writer else { throw ClaudeCodeError.invalidResponse }
+          try writer.write(contentsOf: data)
+        }
+      } onCancel: { terminate() }
     } catch let error as ClaudeCodeError {
       throw error
     } catch {
@@ -339,9 +342,7 @@ final class ClaudeCodeProcess: @unchecked Sendable {
     return text.isEmpty ? nil : text
   }
 
-  func terminate() {
-    if process.isRunning { process.terminate() }
-  }
+  func terminate() { process.terminateThenKill() }
 
   /// Waits briefly for the child to exit and its diagnostics to drain after its output closes.
   func waitForExit(timeout: Duration = .seconds(5)) async throws {
@@ -384,6 +385,12 @@ struct ClaudeCodeStreamParser {
     case toolsListed([String])
     /// The model called `WebSearch`.
     case searchStarted
+    /// The model called one of Enigma's tools: any text after it is a new paragraph.
+    case toolStarted
+    /// The CLI lost its connection and is trying again.
+    case retrying
+    /// The model started answering a request, before any thinking or text: the connection works.
+    case responseStarted
     /// One `WebSearch` call's results; empty when the search failed or returned none.
     case searchResults([WebSearchSource])
   }
@@ -406,9 +413,11 @@ struct ClaudeCodeStreamParser {
       switch message["type"].string {
       case "stream_event":
         let event = message["event"]
+        if event["type"].string == "message_start" { events.append(.responseStarted); continue }
         if event["type"].string == "content_block_start" {
           let block = event["content_block"]
-          guard block["type"].string == "tool_use", block["name"].string == ClaudeCodeToolMode.webSearch else { continue }
+          guard block["type"].string == "tool_use" else { continue }
+          guard block["name"].string == ClaudeCodeToolMode.webSearch else { events.append(.toolStarted); continue }
           if let id = block["id"].string { searchIDs.insert(id) }
           events.append(.searchStarted)
           continue
@@ -419,6 +428,8 @@ struct ClaudeCodeStreamParser {
       case "system" where message["subtype"].string == "init":
         guard let tools = message["tools"].array else { continue }
         events.append(.toolsListed(tools.compactMap(\.string)))
+      case "system" where message["subtype"].string == "api_retry":
+        events.append(.retrying)
       case "user":
         let answers = (message["message"]["content"].array ?? []).compactMap { $0["tool_use_id"].string }
         guard answers.contains(where: searchIDs.contains) else { continue }
@@ -492,15 +503,16 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
 
   func account() async throws -> ClaudeCodeAccount? {
     let process = try runtime.launch(arguments: ["auth", "status"], input: nil)
-    var data = Data()
-    let collect = Task {
-      var collected = Data()
-      for await chunk in process.output { collected.append(chunk) }
-      return collected
-    }
+    let data: Data
     do {
       data = try await withThrowingTaskGroup(of: Data.self) { group in
-        group.addTask { await collect.value }
+        group.addTask {
+          // Cancelling ends the wait for output, so neither the time limit nor Cancel waits for the CLI.
+          var collected = Data()
+          for await chunk in process.output { collected.append(chunk) }
+          try Task.checkCancellation()
+          return collected
+        }
         group.addTask { [statusTimeout] in
           try await Task.sleep(for: statusTimeout)
           throw ClaudeCodeError.timedOut
@@ -511,7 +523,6 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
       try await process.waitForExit()
     } catch {
       process.terminate()
-      collect.cancel()
       throw error
     }
     guard let status = try? JSONDecoder().decode(CodexValue.self, from: data) else {
@@ -546,13 +557,21 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
           var parser = ClaudeCodeStreamParser()
           var streamedText = false
           var completed = false
+          var reconnecting = false
           outer: for await chunk in running.output {
             try Task.checkCancellation()
             for event in try parser.consume(chunk) {
               switch event {
               case .token(let text):
                 streamedText = true
+                if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
                 continuation.yield(.token(text))
+              case .retrying:
+                reconnecting = true
+                continuation.yield(.activity(.phase(.reconnecting)))
+              case .responseStarted where reconnecting:
+                reconnecting = false
+                continuation.yield(.activity(.phase(.thinking)))
               case .completed(let result):
                 if !streamedText, let result, !result.isEmpty { continuation.yield(.token(result)) }
                 completed = true
@@ -560,7 +579,7 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
               case .failed(let message):
                 throw message.localizedCaseInsensitiveContains("not logged in")
                   ? ClaudeCodeError.notSignedIn : ClaudeCodeError.server(message)
-              case .controlRequest, .toolsListed, .searchStarted, .searchResults:
+              case .controlRequest, .toolsListed, .toolStarted, .searchStarted, .searchResults, .responseStarted:
                 continue // Ordinary chat declares no tools or MCP servers.
               }
             }

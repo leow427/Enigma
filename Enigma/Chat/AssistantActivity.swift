@@ -17,6 +17,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case readingMessages, awaitingApproval
     /// Compacting the chat before it goes (F35).
     case summarizing
+    /// ChatGPT or Claude Code lost its connection and is trying again.
+    case reconnecting
     /// `find_places` and `get_weather` (F29): searching, with their own text (D82).
     case findingPlaces, checkingWeather
     case completed, cancelled, failed
@@ -33,6 +35,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       case .findingPlaces: "Finding places…"
       case .checkingWeather: "Checking the weather…"
       case .awaitingApproval: "Waiting for your approval…"
+      case .reconnecting: "Reconnecting…"
       case .summarizing: "Summarizing earlier messages…"
       case .completed: "Activity"
       case .cancelled: "Stopped"

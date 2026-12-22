@@ -738,13 +738,7 @@ private final class LocalModelRuntimeSession: @unchecked Sendable {
   }
   func close() {
     network.invalidateAndCancel()
-    if process.isRunning {
-      process.terminate()
-      Task.detached { [process] in
-        try? await Task.sleep(for: .seconds(2))
-        if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
-      }
-    }
+    process.terminateThenKill()
   }
   deinit {
     if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }

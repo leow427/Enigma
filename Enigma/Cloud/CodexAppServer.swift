@@ -275,7 +275,7 @@ actor CodexAppServer: CodexRPCTransport {
       try CodexFileModeSupport.validateSchema(at: directory)
       fileModeVerifiedExecutable = executableURL
     } catch {
-      if process.isRunning { process.terminate() }
+      process.terminateThenKill()
       throw error
     }
   }
@@ -520,7 +520,7 @@ actor CodexAppServer: CodexRPCTransport {
     readerTask = nil
     input?.close()
     input = nil
-    if process?.isRunning == true { process?.terminate() }
+    process?.terminateThenKill()
     process = nil
     startupTask = nil
     startupID = nil
