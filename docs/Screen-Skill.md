@@ -223,8 +223,8 @@ The capture flow runs from the composer to the request:
    (`Enigma/Screen/ScreenRoutingPolicy.swift`) returns `.text`, `.vision`,
    `.needsCloudPermission` or `.blocked`. `requiresVision` holds the visual
    keywords; `hasConfidentTextForLookup` allows short lookups (1–40 characters,
-   confidence 0.85 or higher). Cloud vision IDs are in
-   `CloudModelCapabilities.visionModelIDs`.
+   confidence 0.85 or higher). `CloudModelCapabilities.takesImages`
+   says which cloud models take images.
 7. `LocalChatViewModel.submitScreen` (`Enigma/LocalInference/LocalChatViewModel.swift`)
    wraps the question with `ScreenPromptContext`, resizes the image with
    `ScreenImagePreprocessor` (longest edge 1,568 px, JPEG quality 0.85), plans the

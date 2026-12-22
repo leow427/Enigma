@@ -43,6 +43,11 @@ final class FreeModelUsage: @unchecked Sendable {
     lock.withLock { resets[modelID] = until ?? now.addingTimeInterval(3_600) }
   }
 
+  /// Google counts per project, so another key has its own limits.
+  func forgetGemini() {
+    lock.withLock { resets = resets.filter { FreeModelCatalog.underlyingProvider($0.key) != .gemini } }
+  }
+
   func isExhausted(_ modelID: String, now: Date) -> Bool {
     lock.withLock { resets[modelID].map { $0 > now } ?? false }
   }

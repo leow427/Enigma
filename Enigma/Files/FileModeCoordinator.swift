@@ -160,7 +160,9 @@ final class FileModeCoordinator: ObservableObject {
     onSelectionChange?(nil)
   }
 
-  func finish(workspace: WorkspaceService) async {
+  /// Returns whether the task changed any files.
+  @discardableResult
+  func finish(workspace: WorkspaceService) async -> Bool {
     let changeSet = await workspace.finish()
     if changeSet.count > 0 {
       changes.removeAll { $0.id == changeSet.id }
@@ -173,6 +175,7 @@ final class FileModeCoordinator: ObservableObject {
       if protectedWrite == nil { submittedSelection = nil }
       cancelPendingDeletion()
     }
+    return changeSet.count > 0
   }
 
   func revoke() {

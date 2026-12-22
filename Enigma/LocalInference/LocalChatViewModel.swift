@@ -852,13 +852,14 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         try Task.checkCancellation()
-      } catch is CancellationError { self?.markInterrupted(active.id) }
-      catch { failure = error }
+      } catch { failure = ReplyEndingError.reported(error) }
       // Finish closes the authority before enabling the composer, including Stop and late events.
       if local { await fileInference.unload() }
-      await files.finish(workspace: fileTools.workspace)
+      let changedFiles = await files.finish(workspace: fileTools.workspace)
       if let failure, self?.activeRequest?.id == active.id { files.error = failure.localizedDescription }
-      await self?.finishGeneration(id: active.id, error: failure)
+      // An edit without a word is still an answer: the files, or the card asking about one, show it.
+      await self?.finishGeneration(id: active.id, error: failure,
+                                   needsReply: !changedFiles && files.protectedWrite == nil)
     }
     messagesFollowUpSessionID = nil
     onAccepted()
@@ -909,7 +910,11 @@ final class LocalChatViewModel: ObservableObject {
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .messages
     let history = requestMessages + [ConversationContextPrompt.expand(userMessage)]
-    var toolbox = makeMessagesToolbox { [weak appleMessages] approval in await appleMessages?.confirm(approval) ?? false }
+    var toolbox = makeMessagesToolbox { [weak appleMessages, weak self] approval in
+      let approved = await appleMessages?.confirm(approval) ?? false
+      if approved { await self?.noteApprovedSend() }
+      return approved
+    }
     let sendingOff = local && model?.allowsSensitiveTools != true
     if sendingOff, var messages = toolbox as? MessagesTools {
       messages.allowsSending = false
@@ -965,11 +970,12 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         try Task.checkCancellation()
-      } catch is CancellationError { self?.markInterrupted(active.id) }
-      catch { failure = error }
-      if local { await fileInference.unload() }
-      // A request that ends while an approval is open never sends.
-      self?.appleMessages.answer(false)
+      } catch { failure = ReplyEndingError.reported(error) }
+      // The server may already be the next request's.
+      if local, self?.activeRequest?.id == active.id { await fileInference.unload() }
+      // A request that ends while an approval is open never sends. One that was stopped declined
+      // it then, and a card open now belongs to the next.
+      if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
       // A permission macOS withheld mid-request gets the card with its settings button, which
       // says everything the status line would; the reply still reads Request failed.
       let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
@@ -1105,6 +1111,11 @@ final class LocalChatViewModel: ObservableObject {
     }
     // Earlier turns stay unexpanded, so compaction can keep their attached context apart (F35).
     let history = requestMessages + [requestMessage]
+    // Greedy, as the tool choice was evaluated, except for another answer to the same question.
+    let asksAgain = pendingResend.map { resend in
+      resend.edit.map { edit in resend.saved.messages.first { $0.id == edit.messageID }?.content == edit.text } ?? true
+    } ?? false
+    let temperature = asksAgain ? 0.7 : 0
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : route.modelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
     let responseID = UUID()
@@ -1152,7 +1163,7 @@ final class LocalChatViewModel: ObservableObject {
             summary: { chat.toolRuntimeSummary($0, model: model) }).prepared
           chat.show(prepared)
           // A local request is under way at the model's first text or tool call.
-          try await LocalToolAgent(inference: fileInference).runStreaming(messages: prepared.messages, model: model,
+          try await LocalToolAgent(inference: fileInference, temperature: temperature).runStreaming(messages: prepared.messages, model: model,
             toolbox: toolbox, onActivity: { event in
               await accept()
               await owner?.receiveActivity(event, requestID: active.id)
@@ -1292,10 +1303,10 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         try Task.checkCancellation()
-      } catch is CancellationError { self?.markInterrupted(active.id) }
-      catch { failure = error }
-      // A request that ends while a send approval is open never sends.
-      self?.appleMessages.answer(false)
+      } catch { failure = ReplyEndingError.reported(error) }
+      // A request that ends while a send approval is open never sends. One that was stopped
+      // declined it then, and a card open now belongs to the next.
+      if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
       let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
       if let settingsError, self?.activeRequest?.id == active.id { self?.appleMessages.report(settingsError) }
       await self?.finishGeneration(id: active.id, error: failure, showsProblem: settingsError == nil)
@@ -1405,9 +1416,16 @@ final class LocalChatViewModel: ObservableObject {
     return toolbox
   }
 
+  /// The running request sent an iMessage, which is its answer even if no text follows: a failed
+  /// request that says to try again would send it twice.
+  private var approvedSendRequestID: UUID?
+
+  private func noteApprovedSend() { approvedSendRequestID = activeRequest?.id }
+
   /// The running turn's question becomes a Messages turn: no pencil or Regenerate on it, and edits
   /// before it say its iMessages stay sent. Session-only, like every turn kind.
   private func markSentMessages(sessionID: UUID) {
+    noteApprovedSend()
     // A sent iMessage can't be put back, so a resend's reply has started even with no text yet.
     if pendingResend?.saved.id == sessionID { commitResend() }
     guard let index = sessions.firstIndex(where: { $0.id == sessionID }),
@@ -1583,7 +1601,7 @@ final class LocalChatViewModel: ObservableObject {
     pendingWeatherCards[messageID] = nil
     if nativeProposals?.requestID == requestID {
       nativeProposals?.edit = nil
-      nativeProposals?.translations = []
+      nativeProposals?.endsWithTranslation = false
     }
     hasReceivedResponse = false
     state = .preparing
@@ -1593,28 +1611,34 @@ final class LocalChatViewModel: ObservableObject {
 
   private func receiveNativeProposal(_ proposal: SelectionProposal, requestID: UUID) {
     guard activeRequest?.id == requestID, nativeProposals?.requestID == requestID else { return }
+    showHeldText()
     if proposal.language == nil {
       nativeProposals?.edit = proposal.text
-    } else {
-      nativeProposals?.translations.append(proposal.text)
+    } else if let proposals = nativeProposals,
+              let written = sessions.first(where: { $0.id == proposals.sessionID })?.messages
+                .first(where: { $0.id == proposals.messageID })?.content {
+      // Shown at once: the model's next step can take as long as the translation did.
+      append((written.allSatisfy(\.isWhitespace) ? "" : "\n\n") + proposal.text, to: proposals.messageID, in: proposals.sessionID)
+      showHeldText()
+      nativeProposals?.endsWithTranslation = true
     }
   }
 
-  /// Puts a finished flagged request's proposals in its reply: a translation as text after it,
-  /// and an edit as today's revision block, so the card, the saved chat and later edits read it
-  /// as they read a typed /edit's revision. Replacing the selection still takes a click, or
-  /// the automatic-replace setting.
-  private func applyNativeProposals(requestID: UUID) {
+  /// Puts a flagged request's proposed edit in its reply when it ends, as today's revision block,
+  /// so the card, the saved chat and later edits read it as they read a typed /edit's revision. A
+  /// translation is there already (`receiveNativeProposal`). Replacing the selection still takes a
+  /// click, or the automatic-replace setting. After a failure a finished edit is kept, but it never
+  /// pastes on its own.
+  private func applyNativeProposals(requestID: UUID, failed: Bool) {
     guard let proposals = nativeProposals, proposals.requestID == requestID,
           let sessionIndex = sessions.firstIndex(where: { $0.id == proposals.sessionID }),
           let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == proposals.messageID }) else { return }
     var content = sessions[sessionIndex].messages[messageIndex].content.trimmingCharacters(in: .whitespacesAndNewlines)
-    for translation in proposals.translations { content += (content.isEmpty ? "" : "\n\n") + translation }
     if let edit = proposals.edit, attachedContexts.contains(where: { $0.id == proposals.contextID }) {
       let acknowledgement = content.isEmpty || content.contains("```") || content.contains("<enigma-") ? "Revision ready." : content
       content = SelectionRevisionResponse(acknowledgement: acknowledgement, text: edit).formatted
       // Only a typed /edit pastes on its own; a proposal the model made unasked waits for a click.
-      let automatic = proposals.editRequested && selectionEditingSettings.automaticallyReplace
+      let automatic = !failed && proposals.editRequested && selectionEditingSettings.automaticallyReplace
       selectionRevisions[proposals.messageID] = SelectionRevision(id: proposals.messageID, contextID: proposals.contextID,
                                                                   text: edit, automatic: automatic)
       if automatic {
@@ -1623,6 +1647,8 @@ final class LocalChatViewModel: ObservableObject {
     }
     guard content != sessions[sessionIndex].messages[messageIndex].content else { return }
     sessions[sessionIndex].messages[messageIndex].content = content
+    // A regenerated reply that only proposed has started, like one that wrote (F3).
+    if !content.isEmpty, pendingResend?.saved.id == proposals.sessionID { commitResend() }
     persistSessions(immediately: false, changed: proposals.sessionID)
   }
 
@@ -1687,6 +1713,14 @@ final class LocalChatViewModel: ObservableObject {
 
   private func appendFileText(_ text: String, messageID: UUID, sessionID: UUID, requestID: UUID) {
     guard activeRequest?.id == requestID else { return }
+    var text = text
+    if nativeProposals?.endsWithTranslation == true {
+      // Its own line breaks may come in pieces, so they're replaced by one blank line.
+      text = String(text.drop(while: \.isNewline))
+      guard !text.isEmpty else { return }
+      nativeProposals?.endsWithTranslation = false
+      text = "\n\n" + text
+    }
     append(text, to: messageID, in: sessionID)
   }
 
@@ -1789,11 +1823,8 @@ final class LocalChatViewModel: ObservableObject {
         }
         try Task.checkCancellation()
         await self?.finishGeneration(id: active.id)
-      } catch is CancellationError {
-        self?.markInterrupted(active.id)
-        await self?.finishGeneration(id: active.id)
       } catch {
-        await self?.finishGeneration(id: active.id, error: error)
+        await self?.finishGeneration(id: active.id, error: ReplyEndingError.reported(error))
       }
     }
   }
@@ -1835,7 +1866,8 @@ final class LocalChatViewModel: ObservableObject {
     let history = requestMessages + [current]
     let pixels = decision.sendsImage ? attachment?.originalImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
     if decision.sendsImage && pixels == nil { state = .failed(ScreenCaptureError.invalidImage.localizedDescription); return }
-    let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: model.id, userMessage: userMessage)
+    let localName = model.isLocal && installedModel?.id == model.id ? installedModel?.displayName : nil
+    let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: localName ?? model.id, userMessage: userMessage)
     state = .preparing
     contextNotice = nil
     screenRouteDecision = attachment == nil ? nil : decision
@@ -1913,7 +1945,7 @@ final class LocalChatViewModel: ObservableObject {
               guard owner.activeRequest?.id == active.id else { return }
               if searchResults == nil {
                 if let attachment, searchQuery == nil {
-                  owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: target.id)
+                  owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
                   owner.state = .refiningSearch
                   owner.receiveActivity(.phase(.refiningSearch), requestID: active.id)
                   let queryRequest = [ChatMessage(role: .user, content:
@@ -1961,7 +1993,7 @@ final class LocalChatViewModel: ObservableObject {
               localModel: localModel, activeID: active.id, cloudUploadAllowed: cloudUploadAllowed,
               temperature: searchEnabled ? 0.2 : 0.7)
             owner.show(prepared)
-            owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: target.id)
+            owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
             for try await fragment in output {
               try Task.checkCancellation()
               guard owner.activeRequest?.id == active.id else { return }
@@ -1997,11 +2029,8 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         await owner.finishGeneration(id: active.id)
-      } catch is CancellationError {
-        owner.markInterrupted(active.id)
-        await owner.finishGeneration(id: active.id)
       } catch {
-        await owner.finishGeneration(id: active.id, error: error)
+        await owner.finishGeneration(id: active.id, error: ReplyEndingError.reported(error))
       }
     }
   }
@@ -2109,11 +2138,8 @@ final class LocalChatViewModel: ObservableObject {
         }
         try Task.checkCancellation()
         await self?.finishGeneration(id: active.id)
-      } catch is CancellationError {
-        self?.markInterrupted(active.id)
-        await self?.finishGeneration(id: active.id)
       } catch {
-        await self?.finishGeneration(id: active.id, error: error)
+        await self?.finishGeneration(id: active.id, error: ReplyEndingError.reported(error))
       }
     }
     // Install the handle before calling out: acceptance may synchronously Stop or start a new chat.
@@ -2183,11 +2209,8 @@ final class LocalChatViewModel: ObservableObject {
         }
         try Task.checkCancellation()
         await owner.finishGeneration(id: active.id)
-      } catch is CancellationError {
-        self?.markInterrupted(active.id)
-        await self?.finishGeneration(id: active.id)
       } catch {
-        await self?.finishGeneration(id: active.id, error: error)
+        await self?.finishGeneration(id: active.id, error: ReplyEndingError.reported(error))
       }
     }
   }
@@ -2328,6 +2351,7 @@ final class LocalChatViewModel: ObservableObject {
     guard let task = generationTask else { return nil }
     showHeldText()
     files.revoke()
+    appleMessages.answer(false)
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
     endTrace(.stopped)
@@ -2491,7 +2515,11 @@ final class LocalChatViewModel: ObservableObject {
     lastRequestActivityAt = .now
     if state != .streaming { state = .streaming }
     guard !fragment.isEmpty else { return }
-    if pendingResend?.saved.id == sessionID, pendingResend?.replacedIDs.contains(messageID) == false { commitResend() }
+    // Blank space isn't a reply yet: one that never gets further puts the old one back.
+    if !fragment.allSatisfy(\.isWhitespace), pendingResend?.saved.id == sessionID,
+       pendingResend?.replacedIDs.contains(messageID) == false {
+      commitResend()
+    }
     if !hasReceivedResponse {
       trace?.mark(.firstText)
       hasReceivedResponse = true
@@ -2825,9 +2853,12 @@ final class LocalChatViewModel: ObservableObject {
     return request
   }
 
-  /// A request that was cancelled without a Stop, which would have ended it already.
-  private func markInterrupted(_ requestID: UUID) {
-    if trace?.requestID == requestID { trace?.problem = .interrupted }
+  /// Whether the running request's reply has nothing to show: no text, which a proposal has
+  /// become by now, and no weather card.
+  private var isReplyEmpty: Bool {
+    guard let messageID = activityMessageID,
+          let reply = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageID }) else { return true }
+    return reply.content.allSatisfy(\.isWhitespace) && reply.weatherCards?.isEmpty != false
   }
 
   /// The request's one line in the log: how it ended, and how long each part took.
@@ -2918,7 +2949,9 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// `showsProblem` is false when a card already explains the error.
-  private func finishGeneration(id: UUID, error: Error? = nil, showsProblem: Bool = true) async {
+  /// `needsReply` is false where the answer isn't text: File Mode's edits and `/compact`.
+  private func finishGeneration(id: UUID, error: Error? = nil, showsProblem: Bool = true, needsReply: Bool = true) async {
+    var error = error
     // Also after Stop, which returns early below: File Mode's workspace and
     // the replaced request's cleanup have let go only now.
     defer { drainQueueSoon() }
@@ -2951,7 +2984,7 @@ final class LocalChatViewModel: ObservableObject {
       }
     }
     guard activeRequest?.id == id else { return }
-    if error == nil, !Task.isCancelled { applyNativeProposals(requestID: id) }
+    if !Task.isCancelled { applyNativeProposals(requestID: id, failed: error != nil) }
     nativeProposals = nil
     if error == nil, !Task.isCancelled, let editing = selectionEditRequest, editing.id == id,
        attachedContexts.contains(where: { $0.id == editing.contextID }), let message = messages.last, message.role == .assistant {
@@ -2968,8 +3001,11 @@ final class LocalChatViewModel: ObservableObject {
     }
     selectionEditRequest = nil
     attachReplyPlaces()
+    // The one check for every route: a reply with nothing in it isn't an answer.
+    if error == nil, needsReply, !Task.isCancelled, isReplyEmpty, approvedSendRequestID != id { error = ReplyEndingError.empty }
     receiveActivity(.phase(error == nil ? .completed : .failed), requestID: id)
-    // A regenerated reply that never wrote a word puts the old one back.
+    // A regenerated reply that is only a card replaces the old one; one with nothing puts it back.
+    if error == nil, !Task.isCancelled, !isReplyEmpty { commitResend() }
     restoreResend()
     let finishedRoute = activeRequest?.route
     endTrace(error == nil ? (Task.isCancelled ? .stopped : .ok) : .failed, error: error)
@@ -3083,14 +3119,14 @@ final class LocalChatViewModel: ObservableObject {
           owner.trace?.problem = .failed
         }
       } catch is CancellationError {
-        owner.markInterrupted(active.id)
+        if owner.trace?.requestID == active.id { owner.trace?.problem = .interrupted }
       } catch {
         if owner.activeRequest?.id == active.id {
           owner.contextNotice = Self.summaryFailed
           owner.trace?.problem = .failed
         }
       }
-      await owner.finishGeneration(id: active.id)
+      await owner.finishGeneration(id: active.id, needsReply: false)
     }
     generationTask = task
     await task.value
@@ -3589,7 +3625,27 @@ private struct NativeProposals {
   let contextID: UUID
   let editRequested: Bool
   var edit: String?
-  var translations: [String] = []
+  /// The reply ends with a translation it was given, so text after it starts a new paragraph.
+  var endsWithTranslation = false
+}
+
+/// A reply that ended without an error of its own but isn't an answer.
+enum ReplyEndingError: LocalizedError, Equatable {
+  case empty, interrupted
+
+  var errorDescription: String? {
+    switch self {
+    case .empty: "The model finished without writing a reply. Try again."
+    case .interrupted: "The reply was interrupted before it finished. Try again."
+    }
+  }
+
+  /// What a request reports for `error`: nothing for one the user stopped. A cancellation nobody
+  /// asked for, such as the local server going to other work, is a failure like any other.
+  static func reported(_ error: any Error) -> (any Error)? {
+    guard error is CancellationError else { return error }
+    return Task.isCancelled ? nil : ReplyEndingError.interrupted
+  }
 }
 
 enum NativeToolsError: LocalizedError, Equatable {

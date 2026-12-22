@@ -34,6 +34,9 @@ enum CloudModelCapabilities {
     let contextWindow: Int
     let maximumOutputTokens: Int
     var supportsCodex: Bool = false
+    var takesImages: Bool = false
+    /// False for a model that doesn't reason, which may refuse a reasoning setting (`/think`).
+    var reasons: Bool = true
   }
 
   /// Limits for a model Codex lists that has no reviewed entry below.
@@ -43,16 +46,36 @@ enum CloudModelCapabilities {
   // Prefer Luna, then smaller general-purpose models, before larger alternatives.
   // Aliases precede reviewed snapshots. Never infer support from a "gpt-" prefix.
   private static let openAITextModels: [Metadata] = [
-    Metadata(ids: ["gpt-5.6-luna"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, supportsCodex: true),
-    Metadata(ids: ["gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"], contextWindow: 400_000, maximumOutputTokens: 128_000),
-    Metadata(ids: ["gpt-5-mini"], contextWindow: 400_000, maximumOutputTokens: 128_000),
-    Metadata(ids: ["gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"], contextWindow: 1_047_576, maximumOutputTokens: 32_768),
-    Metadata(ids: ["gpt-4o-mini", "gpt-4o-mini-2024-07-18"], contextWindow: 128_000, maximumOutputTokens: 16_384),
-    Metadata(ids: ["gpt-5.6-terra"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, supportsCodex: true),
-    Metadata(ids: ["gpt-5.6-sol", "gpt-5.6"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, supportsCodex: true),
-    Metadata(ids: ["gpt-4.1", "gpt-4.1-2025-04-14"], contextWindow: 1_047_576, maximumOutputTokens: 32_768),
-    Metadata(ids: ["gpt-4o", "gpt-4o-2024-11-20", "gpt-4o-2024-08-06"], contextWindow: 128_000, maximumOutputTokens: 16_384),
+    Metadata(ids: ["gpt-5.6-luna"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, supportsCodex: true, takesImages: true),
+    Metadata(ids: ["gpt-6-luna"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, takesImages: true),
+    Metadata(ids: ["gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"], contextWindow: 400_000, maximumOutputTokens: 128_000, takesImages: true),
+    Metadata(ids: ["gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"], contextWindow: 1_047_576, maximumOutputTokens: 32_768,
+             takesImages: true, reasons: false),
+    Metadata(ids: ["gpt-4o-mini", "gpt-4o-mini-2024-07-18"], contextWindow: 128_000, maximumOutputTokens: 16_384,
+             takesImages: true, reasons: false),
+    Metadata(ids: ["gpt-5.6-terra"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, supportsCodex: true, takesImages: true),
+    Metadata(ids: ["gpt-6.2-sol"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, takesImages: true),
+    Metadata(ids: ["gpt-5.6-sol", "gpt-5.6"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, supportsCodex: true, takesImages: true),
+    Metadata(ids: ["gpt-6.3-astra"], contextWindow: 1_050_000, maximumOutputTokens: 128_000, takesImages: true),
+    Metadata(ids: ["gpt-4.1", "gpt-4.1-2025-04-14"], contextWindow: 1_047_576, maximumOutputTokens: 32_768,
+             takesImages: true, reasons: false),
+    Metadata(ids: ["gpt-4o", "gpt-4o-2024-11-20", "gpt-4o-2024-08-06"], contextWindow: 128_000, maximumOutputTokens: 16_384,
+             takesImages: true, reasons: false),
   ]
+
+  // Limits only: images and tools go by family (`takesImages`, `supportsNativeTools`).
+  private static let anthropicTextModels: [Metadata] = [
+    Metadata(ids: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
+                   "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5", "claude-fable-5",
+                   "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6"],
+             contextWindow: 1_000_000, maximumOutputTokens: 4_096),
+    Metadata(ids: ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-opus-4-5", "claude-opus-4-5-20251101"],
+             contextWindow: 200_000, maximumOutputTokens: 4_096),
+  ]
+
+  private static let geminiTextModels = Metadata(
+    ids: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"],
+    contextWindow: 1_048_576, maximumOutputTokens: 4_096)
 
   // These specialized families require other endpoints/modalities. This is only
   // a negative classification; unrecognized names remain unverified and usable.
@@ -82,11 +105,9 @@ enum CloudModelCapabilities {
       return ClaudeCodeSubscriptionClient.models.contains { $0.id == id }
         ? Metadata(ids: [id], contextWindow: 200_000, maximumOutputTokens: 32_000) : nil
     case .gemini:
-      return visionModelIDs(for: .gemini).contains(id)
-        ? Metadata(ids: [id], contextWindow: 1_048_576, maximumOutputTokens: 4_096) : nil
+      return geminiTextModels.ids.contains(id) ? geminiTextModels : nil
     case .anthropic:
-      return visionModelIDs(for: .anthropic).contains(id)
-        ? Metadata(ids: [id], contextWindow: 200_000, maximumOutputTokens: 4_096) : nil
+      return anthropicTextModels.first { $0.ids.contains(id) }
     case .free:
       guard FreeModelCatalog.ranked.contains(id) else { return nil }
       return FreeModelCatalog.underlyingProvider(id) == nil
@@ -107,7 +128,8 @@ enum CloudModelCapabilities {
     case .chatGPT: openAITextModels.filter(\.supportsCodex).compactMap(\.ids.first)
       + CodexListedModels.shared.models.map(\.id)
     case .claudeCode: ClaudeCodeSubscriptionClient.models.map(\.id)
-    case .anthropic, .gemini: visionModelIDs(for: provider)
+    case .anthropic: anthropicTextModels.flatMap(\.ids)
+    case .gemini: geminiTextModels.ids
     case .free: FreeModelCatalog.ranked
     }
   }
@@ -119,8 +141,8 @@ enum CloudModelCapabilities {
 
   /// True when the model calls tools natively (F32). OpenAI, Codex and Claude Code need a
   /// reviewed entry; Anthropic and Gemini go by family (owner, 2026-10-28), so the models
-  /// each provider lists first are covered: every Claude model, and Gemini 2.5 and 3 text
-  /// models. Gemma and other open models on the Gemini API stay on today's path.
+  /// each provider lists first are covered: every Claude model, and Gemini text models
+  /// since 2.5. Gemma and other open models on the Gemini API stay on today's path.
   static func supportsNativeTools(provider: CloudProviderID, modelID: String,
                                   lacking: [CloudProviderID: Set<String>] = modelsWithoutFunctionCalling) -> Bool {
     let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -128,15 +150,53 @@ enum CloudModelCapabilities {
     switch provider {
     case .openAI, .chatGPT, .claudeCode:
       return metadata(provider: provider, modelID: id) != nil
-    case .anthropic:
-      return id.hasPrefix("claude-") && !id.hasPrefix("claude-2") && !id.hasPrefix("claude-instant")
-    case .gemini:
-      return geminiLatestAliases.contains(id)
-        || (id.hasPrefix("gemini-2.5") || id.hasPrefix("gemini-3")) && !geminiWithoutTools.contains { id.contains($0) }
+    case .anthropic, .gemini:
+      return isCurrentFamily(provider: provider, id: id)
     case .free:
       return FreeModelCatalog.ranked.contains(id)
         && (FreeModelCatalog.underlyingProvider(id) == nil || supportsNativeTools(provider: .gemini, modelID: id, lacking: lacking))
     }
+  }
+
+  /// Every Claude model since Claude 3, and Gemini text models since 2.5. All of them call tools
+  /// and take images, so a new one in these families works the day it ships.
+  private static func isCurrentFamily(provider: CloudProviderID, id: String) -> Bool {
+    switch provider {
+    case .anthropic:
+      id.hasPrefix("claude-") && !id.hasPrefix("claude-2") && !id.hasPrefix("claude-instant")
+    case .gemini:
+      geminiLatestAliases.contains(id)
+        || ["gemini-2.5", "gemini-3", "gemini-4", "gemini-helium"].contains { id.hasPrefix($0) } && !geminiWithoutTools.contains { id.contains($0) }
+    default: false
+    }
+  }
+
+  /// Whether a model takes images. Anthropic and Gemini go by family (owner, 2026-12-21), as their
+  /// tools do. OpenAI and Free models need a reviewed ID; the subscriptions follow their own lists.
+  static func takesImages(provider: CloudProviderID, modelID: String) -> Bool {
+    let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch provider {
+    case .openAI:
+      return metadata(provider: .openAI, modelID: id)?.takesImages == true
+    case .anthropic, .gemini:
+      return isCurrentFamily(provider: provider, id: id)
+    case .chatGPT:
+      // Codex's own list says which models take images; caches written before it was
+      // recorded count as text-only until the next refresh.
+      return CodexListedModels.shared.model(id: id)?.inputModalities?.contains("image") == true
+    case .claudeCode:
+      // Each alias resolves to the plan's newest model of its tier, all of which take images.
+      return ClaudeCodeSubscriptionClient.models.contains { $0.id == id }
+    case .free:
+      // Apple's cloud model stays text-only until image input is confirmed live (F34).
+      return FreeModelCatalog.ranked.contains(id) && FreeModelCatalog.underlyingProvider(id) == .gemini
+        && takesImages(provider: .gemini, modelID: id)
+    }
+  }
+
+  /// Whether `/think` may send a reasoning setting: every OpenAI model but the reviewed ones that don't reason.
+  static func reasons(openAIModel id: String) -> Bool {
+    metadata(provider: .openAI, modelID: id)?.reasons != false
   }
 
   static func compatibility(provider: CloudProviderID, modelID: String) -> CloudModelCompatibility {

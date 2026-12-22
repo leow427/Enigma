@@ -113,7 +113,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     return ["-m", model.fileURL.path, "--mmproj", config.projectorURL.path,
             "--host", "127.0.0.1", "--port", String(port), "--api-key", key, "--alias", alias,
             "--ctx-size", String(model.contextWindow), "--parallel", "1", "--offline", "--no-webui",
-            "--jinja", "--no-context-shift", "--cache-ram", "0", "--reasoning-budget", "-1",
+            "--jinja", "--no-context-shift", "--cache-ram", "0",
+            "--ctx-checkpoints", String(LocalFileRuntime.contextCheckpoints), "--reasoning-budget", "-1",
             "--fit", "off"] + imageArguments(for: model.catalogDescriptor.flatMap {
               // Installs still on a runtime before the image-batch cap keep its defaults.
               ($0.runtimeBuild ?? 0) >= imageBatchCapBuild ? $0.resolvedProfile : nil
@@ -150,6 +151,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     _ = try Self.preparationBudget(messages: messages, image: image, model: model)
     let id = UUID()
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    try Task.checkCancellation()
     if activeID != nil { await unload() }
     idleTask?.cancel()
     idleID = nil
@@ -213,6 +216,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
                         temperature: Float, continuation: AsyncThrowingStream<String, Error>.Continuation) async {
     let id = UUID()
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    guard !Task.isCancelled else { continuation.finish(throwing: CancellationError()); return }
     // Replacing a cancelled consumer cannot race its cleanup into the new child.
     if activeID != nil { await unload() }
     idleTask?.cancel()
@@ -315,6 +320,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     var diagnostic: [String: CodexValue] = ["limit": .number(Double(fileMaximumTokens)),
       "context": .number(Double(fileContextOverride ?? LocalFileRuntime.contextWindow(for: model)))]
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    try Task.checkCancellation()
     if activeID != nil { await unload() }
     idleTask?.cancel()
     idleID = nil
@@ -387,15 +394,21 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   /// Stopping a step that is already streaming closes its request and keeps the server.
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
                                requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    streamTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool, temperature: 0)
+  }
+
+  nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
+                               requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     AsyncThrowingStream { continuation in
-      let task = Task { await self.generateTools(messages: messages, tools: tools, model: model,
-                                                 requiredTool: requiredTool, continuation: continuation) }
+      let task = Task { await self.generateTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool,
+                                                 temperature: temperature, continuation: continuation) }
       continuation.onTermination = { @Sendable _ in task.cancel() }
     }
   }
 
   private func generateTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                             requiredTool: String?, continuation: AsyncThrowingStream<LocalToolStreamEvent, Error>.Continuation) async {
+                             requiredTool: String?, temperature: Double,
+                             continuation: AsyncThrowingStream<LocalToolStreamEvent, Error>.Continuation) async {
     let maximumTokens = messages.first?.extendedThinking == true ? max(fileMaximumTokens, 2_048) : fileMaximumTokens
     let required = requiredTool.flatMap { name in tools.contains { $0.name == name } ? name : nil }
     let prefix = ToolPrefix(messages, tools)
@@ -405,6 +418,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     }
     let id = UUID()
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    guard !Task.isCancelled else { continuation.finish(throwing: CancellationError()); return }
     if activeID != nil { await unload() }
     idleTask?.cancel()
     idleID = nil
@@ -418,7 +433,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         }
         let session = try await load(model, requestID: id)
         let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
-          maximumTokens: maximumTokens, stream: true, cachePrompt: true, requiresTool: required != nil)
+          maximumTokens: maximumTokens, stream: true, cachePrompt: true, requiresTool: required != nil, temperature: temperature)
         let template = try await toolJSON(path: "apply-template", payload: payload, session: session, task: "request")
         guard let prompt = template["prompt"].string else {
           throw FileModeError.operation("The local runtime did not return a rendered tool template.")

@@ -1533,8 +1533,9 @@ struct AppShellView: View {
       return
     }
     // Auto's cloud pick, not the Cloud-mode choice: for Free models they differ (F34).
+    let typedID = cloudSettings.preferredModelID.trimmingCharacters(in: .whitespacesAndNewlines)
     var cloudText = cloudSettings.isConfigured
-      ? CloudModel(id: cloudSettings.preferredModelID, displayName: cloudSettings.preferredModelID,
+      ? CloudModel(id: typedID, displayName: typedID,
                    provider: cloudSettings.preferredProvider).screenModel : nil
     if let route = automatic?.route, route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID) {
       cloudText = CloudModel(id: route.modelID, displayName: route.modelID, provider: provider).screenModel

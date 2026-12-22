@@ -199,7 +199,9 @@ says so ("Regenerate reply and remove later messages"):
   that turn (see [Compaction](#compaction)), or during the welcome tour.
 - It replays the same text and `/think` choice on the current route; Auto
   routes again. It searches again only if the old reply searched, and never
-  adds a search the old reply didn't have.
+  adds a search the old reply didn't have. A local model with tools normally picks
+  the likeliest words, so the same question gets the same answer; a regenerated one
+  is sampled at temperature 0.7 instead.
 - The old reply, and anything after it, stays in the chat and on disk until the
   new reply's first token; meanwhile it's hidden. A failure, or Stop, before that token puts it
   back and shows the error as usual. Once the new reply starts, the old one is
@@ -517,8 +519,13 @@ their own paths.
   card. `NativeTools.logger` (category `NativeTools`) logs each flagged turn's
   route, the tools offered and each tool called, never text, queries,
   arguments or results.
-- When the request ends, `applyNativeProposals` turns a proposed edit into the
-  reply's revision block and appends translations to it.
+- `receiveNativeProposal` adds a translation to the reply at once. When the
+  request ends, also with an error, `applyNativeProposals` turns a proposed edit
+  into the reply's revision block; after Stop it doesn't.
+- Every route ends in `finishGeneration`, which fails a reply that has no text,
+  revision or weather card, so a regenerated one puts the old reply back.
+  `/compact` and File Mode are exempt. A cancellation nobody asked for counts as
+  a failure too (`ReplyEndingError`).
 - While you type in Local or Auto with a flagged local model, `AppShellView`
   calls `warmNativeTurn` on each draft change. It builds the next turn's
   toolbox and history around an empty prompt and calls
@@ -724,7 +731,8 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   size** (see [Local-Model-Selection.md](Local-Model-Selection.md#context-size)).
   Imported models use their vision configuration, then a 4,096-token
   fallback.
-- The output reserve is 512 tokens, or 2,048 with **/think**.
+- The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
+  model may think with 1,024, so there is always room for an answer.
 - Text-only models run in the embedded engine (`LlamaCPPModelEngine.swift` and
   `Packages/LlamaBridge`). Tokens are counted exactly with the model's chat
   template, the context is capped at the model's training context, and one spare

@@ -174,7 +174,10 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
   var physicalBatchSize: Int { usesNonCausalImageAttention ? 1024 : Self.defaultPhysicalBatch }
   var imageMaxTokens: Int { usesNonCausalImageAttention ? 1024 : 4096 }
 
-  /// Compute buffer, one image and the server. A larger physical batch reserves
+  /// Compute buffer, one image, the server and its two copies of the sliding layers or recurrent
+  /// state (`LocalFileRuntime.contextCheckpoints`): 640 MiB on Gemma 4 12B. Gemma 4 31B's two are
+  /// 1,600 MiB, so a long chat on it can pass the estimate by about 0.75 GiB. The copies aren't added
+  /// to the estimate, since installed packages keep the one they were validated with. A larger physical batch reserves
   /// logits for every extra token: 1_048_576 bytes is one F32 logits row of
   /// Gemma 4's 262,144-token vocabulary.
   var runtimeReserve: Int64 {

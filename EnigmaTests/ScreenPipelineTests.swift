@@ -38,6 +38,7 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(vision.requests.count, 2)
     XCTAssertEqual(fixture.chat.messages.last?.searchSources, [PipelineSearch.source])
     XCTAssertEqual(fixture.chat.messages.first?.turnKind, .screen, "Not offered for Regenerate (F3)")
+    XCTAssertEqual(fixture.chat.messages.last?.origin?.modelName, fixture.visual.displayName, "Not the package's ID")
 
     let plain = try makeFixture(withVision: true, automaticSearch: true)
     screenshot.ocrText = "Search the web for today's breaking news"
@@ -670,6 +671,7 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.vision.imageCount, 1)
     XCTAssertEqual(fixture.chat.messages.filter { $0.role == .user }.count, 1)
     XCTAssertEqual(fixture.chat.screenRouteDecision?.model?.isLocal, true)
+    XCTAssertEqual(fixture.chat.messages.last?.origin?.modelName, fixture.visual.displayName, "Not the package's ID")
     let unloaded = await fixture.engine.unloads
     XCTAssertEqual(unloaded, 1)
   }

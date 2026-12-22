@@ -118,7 +118,12 @@ selection adds two tools, and the model decides:
   text** card as an **/edit** reply's, and replacing the selection still takes
   your click on **Replace text**.
 - `propose_translation(text, language)` when you ask for a translation. The
-  translation is added to the reply as text, never a card.
+  translation is added to the reply as text as soon as the model gives it, never
+  a card, and anything more the model writes follows it.
+
+If the reply then fails, or the model writes nothing more, the revision or
+translation is kept. A revision kept after a failure never replaces the
+selection on its own, whatever the setting.
 
 A question about the selection gets an ordinary answer. Typing **/edit** or
 **/translate** still works, and makes the model call that tool; a typed
@@ -454,7 +459,7 @@ selection may shape the query.
   (`Enigma/Chat/SelectionTools.swift`) defines `propose_edit` and
   `propose_translation`; `submitNative` turns a proposed edit into the same
   revision block, so the card, the saved chat and later **/edit** requests read
-  it as they read a typed **/edit**'s, and appends translations to the reply.
+  it as they read a typed **/edit**'s. A translation joins the reply as it arrives.
   `NativeToolPlan.editRequested` marks a typed **/edit**, the only kind that may
   paste automatically. Messages store contexts in memory only;
   they aren't part of the saved chat format. `SelectionEditingSettings` holds the

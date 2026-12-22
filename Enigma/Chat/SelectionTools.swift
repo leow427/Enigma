@@ -55,7 +55,7 @@ struct SelectionTools: AgentToolbox {
         return AgentToolResult(text: "Invalid tool arguments: language is required.", success: false)
       }
       await onProposal(SelectionProposal(text: text, language: language))
-      return AgentToolResult(text: "The translation is shown to the user after your reply. Don't repeat it.", success: true)
+      return AgentToolResult(text: "The user can already read the translation. Don't repeat or introduce it. Write more only if they asked for something else.", success: true)
     }
     await onProposal(SelectionProposal(text: text, language: nil))
     return AgentToolResult(text: "The revised text is shown to the user in a card. Briefly say what you changed; don't repeat the text.", success: true)

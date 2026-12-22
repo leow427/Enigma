@@ -39,7 +39,7 @@ final class ScreenProviderTests: XCTestCase {
       let transport = ScreenTestTransport()
       let registry = CloudProviderRegistry(credentialStore: ScreenTestCredentialStore(keys: [provider: "fixture"]), transport: transport)
       for mode in [ChatMode.local, .cloud] {
-        var request = ChatRequest(sessionID: UUID(), messages: messages, route: Route(mode: mode, providerID: provider.rawValue, modelID: CloudModelCapabilities.visionModelIDs(for: provider)[0], usesNetwork: true), image: image)
+        var request = ChatRequest(sessionID: UUID(), messages: messages, route: Route(mode: mode, providerID: provider.rawValue, modelID: CloudModelCapabilities.reviewedModelIDs(for: provider)[0], usesNetwork: true), image: image)
         request.allowsCloudImages = mode == .local
         do {
           for try await _ in registry.provider(for: provider).stream(request) {}
@@ -68,7 +68,7 @@ final class ScreenProviderTests: XCTestCase {
         }
       })
       let registry = CloudProviderRegistry(credentialStore: ScreenTestCredentialStore(keys: [provider: "fixture"]), transport: transport)
-      let request = ChatRequest(sessionID: UUID(), messages: messages, route: Route(mode: .cloud, providerID: provider.rawValue, modelID: CloudModelCapabilities.visionModelIDs(for: provider)[0], usesNetwork: true), image: image, allowsCloudImages: true)
+      let request = ChatRequest(sessionID: UUID(), messages: messages, route: Route(mode: .cloud, providerID: provider.rawValue, modelID: CloudModelCapabilities.reviewedModelIDs(for: provider)[0], usesNetwork: true), image: image, allowsCloudImages: true)
       for try await _ in registry.provider(for: provider).stream(request) {}
       let wire = try XCTUnwrap(transport.streamRequests.first?.httpBody)
       let object = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
@@ -92,7 +92,7 @@ final class ScreenProviderTests: XCTestCase {
       let registry = CloudProviderRegistry(credentialStore: ScreenTestCredentialStore(keys: [provider: "fixture"]), transport: transport)
       for enabled in [true, false] {
         let request = ChatRequest(sessionID: UUID(), messages: [ThinkCommand.message(enabled ? "/think solve" : "solve")],
-          route: Route(mode: .cloud, providerID: provider.rawValue, modelID: CloudModelCapabilities.visionModelIDs(for: provider)[0], usesNetwork: true))
+          route: Route(mode: .cloud, providerID: provider.rawValue, modelID: CloudModelCapabilities.reviewedModelIDs(for: provider)[0], usesNetwork: true))
         for try await _ in registry.provider(for: provider).stream(request) {}
         let wire = try XCTUnwrap(transport.streamRequests.last?.httpBody)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
@@ -107,6 +107,30 @@ final class ScreenProviderTests: XCTestCase {
     }
     XCTAssertEqual(CodexThinkingCapacity.high.forExtendedThinking, .xhigh)
     XCTAssertEqual(CodexThinkingCapacity.ultra.forExtendedThinking, .ultra)
+  }
+
+  /// gpt-4.1 and gpt-4o don't reason, so /think sends them no reasoning setting.
+  func testThinkSendsNoReasoningToOpenAIModelsWithoutIt() async throws {
+    let transport = ScreenTestTransport(streamHandler: { _ in
+      AsyncThrowingStream { c in
+        c.yield(.response(statusCode: 200)); c.yield(.data(Data("data: {\"type\":\"response.completed\"}\n\n".utf8))); c.finish()
+      }
+    })
+    let registry = CloudProviderRegistry(credentialStore: ScreenTestCredentialStore(keys: [.openAI: "fixture"]), transport: transport)
+    for (id, reasons) in [("gpt-4.1-mini", false), ("gpt-4o", false), ("gpt-5.6-luna", true), ("gpt-6-luna", true), ("gpt-typed-by-hand", true)] {
+      let request = ChatRequest(sessionID: UUID(), messages: [ThinkCommand.message("/think solve")],
+        route: Route(mode: .cloud, providerID: CloudProviderID.openAI.rawValue, modelID: id, usesNetwork: true))
+      func body() throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(transport.streamRequests.last?.httpBody)) as? [String: Any])
+      }
+      for try await _ in registry.provider(for: .openAI).stream(request) {}
+      XCTAssertEqual(try body()["reasoning"] != nil, reasons, id)
+      // Ordinary chats offer tools.
+      let provider = try XCTUnwrap(registry.provider(for: .openAI) as? any ToolCallingChatProvider)
+      for try await _ in provider.stream(request, toolbox: SampleToolbox()) {}
+      XCTAssertNotNil(try body()["tools"], id)
+      XCTAssertEqual(try body()["reasoning"] != nil, reasons, "\(id) with tools")
+    }
   }
 
   func testThinkingIsPerRequestAndReservesSpaceBeforeGeneration() throws {
@@ -129,7 +153,8 @@ final class ScreenProviderTests: XCTestCase {
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: wire.httpBody!) as? [String: Any])
       XCTAssertEqual((body["chat_template_kwargs"] as? [String: Bool])?["enable_thinking"], enabled)
       XCTAssertEqual(body["max_tokens"] as? Int, enabled ? 2048 : 512)
-      XCTAssertEqual(body["reasoning_budget"] as? Int, enabled ? 1024 : 0)
+      XCTAssertEqual(body["reasoning_budget_tokens"] as? Int, enabled ? 1024 : nil)
+      XCTAssertNil(body["reasoning_budget"], "llama-server ignores this name")
     }
     let stored = try JSONEncoder().encode(thinking)
     XCTAssertNil(try JSONDecoder().decode(ChatMessage.self, from: stored).extendedThinking)

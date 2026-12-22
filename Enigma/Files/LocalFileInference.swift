@@ -17,8 +17,14 @@ enum LocalFileRuntime {
     }
     return ["-m", model.fileURL.path, "--host", "127.0.0.1", "--port", String(port), "--api-key", key,
       "--alias", alias, "--ctx-size", String(contextWindow(for: model)), "--parallel", "1", "--offline",
-      "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "0", "--reasoning-budget", "-1", "--fit", "off"]
+      "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "0", "--ctx-checkpoints", String(contextCheckpoints),
+      "--reasoning-budget", "-1", "--fit", "off"]
   }
+
+  /// How many copies of a sliding-window or hybrid model's memory the server keeps, to go back to
+  /// where a chat's next turn starts. Its own default of 32 can hold several GB on Gemma 4.
+  /// `LocalMultimodalProfile.runtimeReserve` covers two, except on Gemma 4 31B.
+  static let contextCheckpoints = 2
 
   static func contextWindow(for model: LocalModel) -> Int {
     // The window chosen for this Mac (F35), else the package's.
@@ -37,13 +43,16 @@ enum LocalFileRuntime {
   /// stable prefix the server can reuse; File Mode sends neither.
   static func payload(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], alias: String,
                       maximumTokens: Int = 1_024, stream: Bool = false, cachePrompt: Bool = false,
-                      requiresTool: Bool = false) throws -> CodexValue {
+                      requiresTool: Bool = false, temperature: Double = 0) throws -> CodexValue {
     let encoded = try JSONEncoder().encode(messages)
-    return .object(["model": .string(alias), "messages": try JSONDecoder().decode(CodexValue.self, from: encoded),
+    let thinks = messages.first?.extendedThinking == true
+    var body: [String: CodexValue] = ["model": .string(alias), "messages": try JSONDecoder().decode(CodexValue.self, from: encoded),
       "tools": .array(tools.map(\.llama)), "tool_choice": .string(requiresTool ? "required" : "auto"), "parallel_tool_calls": .bool(false),
-      "chat_template_kwargs": .object(["enable_thinking": .bool(messages.first?.extendedThinking == true)]),
-      "reasoning_budget": .number(messages.first?.extendedThinking == true ? 1_024 : 0),
-      "stream": .bool(stream), "max_tokens": .number(Double(maximumTokens)), "temperature": .number(0), "cache_prompt": .bool(cachePrompt)])
+      "chat_template_kwargs": .object(["enable_thinking": .bool(thinks)]),
+      "stream": .bool(stream), "max_tokens": .number(Double(maximumTokens)), "temperature": .number(temperature), "cache_prompt": .bool(cachePrompt)]
+    // Half the reply's tokens, so an answer always has room. Without /think, `enable_thinking` is enough.
+    if thinks { body["reasoning_budget_tokens"] = .number(Double(ThinkCommand.localThinkingTokens)) }
+    return .object(body)
   }
 
   static func response(_ data: Data) throws -> AgentInferenceMessage {
@@ -95,7 +104,8 @@ struct LocalToolStreamAssembler {
 
   /// The finished message. A stream that never finished (cut, or still mid-call) throws.
   /// As on plain turns, an answer that reaches the output limit simply ends there; a call
-  /// it cut off never runs.
+  /// it cut off never runs. One with neither text nor a call can still end a turn that proposed a
+  /// revision; whether the whole reply is empty is the chat's to say (`finishGeneration`).
   func finish() throws -> AgentInferenceMessage {
     guard let finishReason else { throw CloudProviderError.streamEndedUnexpectedly }
     guard ["stop", "tool_calls", "length"].contains(finishReason) else {
@@ -110,9 +120,6 @@ struct LocalToolStreamAssembler {
         throw AgentToolError.invalidResponse("The local model sent a tool call without a name. Nothing from that reply was run.")
       }
       return AgentToolCall(id: call.id ?? "call\(index)", function: .init(name: call.name, arguments: call.arguments))
-    }
-    guard !content.isEmpty || !toolCalls.isEmpty else {
-      throw AgentToolError.invalidResponse("The local model returned an empty reply. Try again.")
     }
     return AgentInferenceMessage(role: "assistant", content: content.isEmpty ? nil : content,
                                  toolCalls: toolCalls.isEmpty ? nil : toolCalls)
