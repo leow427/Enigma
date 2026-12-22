@@ -585,7 +585,7 @@ final class FreeModelsTests: XCTestCase {
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     let consent = ScreenUploadConsent(attachment: try ScreenAttachment(image: NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: NSSize(width: 4, height: 4))), provider: .free)
     XCTAssertTrue(consent.explanation.contains("Google (Gemini's free tier)"))
-    XCTAssertTrue(consent.explanation.contains("On Google's free tier, prompts may be used to improve Google's products."))
+    XCTAssertTrue(consent.explanation.contains("On the free tier, Google may use it to improve its products."))
   }
 
   // Repointed in Task 6: the Settings row now ships, so Free models is offered.
