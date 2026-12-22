@@ -98,6 +98,10 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     let empty = await placeTool(FakePlaces(), location: chicago, recorder: Recorder())
       .execute(name: "find_places", arguments: .object(["query": .string("coffee")]))
     XCTAssertEqual(empty.text, "No places found.")
+    let offline = await placeTool(FakePlaces(error: URLError(.notConnectedToInternet)), location: chicago, recorder: Recorder())
+      .execute(name: "find_places", arguments: .object(["query": .string("coffee")]))
+    XCTAssertEqual(offline.text, "Apple Maps couldn't be reached, so nothing is known about places there.",
+                   "A failure isn't an empty town")
   }
 
   func testGetWeatherNearUser() async throws {

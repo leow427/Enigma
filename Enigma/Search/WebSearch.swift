@@ -12,7 +12,7 @@ enum EvidenceKind: String, Codable, Sendable { case article, snippet, wikipedia,
 
 struct WebSearchResult: Equatable, Sendable {
   let source: WebSearchSource
-  let snippets: [String]
+  var snippets: [String]
   var site: String? = nil
   var published: Date? = nil
   var kind: EvidenceKind = .article
