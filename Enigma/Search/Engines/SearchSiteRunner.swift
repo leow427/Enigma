@@ -1,13 +1,8 @@
 import Foundation
 
-struct SiteRunResult: Equatable, Sendable {
-  var outcomes: [SearchEngineID: EngineOutcome]
-  var wikipedia: WikipediaOutcome
-}
-
-/// Queries the search sites for one search (spec §2). Every engine it's given, plus Wikipedia when
-/// asked, starts at once with its own time limit. The owner's lineup has no backup site, so there is
-/// no Startpage rule (decision D33).
+/// Queries the search sites for one search (spec §2). Every engine it's given starts at once with
+/// its own time limit; Wikipedia is asked separately, so pages never wait for it. The owner's
+/// lineup has no backup site, so there is no Startpage rule (decision D33).
 struct SearchSiteRunner: Sendable {
   static let primaryTimeout: Duration = .seconds(2)
 
@@ -28,47 +23,33 @@ struct SearchSiteRunner: Sendable {
     self.clock = clock
   }
 
-  private enum Lane: Sendable {
-    case engine(SearchEngineID, EngineOutcome)
-    case wikipedia(WikipediaOutcome)
+  func run(_ query: EngineQuery) async -> [SearchEngineID: EngineOutcome] {
+    await withTaskGroup(of: (SearchEngineID, EngineOutcome).self) { group in
+      for (id, engine) in engines {
+        group.addTask { (id, await runEngine(id, engine, query)) }
+      }
+      return await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
+    }
   }
 
-  func run(_ query: EngineQuery, includeWikipedia: Bool, preferredLanguages: [String]) async -> SiteRunResult {
-    await withTaskGroup(of: Lane.self) { group in
-      for (id, engine) in engines {
-        group.addTask { .engine(id, await runEngine(id, engine, query)) }
-      }
-      if includeWikipedia {
-        group.addTask {
-          let outcome = await withTimeout { await wikipedia.lookup(query.text, preferredLanguages: preferredLanguages,
-                                                                  using: client) }
-          return .wikipedia(outcome ?? .failed)
-        }
-      }
-      var result = SiteRunResult(outcomes: [:], wikipedia: .none)
-      for await lane in group {
-        switch lane {
-        case .engine(let id, let outcome): result.outcomes[id] = outcome
-        case .wikipedia(let outcome): result.wikipedia = outcome
-        }
-      }
-      return result
-    }
+  func lookUpWikipedia(_ query: String, preferredLanguages: [String]) async -> WikipediaOutcome {
+    await withTimeout { await wikipedia.lookup(query, preferredLanguages: preferredLanguages, using: client) } ?? .failed
   }
 
   /// One site: skipped while cooling down, paced, timed out, and its outcome recorded. A run
   /// cancelled from outside, a skip, a timeout and a network error record nothing (D37, D41, D45, D47).
   private func runEngine(_ id: SearchEngineID, _ engine: any SearchEngine, _ query: EngineQuery) async -> EngineOutcome {
-    if await health.isCoolingDown(id) { return .failed }
+    // Both skips are reported as rate limited, so the user hears "limiting requests" rather than to
+    // check their connection, and nothing is recorded.
+    if await health.isCoolingDown(id) { return .rateLimited }
     // A query the site just challenged isn't sent again for a minute (D45).
     let fingerprint = query.text.hashValue
-    // Reported as rate limited, so the user hears "limiting requests", and nothing is recorded.
     if await health.isSkipped(id, query: fingerprint) { return .rateLimited }
     let delay = await health.reservePacingSlot(id)
     if delay > .zero {
       do { try await clock.sleep(for: delay) } catch { return .failed }
       // Another search may have hit a block, or challenged this query, while this one waited.
-      if await health.isCoolingDown(id) { return .failed }
+      if await health.isCoolingDown(id) { return .rateLimited }
       if await health.isSkipped(id, query: fingerprint) { return .rateLimited }
     }
     guard !Task.isCancelled else { return .failed }

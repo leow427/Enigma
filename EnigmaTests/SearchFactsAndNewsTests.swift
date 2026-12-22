@@ -24,9 +24,9 @@ final class SearchFactsAndNewsTests: XCTestCase {
                                          "uselang": "en", "type": "item", "limit": "1", "format": "json"])
     XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), WikipediaSearch.userAgent)
     XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
-    XCTAssertEqual(Self.query(WikidataFacts.sitelinkRequest(title: "Rust (programming language)", language: "de")),
+    XCTAssertEqual(Self.query(WikidataFacts.entityRequest(title: "Rust (programming language)", language: "de")),
                    ["action": "wbgetentities", "sites": "dewiki", "titles": "Rust (programming language)",
-                    "props": "info", "format": "json"])
+                    "props": "labels|descriptions|claims", "languages": "de|en", "format": "json"])
     XCTAssertEqual(Self.query(WikidataFacts.entityRequest(id: "Q575650", language: "de"))["languages"], "de|en")
   }
 
@@ -36,8 +36,8 @@ final class SearchFactsAndNewsTests: XCTestCase {
     XCTAssertEqual(WikidataFacts.parseSearch(try json("wikidata-search.json")), "Q575650")
     XCTAssertNil(WikidataFacts.parseSearch(["search": [] as [Any]]))
     XCTAssertNil(WikidataFacts.parseSearch(["search": [["id": "P31"]]]), "Only items")
-    XCTAssertEqual(WikidataFacts.parseSitelink(["entities": ["Q575650": ["id": "Q575650"]]]), "Q575650")
-    XCTAssertNil(WikidataFacts.parseSitelink(["entities": ["-1": ["missing": ""]]]))
+    XCTAssertEqual(WikidataFacts.parseItemID(["entities": ["Q575650": ["id": "Q575650"]]]), "Q575650")
+    XCTAssertNil(WikidataFacts.parseItemID(["entities": ["-1": ["missing": ""]]]))
   }
 
   private func facts(_ fixture: String, id: String) throws -> WikidataEntityFacts {
@@ -134,14 +134,12 @@ final class SearchFactsAndNewsTests: XCTestCase {
 
   func testLookupFallsBackToTheWikipediaTitle() async throws {
     let client = FakeSearchHTTPClient()
-    let sitelink = try JSONSerialization.data(withJSONObject: ["entities": ["Q575650": ["id": "Q575650"]]])
-    client.stub(WikidataFacts.sitelinkRequest(title: "Rust (programming language)", language: "en").url!,
-                .response(status: 200, body: sitelink))
-    client.stub(WikidataFacts.entityRequest(id: "Q575650", language: "en").url!,
+    client.stub(WikidataFacts.entityRequest(title: "Rust (programming language)", language: "en").url!,
                 .response(status: 200, body: SearchFixture.data("wikidata-entity-rust.json")))
     let found = await WikidataFacts().lookup(entity: nil, wikipediaTitle: "Rust (programming language)",
                                              preferredLanguages: ["en"], using: client)
     XCTAssertEqual(found?.label, "Rust")
+    XCTAssertEqual(client.requests.count, 2, "The item with its claims, then the labels")
     // The labels call failed: the version type, an item, is left out; plain values stay.
     XCTAssertEqual(found?.facts.first { $0.property == "software version" }?.values.first,
                    "1.99.1 (2026-10-15; current)")
@@ -149,13 +147,12 @@ final class SearchFactsAndNewsTests: XCTestCase {
 
   func testAWikipediaStyleEntityUsesItsSitelinkFirst() async throws {
     let client = FakeSearchHTTPClient()
-    let sitelink = try JSONSerialization.data(withJSONObject: ["entities": ["Q17118377": ["id": "Q17118377"]]])
-    client.stub(WikidataFacts.sitelinkRequest(title: "Swift (programming language)", language: "en").url!,
-                .response(status: 200, body: sitelink))
-    _ = await WikidataFacts().lookup(entity: "Swift (programming language)", wikipediaTitle: nil,
-                                     preferredLanguages: ["en"], using: client)
+    client.stub(WikidataFacts.entityRequest(title: "Swift (programming language)", language: "en").url!,
+                .response(status: 200, body: SearchFixture.data("wikidata-entity-rust.json")))
+    let found = await WikidataFacts().lookup(entity: "Swift (programming language)", wikipediaTitle: nil,
+                                             preferredLanguages: ["en"], using: client)
+    XCTAssertNotNil(found)
     XCTAssertEqual(Self.query(client.requests[0])["titles"], "Swift (programming language)")
-    XCTAssertEqual(Self.query(client.requests[1])["ids"], "Q17118377")
     XCTAssertEqual(WikidataFacts.withoutQualifier("Swift (programming language)"), "Swift")
     XCTAssertEqual(WikidataFacts.withoutQualifier("Japan"), "Japan")
   }

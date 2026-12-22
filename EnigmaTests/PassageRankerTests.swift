@@ -112,6 +112,12 @@ final class PassageRankerTests: XCTestCase {
     XCTAssertTrue(PassageRanker.contentLemmas("what is it?").isEmpty)
   }
 
+  func testTheUSIsACountryButUsIsAStopWord() {
+    XCTAssertEqual(PassageRanker.contentLemmas("Who is the US president?"), ["u.s.", "president"])
+    XCTAssertEqual(PassageRanker.contentLemmas("Who is the U.S. president?"), ["u.s.", "president"])
+    XCTAssertEqual(PassageRanker.contentLemmas("Who is the us president?"), ["president"])
+  }
+
   func testBM25OrdersRelevantPassageFirst() {
     let pages = PassageRanker.score([[
       passage("The weather in the region is mild for most of the year, with occasional storms.", order: 0),
