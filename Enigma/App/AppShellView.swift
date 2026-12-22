@@ -539,7 +539,7 @@ struct AppShellView: View {
       welcomeSetup.start(hasInstalledModels: !localChat.installedModels.isEmpty)
       #if !DEBUG
       if !TestHost.isActive {
-        permissionsAgain = PermissionUpdateCleanup.run(
+        permissionsAgain = await PermissionUpdateCleanup.run(
           defaults: EnigmaStorage.defaults, signer: PermissionUpdateCleanup.currentSigner(),
           usedBefore: welcomeSetup.wasCompletedBeforeLaunch, isGranted: { $0.isGranted }, reset: MacPermission.resetEntry)
       }
@@ -1049,7 +1049,9 @@ struct AppShellView: View {
       }
       Task { await localChat.applySelectionRevision(messageID: id) }
     case .approveSend:
-      if let approval = messages.pendingSend, !messages.answer(true, to: approval.id) { GuidedTour.shared.approvalIgnored() }
+      // Without a card, as when the example couldn't start, the tour still moves on.
+      guard let approval = messages.pendingSend else { return GuidedTour.shared.stepFinished() }
+      if !messages.answer(true, to: approval.id) { GuidedTour.shared.approvalIgnored() }
     }
   }
 

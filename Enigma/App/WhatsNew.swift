@@ -62,9 +62,9 @@ final class WhatsNew: ObservableObject {
               notes: ReleaseNote.load(from: ReleaseNote.bundledDirectory))
   }
 
-  /// `notes` are every bundled note; only those since the last version seen
-  /// are kept.
-  init(version: String, build: String, notes: [ReleaseNote], defaults: UserDefaults? = EnigmaStorage.defaults) {
+  /// `notes` are every bundled note, read only for someone on a newer build;
+  /// only those since the last version seen are kept.
+  init(version: String, build: String, notes bundled: @autoclosure () -> [ReleaseNote], defaults: UserDefaults? = EnigmaStorage.defaults) {
     self.version = version
     self.build = build
     self.defaults = defaults
@@ -73,10 +73,11 @@ final class WhatsNew: ObservableObject {
     let isExistingUser = lastBuild != nil || defaults?.bool(forKey: WelcomeSetup.completedKey) == true
     // Without a saved version, only the running version's notes are known to be new.
     let lastVersion = lastBuild == nil ? nil : defaults?.string(forKey: Self.lastSeenVersionKey)
-    self.notes = isExistingUser && isNewBuild ? notes.filter { note in
+    let notes = isExistingUser && isNewBuild ? bundled() : []
+    self.notes = notes.filter { note in
       !ReleaseNote.isNewer(note.version, than: version)
         && (lastVersion.map { ReleaseNote.isNewer(note.version, than: $0) } ?? (note.version == version))
-    }.sorted { ReleaseNote.isNewer($0.version, than: $1.version) } : []
+    }.sorted { ReleaseNote.isNewer($0.version, than: $1.version) }
     showsButton = !self.notes.isEmpty
     if !showsButton {
       // A fresh install, or an update with nothing to read, is already seen.

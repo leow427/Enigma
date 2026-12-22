@@ -236,6 +236,7 @@ final class EnigmaCharacterController: ObservableObject {
   func stageDidDisappear() {
     isPresent = false
     lastFrameTime = nil
+    model.cancelDrag()
   }
 
   func pointerMoved(to point: CGPoint?) {
@@ -300,6 +301,7 @@ final class EnigmaCharacterController: ObservableObject {
       hideCheckScheduled = false
       guard isPresent, pendingTransition == nil, let id = activeSlot, !laidOutSlots.contains(id) else { return }
       isPresent = false
+      model.cancelDrag()
       // Redraw once without the character, even with the timeline paused,
       // and let the timeline rest.
       objectWillChange.send()
@@ -324,6 +326,7 @@ final class EnigmaCharacterController: ObservableObject {
       guard move == moveCount, isPresent, pendingTransition != nil, let id = activeSlot,
             !laidOutSlots.contains(id) else { return }
       isPresent = false
+      model.cancelDrag()
       objectWillChange.send()
       if activity != neededActivity { activity = neededActivity }
     }

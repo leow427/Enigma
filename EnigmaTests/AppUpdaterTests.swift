@@ -118,6 +118,16 @@ final class AppUpdaterTests: XCTestCase {
     XCTAssertEqual(AppUpdater.lastCheckedText(now - 300, now: now, locale: locale), "Last checked 5 minutes ago")
   }
 
+  func testTheVersionRowSaysWhyCheckNowIsOff() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func text(_ pending: PendingUpdate?) -> String {
+      AppUpdater.statusText(pending: pending, lastChecked: now - 300, now: now, locale: Locale(identifier: "en_US"))
+    }
+    XCTAssertEqual(text(nil), "Last checked 5 minutes ago")
+    XCTAssertEqual(text(PendingUpdate(version: "0.14.0", stage: .available)), "Last checked 5 minutes ago")
+    XCTAssertEqual(text(PendingUpdate(version: "0.14.0", stage: .readyToInstall)), "0.14.0 is ready. Restart to update.")
+  }
+
   // MARK: Menu bar
 
   private func makeMenu(_ fake: FakeUpdaterBackend) -> (AppUpdater, MenuBarController, NSMenu) {

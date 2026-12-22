@@ -22,7 +22,9 @@ app instead.
 - The **menu-bar menu**: **Report a Bug…**.
 
 Each opens the form in its own window. Opening it again while it's open, or
-minimized, brings the same window, with its draft, to the front.
+minimized, brings the same window, with its draft, to the front. Closing it
+keeps the draft in memory for the next time, until the report is sent, its email
+opens, or Enigma quits. **Include logs** always starts off.
 
 ## The form
 

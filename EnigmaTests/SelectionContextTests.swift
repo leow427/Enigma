@@ -1520,12 +1520,19 @@ final class SelectionContextTests: XCTestCase {
     var trusted = false
     let access = SelectionAccessibilityAccess(checkTrust: { trusted },
       prompt: { XCTFail("Refresh must not prompt") }, openSettings: { _ in XCTFail("Refresh must not open Settings") })
+    var changes = 0
+    let watching = access.objectWillChange.sink { changes += 1 }
+    access.refresh()
+    XCTAssertEqual(changes, 0, "Nothing changed, so nothing redraws")
     trusted = true
     access.refresh()
     XCTAssertTrue(access.isGranted)
+    access.refresh()
     trusted = false
     access.refresh()
     XCTAssertFalse(access.isGranted)
+    XCTAssertEqual(changes, 2)
+    watching.cancel()
   }
 
   func testDoubleOptionRequiresTwoShortSoloTaps() {

@@ -20,6 +20,15 @@ struct BugReport: Equatable {
 
   var canSend: Bool { !Self.trimmed(whatHappened).isEmpty }
 
+  /// The draft a reopened form starts from: the words, with the logs switched off (they're read when
+  /// it's switched on) and, without a conversation chosen, the chat open then.
+  var kept: BugReport {
+    var kept = self
+    kept.includesLogs = false
+    if !includesConversation { kept.chatID = nil }
+    return kept
+  }
+
   /// The contact email, when it looks like an address: the report's reply-to. Anything else stays in the text only.
   var replyTo: String? {
     let address = Self.trimmed(contactEmail)

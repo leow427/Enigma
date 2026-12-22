@@ -11,7 +11,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   private var summonDoubleTap: SelectionShortcutMonitor?
   private var shortcutHotKeys: ShortcutHotKeys?
   private var settingsWindowController: SettingsWindowController?
-  private var bugReportWindowController: SettingsWindowController?
+  private(set) var bugReportWindowController: SettingsWindowController?
+  /// Never saved.
+  private var bugReportDraft: BugReport?
   private var subscriptionRefreshTask: Task<Void, Never>?
 
   override init() {
@@ -175,7 +177,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                  opensAdvanced: SettingsView.SettingsDestination.opensAdvanced(notification.object))
   }
 
-  /// The bug report form in its own window, like Settings: the open one keeps its draft.
+  /// The bug report form in its own window, like Settings: the open one keeps its draft, and a closed
+  /// one's comes back until Enigma quits.
   @objc func openBugReport() {
     guard panelController?.isCapturingScreen != true else { return }
     let window = bugReportWindowController?.window
@@ -183,12 +186,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       // Each form closes its own window, never a newer one.
       weak var controller: SettingsWindowController?
       let close: @MainActor () -> Void = { controller?.close() }
+      let draft = bugReportDraft ?? BugReport()
+      // Made here: inside the content below, `self` would be held to make the weak reference.
+      let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
       let newController = SettingsWindowController(contentView: SettingsWindowController.hostingView(
         SettingsWindowContent(appearance: .shared) {
           BugReportView(chat: .shared, diagnostics: .current(),
                         recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
-                        endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]), close: close,
-                        composed: { controller?.window?.level = .normal })
+                        endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),
+                        draft: draft, close: close,
+                        composed: { controller?.window?.level = .normal },
+                        keepDraft: keepDraft)
         }))
       newController.window?.title = "Report a Bug"
       newController.window?.setContentSize(BugReportView.size)
