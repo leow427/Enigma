@@ -2016,7 +2016,8 @@ final class LocalChatViewModel: ObservableObject {
               let installed = await engine.installedModels()
               try Task.checkCancellation()
               guard let installedModel = installed.first(where: { $0.id == target.id }) else { throw LocalInferenceError.noModelInstalled }
-              guard await engine.installedModel()?.id == target.id else {
+              guard let selected = await engine.installedModel() else { throw LocalInferenceError.noModelInstalled }
+              guard selected.id == target.id else {
                 throw LocalInferenceError.bridgeFailure("The selected local model changed. Please send your draft again.")
               }
               localModel = installedModel
