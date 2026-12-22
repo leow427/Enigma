@@ -70,6 +70,69 @@ final class FreeModelsTests: XCTestCase {
     XCTAssertTrue(FreeModelCatalog.available(hasGeminiKey: true, appleAvailable: true).allSatisfy { $0.provider == .free })
   }
 
+  // MARK: - The newest free version (owner, 2026-12-21)
+
+  @MainActor
+  func testANewerFreeModelIsUsedWhileItAnswersQuickly() async throws {
+    let before = FreeModelCatalog.quick
+    defer { FreeModelCatalog.quick = before }
+    let suite = "FreeModelsTests.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let root = FileManager.default.temporaryDirectory.appending(path: suite)
+    defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+    let preferences = CloudPreferencesStore(defaults: defaults)
+    preferences.setPreferredProvider(.free)
+    preferences.setPreferredModel("gemini-3.6-flash", for: .free)
+    let listed = ["gemini-4-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-4-flash-preview", "gemini-5-pro"]
+    let list = try JSONSerialization.data(withJSONObject: ["models": listed.map {
+      ["name": "models/\($0)", "supportedGenerationMethods": ["generateContent"]] }])
+    let transport = ListTransport(statusCode: 200, body: String(decoding: list, as: UTF8.self))
+    let credentials = MemoryCredentials()
+    try credentials.setAPIKey("fixture-key", for: .gemini)
+    let catalog = CloudModelCatalog(credentialStore: credentials, transport: transport, cacheDirectory: root)
+    let answers = QuickAnswers([true, true, nil, false])
+    let settings = CloudSettingsModel(credentialStore: credentials, catalog: catalog, preferences: preferences,
+                                      codexAvailable: { false }, checkFreeModel: { answers.next($0) })
+    await settings.checkFreeModels()
+    XCTAssertEqual(answers.asked, [], "Nothing is tried before Gemini's list is known")
+    await settings.refreshModelsQuietly(for: .gemini)
+
+    let day: TimeInterval = 24 * 60 * 60
+    await settings.checkFreeModels(now: now)
+    XCTAssertEqual(answers.asked, ["gemini-4-flash"], "The Flash-Lite in use is the newest")
+    XCTAssertEqual(FreeModelCatalog.ranked, ["gemini-4-flash", "gemini-3.6-flash", "apple-pcc", "gemini-3.5-flash-lite", "gemini-3.8-flash"])
+    XCTAssertEqual(settings.preferredModelID, "gemini-4-flash")
+    XCTAssertEqual(settings.models.first?.displayName, "Gemini 4 Flash")
+    XCTAssertEqual(settings.selectedModelCompatibility, .compatible)
+    XCTAssertEqual(preferences.takeMoveNotice(for: Route(mode: .cloud, providerID: "free", modelID: "gemini-4-flash", usesNetwork: true)),
+                   "Now using Gemini 4 Flash, the newest version of Gemini 3.6 Flash.")
+
+    await settings.checkFreeModels(now: now.addingTimeInterval(3_600))
+    XCTAssertEqual(answers.asked.count, 1, "Once a day, even when another refresh is retried")
+    await settings.checkFreeModels(now: now.addingTimeInterval(day))
+    await settings.checkFreeModels(now: now.addingTimeInterval(2 * day))
+    XCTAssertEqual(settings.preferredModelID, "gemini-4-flash", "Not learning anything changes nothing")
+    await settings.checkFreeModels(now: now.addingTimeInterval(3 * day))
+    XCTAssertEqual(answers.asked.count, 4)
+    XCTAssertEqual(settings.preferredModelID, "gemini-3.6-flash", "Too slow now")
+    XCTAssertEqual(FreeModelCatalog.ranked, FreeModelCatalog.reviewed)
+  }
+
+  func testAQuickAnswerIsTextInTime() async {
+    func check(_ provider: any ChatProvider) async -> Bool? {
+      await FreeModelCatalog.answersQuickly("gemini-4-flash", gemini: provider, limit: .milliseconds(200))
+    }
+    let quick = await check(StubProvider { $0.yield(.token("Hello")); $0.finish() })
+    XCTAssertEqual(quick, true)
+    let silent = await check(StubProvider { _ in })
+    XCTAssertEqual(silent, false)
+    let missing = await check(StubProvider { $0.finish(throwing: CloudProviderError.requestFailed(statusCode: 503, message: nil)) })
+    XCTAssertEqual(missing, false)
+    for error in [CloudProviderError.offline, .quotaExhausted(.gemini, resetsAt: nil), .rateLimited(.gemini)] {
+      let unknown = await check(StubProvider { $0.finish(throwing: error) })
+      XCTAssertNil(unknown, "\(error)")
+    }
+  }
+
   func testExhaustionExpiresAtResetTime() {
     let usage = FreeModelUsage()
     usage.markExhausted("gemini-3.8-flash", until: now.addingTimeInterval(60))
@@ -716,5 +779,23 @@ struct OfflineTransport: CloudNetworkTransport {
   func data(for request: URLRequest) async throws -> CloudDataResponse { throw URLError(.notConnectedToInternet) }
   func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
     AsyncThrowingStream { $0.finish(throwing: URLError(.notConnectedToInternet)) }
+  }
+}
+
+private final class QuickAnswers: @unchecked Sendable {
+  private let lock = NSLock()
+  private var answers: [Bool?]
+  private var models: [String] = []
+  init(_ answers: [Bool?]) { self.answers = answers }
+  var asked: [String] { lock.withLock { models } }
+  func next(_ modelID: String) -> Bool? {
+    lock.withLock { models.append(modelID); return answers.removeFirst() }
+  }
+}
+
+private struct StubProvider: ChatProvider {
+  let answer: @Sendable (AsyncThrowingStream<ChatEvent, Error>.Continuation) -> Void
+  func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
+    AsyncThrowingStream { answer($0) }
   }
 }

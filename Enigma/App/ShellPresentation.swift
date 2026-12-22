@@ -31,7 +31,7 @@ struct ShellPresentation: Equatable {
     isSidebarVisible = showsSidebar
   }
 
-  /// The selection shortcut (a double tap, or ⇧⌥Space) opens the compact selection
+  /// The selection shortcut (a double tap, or ⌥⇧Space) opens the compact selection
   /// panel.
   mutating func beginSelectionComposer(mode: ChatMode, showsSidebar: Bool) {
     isSelectionComposer = true
@@ -89,11 +89,6 @@ struct ShellPresentation: Equatable {
 
   mutating func chooseMode(_ mode: ChatMode) {
     selectedMode = mode
-    isModePalettePresented = false
-    isComposerFocused = true
-  }
-
-  mutating func dismissModePalette() {
     isModePalettePresented = false
     isComposerFocused = true
   }

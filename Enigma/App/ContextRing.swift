@@ -21,7 +21,7 @@ struct ContextRing: View {
 
   static func help(_ usage: ContextUsage) -> String {
     let left = "\(usage.percentLeft)% of context left"
-    return usage.level == .full ? left + ". Earlier messages will be summarized." : left
+    return usage.needsSummary() ? left + ". Earlier messages will be summarized." : left
   }
 
   static func tokenLine(_ usage: ContextUsage) -> String {

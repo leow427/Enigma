@@ -198,6 +198,8 @@ struct MacPermissionRows: View {
   @State private var screenGranted = CGPreflightScreenCaptureAccess()
   @State private var asked: Set<MacPermission> = []
   @SelectionShortcutPhrase private var selectionShortcut
+  @ShortcutKeys(.summon) private var summonKeys
+  @ShortcutKeys(.selection) private var selectionKeys
   /// Selection settings show only Accessibility.
   var showScreen = true
 
@@ -211,7 +213,7 @@ struct MacPermissionRows: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      row(.accessibility, isEnabled: selection.isGranted, subtitle: "For ⌥⌃, ⌥⌥ and putting edits back.",
+      row(.accessibility, isEnabled: selection.isGranted, subtitle: TourPermission.shortcutList(summonKeys, selectionKeys).map { "For \($0), and putting edits back." } ?? "For putting edits back.",
           explanation: "Required to attach selected text when you \(selectionShortcut), and to replace text in other apps.")
       if showScreen {
         row(.screenRecording, isEnabled: screenGranted, subtitle: "For /screen and /snapshot.",

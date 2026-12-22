@@ -333,14 +333,20 @@ final class CloudModeTests: XCTestCase {
       let original = [
         ChatMessage(role: .user, content: "old"),
         ChatMessage(role: .assistant, content: "old reply"),
-        // F35: past every route's 65,536-token cap at about three bytes a token. The newest turn
-        // (CP3), so nothing fits a summary request and turns are dropped.
+        // F35: past every route's 65,536-token cap at about three bytes a token.
         ChatMessage(role: .user, content: String(repeating: "big", count: 70_000)),
         ChatMessage(role: .assistant, content: "big reply"),
       ]
       try store.save([ChatSession(messages: original)])
       let persistedOriginal = store.load()[0].messages
-      let ended = expectation(description: "Cloud request completed")
+      // The summary comes back empty, so turns are dropped and the message is sent.
+      let ended = expectation(description: "Summary, then the message")
+      ended.expectedFulfillmentCount = 2
+      let sent: @Sendable (ChatRequest) -> Void = { request in
+        let contents = request.messages.map(\.content)
+        XCTAssertTrue(contents == ["current"] || contents.count == 1 && contents[0].hasPrefix(ChatCompactor.instruction), "\(contents.count)")
+        ended.fulfill()
+      }
       let transport = MockCloudTransport(streamHandler: { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.response(statusCode: 200))
@@ -354,14 +360,8 @@ final class CloudModeTests: XCTestCase {
         // Free models run on the Gemini key (F34).
         credentialStore: MockCredentialStore(keys: [provider == .free ? .gemini : provider: "fixture-key"]),
         transport: transport,
-        chatGPT: ContextCompletionProvider(onRequest: { request in
-          XCTAssertEqual(request.messages.map(\.content), ["current"])
-          ended.fulfill()
-        }),
-        claudeCode: ContextCompletionProvider(onRequest: { request in
-          XCTAssertEqual(request.messages.map(\.content), ["current"])
-          ended.fulfill()
-        })
+        chatGPT: ContextCompletionProvider(onRequest: sent),
+        claudeCode: ContextCompletionProvider(onRequest: sent)
       )
       let viewModel = LocalChatViewModel(
         engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
@@ -372,13 +372,14 @@ final class CloudModeTests: XCTestCase {
       // Free models only send a model that is set up (F34).
       viewModel.submitCloud(draft, provider: provider, modelID: provider == .free ? "gemini-3.8-flash" : "manual",
                             onAccepted: { draft = "" })
-      // F35 CP3: compaction is tried first (the newest turn is too big to summarize), so acceptance is async.
+      // F35 CP3: compaction is tried first, so acceptance is async.
       await fulfillment(of: [ended], timeout: 2)
       XCTAssertEqual(draft, "")
       await viewModel.sessionWriter.waitForPendingWrites()
       XCTAssertEqual(Array(store.load()[0].messages.prefix(4)), persistedOriginal)
       XCTAssertEqual(store.load()[0].messages.count, 6)
       XCTAssertNotNil(viewModel.contextNotice)
+      XCTAssertNil(store.load()[0].summary, "Nothing was summarized")
     }
   }
 

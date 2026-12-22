@@ -126,13 +126,6 @@ final class ShellPresentationTests: XCTestCase {
     XCTAssertEqual(shell.selectedMode, .local)
     XCTAssertFalse(shell.isModePalettePresented)
     XCTAssertTrue(shell.isComposerFocused)
-
-    shell.isModePalettePresented = true
-    shell.isComposerFocused = false
-    shell.dismissModePalette()
-    XCTAssertEqual(shell.selectedMode, .local)
-    XCTAssertFalse(shell.isModePalettePresented)
-    XCTAssertTrue(shell.isComposerFocused)
   }
 
   func testOpeningSettingsReleasesComposerFocus() {

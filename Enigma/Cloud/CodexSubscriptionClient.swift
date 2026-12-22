@@ -142,6 +142,17 @@ struct CodexSubscriptionClient: ChatProvider {
     }
   }
 
+  /// Whether a failed turn's error is about the request or its model. Codex 0.165 and later say
+  /// `modelNotFound`; before that a refused model comes as "other" or with no kind, so there the message
+  /// must name the model. `badRequest` is Codex's own refusal, not an HTTP 400.
+  static func isRefusal(_ error: CodexValue, modelID: String) -> Bool {
+    let kind = error["codexErrorInfo"]
+    if kind == .string("modelNotFound") || kind == .string("badRequest") { return true }
+    if kind == .null || kind == .string("other") { return error["message"].string?.contains(modelID) == true }
+    return ["httpConnectionFailed", "responseStreamConnectionFailed", "responseTooManyFailedAttempts"]
+      .contains { [400, 403, 404].contains(kind[$0]["httpStatusCode"].integer) }
+  }
+
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     stream(request, fileTools: nil)
   }
@@ -167,9 +178,12 @@ struct CodexSubscriptionClient: ChatProvider {
         var step = CloudToolLoop.StepText(afterEarlierText: false)
         var stepItemID: String?
         // A turn that fails on web search before any text falls back like a refused thread.
-        func searchError(_ message: String) -> Error {
-          providerSearch != nil && !streamedText && Self.mentionsWebSearch(message)
-            ? CloudProviderError.webSearchUnavailable(.chatGPT) : CodexError.server(message)
+        func turnError(_ error: CodexValue, or fallback: String) -> Error {
+          let message = error["message"].string ?? fallback
+          if providerSearch != nil, !streamedText, Self.mentionsWebSearch(message) {
+            return CloudProviderError.webSearchUnavailable(.chatGPT)
+          }
+          return Self.isRefusal(error, modelID: request.route.modelID) ? CodexError.refused(message) : CodexError.server(message)
         }
         do {
           guard request.route.providerID == CloudProviderID.chatGPT.rawValue else { throw CodexError.invalidResponse }
@@ -205,6 +219,8 @@ struct CodexSubscriptionClient: ChatProvider {
             }.value
           } catch CodexError.server(let message) where providerSearch != nil && Self.mentionsWebSearch(message) {
             throw CloudProviderError.webSearchUnavailable(.chatGPT)
+          } catch CodexError.server(let message) where message.contains(request.route.modelID) {
+            throw CodexError.refused(message)
           }
           guard let id = started["thread"]["id"].string else { throw CodexError.invalidResponse }
           threadID = id
@@ -213,12 +229,15 @@ struct CodexSubscriptionClient: ChatProvider {
               await CodexFileMode.handle(method: method, params: params, tools: fileTools)
             }
           } else if let toolbox {
+            let calls = CodexToolMode.Calls()
             try await transport.setFileHandler(threadID: id) { method, params in
-              if method == "item/tool/call", let name = params["tool"].string {
-                continuation.yield(.activity(.phase(toolbox.phase(for: name))))
+              let response = await calls.run {
+                if method == "item/tool/call", let name = params["tool"].string {
+                  continuation.yield(.activity(.phase(toolbox.phase(for: name))))
+                }
+                defer { continuation.yield(.activity(.phase(.thinking))) }
+                return await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
               }
-              defer { continuation.yield(.activity(.phase(.thinking))) }
-              let response = await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
               // A permission stop ends the notification loop below, which throws its error and
               // interrupts the turn, so the model doesn't continue.
               if toolStop.isStopped { await notifications.cancel() }
@@ -281,13 +300,13 @@ struct CodexSubscriptionClient: ChatProvider {
               switch result["status"].string {
               case "completed": completed = true
               case "interrupted": throw CancellationError()
-              default: throw searchError(result["error"]["message"].string ?? "Codex could not complete the response.")
+              default: throw turnError(result["error"], or: "Codex could not complete the response.")
               }
             case "error" where notification.params["willRetry"].bool == true:
               reconnecting = true
               continuation.yield(.activity(.phase(.reconnecting)))
             case "error" where notification.params["willRetry"].bool == false:
-              throw searchError(notification.params["error"]["message"].string ?? "The Codex request failed.")
+              throw turnError(notification.params["error"], or: "The Codex request failed.")
             case "thread/closed":
               throw CodexError.disconnected
             default: break

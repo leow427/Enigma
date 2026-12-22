@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -130,16 +131,48 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testViewModelInstallsSelectedModelThroughEngine() async {
+  func testViewModelInstallsSelectedModelThroughEngine() async throws {
     let engine = MockLocalModelEngine()
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
-    let selectedURL = URL(fileURLWithPath: "/tmp/My Model.gguf")
+    let folder = FileManager.default.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let selectedURL = folder.appending(path: "My Model.gguf"), page = folder.appending(path: "Page.gguf")
+    try Data("<!doctype html>".utf8).write(to: page)
+    try Data([0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0]).write(to: selectedURL)
+
+    viewModel.installModel(from: page)
+    await waitUntil { viewModel.modelFailure != nil && !viewModel.isManagingModels }
+    XCTAssertEqual(viewModel.modelFailure, LocalInferenceError.invalidModelFile.localizedDescription)
+    XCTAssertNil(viewModel.installedModel, "A page saved as .gguf isn't a model")
 
     viewModel.installModel(from: selectedURL)
     await waitUntil { viewModel.installedModel != nil && viewModel.modelOperation == nil && !viewModel.isManagingModels }
 
     XCTAssertEqual(viewModel.installedModel?.displayName, "My Model")
     XCTAssertEqual(viewModel.installedModel?.fileURL, selectedURL)
+    XCTAssertEqual(viewModel.installedModel?.id, "import:my model")
+  }
+
+  /// A download from the publisher has the catalogue's own name, and mustn't replace that package.
+  @MainActor
+  func testAnImportNeverTakesACatalogueModelsID() throws {
+    let url = URL(fileURLWithPath: "/tmp/m.gguf"), name = "Qwen3.5-4B-Q4_K_M", id = name.lowercased()
+    let package = LocalModel(id: id, displayName: name, fileURL: url, catalogDescriptor: LocalModelManifest.bundled.models[0])
+    let earlier = LocalModel(id: id, displayName: name, fileURL: url)
+    XCTAssertEqual(LocalChatViewModel.importID(for: name, vision: false, installed: [package]), "import:" + id)
+    XCTAssertEqual(LocalChatViewModel.importID(for: name, vision: true, installed: []), "import:" + id + ":vision")
+    XCTAssertEqual(LocalChatViewModel.importID(for: name, vision: false, installed: [earlier]), id, "Still replaces itself")
+  }
+
+  @MainActor
+  func testAFailedFilePickerIsReportedAndACancelledOneIsnt() {
+    let chat = LocalChatViewModel(engine: MockLocalModelEngine(), sessionStore: makeSessionStore())
+    chat.reportImportFailure(CocoaError(.userCancelled))
+    XCTAssertNil(chat.modelFailure)
+    let failure = CocoaError(.fileReadNoPermission)
+    chat.reportImportFailure(failure)
+    XCTAssertEqual(chat.modelFailure, failure.localizedDescription)
   }
 
   @MainActor
@@ -375,7 +408,6 @@ final class LocalInferenceTests: XCTestCase {
   @MainActor
   func testLocalTrimmingDoesNotDeletePersistedHistory() async throws {
     let store = makeSessionStore()
-    // F35 CP3: the oversized turn is the newest, so nothing fits a summary request and turns are dropped.
     let original = [
       ChatMessage(role: .user, content: "old"),
       ChatMessage(role: .assistant, content: "old reply"),
@@ -384,12 +416,19 @@ final class LocalInferenceTests: XCTestCase {
     ]
     try store.save([ChatSession(messages: original)])
     let persistedOriginal = store.load()[0].messages
-    let engine = MockLocalModelEngine(installedModel: fixtureModel())
+    // F35 CP3: the summary comes back empty, so turns are dropped.
+    let engine = MockLocalModelEngine(installedModel: fixtureModel()) { request in
+      AsyncThrowingStream {
+        if request.messages.map(\.content) == ["current"] { $0.yield("Reply.") }
+        $0.finish()
+      }
+    }
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: store)
     viewModel.selectSession(id: store.load()[0].id)
     viewModel.submit("current")
-    await waitUntil { viewModel.state == .idle && engine.requests.count == 1 }
-    XCTAssertEqual(engine.requests[0].messages.map(\.content), ["current"])
+    await waitUntil { viewModel.state == .idle && engine.requests.count == 2 }
+    XCTAssertTrue(engine.requests[0].messages.first?.content.hasPrefix(ChatCompactor.instruction) == true)
+    XCTAssertEqual(engine.requests[1].messages.map(\.content), ["current"])
     await viewModel.sessionWriter.waitForPendingWrites()
     XCTAssertEqual(Array(store.load()[0].messages.prefix(4)), persistedOriginal)
     XCTAssertEqual(store.load()[0].messages.count, 6)
@@ -978,6 +1017,137 @@ final class ConcurrentModelInstallTests: XCTestCase {
     }
   }
 
+  /// Updating a model that isn't in use leaves the one in use selected, and doesn't measure it.
+  func testUpdatingAnotherModelKeepsTheOneInUse() async throws {
+    let descriptor = LocalModelManifest.bundled.models[0]
+    let engine = InstallingEngine()
+    engine.addInstalled(LocalModel(id: descriptor.id, displayName: "Another", fileURL: URL(fileURLWithPath: "/tmp/another.gguf")))
+    let chat = LocalChatViewModel(engine: engine, modelAdvisor: try await roomyAdvisor().0, sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    engine.keepsSelection = true
+    chat.downloadModel(descriptor)
+    try await until { engine.isDownloading }
+    engine.finishDownload()
+    try await until { !chat.isManagingModels }
+    XCTAssertEqual(engine.commitCount, 1)
+    XCTAssertEqual(chat.installedModel?.id, InstallingEngine.oldID)
+    XCTAssertEqual(engine.managementCalls, [], "Neither selected nor measured")
+    XCTAssertNil(chat.benchmarkNotice)
+  }
+
+  /// On a hotspot or in Low Data Mode the download is asked about once, with its size.
+  func testAMeteredDownloadWaitsForAYes() async throws {
+    let descriptor = LocalModelManifest.bundled.models[0]
+    for answer in [false, true] {
+      let engine = InstallingEngine()
+      var asked: [String] = []
+      let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(),
+                                    allowsDownload: { name, bytes in asked.append("\(name) \(bytes)"); return answer })
+      await chat.refreshInstalledModel()
+      chat.downloadModel(descriptor)
+      try await until { engine.isDownloading || !chat.isManagingModels }
+      XCTAssertEqual(asked, ["\(descriptor.displayName) \(descriptor.downloadByteCount)"])
+      XCTAssertEqual(engine.downloadCount, answer ? 1 : 0)
+      XCTAssertNil(chat.modelFailure, "Saying no isn't an error")
+      if answer { engine.finishDownload() }
+      try await until { !chat.isManagingModels }
+    }
+  }
+
+  /// Deleting a model makes room for others at once, without measuring the Mac again.
+  func testDeletingAModelReadsTheFreeSpaceAgain() async throws {
+    let (advisor, mac) = try await roomyAdvisor(disk: 0)
+    let engine = InstallingEngine()
+    let chat = LocalChatViewModel(engine: engine, modelAdvisor: advisor, sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    XCTAssertTrue(advisor.recommendations(installedModels: []).assessments.contains { $0.fit == .disk })
+    mac.disk = 500 << 30
+    chat.deleteModel(id: InstallingEngine.oldID)
+    try await until { !chat.isManagingModels && advisor.hardware?.availableDiskBytes == 500 << 30 }
+    XCTAssertFalse(advisor.recommendations(installedModels: []).assessments.contains { $0.fit == .disk })
+    XCTAssertEqual(mac.measurements, 1)
+  }
+
+  /// A delete can end while the Mac is still being checked.
+  func testACheckAskedForDuringAnotherRunsAfterIt() async throws {
+    let (advisor, mac) = try await roomyAdvisor()
+    mac.hold()
+    async let first: Void = advisor.detectHardware()
+    try await until { mac.isWaiting }
+    mac.disk = 7 << 30
+    await advisor.detectHardware()
+    mac.letGo()
+    await first
+    XCTAssertEqual(advisor.hardware?.availableDiskBytes, 7 << 30)
+    XCTAssertEqual(mac.measurements, 1)
+  }
+
+  /// An outdated package needs room for its update, and is named as an update, not as a better model.
+  func testAnUpdateWithNoRoomIsNamedAsOne() async throws {
+    let (advisor, _) = try await roomyAdvisor(disk: 1 << 30)
+    let (roomy, _) = try await roomyAdvisor()
+    let best = try XCTUnwrap(roomy.recommendations(installedModels: []).recommended?.model)
+    let outdated = LocalModel(id: best.id, displayName: best.displayName, fileURL: URL(fileURLWithPath: "/tmp/outdated.gguf"),
+                              catalogDescriptor: best)
+    XCTAssertTrue(best.requiresUpdate(outdated))
+    let shown = advisor.recommendations(installedModels: [outdated])
+    XCTAssertEqual(shown.needsDisk?.id, best.id)
+    XCTAssertTrue(try XCTUnwrap(shown.needsDiskNote).hasPrefix("\(best.displayName) has an update. Free "))
+    do {
+      _ = try await advisor.confirmDownload(best, installedModels: [outdated])
+      XCTFail("Settings and the download must agree")
+    } catch {}
+    XCTAssertTrue(try XCTUnwrap(advisor.recommendations(installedModels: []).needsDiskNote).contains("would suit this Mac better"))
+  }
+
+  /// A chat's own error isn't about the models, so Settings doesn't show it as one.
+  func testSettingsShowsOnlyModelWorkAndItsFailures() async throws {
+    let advisor = try await roomyAdvisor().0
+    let engine = InstallingEngine(stream: AsyncThrowingStream { $0.finish(throwing: URLError(.badServerResponse)) })
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    chat.submit("Hello")
+    try await until { if case .failed = chat.state { true } else { false } }
+    XCTAssertFalse(LocalModelSettingsLogic.showsOperation(chat: chat, advisor: advisor))
+    chat.reportImportFailure(CocoaError(.fileReadNoPermission))
+    XCTAssertTrue(LocalModelSettingsLogic.showsOperation(chat: chat, advisor: advisor))
+  }
+
+  /// A Mac with room for every model, or `disk` free, that counts its bandwidth measurements.
+  private final class FixtureMac: @unchecked Sendable {
+    private let state: Mutex<(disk: Int64, measurements: Int)>
+    init(disk: Int64) { state = Mutex((disk, 0)) }
+    var disk: Int64 { get { state.withLock { $0.disk } } set { state.withLock { $0.disk = newValue } } }
+    var measurements: Int { state.withLock { $0.measurements } }
+    func measure() -> Double { state.withLock { $0.measurements += 1 }; return 100 }
+
+    /// Between `hold` and `letGo`, a check stops just after it has read the disk.
+    private let gate = Mutex<(semaphore: DispatchSemaphore?, isWaiting: Bool)>((nil, false))
+    var isWaiting: Bool { gate.withLock { $0.isWaiting } }
+    func hold() { gate.withLock { $0.semaphore = DispatchSemaphore(value: 0) } }
+    func letGo() { gate.withLock { $0.semaphore?.signal(); $0.semaphore = nil } }
+    func readDisk() -> Int64 {
+      let read = disk
+      let semaphore = gate.withLock { $0.isWaiting = $0.semaphore != nil; return $0.semaphore }
+      _ = semaphore?.wait(timeout: .now() + 10)
+      return read
+    }
+  }
+
+  private func roomyAdvisor(disk: Int64 = 500 << 30) async throws -> (LocalModelAdvisor, FixtureMac) {
+    let root = FileManager.default.temporaryDirectory.appending(path: "FixtureMac-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let mac = FixtureMac(disk: disk)
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in
+      LocalHardwareProfile(physicalMemory: 32 << 30, isAppleSilicon: true, hasMetal: true, hasUnifiedMemory: true,
+        chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8, availableDiskBytes: mac.readDisk(),
+        metalRecommendedWorkingSet: nil, metalMaximumBufferLength: 8 << 30, lowPowerMode: false)
+    }, measureBandwidth: { mac.measure() })
+    await advisor.detectHardware()
+    return (advisor, mac)
+  }
+
   func testTheCommitUnloadsBothEnginesBeforeInstallingAndShowsWhatItWaitsFor() async throws {
     let (reply, continuation) = AsyncThrowingStream<String, Error>.makeStream()
     let engine = InstallingEngine(stream: reply)
@@ -1164,6 +1334,14 @@ private final class InstallingEngine: LocalModelEngine, @unchecked Sendable {
   private var storedDownloadCount = 0
   private var storedCommitCount = 0
   private var storedManagementCalls: [String] = []
+  private var storedKeepsSelection = false
+
+  /// The commit replaces an installed package, as an update does.
+  var keepsSelection: Bool {
+    get { lock.withLock { storedKeepsSelection } }
+    set { lock.withLock { storedKeepsSelection = newValue } }
+  }
+  func addInstalled(_ model: LocalModel) { lock.withLock { models.append(model) } }
 
   init(stream: AsyncThrowingStream<String, Error>? = nil) { replies = { _ in stream } }
   init(replies: @escaping @Sendable (LocalModelRequest) -> AsyncThrowingStream<String, Error>?) { self.replies = replies }
@@ -1209,8 +1387,10 @@ private final class InstallingEngine: LocalModelEngine, @unchecked Sendable {
     try Task.checkCancellation()
     let installed = LocalModel(id: Self.newID, displayName: "New", fileURL: URL(fileURLWithPath: "/tmp/new.gguf"))
     lock.withLock {
-      models.append(installed)
-      selectedID = installed.id
+      if !storedKeepsSelection {
+        models.append(installed)
+        selectedID = installed.id
+      }
       storedCommitCount += 1
       storedEvents.append("commit")
     }

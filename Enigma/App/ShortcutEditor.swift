@@ -121,6 +121,10 @@ struct ShortcutEditor: View {
         EnigmaSwitch("Same as summon", isOn: $store.selectionSameAsSummon)
       }
       EnigmaRow("Backup for selected text", subtitle: "Always on.") {
+        if store.failedActions.contains(ShortcutStore.selectionBackupID) {
+          EnigmaStatusLine(.problem, Self.failureNote).padding(.top, 4)
+        }
+      } trailing: {
         Text(ShortcutStore.selectionBackup.display)
           .font(EnigmaTypography.ui(13))
       }

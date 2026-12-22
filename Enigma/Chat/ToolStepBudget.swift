@@ -42,11 +42,18 @@ final class ToolStepBudget: Sendable {
     return tokens < Self.smallestResult ? nil : tokens
   }
 
-  /// The usage of the request as it stands, for the ring (CP5); nil before a measurement.
-  var usage: ContextUsage? {
-    state.withLock { state in
-      state.map { ContextUsage(usedTokens: $0.used + $0.budget.promptTokens,
-                               limitTokens: $0.budget.availableInputTokens + $0.budget.promptTokens) }
+  enum CallDecision: Equatable, Sendable { case run, refuse, stop }
+
+  /// The calls a CLI's own tool loop may make in one turn, as Enigma sets its steps but not
+  /// theirs. After these each is told to answer, and a model that keeps calling ends the turn.
+  static let callLimit = 24
+  static let refusalLimit = 4
+  private let calls = Mutex(0)
+
+  func countCall() -> CallDecision {
+    calls.withLock { calls in
+      calls += 1
+      return calls <= Self.callLimit ? .run : calls <= Self.callLimit + Self.refusalLimit ? .refuse : .stop
     }
   }
 

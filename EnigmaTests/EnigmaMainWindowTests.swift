@@ -128,7 +128,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .thisMac, session: UUID())
     XCTAssertEqual(SpokenStatus.permission(read), "Enigma is waiting for you. Allow reading your chat with Mom?")
     for permission in [ToolPermission.searchChats(query: "a secret"), .searchAfterMessages(query: "a secret"),
-                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret")] {
+                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret"),
+                       .lookUpAfterFiles(title: "a secret", service: "Brave")] {
       let said = SpokenStatus.permission(ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()))
       XCTAssertFalse(said.contains("secret"), said)
     }
@@ -441,15 +442,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(Shortcut("", "⌘ twice").compactKeys, "⌘ twice")
     XCTAssertEqual(Shortcut("", "Tab / Return").compactKeys, "Tab / Return")
     XCTAssertEqual(Shortcut("", "⌘ .").compactKeys, "⌘.")
-    XCTAssertEqual(KeyboardShortcutsHelp.selectionChat(modifier: .command).keys, "⌘ twice")
-    XCTAssertTrue(KeyboardShortcutsHelp.panel.contains(Shortcut("Open or close Mode & Model", "⌘ K")))
     XCTAssertTrue(KeyboardShortcutsHelp.commandsNote().contains("remain highlighted"))
-    XCTAssertTrue(KeyboardShortcutsHelp.selectionKeyNote.contains("Dictation"))
-    XCTAssertTrue(KeyboardShortcutsHelp.selectionKeyNote.contains("JetBrains"))
     XCTAssertTrue(KeyboardShortcutsHelp.showOrHideNote.contains("release"))
-    let panelKeys = KeyboardShortcutsHelp.panel.map(\.keys)
-    XCTAssertTrue(["⌃ ⌘ S", "⌘ O", "⇧ ⌘ A"].allSatisfy(panelKeys.contains))
-    XCTAssertFalse(panelKeys.contains("⇧ ⌘ H") || panelKeys.contains("⌃ twice"))
+    XCTAssertTrue(KeyboardShortcutsHelp.field.contains(Shortcut("Insert a new line", "⇧ Return")))
   }
 
   /// Help and Settings name the selection chat and web search as the
@@ -1785,6 +1780,30 @@ final class EnigmaMainWindowTests: XCTestCase {
     await Task.yield()
     XCTAssertEqual(character.activity, .rest)
     XCTAssertEqual(publishes, 0, "Keys, pointer moves, and attention don't redraw a character that isn't drawn")
+  }
+
+  /// The keys beside a sidebar row are the ones Settings → Shortcuts has now.
+  @MainActor
+  func testSidebarRowsShowTheChosenShortcut() async throws {
+    let store = ShortcutStore.shared, newChat = ShortcutAction.panel(.newChat)
+    store.reset(newChat)
+    defer { store.reset(newChat) }
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the sidebar", in: host.view) { host.shows("New chat") }
+    func row() throws -> Data {
+      let marker = try XCTUnwrap(Host.marker("New chat", in: host.view))
+      let image = try XCTUnwrap(host.capture().cgImage), scale = CGFloat(image.width) / host.view.bounds.width
+      var frame = marker.convert(marker.bounds, to: host.view)
+      if !host.view.isFlipped { frame.origin.y = host.view.bounds.height - frame.maxY }
+      let crop = frame.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+      return try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(image.cropping(to: crop))).representation(using: .png, properties: [:]))
+    }
+    let before = try row()
+    store.set(.keys("j", [.control, .command], keyCode: 38), for: newChat)
+    try await waitForUI("the new keys", in: host.view) { (try? row()).map { $0 != before } == true }
+    store.reset(newChat)
+    try await waitForUI("⌘N again", in: host.view) { (try? row()) == before }
   }
 
   @MainActor

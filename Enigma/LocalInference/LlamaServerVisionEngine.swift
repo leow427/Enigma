@@ -37,15 +37,18 @@ enum LocalVisionModelValidation {
           FileManager.default.isExecutableFile(atPath: config.serverExecutableURL.path) else {
       throw LocalInferenceError.bridgeFailure("Choose a local vision GGUF, its matching mmproj GGUF, and a current llama-server executable.")
     }
-    for url in [model.fileURL, config.projectorURL] {
-      guard url.isFileURL, url.pathExtension.lowercased() == "gguf" else { throw LocalInferenceError.invalidModelFile }
-      let file = try FileHandle(forReadingFrom: url)
-      defer { try? file.close() }
-      guard let header = try file.read(upToCount: 8), header.count == 8,
-            Array(header.prefix(4)) == [0x47, 0x47, 0x55, 0x46],
-            header[4] == 2 || header[4] == 3, header[5...7].allSatisfy({ $0 == 0 }) else {
-        throw LocalInferenceError.invalidModelFile
-      }
+    for url in [model.fileURL, config.projectorURL] { try validateGGUF(url) }
+  }
+
+  /// A GGUF by its first bytes, whatever its name says.
+  static func validateGGUF(_ url: URL) throws {
+    guard url.isFileURL, url.pathExtension.lowercased() == "gguf" else { throw LocalInferenceError.invalidModelFile }
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    guard let header = try file.read(upToCount: 8), header.count == 8,
+          Array(header.prefix(4)) == [0x47, 0x47, 0x55, 0x46],
+          header[4] == 2 || header[4] == 3, header[5...7].allSatisfy({ $0 == 0 }) else {
+      throw LocalInferenceError.invalidModelFile
     }
   }
 }

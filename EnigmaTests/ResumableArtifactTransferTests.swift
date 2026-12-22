@@ -74,7 +74,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
       let directory = fixture.output.deletingLastPathComponent()
       let kept = directory.appending(path: PartialDownload.prefix + fixture.artifact.checksumSHA256)
       try fixture.body.prefix(100_000).write(to: kept)
-      let partial = PartialDownload(fixture.artifact, in: directory, staging: directory)
+      let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
       try await partial.download(part: "model", session: fixture.session, policy: .immediate) { _ in }
       XCTAssertEqual(fixture.ranges, ["bytes=100000-", nil], "\(refusal)")
       XCTAssertEqual(try Data(contentsOf: kept), fixture.body, "\(refusal)")
@@ -85,7 +85,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
     let directory = fixture.output.deletingLastPathComponent()
     let kept = directory.appending(path: PartialDownload.prefix + fixture.artifact.checksumSHA256)
     try fixture.body.prefix(100_000).write(to: kept)
-    let partial = PartialDownload(fixture.artifact, in: directory, staging: directory)
+    let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
     do {
       try await partial.download(part: "model", session: fixture.session, policy: .immediate) { _ in }
       XCTFail("Expected the refusal")
@@ -429,10 +429,15 @@ final class ResumableArtifactTransferTests: XCTestCase {
       XCTAssertEqual(result, 0)
       return info.ri_phys_footprint
     }
-    let before = try footprint()
-    _ = try VerifiedModelArtifact.sha256(of: url)
-    let after = try footprint()
-    XCTAssertLessThan(after > before ? after - before : 0, 64 * 1_048_576)
+    // The whole app's memory: other work can add to one reading, but a file held in memory adds to all.
+    var growth = UInt64.max
+    for _ in 0..<3 where growth >= 64 * 1_048_576 {
+      let before = try footprint()
+      _ = try VerifiedModelArtifact.sha256(of: url)
+      let after = try footprint()
+      growth = min(growth, after > before ? after - before : 0)
+    }
+    XCTAssertLessThan(growth, 64 * 1_048_576)
   }
 
   func testContentRangeParsing() {

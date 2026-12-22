@@ -373,8 +373,33 @@ final class PlacesAndWeatherTests: XCTestCase {
     })
     let found = try await search.places(matching: "cafes", near: chicago)
     XCTAssertEqual(calls.all.map(\.span), [MapKitPlaceSearch.nearSpanMeters, MapKitPlaceSearch.wideSpanMeters])
+    // Still too few: the last search has no limit.
+    let few = LockedCalls()
+    let sparse = MapKitPlaceSearch(run: { query, center, span in
+      few.append(query, center, span)
+      if span == nil { throw PlaceSearchError.unreachable }
+      return [testPlace(1)]
+    })
+    let kept = try await sparse.places(matching: "cafes", near: chicago)
+    XCTAssertEqual(few.all.map(\.span), [MapKitPlaceSearch.nearSpanMeters, MapKitPlaceSearch.wideSpanMeters, nil])
+    XCTAssertEqual(kept.count, 1, "A wider search that fails leaves what was found")
+    let shrinking = MapKitPlaceSearch(run: { _, _, span in span == MapKitPlaceSearch.nearSpanMeters ? [testPlace(1), testPlace(2)] : [] })
+    let nearby = try await shrinking.places(matching: "cafes", near: chicago)
+    XCTAssertEqual(nearby.count, 2, "So does one that finds less")
+    let clock = ManualClock()
+    let slow = MapKitPlaceSearch(run: { _, _, span in
+      if span == nil { try await Task.sleep(for: .seconds(600)) }
+      return [testPlace(1)]
+    }, clock: clock)
+    let center = chicago
+    async let waiting = slow.places(matching: "cafes", near: center)
+    await clock.waitForSleepers(1)
+    try await Task.sleep(for: .milliseconds(100))
+    clock.advance(by: MapKitPlaceSearch.timeout)
+    let inTime = try await waiting
+    XCTAssertEqual(inTime.count, 1, "And one that is slow")
     XCTAssertEqual(calls.all.map(\.center), [chicago, chicago])
-    XCTAssertEqual(found.count, MapKitPlaceSearch.maximumResults)
+    XCTAssertEqual(found.count, 12, "All of them, so the cut can follow the exact distances")
     // Three near places are enough.
     let enough = LockedCalls()
     let near = MapKitPlaceSearch(run: { query, center, span in
@@ -383,6 +408,22 @@ final class PlacesAndWeatherTests: XCTestCase {
     })
     _ = try await near.places(matching: "cafes", near: chicago)
     XCTAssertEqual(enough.all.count, 1)
+  }
+
+  func testNearestPlacesComeFirstAndSurviveTheCut() async throws {
+    let listed = (0..<12).map { number in
+      PlaceResult(place: MapPlace(id: "\(number)", name: "Place \(number)",
+                                  coordinate: SearchCoordinate(latitude: 42.88 - Double(number) * 0.08, longitude: -87.63), distanceMeters: nil),
+                  category: nil, address: nil, phone: nil, website: nil)
+    }
+    let all = try await MapKitPlaceSearch(run: { _, _, _ in listed }).places(matching: "cafes", near: chicago)
+    XCTAssertEqual(all.count, 12, "Cut only once measured from the exact location")
+    let found = MapKitPlaceSearch.nearest(all, from: chicago)
+    XCTAssertEqual(found.first?.place.name, "Place 11", "Listed last, but the closest")
+    XCTAssertEqual(found.count, MapKitPlaceSearch.maximumResults)
+    let distances = found.compactMap(\.place.distanceMeters)
+    XCTAssertEqual(distances, distances.sorted())
+    XCTAssertEqual(distances.count, found.count)
   }
 
   func testNoRegionForNamedArea() async throws {

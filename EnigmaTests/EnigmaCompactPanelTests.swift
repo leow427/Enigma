@@ -33,18 +33,13 @@ final class EnigmaCompactPanelTests: XCTestCase {
   /// Every hint names a shortcut the panel handles today.
   @MainActor
   func testHintsNameOnlyShortcutsThatWork() {
-    XCTAssertEqual(CompactPanelHints.hints(isResponding: false).map(\.text), ["/ commands", "⌘O open in window", "esc close"])
-    XCTAssertEqual(CompactPanelHints.hints(isResponding: true).map(\.text), ["⌘. stop", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: false, stop: "⌘.", open: "⌘O").map(\.text), ["/ commands", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: true, stop: "⌘.", open: "⌘O").map(\.text), ["⌘. stop", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: true, stop: nil, open: nil).map(\.text), ["esc close"], "No shortcut, no hint")
     // Key glyphs are drawn in the system font, as the welcome's command lines draw them.
     XCTAssertEqual(EnigmaCommandLine.runs("⌘O open in window").map(\.text), ["⌘", "O open in window"])
     XCTAssertEqual(EnigmaCommandLine.runs("⌘O open in window").map(\.isSymbol), [true, false])
     XCTAssertEqual(EnigmaCommandLine.runs("⌘. stop").map(\.isSymbol), [true, false])
-    let panelKeys = Set(KeyboardShortcutsHelp.panel.map(\.keys))
-    XCTAssertTrue(panelKeys.contains("Esc"))
-    XCTAssertTrue(panelKeys.contains("⌘ O"), "⌘O opens the panel's chat in the window")
-    XCTAssertTrue(panelKeys.contains("⌘ ."))
-    XCTAssertEqual(PanelShortcut.resolve(characters: ".", modifiers: .command), .stopStreaming)
-    XCTAssertEqual(PanelShortcut.resolve(characters: "o", modifiers: .command), .openInWindow)
     XCTAssertFalse(SlashCommand.available().isEmpty, "/ opens the commands")
   }
 
@@ -473,9 +468,10 @@ final class EnigmaCompactPanelTests: XCTestCase {
 
     // Once the selection's app is remembered, Replace text pastes the revision.
     fixture.selectionContext.remember(ConversationContext(sourceName: "Test editor", text: "send report now"), from: .current)
-    try await waitForUI("Replace text clear of the composer", in: host.view) {
-      testControlIsUncovered("Replace text", in: host.view)
+    try await waitForUI("Replace text on", in: host.view) {
+      (host.marker("Replace text") as? TestControlMarker.Marker)?.isEnabled == true
     }
+    try await waitForControlToSettle("Replace text", in: host.view)
     try await clickTestControl("Replace text", in: host.view)
     try await waitForUI("the paste", in: host.view) { fixture.pastes.texts == [revision] }
     XCTAssertEqual(fixture.pastes.automatic, [false], "Pasted by hand, so the window comes back after it")

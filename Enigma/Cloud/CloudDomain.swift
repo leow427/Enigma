@@ -182,6 +182,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
         + (resetsAt.map { "It resets at \($0.formatted(date: .omitted, time: .shortened))." } ?? "Try again later.")
     case .invalidResponse:
       "The cloud provider returned an invalid response."
+    case .requestFailed(403, let message?):
+      message
     case .requestFailed(let statusCode, let message):
       message.map { "Cloud request failed (\(statusCode)): \($0)" }
         ?? "Cloud request failed with status \(statusCode)."
@@ -242,6 +244,18 @@ func normalizedCloudError(_ error: Error) -> Error {
   }
 }
 
+/// Whether a request failed for lack of a network. ChatGPT's and Claude's command-line tools report
+/// a lost connection only as their own exit or silence, so with those it's this Mac's state that tells.
+func isOfflineFailure(_ error: Error, isOffline: @autoclosure () -> Bool) -> Bool {
+  if normalizedCloudError(error) as? CloudProviderError == .offline { return true }
+  let mayBeConnection = switch error {
+  case CodexError.disconnected, CodexError.timedOut, CodexError.server: true
+  case ClaudeCodeError.exited, ClaudeCodeError.timedOut, ClaudeCodeError.inputClosed, ClaudeCodeError.server: true
+  default: false
+  }
+  return mayBeConnection && isOffline()
+}
+
 func cloudHTTPError(
   provider: CloudProviderID,
   statusCode: Int,
@@ -257,7 +271,7 @@ func cloudHTTPError(
     return .authenticationFailed(provider)
   case 403:
     // A blocked country, model or project: the key itself may be fine.
-    return providerErrorMessage(in: data).map { .providerMessage($0) } ?? .authenticationFailed(provider)
+    return providerErrorMessage(in: data).map { .requestFailed(statusCode: 403, message: $0) } ?? .authenticationFailed(provider)
   case 429:
     return dailyQuotaReset(in: data, now: now).map { .quotaExhausted(provider, resetsAt: $0) } ?? .rateLimited(provider)
   default:

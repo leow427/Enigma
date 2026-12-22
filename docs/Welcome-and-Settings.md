@@ -18,6 +18,8 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
   **Check for Updates…**, **Settings**, and **Quit**. When an update is
   waiting, an item to install it appears above **Check for Updates…** (see
   [Updates.md](Updates.md)).
+- Enigma itself, opened again from Finder, Spotlight or Launchpad. Useful when a
+  notch hides the menu bar item.
 - Selected text in another app, then the selection shortcut (Option twice by
   default), which opens a temporary chat about the selection. See
   [Selection-Context.md](Selection-Context.md).
@@ -266,7 +268,7 @@ it, and **Reset** or **Restore Defaults** brings back the default.
   selected text** (⌥⌥) can be keys with modifiers, modifiers pressed together,
   or a double tap of one modifier. **Same as summon** (off by default) makes
   the summon shortcut also ask about text you've just selected, and otherwise
-  open Enigma as usual. **Backup for selected text** (⇧⌥ Space) is always on.
+  open Enigma as usual. **Backup for selected text** (⌥⇧Space) is always on.
   **Double-tap speed** is Fast, Normal, or Relaxed.
 - **In Enigma:** New chat (⌘N), Choose a mode (⌘K), Stop a reply (⌘.), Next
   recent chat (⌃ Tab), Settings (⌘,), Show or hide the sidebar (⌃⌘S), Open a
@@ -276,9 +278,19 @@ it, and **Reset** or **Restore Defaults** brings back the default.
   in the message box.
 
 A shortcut another Enigma action already has is refused. One macOS uses for
-something common, like ⌘Space, is allowed with a warning. A global shortcut
-that can't be registered, because another app holds it, says so on its row,
-and the one before it keeps working.
+something common, like ⌘Space, is allowed with a warning, and so is one that
+also types a character, like ⌥L. A global shortcut that can't be registered
+says so on its row, and the one before it keeps working. macOS doesn't report
+that another app uses the same keys, so if a shortcut does nothing, try another.
+
+While you record a shortcut, Enigma's own shortcuts are off, so you can press
+one that's in use. While an app is using secure input, as in a password field,
+modifier-only shortcuts can't work; Enigma's menu bar menu then says
+**Shortcuts paused: an app is using secure input**.
+
+Buttons, tips, the tour and Help show the shortcuts you've set. Without one,
+buttons and tips leave the hint out, Help says **None**, and the tour uses the
+backup for selected text.
 
 The **Help** row at the bottom of the sidebar (or the **?** button when the
 sidebar is hidden) lists your current shortcuts, with the Accessibility status

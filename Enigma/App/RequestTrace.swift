@@ -123,6 +123,7 @@ extension EnigmaLog {
     case .timedOut: "codex-timedOut"
     case .browserUnavailable: "codex-browserUnavailable"
     case .server: "codex-server"
+    case .refused: "codex-refused"
     }
   }
 
@@ -144,6 +145,7 @@ extension EnigmaLog {
     case .noModelInstalled: "noModelInstalled"
     case .invalidModelFile: "invalidModelFile"
     case .unknownInstalledModel: "unknownInstalledModel"
+    case .unreadableLibrary: "unreadableLibrary"
     case .bridgeFailure: "localModelFailure"
     }
   }

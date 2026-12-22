@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Combine
 
 @MainActor
@@ -9,9 +10,15 @@ final class MenuBarController: NSObject {
   private var pendingUpdateObservation: AnyCancellable?
 
   private static let pendingUpdateID = NSUserInterfaceItemIdentifier("pendingUpdate")
+  static let secureInputID = NSUserInterfaceItemIdentifier("secureInput")
   private static let checkForUpdatesID = NSUserInterfaceItemIdentifier("checkForUpdates")
 
-  init(panelController: SpotlightPanelController, updater: AppUpdater) {
+  /// Whether an app holds macOS's secure input, which hides modifier keys from Enigma.
+  private let isSecureInputOn: @MainActor () -> Bool
+
+  init(panelController: SpotlightPanelController, updater: AppUpdater,
+       isSecureInputOn: @escaping @MainActor () -> Bool = { IsSecureEventInputEnabled() }) {
+    self.isSecureInputOn = isSecureInputOn
     self.panelController = panelController
     self.updater = updater
   }
@@ -66,6 +73,10 @@ final class MenuBarController: NSObject {
     let menu = NSMenu()
     menu.autoenablesItems = false
     menu.delegate = self
+    let secureInput = NSMenuItem(title: "Shortcuts paused: an app is using secure input", action: nil, keyEquivalent: "")
+    secureInput.identifier = Self.secureInputID
+    secureInput.isEnabled = false
+    menu.addItem(secureInput)
     menu.addItem(makeItem(.open, action: #selector(openApp)))
     menu.addItem(makeItem(.newChat, action: #selector(startNewChat)))
     menu.addItem(makeItem(.privacyHide, action: #selector(hideApp)))
@@ -139,6 +150,8 @@ extension MenuBarController: NSMenuDelegate {
   func menuNeedsUpdate(_ menu: NSMenu) {
     for item in menu.items {
       switch item.identifier {
+      case Self.secureInputID:
+        item.isHidden = !isSecureInputOn()
       case Self.pendingUpdateID:
         item.isHidden = updater.pendingUpdate == nil
         item.title = updater.pendingUpdate?.menuTitle ?? AppCommand.restartToUpdate.rawValue

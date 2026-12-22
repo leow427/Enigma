@@ -53,6 +53,9 @@ final class PageReaderTests: XCTestCase {
                    "10.255.255.255", "172.31.255.255", "100.127.255.255", "127.255.255.254", "255.255.255.255",
                    "239.255.255.250", "240.0.0.1", "0.1.2.3", "febf::1", "fdff:ffff::1", "fec0::1", "FE80::1",
                    "::ffff:7f00:1", "::ffff:10.1.2.3", "::127.0.0.1", "64:ff9b::192.168.0.1", "64:ff9b::a00:1",
+                   // 6to4 and local NAT64 around a private address, protocol and documentation ranges (X4-14).
+                   "2002:c0a8:101::1", "2002:7f00:1::", "64:ff9b:1::1", "192.0.0.8", "192.0.2.1", "198.51.100.7",
+                   "203.0.113.9", "2001:db8::1",
                    "not-an-address", "", "1.2.3", "93.184.216.34.5"]
     for address in refused {
       XCTAssertFalse(NetworkGuard.isPublicAddress(address), address)
@@ -69,7 +72,8 @@ final class PageReaderTests: XCTestCase {
   func testPublicAddressesAllowed() async {
     let allowed = ["93.184.216.34", "2606:2800:220:1::1", "8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1",
                    "172.15.255.255", "172.32.0.1", "192.167.255.255", "192.169.0.1", "223.255.255.255",
-                   "169.253.255.255", "11.0.0.1", "::ffff:93.184.216.34", "64:ff9b::93.184.216.34", "2001:4860:4860::8888"]
+                   "169.253.255.255", "11.0.0.1", "::ffff:93.184.216.34", "64:ff9b::93.184.216.34", "2001:4860:4860::8888",
+                   "2002:5db8:d822::1", "192.0.1.1", "198.18.0.1"]
     for address in allowed {
       XCTAssertTrue(NetworkGuard.isPublicAddress(address), address)
     }
@@ -147,6 +151,16 @@ final class PageReaderTests: XCTestCase {
     XCTAssertEqual(empty, .unresolved)
     let failing = await NetworkGuard(resolver: FakeHostResolver(fallback: nil)).check(URL(string: "https://example.com/")!)
     XCTAssertEqual(failing, .unresolved)
+  }
+
+  /// A Mac behind a proxy may not be able to look names up itself; the proxy does.
+  func testAProxyLooksNamesUp() async {
+    let proxied = NetworkGuard(resolver: FakeHostResolver(table: ["lan.example.com": ["10.0.0.2"]], fallback: nil), isProxied: { _ in true })
+    for (link, verdict) in [("https://example.com/", NetworkGuard.Verdict.allowed), ("https://foo.local/", .refused),
+                            ("https://10.0.0.1/", .refused), ("https://lan.example.com/", .refused)] {
+      let checked = await proxied.check(URL(string: link)!)
+      XCTAssertEqual(checked, verdict, link)
+    }
   }
 
   func testLookupErrorFailsRatherThanRefuses() async {
@@ -483,6 +497,28 @@ final class PageReaderTests: XCTestCase {
     XCTAssertEqual(PageReader.decode(Data([0x93, 0x68, 0x69, 0x94, 0x20, 0xE9]), contentType: nil), "\u{201C}hi\u{201D} é")
     // Bytes Windows-1252 leaves undefined still decode.
     XCTAssertNotNil(PageReader.decode(Data([0x81, 0x8D, 0x41]), contentType: nil))
+  }
+
+  /// Old labels name the larger set real pages use, and one bad byte doesn't lose the page.
+  func testEastAsianPagesDecode() throws {
+    func encoding(_ set: CFStringEncodings) -> String.Encoding {
+      String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(set.rawValue)))
+    }
+    for (label, set, text) in [("Shift_JIS", CFStringEncodings.dosJapanese, "①髙橋の天気"), ("EUC-KR", .dosKorean, "똠방각하 서울"),
+                               ("gb2312", .GB_18030_2000, "朱镕基 北京"), ("big5", .big5_HKSCS_1999, "香港天氣")] {
+      let body = try XCTUnwrap(text.data(using: encoding(set)), label)
+      XCTAssertEqual(PageReader.decode(body, contentType: "text/html; charset=\(label)"), text)
+      let damaged = Data("<p>".utf8) + body + Data([0xFF]) + Data("</p>".utf8) + body.dropLast()
+      let decoded = PageReader.decode(damaged, contentType: "text/html; charset=\(label)")
+      XCTAssertEqual(decoded?.hasPrefix("<p>" + text), true, "\(label): \(decoded ?? "nil")")
+    }
+  }
+
+  func testUTF8UnderAnotherLabelStaysUTF8() {
+    for (label, text) in [("ISO-8859-1", "He said “yes”"), ("Shift_JIS", "東京の天気"), ("EUC-KR", "서울 날씨"), ("gb2312", "北京天气预报"), ("big5", "香港天氣")] {
+      XCTAssertEqual(PageReader.decode(Data(text.utf8), contentType: "text/html; charset=\(label)"), text)
+    }
+    XCTAssertEqual(PageReader.decode(Data([0x63, 0x61, 0x66, 0xE9]), contentType: "text/html; charset=ISO-8859-1"), "café")
   }
 
   func testByteOrderMarkWinsAndCutUTF8TailIsTrimmed() {

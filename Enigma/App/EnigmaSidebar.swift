@@ -14,6 +14,9 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
   let openSettings: () -> Void
   @ViewBuilder let developerTools: () -> DeveloperTools
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.toggleSidebar)) private var sidebarKeys
+  @ShortcutKeys(.panel(.newChat)) private var newChatKeys
+  @ShortcutKeys(.panel(.settings)) private var settingsKeys
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
 
@@ -68,13 +71,13 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
         Button(action: hide) { Image(systemName: "sidebar.left") }
           .enigmaIconButtonStyle(size: CGSize(width: 28, height: 26))
           .accessibilityLabel("Hide chat history")
-          .help("Hide chat history · ⌃⌘S")
+          .help(ShortcutKeys.tip("Hide chat history", sidebarKeys))
           .enigmaTestMarker("Hide chat history")
       }
       .padding(.leading, 6)
       .padding(.bottom, 12)
 
-      EnigmaNavigationRow("New chat", hint: "⌘N", action: newChat) {
+      EnigmaNavigationRow("New chat", hint: newChatKeys, action: newChat) {
         Image(systemName: "plus")
           .font(EnigmaTypography.symbol(13))
           .foregroundStyle(palette.onAccent.color)
@@ -111,7 +114,7 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
       }
       .tourTarget(.help)
       .id(Self.helpAnchor)
-      EnigmaNavigationRow("Settings", hint: "⌘,", action: openSettings) {
+      EnigmaNavigationRow("Settings", hint: settingsKeys, action: openSettings) {
         Image(systemName: "gearshape").font(EnigmaTypography.navigationSymbol)
           .foregroundStyle(palette.textSecondary.color)
       }
@@ -145,6 +148,9 @@ struct EnigmaTopBar: View {
   /// The bug report button, last in the slot; nil where it doesn't belong.
   var reportBug: (() -> Void)? = nil
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.toggleSidebar)) private var sidebarKeys
+  @ShortcutKeys(.panel(.newChat)) private var newChatKeys
+  @ShortcutKeys(.panel(.settings)) private var settingsKeys
 
   static let height: CGFloat = 44
 
@@ -161,7 +167,7 @@ struct EnigmaTopBar: View {
           .enigmaIconButtonStyle()
           .tourTarget(.history)
           .accessibilityLabel("Show chat history")
-          .help("Show chat history · ⌃⌘S")
+          .help(ShortcutKeys.tip("Show chat history", sidebarKeys))
           .enigmaTestMarker("Show chat history")
       }
       Spacer(minLength: 0)
@@ -170,7 +176,7 @@ struct EnigmaTopBar: View {
           .enigmaIconButtonStyle()
           .tourTarget(.newChat)
           .accessibilityLabel("New chat")
-          .help("New chat · ⌘N")
+          .help(ShortcutKeys.tip("New chat", newChatKeys))
           .enigmaTestMarker("Bar new chat")
         Button(action: actions.openHelp) { Image(systemName: "questionmark.circle") }
           .enigmaIconButtonStyle()
@@ -181,7 +187,7 @@ struct EnigmaTopBar: View {
         Button(action: actions.openSettings) { Image(systemName: "gearshape") }
           .enigmaIconButtonStyle()
           .accessibilityLabel("Settings")
-          .help("Settings · ⌘,")
+          .help(ShortcutKeys.tip("Settings", settingsKeys))
           .enigmaTestMarker("Bar settings")
       }
       if let update {

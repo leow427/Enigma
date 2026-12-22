@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class LocalModelAdvisor: ObservableObject {
   static let shared = LocalModelAdvisor(measureBandwidth: { LocalBandwidthProbe.measure() })
+  nonisolated static let onboardingDismissedKey = "localModelOnboardingDismissed"
 
   @Published private(set) var hardware: LocalHardwareProfile?
   @Published private(set) var manifest = LocalModelManifest.bundled
@@ -18,7 +19,8 @@ final class LocalModelAdvisor: ObservableObject {
   private let detect: @Sendable (URL) -> LocalHardwareProfile
   private let measureBandwidth: (@Sendable () -> Double?)?
   private var initialized = false
-  /// What stopped downloads left on the disk, by model, as of the last hardware check.
+  private var detectsAgain = false
+  /// What installing each model wouldn't download, as of the last hardware check.
   private var keptBytes: [String: Int64] = [:]
   /// Fingerprint and power mode of Macs whose bandwidth test failed this
   /// session. Kept in memory only, so the next launch tries again.
@@ -45,14 +47,17 @@ final class LocalModelAdvisor: ObservableObject {
     }
   }
 
-  func start(installedModels: [LocalModel], presentOnboarding: Bool = true) async {
-    guard !initialized else { return }
+  /// False when it had started before, and did nothing.
+  @discardableResult
+  func start(installedModels: [LocalModel], presentOnboarding: Bool = true) async -> Bool {
+    guard !initialized else { return false }
     initialized = true
     await detectHardware()
-    if presentOnboarding && installedModels.isEmpty && !defaults.bool(forKey: "localModelOnboardingDismissed") {
+    if presentOnboarding && installedModels.isEmpty && !defaults.bool(forKey: Self.onboardingDismissedKey) {
       isOnboardingPresented = true
     }
     await refreshCatalog()
+    return true
   }
 
   /// The bandwidth test runs at most once per hardware fingerprint and Low
@@ -60,7 +65,11 @@ final class LocalModelAdvisor: ObservableObject {
   /// A failed test leaves the core-count prior in use and isn't retried until
   /// the next launch or Check this Mac.
   func detectHardware(remeasureBandwidth: Bool = false) async {
-    guard !isDetecting else { return }
+    guard !isDetecting else {
+      // What the running check read may have changed since, as when a model was just deleted.
+      detectsAgain = true
+      return
+    }
     isDetecting = true
     let directory = modelsDirectory
     let report = self.directory.appending(path: "hardware.json")
@@ -81,8 +90,7 @@ final class LocalModelAdvisor: ObservableObject {
       } else if !failed.contains(Self.bandwidthKey(profile)) {
         profile.measuredBandwidth = measure?()
       }
-      let kept = models.reduce(into: [String: Int64]()) { $0[$1.id] = PartialDownload.byteCount(of: $1, in: directory) }
-      return (profile, kept)
+      return (profile, LocalModelInstallationStore(modelsDirectory: directory).bytesOnHand(for: models))
     }.value
     keptBytes = kept
     if measureBandwidth != nil, profile.measuredBandwidth == nil {
@@ -95,6 +103,10 @@ final class LocalModelAdvisor: ObservableObject {
       try save(profile, name: "hardware.json")
     } catch { notice = "Could not save the Mac capability report: \(error.localizedDescription)" }
     isDetecting = false
+    if detectsAgain {
+      detectsAgain = false
+      await detectHardware()
+    }
   }
 
   nonisolated private static func bandwidthKey(_ profile: LocalHardwareProfile) -> String {
@@ -109,10 +121,16 @@ final class LocalModelAdvisor: ObservableObject {
     guard let hardware else {
       return LocalModelRecommendations(assessments: [], recommended: nil, faster: nil, smarter: nil)
     }
-    return LocalModelSelector.select(manifest: manifest, hardware: hardware,
-      measurements: measurements, installedIDs: Set(installedModels.map(\.id)),
+    // An update needs room like any other download.
+    let current = installedModels.filter { installed in
+      !manifest.models.contains { $0.id == installed.id && $0.requiresUpdate(installed) }
+    }
+    var recommendations = LocalModelSelector.select(manifest: manifest, hardware: hardware,
+      measurements: measurements, installedIDs: Set(current.map(\.id)),
       contextSizes: Dictionary(installedModels.map { ($0.id, $0.contextWindow) }) { first, _ in first },
       keptBytes: keptBytes)
+    recommendations.needsDiskForUpdate = installedModels.contains { $0.id == recommendations.needsDisk?.id }
+    return recommendations
   }
 
   func confirmDownload(_ model: LocalModelDescriptor, installedModels: [LocalModel]) async throws -> LocalModelAssessment {
@@ -157,7 +175,7 @@ final class LocalModelAdvisor: ObservableObject {
   }
 
   func dismissOnboarding() {
-    defaults.set(true, forKey: "localModelOnboardingDismissed")
+    defaults.set(true, forKey: Self.onboardingDismissedKey)
     isOnboardingPresented = false
   }
 

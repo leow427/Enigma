@@ -1,4 +1,5 @@
 import Combine
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -340,6 +341,14 @@ final class CloudToolLoopTests: XCTestCase {
     XCTAssertFalse(methods.contains("turn/interrupt"))
   }
 
+  func testCodexRunsCallsSentTogetherOneAtATime() async throws {
+    let toolbox = CountingToolbox()
+    _ = try await collect(CodexSubscriptionClient(transport: ToolCallingCodexTransport(together: true))
+      .stream(request(.chatGPT, model: "gpt-5.6-luna"), toolbox: toolbox))
+    XCTAssertEqual(toolbox.counts.withLock { $0.total }, 2)
+    XCTAssertEqual(toolbox.counts.withLock { $0.most }, 1, "Only one card can be open")
+  }
+
   func testCodexDoesNotRecordACancelledCall() async {
     let stop = CodexToolMode.Stop()
     let call = CodexValue.object(["tool": .string("lookup"), "turnId": .string("turn"), "callId": .string("call"),
@@ -347,6 +356,64 @@ final class CloudToolLoopTests: XCTestCase {
     _ = await CodexToolMode.handle(method: "item/tool/call", params: call, toolbox: CancelledResultToolbox(), stop: stop)
     XCTAssertFalse(stop.isStopped, "Only a permission stop ends the Codex turn")
     XCTAssertNil(stop.error)
+  }
+
+  /// Two calls sent at once run in turn: only one card can be open at a time.
+  func testCodexCallsRunOneAtATimeInOrder() async throws {
+    let calls = CodexToolMode.Calls()
+    let log = LockedText()
+    let first = AsyncStream<Void>.makeStream(), started = AsyncStream<Void>.makeStream()
+    let one = Task {
+      await calls.run {
+        log.append("start one, ")
+        started.continuation.finish()
+        for await _ in first.stream {}
+        log.append("end one, ")
+        return .null
+      }
+    }
+    for await _ in started.stream {}
+    let two = Task { await calls.run { log.append("two"); return .null } }
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(log.value, "start one, ")
+    first.continuation.finish()
+    _ = await (one.value, two.value)
+    XCTAssertEqual(log.value, "start one, end one, two")
+  }
+
+  /// The CLIs run their own loops, so Enigma counts their calls.
+  func testACLIThatKeepsCallingIsToldToAnswerThenStopped() async throws {
+    let answer = ToolStepBudget.answerInstruction
+    let allowed = ToolStepBudget.callLimit, refused = ToolStepBudget.refusalLimit
+    let codexTools = RecordingToolbox()
+    var codex = AssistantToolbox(parts: [codexTools], requiredTool: nil, extraInstructions: [])
+    codex.stepBudget = ToolStepBudget()
+    let stop = CodexToolMode.Stop()
+    for call in 0..<allowed + refused + 2 {
+      let reply = await CodexToolMode.handle(method: "item/tool/call", params: .object([
+        "tool": .string("lookup"), "turnId": .string("turn"), "callId": .string("c\(call)"),
+        "arguments": .object(["query": .string("q")])]), toolbox: codex, stop: stop)
+      XCTAssertEqual(reply["success"].bool, call < allowed, "\(call)")
+      if call >= allowed, call <= allowed + refused { XCTAssertEqual(reply["contentItems"].array?.first?["text"].string, answer) }
+      XCTAssertEqual(stop.isStopped, call >= allowed + refused, "\(call)")
+    }
+    XCTAssertEqual(stop.error as? AgentToolError, .stepLimit)
+    XCTAssertEqual(codexTools.calls.count, allowed)
+
+    let claudeTools = RecordingToolbox()
+    var claude = AssistantToolbox(parts: [claudeTools], requiredTool: nil, extraInstructions: [])
+    claude.stepBudget = ToolStepBudget()
+    let message = CodexValue.object(["id": .number(2), "method": .string("tools/call"),
+      "params": .object(["name": .string("lookup"), "arguments": .object(["query": .string("x")])])])
+    for call in 0..<allowed + refused {
+      let reply = try await ClaudeCodeToolMode.respond(to: message, toolbox: claude)
+      XCTAssertEqual(reply["result"]["isError"].bool, call >= allowed, "\(call)")
+    }
+    do {
+      _ = try await ClaudeCodeToolMode.respond(to: message, toolbox: claude)
+      XCTFail("Expected the step limit")
+    } catch { XCTAssertEqual(error as? AgentToolError, .stepLimit) }
+    XCTAssertEqual(claudeTools.calls.count, allowed)
   }
 
   func testCodexToolModeIsolatesTheThread() throws {
@@ -373,8 +440,25 @@ final class CloudToolLoopTests: XCTestCase {
   }
 }
 
+/// Notes how many of its calls run at the same time.
+private final class CountingToolbox: AgentToolbox, Sendable {
+  let instructions = "Use lookup for facts."
+  let definitions = RecordingToolbox().definitions
+  let counts = Mutex<(running: Int, most: Int, total: Int)>((0, 0, 0))
+
+  func execute(name: String, arguments: CodexValue) async -> AgentToolResult {
+    counts.withLock { $0 = ($0.running + 1, max($0.most, $0.running + 1), $0.total + 1) }
+    try? await Task.sleep(for: .milliseconds(50))
+    counts.withLock { $0.running -= 1 }
+    return AgentToolResult(text: "42", success: true)
+  }
+}
+
 /// Calls the host tool twice per turn, as a model that retries would, until the turn is interrupted.
 private actor ToolCallingCodexTransport: CodexRPCTransport {
+  /// Sends both calls at once instead.
+  private let together: Bool
+  init(together: Bool = false) { self.together = together }
   private var handler: CodexServerRequestHandler?
   private var observers: [UUID: AsyncThrowingStream<CodexNotification, Error>.Continuation] = [:]
   private var interrupted = false
@@ -411,9 +495,15 @@ private actor ToolCallingCodexTransport: CodexRPCTransport {
   private func runTurn() async {
     let call = CodexValue.object(["threadId": .string("thread-one"), "turnId": .string("turn-one"),
       "callId": .string("call"), "tool": .string("lookup"), "arguments": .object(["query": .string("x")])])
-    for _ in 0..<2 {
-      guard !interrupted, let handler else { return }
-      _ = await handler("item/tool/call", call)
+    if together, let handler {
+      async let one = handler("item/tool/call", call)
+      async let two = handler("item/tool/call", call)
+      _ = await (one, two)
+    } else {
+      for _ in 0..<2 {
+        guard !interrupted, let handler else { return }
+        _ = await handler("item/tool/call", call)
+      }
     }
     if !interrupted { emit(completion("completed")) }
   }
@@ -593,11 +683,10 @@ final class MessagesRequestTests: XCTestCase {
     let tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender(run: runner.run),
       confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false })
     let collected = LockedText()
-    try await LocalToolAgent(inference: inference).run(messages: [ChatMessage(role: .user, content: "Who texted last?")],
-      model: LocalModel(id: "m", displayName: "M", fileURL: root.appendingPathComponent("m.gguf")), toolbox: tools) {
-      collected.append($0)
-    }
-    XCTAssertEqual(collected.value, "Your latest chat is Weekend Trip.")
+    try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Who texted last?")],
+      model: LocalModel(id: "m", displayName: "M", fileURL: root.appendingPathComponent("m.gguf")), toolbox: tools,
+      onActivity: { _ in }) { collected.append($0) }
+    XCTAssertTrue(collected.value.hasSuffix("Your latest chat is Weekend Trip."), collected.value)
     let requests = await inference.requests
     XCTAssertEqual(requests.count, 2)
     XCTAssertTrue(requests[0][0].content?.contains("untrusted data") == true)
@@ -640,10 +729,30 @@ final class MessagesRequestTests: XCTestCase {
     XCTAssertEqual(chat.activeRequest?.route.mode, .local)
     await fulfillment(of: [finished], timeout: 3)
     token.cancel()
-    XCTAssertEqual(chat.messages.map(\.content), ["Who texted me last?", "Your latest chat is Weekend Trip."])
+    XCTAssertEqual(chat.messages.map(\.content), ["Who texted me last?", "ignored\n\nYour latest chat is Weekend Trip."],
+                   "What the model writes beside a call shows, as on every other tool turn")
     XCTAssertEqual(chat.messages.first?.turnKind, .messages, "Not offered for Regenerate (F3)")
     XCTAssertEqual(toolbox.calls.map(\.0), ["list_conversations"])
     XCTAssertNil(chat.appleMessages.pendingSend)
+    await chat.sessionWriter.waitForPendingWrites()
+  }
+
+  /// A typed /messages turn shares a budget with its tools, so a long chat can't overfill the model.
+  func testLocalRequestFitsWhatMessagesReturns() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    MessagesFixture.fillAliceChat(60, bytes: 1_800, at: database.url)
+    let inference = NativeScriptedInference(steps: [
+      .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)","limit":60}"#), .text("Done.")])
+    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { confirm in
+        MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: confirm) }, messagesAccess: {},
+      localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
+    await chat.refreshInstalledModel()
+    chat.submitMessages("What did Alice say?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+    await waitForTheRequestToFinish(chat)
+    let requests = await inference.requests
+    let result = try XCTUnwrap(requests.last?.messages.last { $0.role == "tool" }?.content)
+    XCTAssertTrue(result.contains(#""truncated":true"#), String(result.prefix(200)))
+    XCTAssertLessThan(ContextEstimate.tokens(result), 4_096)
     await chat.sessionWriter.waitForPendingWrites()
   }
 
@@ -715,8 +824,9 @@ final class MessagesRequestTests: XCTestCase {
       confirmSend: { _ in true })
     tools.sendConfirmationTimeout = .zero
     do {
-      try await LocalToolAgent(inference: inference).run(messages: [ChatMessage(role: .user, content: "Text Alice hi")],
-        model: LocalModel(id: "m", displayName: "M", fileURL: root.appendingPathComponent("m.gguf")), toolbox: tools) { _ in }
+      try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Text Alice hi")],
+        model: LocalModel(id: "m", displayName: "M", fileURL: root.appendingPathComponent("m.gguf")), toolbox: tools,
+        onActivity: { _ in }) { _ in }
       XCTFail("Expected the request to stop")
     } catch { XCTAssertEqual(error as? MessagesError, .automationDenied) }
     let requests = await inference.requests
@@ -1289,35 +1399,33 @@ extension MessagesRequestTests {
     XCTAssertEqual(requests[1].count, 4, "system, user, one assistant call, one tool result")
     XCTAssertEqual(requests[1][2].toolCalls?.map(\.function.name), ["list_conversations"])
     XCTAssertEqual(requests[1][2].toolCalls?.map(\.id), ["tool00000"])
-    XCTAssertNil(requests[1][2].content, "History keeps the call, as run does")
+    XCTAssertNil(requests[1][2].content, "History keeps the call, not the text beside it")
     XCTAssertEqual(requests[1][3].role, "tool")
     XCTAssertEqual(requests[1][3].toolCallID, "tool00000")
     XCTAssertTrue(requests[1][3].content?.contains("Weekend Trip") == true)
     XCTAssertTrue(runner.invocations.isEmpty)
   }
 
-  func testRunStreamingMatchesRunsHistory() async throws {
-    // The same script through both loops sends the same requests: only the inference
-    // call and the timing of onText differ.
-    var histories: [[[AgentInferenceMessage]]] = []
-    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
-    for streaming in [false, true] {
-      let inference = ScriptedToolInference()
-      let tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender(run: RecordingRunner().run),
-        confirmSend: { _ in false })
-      var thinking = ChatMessage(role: .user, content: "Who texted last?")
-      thinking.extendedThinking = true
-      let messages = [thinking]
-      let agent = LocalToolAgent(inference: inference)
-      if streaming {
-        try await agent.runStreaming(messages: messages, model: streamingModel, toolbox: tools, onActivity: { _ in }) { _ in }
-      } else {
-        try await agent.run(messages: messages, model: streamingModel, toolbox: tools) { _ in }
-      }
-      histories.append(await inference.requests)
+  func testRunStreamingThinksInTheSystemPrompt() async throws {
+    let inference = ScriptedToolInference()
+    var thinking = ChatMessage(role: .user, content: "Who texted last?")
+    thinking.extendedThinking = true
+    try await LocalToolAgent(inference: inference).runStreaming(messages: [thinking], model: streamingModel,
+      toolbox: RecordingToolbox(), onActivity: { _ in }) { _ in }
+    let first = await inference.requests.first?.first
+    XCTAssertEqual(first?.extendedThinking, true)
+    XCTAssertEqual(first?.content?.hasPrefix(ThinkCommand.guidance), true)
+  }
+
+  /// Chat templates parse the arguments a request repeats, and llama-server refuses all of it when they can't.
+  func testUnreadableArgumentsAreRepeatedAsAnEmptyObject() async throws {
+    for (arguments, repeated) in [("{\"query\": ", "{}"), ("", "{}"), ("[1]", "{}"), (#"{"query":"x"}"#, #"{"query":"x"}"#)] {
+      let inference = SearchingInference(limit: 1, arguments: arguments)
+      try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Hi")],
+        model: smallModel, toolbox: RecordingToolbox(), onActivity: { _ in }) { _ in }
+      let last = await inference.requests.last
+      XCTAssertEqual(last?.compactMap(\.toolCalls).first?.first?.function.arguments, repeated, arguments)
     }
-    XCTAssertEqual(histories[0], histories[1])
-    XCTAssertEqual(histories[1].first?.first?.extendedThinking, true)
   }
 
   func testRunStreamingPassesRequiredToolOnFirstStepOnly() async throws {
@@ -1334,6 +1442,7 @@ extension MessagesRequestTests {
   }
 
   func testRunStreamingStepLimit() async throws {
+    // Calls a tool even on the last step, which offers none.
     let inference = RepeatingToolInference()
     let toolbox = RecordingToolbox()
     do {
@@ -1344,7 +1453,7 @@ extension MessagesRequestTests {
     } catch { XCTAssertEqual(error as? AgentToolError, .stepLimit) }
     let requests = await inference.requests
     XCTAssertEqual(requests, 3)
-    XCTAssertEqual(toolbox.calls.count, 3)
+    XCTAssertEqual(toolbox.calls.count, 2, "The last step's call never runs")
   }
 
   func testRunStreamingEndsOnATerminalResult() async throws {
@@ -1480,10 +1589,13 @@ private actor SearchingInference: LocalToolInference {
   private(set) var requests: [[AgentInferenceMessage]] = []
   private(set) var tools: [[String]] = []
   private(set) var requiredTools: [String?] = []
+  /// The same arguments for every call, instead of a new query each time.
+  private let arguments: String?
 
-  init(limit: Int = .max, ignoresWithdrawal: Bool = false) {
+  init(limit: Int = .max, ignoresWithdrawal: Bool = false, arguments: String? = nil) {
     self.limit = limit
     self.ignoresWithdrawal = ignoresWithdrawal
+    self.arguments = arguments
   }
 
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
@@ -1491,7 +1603,7 @@ private actor SearchingInference: LocalToolInference {
     self.tools.append(tools.map(\.name))
     guard !tools.isEmpty || ignoresWithdrawal, requests.count <= limit else { return AgentInferenceMessage(role: "assistant", content: "Here is what I found.") }
     return AgentInferenceMessage(role: "assistant", content: nil, toolCalls: [
-      AgentToolCall(id: "c", function: .init(name: "web_search", arguments: #"{"query":"news \#(requests.count)"}"#))])
+      AgentToolCall(id: "c", function: .init(name: "web_search", arguments: arguments ?? #"{"query":"news \#(requests.count)"}"#))])
   }
 
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
@@ -1526,45 +1638,39 @@ extension MessagesRequestTests {
                                                              serverExecutableURL: URL(fileURLWithPath: "/tmp/llama-server")))
   }
 
-  private func searchTurn(streaming: Bool, thinks: Bool = false) async throws -> (SearchingInference, String) {
+  private func searchTurn(thinks: Bool = false) async throws -> (SearchingInference, String) {
     let inference = SearchingInference()
     // About 1,000 tokens a result.
     let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 3_000)], requiredTool: "web_search", extraInstructions: [])
     var question = ChatMessage(role: .user, content: "What's new? " + String(repeating: "context ", count: Self.contextWords))
     question.extendedThinking = thinks
     let shown = LockedText()
-    let agent = LocalToolAgent(inference: inference)
-    if streaming {
-      try await agent.runStreaming(messages: [question], model: smallModel, toolbox: toolbox, onActivity: { _ in }) { shown.append($0) }
-    } else {
-      try await agent.run(messages: [question], model: smallModel, toolbox: toolbox) { shown.append($0) }
-    }
+    try await LocalToolAgent(inference: inference).runStreaming(messages: [question], model: smallModel, toolbox: toolbox,
+      onActivity: { _ in }) { shown.append($0) }
     return (inference, shown.value)
   }
 
   func testRepeatedSearchesShrinkThenAnswerLocal() async throws {
-    for streaming in [false, true] {
-      let (inference, answer) = try await searchTurn(streaming: streaming)
-      XCTAssertEqual(answer, "Here is what I found.", "The turn ends with the model's answer, never an error")
-      let tools = await inference.tools
-      XCTAssertEqual(tools.dropLast(), Array(repeating: ["web_search"], count: 4), "Four searches")
-      XCTAssertEqual(tools.last, [], "The last step is sent with no tools")
-      let requests = await inference.requests
-      let last = try XCTUnwrap(requests.last)
-      XCTAssertTrue(last[0].content?.hasSuffix("\n" + ToolStepBudget.answerInstruction) == true)
-      XCTAssertFalse(requests.dropLast().contains { $0[0].content?.contains(ToolStepBudget.answerInstruction) == true })
-      let results = last.filter { $0.role == "tool" }.compactMap(\.content)
-      XCTAssertEqual(results.count, 4)
-      XCTAssertTrue(results.dropLast().allSatisfy { $0.contains(ToolStepBudget.removedExcerpt) && !$0.contains("word word") },
-                    "Earlier results shrank")
-      XCTAssertTrue(results.dropLast().allSatisfy { $0.contains("https://example.com/1") && $0.contains("Result 2") })
-      XCTAssertLessThanOrEqual(LocalToolAgent.usedTokens(last), LocalToolAgent.budget([], model: smallModel,
-        toolbox: AssistantToolbox(parts: [bulkySearchTool()], requiredTool: nil, extraInstructions: [])).availableInputTokens)
-    }
+    let (inference, answer) = try await searchTurn()
+    XCTAssertEqual(answer, "Here is what I found.", "The turn ends with the model's answer, never an error")
+    let tools = await inference.tools
+    XCTAssertEqual(tools.dropLast(), Array(repeating: ["web_search"], count: 4), "Four searches")
+    XCTAssertEqual(tools.last, [], "The last step is sent with no tools")
+    let requests = await inference.requests
+    let last = try XCTUnwrap(requests.last)
+    XCTAssertTrue(last[0].content?.hasSuffix("\n" + ToolStepBudget.answerInstruction) == true)
+    XCTAssertFalse(requests.dropLast().contains { $0[0].content?.contains(ToolStepBudget.answerInstruction) == true })
+    let results = last.filter { $0.role == "tool" }.compactMap(\.content)
+    XCTAssertEqual(results.count, 4)
+    XCTAssertTrue(results.dropLast().allSatisfy { $0.contains(ToolStepBudget.removedExcerpt) && !$0.contains("word word") },
+                  "Earlier results shrank")
+    XCTAssertTrue(results.dropLast().allSatisfy { $0.contains("https://example.com/1") && $0.contains("Result 2") })
+    XCTAssertLessThanOrEqual(LocalToolAgent.usedTokens(last), LocalToolAgent.budget([], model: smallModel,
+      toolbox: AssistantToolbox(parts: [bulkySearchTool()], requiredTool: nil, extraInstructions: [])).availableInputTokens)
   }
 
   func testShrinkNeverTouchesTheCurrentStep() async throws {
-    let (inference, _) = try await searchTurn(streaming: true)
+    let (inference, _) = try await searchTurn()
     let requests = await inference.requests
     // The first step that shrank: its newest result is still whole, and the model reads it.
     let shrinking = try XCTUnwrap(requests.first { $0.contains { $0.content?.contains(ToolStepBudget.removedExcerpt) == true } })
@@ -1593,8 +1699,8 @@ extension MessagesRequestTests {
   }
 
   func testThinkReserveCountsInLocalStepBudget() async throws {
-    let (plain, _) = try await searchTurn(streaming: true)
-    let (thinking, answer) = try await searchTurn(streaming: true, thinks: true)
+    let (plain, _) = try await searchTurn()
+    let (thinking, answer) = try await searchTurn(thinks: true)
     XCTAssertEqual(answer, "Here is what I found.")
     let plainSteps = await plain.tools.count
     let thinkingSteps = await thinking.tools.count
@@ -1602,43 +1708,38 @@ extension MessagesRequestTests {
   }
 
   func testWithdrawnToolsAreNotForcedRequiredLocal() async throws {
-    let (inference, _) = try await searchTurn(streaming: true)
+    let (inference, _) = try await searchTurn()
     let required = await inference.requiredTools
     XCTAssertEqual(required.first, "web_search")
     XCTAssertEqual(required.last, nil as String?, "A step without tools asks for none")
   }
 
   func testACallOnAWithdrawnStepEndsTheTurnUnrunLocal() async throws {
-    for streaming in [false, true] {
-      let inference = SearchingInference(ignoresWithdrawal: true)
-      let sizes = LockedSizes()
-      let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 3_000, sizes: sizes)], requiredTool: nil, extraInstructions: [])
-      let question = [ChatMessage(role: .user, content: "What's new? " + String(repeating: "context ", count: Self.contextWords))]
-      let agent = LocalToolAgent(inference: inference)
-      do {
-        if streaming {
-          try await agent.runStreaming(messages: question, model: smallModel, toolbox: toolbox, onActivity: { _ in }) { _ in }
-        } else {
-          try await agent.run(messages: question, model: smallModel, toolbox: toolbox) { _ in }
-        }
-        XCTFail("Expected the step limit")
-      } catch { XCTAssertEqual(error as? AgentToolError, .stepLimit) }
-      let tools = await inference.tools
-      XCTAssertEqual(tools.last, [], "The call came on a step sent without tools")
-      XCTAssertEqual(sizes.values.count, tools.count - 1, "It never ran")
-    }
-  }
-
-  func testStepLimitStillAppliesWithRoomLeft() async throws {
-    let inference = SearchingInference()
-    let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 20)], requiredTool: nil, extraInstructions: [])
+    let inference = SearchingInference(ignoresWithdrawal: true)
+    let sizes = LockedSizes()
+    let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 3_000, sizes: sizes)], requiredTool: nil, extraInstructions: [])
+    let question = [ChatMessage(role: .user, content: "What's new? " + String(repeating: "context ", count: Self.contextWords))]
     do {
-      try await LocalToolAgent(inference: inference, maximumSteps: 3).runStreaming(messages: [ChatMessage(role: .user, content: "Hi")],
-        model: smallModel, toolbox: toolbox, onActivity: { _ in }) { _ in }
+      try await LocalToolAgent(inference: inference).runStreaming(messages: question, model: smallModel, toolbox: toolbox,
+        onActivity: { _ in }) { _ in }
       XCTFail("Expected the step limit")
     } catch { XCTAssertEqual(error as? AgentToolError, .stepLimit) }
     let tools = await inference.tools
-    XCTAssertEqual(tools, Array(repeating: ["web_search"], count: 3))
+    XCTAssertEqual(tools.last, [], "The call came on a step sent without tools")
+    XCTAssertEqual(sizes.values.count, tools.count - 1, "It never ran")
+  }
+
+  func testTheLastStepAnswersWithRoomLeft() async throws {
+    let inference = SearchingInference()
+    let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 20)], requiredTool: nil, extraInstructions: [])
+    let shown = LockedText()
+    try await LocalToolAgent(inference: inference, maximumSteps: 3).runStreaming(messages: [ChatMessage(role: .user, content: "Hi")],
+      model: smallModel, toolbox: toolbox, onActivity: { _ in }) { shown.append($0) }
+    XCTAssertEqual(shown.value, "Here is what I found.", "What the searches found isn't lost to the limit")
+    let tools = await inference.tools
+    XCTAssertEqual(tools, [["web_search"], ["web_search"], []])
+    let last = await inference.requests.last
+    XCTAssertTrue(last?.first?.content?.hasSuffix("\n" + ToolStepBudget.answerInstruction) == true)
   }
 
   func testWebSearchUsesRoomLeft() async throws {
@@ -1647,15 +1748,10 @@ extension MessagesRequestTests {
     var toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 9_000, sizes: sizes, stepBudget: steps)], requiredTool: nil, extraInstructions: [])
     toolbox.stepBudget = steps
     _ = try await searchTurn(inference: SearchingInference(limit: 2), toolbox: toolbox)
-    // The same through the whole-step loop.
-    try await LocalToolAgent(inference: SearchingInference(limit: 2)).run(
-      messages: Self.sizingQuestion, model: smallModel, toolbox: toolbox) { _ in }
-    XCTAssertEqual(sizes.values.count, 4)
-    for pair in [Array(sizes.values.prefix(2)), Array(sizes.values.suffix(2))] {
-      XCTAssertEqual(pair.first, 2_048, "With plenty of room, the cap")
-      XCTAssertLessThan(pair[1], pair[0], "A second call gets a smaller result than the first")
-      XCTAssertTrue(pair.allSatisfy { $0 >= ToolStepBudget.smallestResult })
-    }
+    XCTAssertEqual(sizes.values.count, 2)
+    XCTAssertEqual(sizes.values.first, 2_048, "With plenty of room, the cap")
+    XCTAssertLessThan(sizes.values[1], sizes.values[0], "A second call gets a smaller result than the first")
+    XCTAssertTrue(sizes.values.allSatisfy { $0 >= ToolStepBudget.smallestResult })
   }
 
   private func searchTurn(inference: SearchingInference, toolbox: AssistantToolbox) async throws -> String {
@@ -1685,7 +1781,7 @@ extension CloudToolLoopTests {
   nonisolated(unsafe) private static let plainAnthropicCall: [String: Any] = ["content": [
     ["type": "tool_use", "id": "toolu", "name": "web_search", "input": ["query": "news"]]], "stop_reason": "tool_use"]
   private func searchBodies(_ provider: CloudProviderID, thinks: Bool = false, call: [String: Any]? = nil,
-                            toolbox: AssistantToolbox? = nil, limit: Int = .max,
+                            toolbox: AssistantToolbox? = nil, limit: Int = .max, padding: Int = 185_856,
                             ignoresWithdrawal: Bool = false) async throws -> ([[String: Any]], [ChatEvent]) {
     let transport = SearchingTransport(call: call ?? Self.searchCall[provider]!, answer: Self.searchAnswer[provider]!, limit: limit,
                                        ignoresWithdrawal: ignoresWithdrawal)
@@ -1696,7 +1792,7 @@ extension CloudToolLoopTests {
     }
     // Padded so the room left is what an 8,192-token window left: every cloud model now has at
     // least 256K, so the 65,536 input cap applies (61,952 estimated tokens of padding).
-    var question = ChatMessage(role: .user, content: "What's new?" + String(repeating: "x", count: 185_856))
+    var question = ChatMessage(role: .user, content: "What's new?" + String(repeating: "x", count: padding))
     question.extendedThinking = thinks
     let request = ChatRequest(sessionID: UUID(), messages: [question],
       route: Route(mode: .cloud, providerID: provider.rawValue, modelID: "manual-model", usesNetwork: true))
@@ -1858,19 +1954,18 @@ extension CloudToolLoopTests {
     XCTAssertLessThan(sizes.values[1], sizes.values[0], "The second call of a step gets what the first left")
   }
 
-  func testStepLimitStillApplies() async throws {
-    let looping = Self.searchCall[.openAI]!
-    let transport = QueuedTransport(Array(repeating: looping, count: CloudToolLoop.maximumSteps))
-    let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
-    let request = ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: "Hi")],
-      route: Route(mode: .cloud, providerID: CloudProviderID.openAI.rawValue, modelID: "gpt-4.1", usesNetwork: true))
-    do {
-      _ = try await collect(client.stream(request, toolbox: AssistantToolbox(parts: [bulkySearchTool(bytes: 20)],
-                                                                             requiredTool: nil, extraInstructions: [])))
-      XCTFail("Expected the step limit")
-    } catch { XCTAssertEqual(error as? AgentToolError, .stepLimit) }
-    XCTAssertEqual(transport.bodies.count, CloudToolLoop.maximumSteps)
-    XCTAssertTrue(transport.bodies.allSatisfy { $0["tool_choice"] as? String != "none" })
+  func testTheLastStepAnswersOnEveryProvider() async throws {
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
+      let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 20)], requiredTool: nil, extraInstructions: [])
+      let (bodies, events) = try await searchBodies(provider, toolbox: toolbox, padding: 0)
+      XCTAssertEqual(events.last, .completed, "\(provider)")
+      XCTAssertEqual(bodies.count, CloudToolLoop.maximumSteps, "\(provider)")
+      let withdrawn = bodies.map { body in
+        String(decoding: (try? JSONSerialization.data(withJSONObject: [body["tool_choice"] ?? body["toolConfig"] ?? ""])) ?? Data(),
+               as: UTF8.self).lowercased().contains("none")
+      }
+      XCTAssertEqual(withdrawn, Array(repeating: false, count: CloudToolLoop.maximumSteps - 1) + [true], "\(provider)")
+    }
   }
 }
 

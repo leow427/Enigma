@@ -927,12 +927,14 @@ final class CloudRetryTests: XCTestCase {
       (.gemini, 400, #"{"error":{"code":400,"message":"m","details":[{"reason":"API_KEY_INVALID"}]}}"#, .authenticationFailed(.gemini)),
       (.gemini, 400, #"{"error":{"code":400,"message":"Bad field"}}"#, .requestFailed(statusCode: 400, message: "Bad field")),
       (.openAI, 403, #"{"error":{"message":"Country not supported","code":"unsupported_country_region_territory"}}"#,
-       .providerMessage("Country not supported")),
+       .requestFailed(statusCode: 403, message: "Country not supported")),
       (.openAI, 403, "<html>", .authenticationFailed(.openAI)),
     ]
     for (provider, status, body, expected) in cases {
       XCTAssertEqual(cloudHTTPError(provider: provider, statusCode: status, data: Data(body.utf8)), expected, "\(status) \(body)")
     }
+    XCTAssertEqual(CloudProviderError.requestFailed(statusCode: 403, message: "Country not supported").localizedDescription,
+                   "Country not supported")
     XCTAssertEqual(normalizedCloudError(URLError(.timedOut)) as? CloudProviderError, .timedOut)
     XCTAssertEqual(normalizedCloudError(URLError(.networkConnectionLost)) as? CloudProviderError, .offline)
   }

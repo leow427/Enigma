@@ -10,6 +10,21 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   // MARK: Flow logic
 
+  /// The last page while a model is still on its way.
+  @MainActor
+  func testTheLastPageSaysAModelIsDownloading() {
+    let downloading = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
+    XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: nil))
+    XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: downloading))
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.isBusy, true)
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.text,
+                   "Your model is still downloading. You can chat as soon as it's ready.")
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: nil)?.isBusy, false)
+    XCTAssertTrue(WelcomeSetup.canGoBack(downloading, canChangeModels: false))
+    XCTAssertFalse(WelcomeSetup.canGoBack(.installing, canChangeModels: false))
+    XCTAssertTrue(WelcomeSetup.canGoBack(nil, canChangeModels: true))
+  }
+
   /// VoiceOver reads the counter in words and each checklist step's state.
   @MainActor
   func testTourCardSpeaksItsCounterAndSteps() {
@@ -189,24 +204,6 @@ final class EnigmaWelcomeTests: XCTestCase {
     XCTAssertFalse(WelcomeSetup.returnPressesModelAction(.update))
     XCTAssertTrue(WelcomeSetup.returnPressesModelAction(.use))
     XCTAssertTrue(WelcomeSetup.returnPressesModelAction(.proceed))
-  }
-
-  @MainActor
-  func testSelectionShortcutLineFollowsTheSetting() {
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "option", isEnabled: true), "⌥⌥")
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "command", isEnabled: true), "⌘⌘")
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "nonsense", isEnabled: true), "⌥⌥")
-    XCTAssertNil(WelcomeSetup.selectionShortcut(modifier: "option", isEnabled: false))
-  }
-
-  @MainActor
-  func testSelectionTextsNameTheChosenKey() {
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "option", isEnabled: true), "double-tap Option or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "command", isEnabled: true), "double-tap Command or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "shift", isEnabled: true), "double-tap Shift or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "nonsense", isEnabled: true), "double-tap Option or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "command", isEnabled: false), "press ⇧⌥Space",
-                   "The backup shortcut is always registered")
   }
 
   @MainActor

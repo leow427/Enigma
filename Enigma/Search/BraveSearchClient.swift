@@ -8,13 +8,17 @@ struct BraveSearchClient: WebSearchProvider {
   static let tokensPerSource = 2_048
   private let credentials: any WebSearchCredentialStore
   private let transport: any CloudNetworkTransport
+  /// Read for each search, so a changed region counts at once.
+  private let region: @Sendable () -> SearchRegion
 
   init(
     credentials: any WebSearchCredentialStore = KeychainSearchCredentialStore(),
-    transport: any CloudNetworkTransport = BraveSearchClient.liveTransport
+    transport: any CloudNetworkTransport = BraveSearchClient.liveTransport,
+    region: @autoclosure @escaping @Sendable () -> SearchRegion = .current()
   ) {
     self.credentials = credentials
     self.transport = transport
+    self.region = region
   }
 
   // Search queries and credentials must not enter the shared disk cache or be
@@ -23,8 +27,49 @@ struct BraveSearchClient: WebSearchProvider {
     privateConfiguration: .ephemeral
   )
 
-  static func query(from prompt: String) -> String {
-    String(prompt.split(whereSeparator: \.isWhitespace).prefix(50).joined(separator: " ").prefix(400))
+  /// The question, cut so that it and `suffix` stay within 50 words and 400 characters.
+  static func query(from prompt: String, suffix: String = "") -> String {
+    let ending = suffix.split(whereSeparator: \.isWhitespace).prefix(20)
+    let end = String(ending.joined(separator: " ").prefix(200))
+    let words = prompt.split(whereSeparator: \.isWhitespace).prefix(50 - ending.count).joined(separator: " ")
+    guard !end.isEmpty else { return String(words.prefix(400)) }
+    return words.prefix(399 - end.count) + " " + end
+  }
+
+  /// Brave's codes for how recent a page must be.
+  static func freshness(_ recency: SearchRecency?) -> String? {
+    switch recency {
+    case .day: "pd"
+    case .week: "pw"
+    case .month: "pm"
+    case .year: "py"
+    case nil: nil
+    }
+  }
+
+  /// The countries and languages the endpoint's reference lists (read 2026-12-22). Others are left out.
+  private static let countries: Set<String> = [
+    "AR", "AU", "AT", "BE", "BR", "CA", "CL", "DK", "FI", "FR", "DE", "GR", "HK", "IN", "ID", "IT", "JP", "KR", "MY",
+    "MX", "NL", "NZ", "NO", "CN", "PL", "PT", "PH", "RU", "SA", "ZA", "ES", "SE", "CH", "TW", "TR", "GB", "US",
+  ]
+  private static let languages: Set<String> = [
+    "ar", "eu", "bn", "bg", "ca", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "gl", "de", "el", "gu", "he", "hi",
+    "hu", "is", "it", "ja", "kn", "ko", "lv", "lt", "ms", "ml", "mr", "nb", "pl", "pa", "ro", "ru", "sr", "sk", "sl",
+    "es", "sv", "ta", "te", "th", "tr", "uk", "vi",
+  ]
+
+  static func country(_ region: SearchRegion) -> String? {
+    let code = region.country.uppercased()
+    return countries.contains(code) ? code : nil
+  }
+
+  static func language(_ region: SearchRegion) -> String? {
+    switch region.language {
+    case "zh": ["tw", "hk", "mo"].contains(region.country) ? "zh-hant" : "zh-hans"
+    case "pt": region.country == "br" ? "pt-br" : "pt-pt"
+    case "no", "nn": "nb"
+    case let code: languages.contains(code) ? code : nil
+    }
   }
 
   /// Brave reads location as a line appended to the query. It gets only the city, like the
@@ -32,12 +77,17 @@ struct BraveSearchClient: WebSearchProvider {
   func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] {
     var query = request.query
     if request.coordinate != nil, let city = request.city?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty {
-      query += "\nApproximate current location: " + city
+      query = Self.query(from: query, suffix: "Approximate current location: " + city)
     }
-    return try await search(query, maximumTokens: request.maximumTokens)
+    do {
+      return try await search(query, maximumTokens: request.maximumTokens, recency: request.recency)
+    } catch WebSearchError.noResults where request.recency != nil {
+      // Nothing that recent: older pages still beat no answer.
+      return try await search(query, maximumTokens: request.maximumTokens)
+    }
   }
 
-  func search(_ query: String, maximumTokens: Int) async throws -> [WebSearchResult] {
+  func search(_ query: String, maximumTokens: Int, recency: SearchRecency? = nil) async throws -> [WebSearchResult] {
     try Task.checkCancellation()
     guard let key = try credentials.apiKey()?.trimmingCharacters(in: .whitespacesAndNewlines),
           !key.isEmpty else { throw WebSearchError.missingAPIKey }
@@ -50,7 +100,8 @@ struct BraveSearchClient: WebSearchProvider {
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue(key, forHTTPHeaderField: "X-Subscription-Token")
     request.httpBody = try JSONEncoder().encode(Parameters(
-      q: query, maximum_number_of_tokens: min(8_192, max(Self.minimumTokens, maximumTokens))
+      q: query, maximum_number_of_tokens: min(8_192, max(Self.minimumTokens, maximumTokens)),
+      freshness: Self.freshness(recency), country: Self.country(region()), search_lang: Self.language(region())
     ))
     let response: CloudDataResponse
     do {
@@ -98,6 +149,9 @@ struct BraveSearchClient: WebSearchProvider {
   private struct Parameters: Encodable {
     let q: String
     let maximum_number_of_tokens: Int
+    let freshness: String?
+    let country: String?
+    let search_lang: String?
     let count = 10
     let maximum_number_of_urls = BraveSearchClient.maximumSources
     let maximum_number_of_tokens_per_url = BraveSearchClient.tokensPerSource

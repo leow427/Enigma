@@ -566,7 +566,7 @@ enum NativeToolsEval {
   /// before it's delivered.
   struct RestartingGate: MessagesAccessGate {
     let gate: CoordinatorMessagesGate
-    func mayRead(chatGUID: String, name: String) async -> Bool { await gate.mayRead(chatGUID: chatGUID, name: name) }
+    func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool { await gate.mayRead(chatGUID: chatGUID, name: name, participants: participants) }
     func maySearch(query: String) async -> Bool { await gate.maySearch(query: query) }
     func isAllowed(chatGUID: String) async -> Bool { await gate.isAllowed(chatGUID: chatGUID) }
     func didReturnMessageText() async throws {

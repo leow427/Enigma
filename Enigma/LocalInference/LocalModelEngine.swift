@@ -73,6 +73,10 @@ struct LocalModelRequest: Sendable, Equatable {
 }
 
 protocol LocalModelEngine: Sendable {
+  /// Throws `LocalInferenceError.unreadableLibrary` when nothing could be installed.
+  func checkLibrary() async throws
+  /// Sets an unreadable list of installed models aside and starts an empty one.
+  func startNewLibrary() async throws
   func install(_ model: LocalModel) async throws
   func installedModel() async -> LocalModel?
   func installedModels() async -> [LocalModel]
@@ -99,6 +103,8 @@ enum LocalInferenceError: LocalizedError, Equatable {
   case noModelInstalled
   case invalidModelFile
   case unknownInstalledModel
+  /// The list of installed models is damaged, or a newer version wrote it in another form.
+  case unreadableLibrary
   case bridgeFailure(String)
 
   /// The local server answered with an error. Only a screenshot can be the projector's fault.
@@ -115,6 +121,8 @@ enum LocalInferenceError: LocalizedError, Equatable {
       "The selected file is not a readable GGUF model."
     case .unknownInstalledModel:
       "That local model is no longer installed."
+    case .unreadableLibrary:
+      "Enigma can't read its list of installed models, so it can't use or install any. Start a new list to install models again. The old list and its files stay on this Mac."
     case .bridgeFailure(let message):
       message
     }
@@ -122,6 +130,9 @@ enum LocalInferenceError: LocalizedError, Equatable {
 }
 
 extension LocalModelEngine {
+  func checkLibrary() async throws {}
+  func startNewLibrary() async throws {}
+
   func download(
     _ model: LocalModelDescriptor,
     beforeCommit: @escaping @Sendable () async throws -> Void,

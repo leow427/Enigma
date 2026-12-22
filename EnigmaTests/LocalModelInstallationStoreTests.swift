@@ -414,6 +414,165 @@ final class LocalModelInstallationStoreTests: XCTestCase {
     }
   }
 
+  // MARK: Records this version can't read
+
+  /// A record from a newer version hides only itself, and is still there for that version afterwards.
+  func testOneUnreadableRecordHidesOnlyItself() throws {
+    let fixture = try makeFixture()
+    let installed = try fixture.store.install(fixture.input(id: "known", bytes: "known"))
+    try Data("newer".utf8).write(to: fixture.modelsURL.appending(path: "model-newer.gguf"))
+    // Named only by the record that can't be read whole, so its delete can't be finished.
+    let aside = fixture.modelsURL.appending(path: ".deleting-\(UUID().uuidString)-mmproj-newer.gguf")
+    try Data("projector".utf8).write(to: aside)
+    let newer: [String: Any] = ["id": "newer", "displayName": "Newer", "fileName": "model-newer.gguf",
+                                "catalogDescriptor": ["profile": "a-later-kind", "expectedByteCount": 5]]
+    var library = try fixture.json()
+    library["models"] = try XCTUnwrap(library["models"] as? [Any]) + [newer, NSNull()]
+    try JSONSerialization.data(withJSONObject: library).write(to: fixture.recordURL)
+
+    XCTAssertEqual(fixture.store.installedModels(), [installed])
+    XCTAssertNoThrow(try fixture.store.checkLibrary())
+    let second = try fixture.store.install(fixture.input(id: "second", bytes: "second"))
+    try fixture.store.selectModel(id: installed.id)
+    try fixture.store.deleteModel(id: second.id)
+    XCTAssertEqual(fixture.store.installedModel(), installed)
+    let saved = try XCTUnwrap(fixture.json()["models"] as? [NSObject])
+    XCTAssertTrue(saved.contains(newer as NSDictionary), "\(saved)")
+    fixture.store.removeAbandonedStaging(now: Date(timeIntervalSinceNow: 2 * 86_400))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: aside.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.modelsURL.appending(path: "model-newer.gguf").path))
+  }
+
+  func testAnUnreadableListIsSetAsideOnlyWhenAsked() throws {
+    let fixture = try makeFixture()
+    _ = try fixture.store.install(fixture.input(id: "model", bytes: "bytes"))
+    try fixture.store.startNewLibrary()
+    XCTAssertEqual(fixture.store.installedModels().count, 1, "A list that reads fine is never set aside")
+
+    for name in ["installed-model.unreadable.json", "installed-model.unreadable-2.json"] {
+      try Data("{\(name)".utf8).write(to: fixture.recordURL)
+      XCTAssertThrowsError(try fixture.store.checkLibrary()) { XCTAssertEqual($0 as? LocalInferenceError, .unreadableLibrary) }
+      try fixture.store.startNewLibrary()
+      XCTAssertNoThrow(try fixture.store.checkLibrary())
+      XCTAssertEqual(try Data(contentsOf: fixture.modelsURL.appending(path: name)), Data("{\(name)".utf8))
+    }
+    let again = try fixture.store.install(fixture.input(id: "again", bytes: "again"))
+    XCTAssertEqual(fixture.store.installedModel(), again)
+  }
+
+  // MARK: Copies, moves and backups
+
+  func testTheLibraryCanBeReadDuringASlowCopy() async throws {
+    let fixture = try makeFixture()
+    let installed = try fixture.store.install(fixture.input(id: "installed", bytes: "installed"))
+    let input = try fixture.input(id: "slow", bytes: "slow")
+    let copying = DispatchSemaphore(value: 0), mayFinish = DispatchSemaphore(value: 0)
+    var operations = LocalModelInstallationStore.FileOperations()
+    operations.copyItem = { source, destination in
+      copying.signal()
+      mayFinish.wait()
+      try FileManager.default.copyItem(at: source, to: destination)
+    }
+    let store = fixture.store(using: operations)
+    let finished = expectation(description: "The copy finished")
+    let read = expectation(description: "The library was read")
+    DispatchQueue.global().async {
+      do { _ = try store.install(input) } catch { XCTFail("\(error)") }
+      finished.fulfill()
+    }
+    DispatchQueue.global().async {
+      copying.wait()
+      XCTAssertEqual(fixture.store.installedModels(), [installed])
+      read.fulfill()
+    }
+    await fulfillment(of: [read], timeout: 5)
+    mayFinish.signal()
+    await fulfillment(of: [finished], timeout: 5)
+    XCTAssertEqual(fixture.store.installedModels().count, 2)
+  }
+
+  func testAFailedMoveInstallPutsTheFilesBack() throws {
+    let fixture = try makeFixture()
+    let input = try fixture.input(id: "model", bytes: "bytes")
+    XCTAssertThrowsError(try fixture.store(using: InstallationFailure.metadata.operations).install(input, movesFiles: true))
+    XCTAssertEqual(try Data(contentsOf: input.fileURL), Data("bytes".utf8))
+    XCTAssertTrue(try fixture.snapshot().isEmpty)
+    let installed = try fixture.store.install(input, movesFiles: true)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: input.fileURL.path))
+    XCTAssertEqual(try Data(contentsOf: installed.fileURL), Data("bytes".utf8))
+  }
+
+  /// The home folder has another name after moving to an account with another short name.
+  func testAVisionModelSurvivesAnotherHomeFolder() throws {
+    let fixture = try makeFixture()
+    let old = URL(fileURLWithPath: "/Users/before/Models", isDirectory: true)
+    let runtime = "vision-runtime-\(UUID().uuidString)"
+    try fixture.writeLibrary([FixtureRecord(id: "vision", displayName: "Vision", fileName: "model-1.gguf",
+      visionConfiguration: LocalVisionConfiguration(projectorURL: old.appending(path: "mmproj-1.gguf"),
+        serverExecutableURL: old.appending(path: "\(runtime)/llama-b1/llama-server"),
+        managedRuntimeDirectory: old.appending(path: runtime, directoryHint: .isDirectory), packageRevision: "one")),
+      FixtureRecord(id: "own server", displayName: "Own", fileName: "model-1.gguf",
+        visionConfiguration: LocalVisionConfiguration(projectorURL: old.appending(path: "mmproj-1.gguf"),
+          serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))], selected: "vision")
+    for name in ["model-1.gguf", "mmproj-1.gguf"] { try Data(name.utf8).write(to: fixture.modelsURL.appending(path: name)) }
+
+    let model = try XCTUnwrap(fixture.store.installedModel()), vision = try XCTUnwrap(model.visionConfiguration)
+    let folder = fixture.modelsURL.path
+    XCTAssertEqual(vision.projectorURL.path, "\(folder)/mmproj-1.gguf")
+    XCTAssertEqual(vision.serverExecutableURL.path, "\(folder)/\(runtime)/llama-b1/llama-server")
+    XCTAssertEqual(vision.managedRuntimeDirectory?.standardizedFileURL.path, "\(folder)/\(runtime)")
+    XCTAssertEqual(vision.packageRevision, "one")
+    let own = fixture.store.installedModels().first { $0.id == "own server" }
+    XCTAssertEqual(own?.visionConfiguration?.serverExecutableURL.path, "/usr/bin/true")
+    try fixture.store.deleteModel(id: "vision")
+    XCTAssertEqual(fixture.store.installedModels().map(\.id), ["own server"])
+  }
+
+  /// Time Machine skips what can be downloaded again. An import may be the only copy.
+  func testOnlyCataloguePackagesAreLeftOutOfBackups() throws {
+    func isExcluded(_ url: URL) throws -> Bool? {
+      try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+    let fixture = try makeFixture()
+    let imported = try fixture.store.install(fixture.input(id: "import", bytes: "import"))
+    var input = try fixture.input(id: "package", bytes: "package")
+    input = LocalModel(id: input.id, displayName: input.displayName, fileURL: input.fileURL,
+                       catalogDescriptor: LocalModelManifest.bundled.models[0])
+    let package = try fixture.store.install(input)
+    XCTAssertEqual(try isExcluded(package.fileURL), true)
+    XCTAssertEqual(try isExcluded(imported.fileURL), false)
+    XCTAssertEqual(try isExcluded(fixture.recordURL), false)
+
+    // One installed by an older version, at launch.
+    var values = URLResourceValues(), file = package.fileURL
+    values.isExcludedFromBackup = false
+    try file.setResourceValues(values)
+    fixture.store.excludeCataloguePackagesFromBackup()
+    XCTAssertEqual(try isExcluded(package.fileURL), true)
+    XCTAssertEqual(try isExcluded(imported.fileURL), false)
+  }
+
+  // MARK: File tools
+
+  func testFileToolsInstallBesideAnOlderBuildAndReplaceIt() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "FileTools-\(UUID().uuidString)")
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let tools = root.appending(path: "File Tools"), staged = root.appending(path: "staging/llama-b2")
+    func add(_ path: String) throws {
+      let url = root.appending(path: path)
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(path.utf8).write(to: url)
+    }
+    for path in ["File Tools/llama-b1/llama-server", "File Tools/notes.txt", "File Tools/llama-b2/unfinished"] { try add(path) }
+    XCTAssertThrowsError(try LocalFileRuntimeSetup.place(staged, in: tools), "Nothing was staged")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: tools.appending(path: "llama-b1/llama-server").path))
+
+    try add("staging/llama-b2/llama-server")
+    try LocalFileRuntimeSetup.place(staged, in: tools)
+    XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: tools.path)), ["llama-b2", "notes.txt"])
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tools.appending(path: "llama-b2").path), ["llama-server"])
+  }
+
   private func makeFixture() throws -> InstallationFixture {
     let root = FileManager.default.temporaryDirectory.appending(path: "ModelIdentityTests-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -470,6 +629,10 @@ private struct InstallationFixture: Sendable {
     let url = root.appending(path: name)
     try Data(bytes.utf8).write(to: url)
     return LocalModel(id: id, displayName: id, fileURL: url)
+  }
+
+  func json() throws -> [String: Any] {
+    try JSONSerialization.jsonObject(with: Data(contentsOf: recordURL)) as? [String: Any] ?? [:]
   }
 
   func snapshot() throws -> [String: Data] {

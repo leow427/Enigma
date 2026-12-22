@@ -38,6 +38,8 @@ struct AppShellView: View {
     nonmutating set { screen.draft = newValue }
   }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
+  @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
   @ObservedObject private var searchSettings: WebSearchSettings
   @State private var isModelImporterPresented = false
   @ObservedObject private var startPreferences: StartPreferences
@@ -171,10 +173,12 @@ struct AppShellView: View {
         }
       }
       if let approval = messages.pendingSend {
-        MessagesSendApprovalCard(approval: approval) { messages.answer($0) }
+        MessagesSendApprovalCard(approval: approval) { messages.answer($0, to: approval.id) }
+          .id(approval.id)
       }
       if let request = toolPermissions.pending {
-        ToolPermissionCard(request: request) { toolPermissions.answer($0) }
+        ToolPermissionCard(request: request) { toolPermissions.answer($0, to: request.id) }
+          .id(request.id)
       }
       if let issue = messages.issue {
         MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
@@ -522,9 +526,12 @@ struct AppShellView: View {
       allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data],
       allowsMultipleSelection: false
     ) { result in
-      if case .success(let urls) = result, let url = urls.first {
+      switch result {
+      case .success(let urls):
+        guard let url = urls.first else { return }
         localChat.installModel(from: url)
         shell.selectedMode = .local
+      case .failure(let error): localChat.reportImportFailure(error)
       }
     }
     .task {
@@ -558,7 +565,7 @@ struct AppShellView: View {
       localChat.cancelTourReply()
       if stop != nil { shell.isComposerFocused = true }
       // Leaving the tour's text unapproved doesn't send it.
-      if messages.pendingSend != nil { messages.answer(false) }
+      if messages.pendingSend != nil { messages.decline() }
     }
     // A command's own shortcut starts it in the composer, as its example does.
     .onReceive(NotificationCenter.default.publisher(for: .commandShortcutPressed)) { notification in
@@ -849,7 +856,7 @@ struct AppShellView: View {
     ModeAndModelMenu.Actions(
       chooseMode: { shell.chooseMode($0) },
       selectLocalModel: { localChat.selectModel(id: $0) },
-      selectCloudModel: { cloudSettings.preferredModelID = $0 },
+      selectCloudModel: { cloudSettings.chooseModel($0) },
       findModel: { Task { await modelAdvisor.replayOnboarding() } },
       importModel: { isModelImporterPresented = true },
       // After the menu has closed and handed focus back, so Settings keeps it.
@@ -863,7 +870,7 @@ struct AppShellView: View {
   private var compactPanel: some View {
     EnigmaCompactPanel(
       opensOverlaysAbove: compactOpensOverlaysAbove,
-      hints: CompactPanelHints.hints(isResponding: localChat.activeRequest != nil),
+      hints: CompactPanelHints.hints(isResponding: localChat.activeRequest != nil, stop: stopKeys, open: openInWindowKeys),
       isTemporary: localChat.isTemporaryChat,
       // The details are hidden, so the hint row says when file edits and sending turn off or on (F27).
       // It also says why a capture left this chat open.
@@ -1042,7 +1049,7 @@ struct AppShellView: View {
       }
       Task { await localChat.applySelectionRevision(messageID: id) }
     case .approveSend:
-      messages.answer(true)
+      if let approval = messages.pendingSend, !messages.answer(true, to: approval.id) { GuidedTour.shared.approvalIgnored() }
     }
   }
 

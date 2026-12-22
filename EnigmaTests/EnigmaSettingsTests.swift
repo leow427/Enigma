@@ -1173,13 +1173,18 @@ final class EnigmaSettingsTests: XCTestCase {
     try await waitForUI("the install to finish") { working.didInstall }
     XCTAssertEqual(working.progress, 0.5)
     XCTAssertFalse(working.isInstalling)
-    XCTAssertTrue(working.isReady(for: nil))
+    XCTAssertEqual(working.isReady(for: nil), true)
+    working.start()
+    XCTAssertEqual(working.progress, 0, "Each install counts from the start")
+    try await waitForUI("the second install to finish") { !working.isInstalling }
 
     let failing = LocalFileToolsInstallation { _ in throw Broken() }
     failing.start()
     try await waitForUI("the failure") { failing.error != nil }
     XCTAssertEqual(failing.error, Broken().localizedDescription)
-    XCTAssertFalse(failing.isReady(for: nil))
+    XCTAssertNil(failing.isReady(for: nil), "Nothing has looked yet")
+    await failing.check(nil)
+    XCTAssertEqual(failing.isReady(for: nil), false)
 
     let slow = LocalFileToolsInstallation { _ in try await Task.sleep(for: .seconds(30)) }
     slow.start()

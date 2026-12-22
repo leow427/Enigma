@@ -7,7 +7,49 @@ enum FreeModelCatalog {
 
   /// The default first, then the step-downs. 3.8 Flash is the most capable but comes last: live on
   /// 2026-10-31 its free tier took 8–91 s for "hi" against 0.8 s for 3.6 Flash (owner chose 3.6).
-  static let ranked = ["gemini-3.6-flash", applePCC, "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+  static let reviewed = ["gemini-3.6-flash", applePCC, "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+
+  /// `reviewed`, with each line's newest version in front of it once the daily check found it quick.
+  static var ranked: [String] {
+    var ids = reviewed
+    for id in quick.values {
+      guard let line = CloudModelLine(id, provider: .free) else { continue }
+      ids.removeAll { $0 == id }
+      ids.insert(id, at: ids.firstIndex { CloudModelLine($0, provider: .free)?.name == line.name } ?? 0)
+    }
+    return ids
+  }
+
+  /// The lines whose newest version is checked, with the model each starts from.
+  static let lines = [(name: "flash", first: "gemini-3.6-flash"), (name: "flash-lite", first: "gemini-3.5-flash-lite")]
+  private static let quickKey = "aiSpotlight.cloud.quickFreeModels"
+  /// By line, the newest version that answered quickly when last checked.
+  static var quick: [String: String] {
+    get { EnigmaStorage.defaults.dictionary(forKey: quickKey) as? [String: String] ?? [:] }
+    set { EnigmaStorage.defaults.set(newValue, forKey: quickKey) }
+  }
+
+  /// Whether `modelID` starts answering "hi" within `limit`. Nil when that couldn't be learned, such as
+  /// offline or out of free usage. Nothing of the person's is sent.
+  static func answersQuickly(_ modelID: String, gemini: any ChatProvider, limit: Duration = .seconds(3)) async -> Bool? {
+    let request = ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: "hi")],
+      route: Route(mode: .cloud, providerID: CloudProviderID.gemini.rawValue, modelID: modelID, usesNetwork: true))
+    return await withTaskGroup(of: Bool?.self) { group in
+      group.addTask {
+        do {
+          for try await event in gemini.stream(request) { if case .token = event { return true } }
+          return nil
+        } catch CloudProviderError.requestFailed(let status, _) where status != 403 { return false } catch { return nil }
+      }
+      group.addTask {
+        do { try await Task.sleep(for: limit) } catch { return nil }
+        return false
+      }
+      let answer = await group.next() ?? nil
+      group.cancelAll()
+      return answer
+    }
+  }
 
   /// Whether Settings and welcome setup mention Apple's model, including the macOS 26 upgrade line.
   /// Off until the Private Cloud Compute entitlement is granted and the client ships.
@@ -18,7 +60,12 @@ enum FreeModelCatalog {
     "gemini-3.6-flash": "Gemini 3.6 Flash", "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
   ]
 
-  static func displayName(_ modelID: String) -> String { displayNames[modelID] ?? modelID }
+  static func displayName(_ modelID: String) -> String {
+    if let name = displayNames[modelID] { return name }
+    guard let line = CloudModelLine(modelID, provider: .free) else { return modelID }
+    let name = line.name.split(separator: "-").map(\.capitalized).joined(separator: "-")
+    return "Gemini \(line.version.map(String.init).joined(separator: ".")) \(name)"
+  }
 
   static func available(hasGeminiKey: Bool, appleAvailable: Bool) -> [CloudModel] {
     ranked.filter { $0 == applePCC ? appleAvailable : hasGeminiKey }

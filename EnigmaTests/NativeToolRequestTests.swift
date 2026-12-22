@@ -662,6 +662,20 @@ final class NativeToolRequestTests: XCTestCase {
 
   // MARK: Gates
 
+  func testMessagesReadsFitTheRoomLeft() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    MessagesFixture.fillAliceChat(60, bytes: 1_800, at: database.url)
+    let inference = NativeScriptedInference(steps: [
+      .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)","limit":60}"#), .text("Alice says hi.")])
+    let chat = makeChat(inference: inference, messagesDatabase: database)
+    await chat.refreshInstalledModel()
+    try await send("What did Alice say?", to: chat, answers: [.conversation])
+    let requests = await inference.requests
+    let result = try XCTUnwrap(requests.last?.messages.last { $0.role == "tool" }?.content)
+    XCTAssertTrue(result.contains(#""truncated":true"#), String(result.prefix(200)))
+    XCTAssertLessThan(ContextEstimate.tokens(result), 4_096)
+  }
+
   func testWebSearchAfterEarlierMessagesTurnAsks() async throws {
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
     let search = NativeSearchProvider(results: Self.searchResults)
@@ -824,6 +838,73 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertTrue(search.queries.values.isEmpty)
     let requests = await inference.requests
     XCTAssertTrue(requests.last?.messages.last?.content?.contains(MessagesTools.declinedResult) == true)
+  }
+
+  /// V2-11: a small model tends to retry a refused call at once.
+  func testARefusedLookupIsNotAskedAgainInTheSameReply() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let search = NativeSearchProvider(results: Self.searchResults)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [
+      .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)"}"#),
+      .call("web_search", #"{"query":"secret"}"#), .call("web_search", #"{"query":"secret again"}"#), .text("Okay."),
+      .call("web_search", #"{"query":"third"}"#), .text("Found."),
+    ]), search: search, messagesDatabase: database)
+    await chat.refreshInstalledModel()
+    var cards: [ToolPermissionRequest] = []
+    try await send("Read Alice, then search", to: chat, answers: [.conversation, .deny], cards: &cards)
+    XCTAssertEqual(cards.map(\.permission.kind), [.readChat, .searchAfterMessages])
+    XCTAssertTrue(search.queries.values.isEmpty)
+    try await send("Search now", to: chat, answers: [.conversation], cards: &cards)
+    XCTAssertEqual(cards.count, 3, "The next message may ask again")
+    XCTAssertEqual(search.queries.values, ["third"])
+  }
+
+  func testALookupAfterContactDetailsAsksAndStillDoesAfterARelaunch() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [
+      .call("search_contacts", #"{"query":"Alice"}"#), .call("web_search", #"{"query":"q"}"#), .text("Done."),
+    ]), messagesDatabase: database, sessionStore: sessionStore)
+    await chat.refreshInstalledModel()
+    var cards: [ToolPermissionRequest] = []
+    try await send("Who is Alice?", to: chat, answers: [.conversation], cards: &cards)
+    XCTAssertEqual(cards.map(\.permission.kind), [.searchAfterMessages], "Looking someone up is free; what follows isn't")
+    XCTAssertEqual(cards.first?.detail, "This chat includes names or numbers of people you know. It will be sent to search sites.")
+    let session = try XCTUnwrap(chat.selectedSessionID)
+    XCTAssertNotEqual(chat.selectedSession?.holdsMessageText, true)
+    await chat.sessionWriter.waitForPendingWrites()
+
+    let reopened = makeChat(inference: NativeScriptedInference(steps: [.call("web_search", #"{"query":"q"}"#), .text("No.")]),
+                            messagesDatabase: database, sessionStore: sessionStore)
+    await reopened.refreshInstalledModel()
+    reopened.selectSession(id: session)
+    cards = []
+    try await send("Search again", to: reopened, cards: &cards)
+    XCTAssertEqual(cards.map(\.permission.kind), [.searchAfterMessages])
+  }
+
+  /// Owner, 2026-12-21: a chat that used files here asks once, whatever it looks up.
+  func testAChatThatUsedFilesAsksOnceBeforeItsFirstLookup() async throws {
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    var files = ChatSession(title: "Files", messages: [ChatMessage(role: .user, content: "Read notes.txt"),
+                                                       ChatMessage(role: .assistant, content: "It lists dates.")])
+    files.usedLocalFiles = true
+    try sessionStore.save([files])
+    let search = NativeSearchProvider(results: Self.searchResults)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [
+      .call("web_search", #"{"query":"a"}"#), .text("No."),
+      .call("web_search", #"{"query":"b"}"#), .call("web_search", #"{"query":"c"}"#), .text("Found."),
+    ]), search: search, sessionStore: sessionStore)
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: files.id)
+    var cards: [ToolPermissionRequest] = []
+    try await send("Look it up", to: chat, answers: [.deny], cards: &cards)
+    XCTAssertEqual(cards.map(\.title), ["Search the web for “a” after using your files?"])
+    XCTAssertEqual(cards.first?.detail, "This chat used your files. It will be sent to search sites.")
+    XCTAssertTrue(search.queries.values.isEmpty)
+    try await send("Go on then", to: chat, answers: [.conversation], cards: &cards)
+    XCTAssertEqual(cards.count, 2, "Allowed once, the rest of the chat's lookups don't ask")
+    XCTAssertEqual(search.queries.values, ["b", "c"])
   }
 
   func testNewChatStartsWithoutMessageText() async throws {
@@ -1370,7 +1451,8 @@ final class NativeToolRequestTests: XCTestCase {
     try await send("/messages what did Alice say?", to: chat, route: Self.cloudRoute,
                    answers: [.conversation, .conversation], cards: &cards)
     XCTAssertEqual(cards.map(\.permission), [.providerSearchAfterMessages(provider: .anthropic),
-                                             .readChat(chatGUID: MessagesFixture.aliceChat, name: "Alice Smith")])
+                                             .readChat(chatGUID: MessagesFixture.aliceChat, name: "Alice Smith",
+                                                       participants: [MessagesFixture.alice])])
     XCTAssertEqual(provider.runs.count, 1, "No restart")
     XCTAssertNotNil(provider.runs.first?.request.providerSearch)
     XCTAssertFalse(provider.runs.first?.toolNames.contains("web_search") ?? true)
@@ -1458,7 +1540,7 @@ final class NativeToolRequestTests: XCTestCase {
                    "This chat includes text from your messages. Claude Code's web search runs its own queries on Anthropic's servers, and Enigma can't check each one.")
     XCTAssertTrue(store.alwaysGrants.contains { $0.kind == .providerSearchAfterMessages && $0.provider == .claudeCode })
     XCTAssertEqual(MessagesSettingsSection.rowText(for: try XCTUnwrap(store.alwaysGrants.first {
-      $0.kind == .providerSearchAfterMessages })), "Let Claude Code search the web after reading messages")
+      $0.kind == .providerSearchAfterMessages })), "Let Claude Code search the web in chats with your messages, contacts or files")
     cards = []
     try await send("Again", to: claudeCode, route: Self.claudeCodeRoute, cards: &cards)
     XCTAssertTrue(cards.isEmpty, "Always: no card")
@@ -1471,6 +1553,28 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(cards.map(\.permission), [.shareMessageText, .providerSearchAfterMessages(provider: .anthropic)],
                    "Claude Code's grant doesn't cover the Anthropic API")
     XCTAssertNil(api.runs.first?.request.providerSearch)
+  }
+
+  /// Names, numbers and files can end up in the provider's own queries as message text can.
+  func testProviderSearchAsksInAChatWithContactDetailsOrFiles() async throws {
+    for (label, detail) in [("contacts", "names or numbers"), ("files", "used your files")] {
+      let folder = root.appendingPathComponent(label)
+      let sessionStore = ChatSessionStore(applicationSupportDirectory: folder)
+      var saved = ChatSession(title: label, messages: [ChatMessage(role: .user, content: "First"),
+                                                       ChatMessage(role: .assistant, content: "Done.")])
+      if label == "files" { saved.usedLocalFiles = true } else { saved.holdsContactDetails = true }
+      try sessionStore.save([saved])
+      let provider = ScriptedSearchProvider(runs: [[.token("No search.")], [.token("Searched.")]])
+      let chat = makeChat(cloud: provider, sessionStore: sessionStore, nativeWebSearchProviders: [.anthropic])
+      chat.selectSession(id: saved.id)
+      var cards: [ToolPermissionRequest] = []
+      try await send("Search it", to: chat, route: Self.cloudRoute, answers: [.deny], cards: &cards)
+      XCTAssertEqual(cards.map(\.permission), [.providerSearchAfterMessages(provider: .anthropic)], label)
+      XCTAssertTrue(cards.first?.detail.contains(detail) == true, label)
+      XCTAssertNil(provider.runs.first?.request.providerSearch, label)
+      try await send("Go on then", to: chat, route: Self.cloudRoute, answers: [.conversation], cards: &cards)
+      XCTAssertNotNil(provider.runs.last?.request.providerSearch, label)
+    }
   }
 
   func testStopWhileProviderSearchCardShowsEndsTheTurn() async throws {
@@ -1991,6 +2095,28 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.last?.content, "hello\n\nNote: informal.")
   }
 
+  func testAFileTurnWithCodexSaysItLeftOutEarlierMessages() async throws {
+    let project = root.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let long = String(repeating: "word ", count: 40_000)
+    let old = ChatSession(title: "Long", messages: (0..<8).flatMap { _ in
+      [ChatMessage(role: .user, content: long), ChatMessage(role: .assistant, content: long)]
+    })
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    try sessionStore.save([old])
+    let files = FileModeCoordinator(picker: NativeTestPicker(urls: [project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let chat = makeChat(sessionStore: sessionStore, files: files, fileCodex: CodexSubscriptionClient(transport: SilentCodexTransport()))
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: old.id)
+    await files.activate(from: .menu)
+    var notices: [String] = []
+    let token = chat.$contextNotice.compactMap(\.self).sink { notices.append($0) }
+    chat.submitFiles("What's in here?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-5.6-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    token.cancel()
+    XCTAssertTrue(notices.contains { $0.contains("earlier messages were omitted") }, "\(notices)")
+  }
+
   /// V2-15: a File Mode turn that wrote nothing and changed nothing has no answer to show.
   func testAFileTurnWithNeitherTextNorChangesFails() async throws {
     let project = root.appendingPathComponent("Project")
@@ -2003,6 +2129,77 @@ final class NativeToolRequestTests: XCTestCase {
     chat.submitFiles("What does hello.txt say?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-5.6-luna")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.state, .failed(ReplyEndingError.empty.localizedDescription))
+  }
+
+  // MARK: Following the newest version
+
+  /// Moves the saved choice as a daily refresh does, in the test host's own settings.
+  private func moveChoice(of provider: CloudProviderID, from old: String, to new: String) -> CloudPreferencesStore {
+    let store = CloudPreferencesStore()
+    // Choosing `new` forgets that an earlier pass had it refused.
+    store.setPreferredModel(new, for: provider)
+    store.setPreferredModel(old, for: provider)
+    store.followNewest(for: provider, in: [CloudModel(id: new, displayName: new, provider: provider)])
+    addTeardownBlock {
+      store.setPreferredModel("", for: provider)
+      store.forgetRefusedMoves(now: .distantFuture)
+      store.forgetRefusedMoves(now: Date())
+    }
+    return store
+  }
+
+  func testAReplySaysTheModelMovedAndGoesBackWhenItsRefused() async throws {
+    let store = moveChoice(of: .anthropic, from: "claude-sonnet-4-6", to: "claude-sonnet-9")
+    let route = Self.cloudRoute.using("claude-sonnet-9")
+    let provider = NativeToolProvider(steps: [[.token("From the cloud.")]])
+    provider.refusedModel = "claude-sonnet-9"
+    let chat = makeChat(cloud: provider)
+    try await send("Hi", to: chat, route: route)
+    XCTAssertEqual(chat.messages.last?.content, "From the cloud.")
+    XCTAssertEqual(chat.messages.last?.activity?.notice, "Answered with claude-sonnet-4-6, because claude-sonnet-9 didn't work.")
+    XCTAssertEqual(chat.messages.last?.origin?.modelName, "claude-sonnet-4-6")
+    XCTAssertEqual(store.chosenModel(for: .anthropic), "claude-sonnet-4-6")
+
+    let again = moveChoice(of: .anthropic, from: "claude-opus-4-8", to: "claude-opus-9")
+    let working = makeChat(cloud: NativeToolProvider(steps: [[.token("Hello.")], [.token("Again.")]]))
+    try await send("Hi", to: working, route: Self.cloudRoute.using("claude-opus-9"))
+    XCTAssertEqual(working.messages.last?.activity?.notice, "Now using claude-opus-9, the newest version of claude-opus-4-8.")
+    XCTAssertNil(again.modelMove(for: .anthropic), "Said and answered")
+    try await send("Hi", to: working, route: Self.cloudRoute.using("claude-opus-9"))
+    XCTAssertNil(working.messages.last?.activity?.notice)
+  }
+
+  func testAFileTaskOnARefusedModelGoesBackAndSaysSo() async throws {
+    let store = moveChoice(of: .chatGPT, from: "gpt-5.6-luna", to: "gpt-9-luna")
+    let project = root.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let files = FileModeCoordinator(picker: NativeTestPicker(urls: [project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let codex = SilentCodexTransport(turnError: .object(["message": .string("Not supported"), "codexErrorInfo": .string("badRequest")]))
+    let chat = makeChat(files: files, fileCodex: CodexSubscriptionClient(transport: codex))
+    await files.activate(from: .menu)
+    chat.submitFiles("What is here?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-9-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.state, .failed("gpt-9-luna didn't work, so Enigma went back to gpt-5.6-luna. Try again."))
+    XCTAssertEqual(store.chosenModel(for: .chatGPT), "gpt-5.6-luna")
+  }
+
+  /// ChatGPT's tool and Messages turns don't go through the provider registry.
+  func testAChatGPTTurnOnARefusedModelIsAnsweredByTheOneBefore() async throws {
+    let notice = "Answered with gpt-5.6-luna, because gpt-9-luna didn't work."
+    for isMessages in [false, true] {
+      let store = moveChoice(of: .chatGPT, from: "gpt-5.6-luna", to: "gpt-9-luna")
+      let chat = makeChat(fileCodex: CodexSubscriptionClient(transport: SilentCodexTransport(refusing: "gpt-9-luna", reply: "Hello.")))
+      if isMessages {
+        chat.submitMessages("Who texted me?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-9-luna")
+        try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+      } else {
+        try await send("Hi", to: chat, route: Route(mode: .cloud, providerID: CloudProviderID.chatGPT.rawValue,
+                                                    modelID: "gpt-9-luna", usesNetwork: true))
+      }
+      XCTAssertEqual(chat.messages.last?.content, "Hello.", "Messages: \(isMessages)")
+      XCTAssertEqual(chat.messages.last?.activity?.notice, notice, "Messages: \(isMessages)")
+      XCTAssertEqual(store.chosenModel(for: .chatGPT), "gpt-5.6-luna")
+    }
   }
 
   func testRestartIsNotShownAsStop() async throws {
@@ -2413,13 +2610,15 @@ final class NativeToolRequestTests: XCTestCase {
       [ChatMessage(role: .user, content: long), ChatMessage(role: .assistant, content: long)]
     })
     try sessionStore.save([old])
-    let inference = NativeScriptedInference(steps: [.text("Short answer.")])
+    // The first request asks for a summary, which comes back empty.
+    let inference = NativeScriptedInference(steps: [.text(""), .text("Short answer.")])
     let chat = makeChat(inference: inference, sessionStore: sessionStore)
     await chat.refreshInstalledModel()
     chat.selectSession(id: old.id)
     try await send("Latest question", to: chat)
     let requests = await inference.requests
-    let sent = try XCTUnwrap(requests.first?.messages)
+    XCTAssertTrue(requests.first?.messages.last?.content?.hasPrefix(ChatCompactor.instruction) == true)
+    let sent = try XCTUnwrap(requests.last?.messages)
     XCTAssertLessThan(sent.count, 14, "Older turns were dropped to fit")
     XCTAssertEqual(sent.last?.content, "Latest question")
     XCTAssertEqual(chat.messages.last?.content, "Short answer.")
@@ -2788,6 +2987,9 @@ final class NativeToolProvider: ChatProvider, ToolCallingChatProvider, @unchecke
 
   init(steps: [[Event]]) { self.steps = steps }
 
+  /// A model this account can't use.
+  var refusedModel: String?
+
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     plainStreams.append(request.messages.last?.content ?? "")
     let reply = plainReply
@@ -2795,6 +2997,9 @@ final class NativeToolProvider: ChatProvider, ToolCallingChatProvider, @unchecke
   }
 
   func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> {
+    if request.route.modelID == refusedModel {
+      return AsyncThrowingStream { $0.finish(throwing: CloudProviderError.requestFailed(statusCode: 404, message: nil)) }
+    }
     toolStreams.append(request.messages.last?.content ?? "")
     let prepared = try? CloudContext.prepare(request, toolbox: toolbox)
     clientPreparation.append(prepared?.messages == request.messages ? "kept" : "trimmed")
@@ -2872,19 +3077,34 @@ final class BraveLikeProvider: WebSearchProvider, @unchecked Sendable {
   }
 }
 
-/// A Codex turn that completes without a word.
+/// A Codex turn that completes without a word, or with `reply`. `refusing` never starts a thread.
 private actor SilentCodexTransport: CodexRPCTransport {
   private var observers: [AsyncThrowingStream<CodexNotification, Error>.Continuation] = []
+  private let turnError: CodexValue?
+  private let refused: String?
+  private let reply: String?
+  init(turnError: CodexValue? = nil, refusing refused: String? = nil, reply: String? = nil) {
+    self.turnError = turnError
+    self.refused = refused
+    self.reply = reply
+  }
   func request(_ method: String, params: CodexValue) async throws -> CodexValue {
     switch method {
     case "account/read": return .object(["account": .object(["type": .string("chatgpt"), "planType": .string("plus")])])
-    case "thread/start": return .object(["thread": .object(["id": .string("thread-one")])])
+    case "thread/start":
+      if let refused, params["model"].string == refused { throw CodexError.server("The model \(refused) isn't supported.") }
+      return .object(["thread": .object(["id": .string("thread-one")])])
     case "turn/start":
       Task {
         try? await Task.sleep(for: .milliseconds(50))
         for o in observers {
+          if let reply {
+            o.yield(CodexNotification(method: "item/agentMessage/delta", params: .object(["threadId": .string("thread-one"),
+              "turnId": .string("turn-one"), "itemId": .string("item-one"), "delta": .string(reply)])))
+          }
           o.yield(CodexNotification(method: "turn/completed", params: .object(["threadId": .string("thread-one"),
-            "turn": .object(["id": .string("turn-one"), "status": .string("completed")])])))
+            "turn": .object(["id": .string("turn-one"), "status": .string(turnError == nil ? "completed" : "failed"),
+                             "error": turnError ?? .null])])))
         }
       }
       return .object(["turn": .object(["id": .string("turn-one")])])

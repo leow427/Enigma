@@ -506,4 +506,11 @@ extension FileManager {
     guard fileExists(atPath: url.path) else { return }
     do { try removeItem(at: url) } catch { }
   }
+
+  /// Leaves something that can be downloaded again out of Time Machine.
+  func excludeFromBackup(_ url: URL) {
+    var url = url, values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? url.setResourceValues(values)
+  }
 }

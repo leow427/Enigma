@@ -936,7 +936,7 @@ final class SelectionContextTests: XCTestCase {
                     own: Bool = false) -> Bool {
       SelectionInteractionPolicy.interrupts(type: type, flags: flags, previousFlags: previous, isOwnEvent: own)
     }
-    // Letting go of ⇧⌥ after ⇧⌥Space, one key at a time.
+    // Letting go of ⇧⌥ after ⌥⇧Space, one key at a time.
     XCTAssertFalse(interrupts(.flagsChanged, [.option], after: [.shift, .option]))
     XCTAssertFalse(interrupts(.flagsChanged, [], after: [.option]))
     XCTAssertFalse(interrupts(.flagsChanged, NSEvent.ModifierFlags(rawValue: 0x100), after: [.option]),
@@ -1086,9 +1086,15 @@ final class SelectionContextTests: XCTestCase {
   /// centered on its screen, and fits a small screen.
   func testSelectionPanelOpensInTheWindowAtItsNormalSizeOnItsScreen() throws {
     let small = NSRect(x: -700, y: 40, width: 700, height: 500)
+    let name = "SelectionContextTests-\(UUID())"
+    let sizes = PanelSizeStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+    addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+    // Clear of the real menu bar on a small screen, where macOS would move the window.
+    sizes.save(NSSize(width: 900, height: 600))
     for screen in [EnigmaCompactPanelTests.testScreen, small] {
       let field = NSTextField(string: "Draft")
-      let controller = SpotlightPanelController(contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen })
+      let controller = SpotlightPanelController(sizeStore: sizes, contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen },
+                                                activeVisibleFrame: { screen })
       controller.show()
       defer { controller.hide() }
       let window = try XCTUnwrap(field.window)
@@ -1153,7 +1159,7 @@ final class SelectionContextTests: XCTestCase {
     ]
     for (capture, chat, opens, shows, notice) in cases {
       let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true },
-                                                chatState: { chat }, captureSelection: { capture })
+                                                chatState: { chat }, captureSelection: { _ in capture })
       defer { controller.hide() }
       let seen = Mutex<(requested: Int, notice: String?)>((0, nil))
       let observers = [
@@ -1176,17 +1182,96 @@ final class SelectionContextTests: XCTestCase {
     }
   }
 
-  /// With "Same as summon", the summon shortcut opens the window whenever there's no selection.
-  func testSummonFallsBackToTheWindowWithoutASelection() async throws {
-    for capture in [SelectionCapture.nothing("Nothing found"), .cancelled, .ownWindow] {
+  /// With "Same as summon", the summon shortcut opens the window whenever there's no selection, or
+  /// the open chat already has it.
+  func testSummonFallsBackToTheWindowWithoutANewSelection() async throws {
+    for capture in [SelectionCapture.nothing("Nothing found"), .cancelled, .ownWindow, .unchanged] {
       let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true },
-                                                chatState: { ChatReturnState(hasUnsentWork: true) }, captureSelection: { capture })
+                                                chatState: { ChatReturnState(hasUnsentWork: true) }, captureSelection: { _ in capture })
       defer { controller.hide() }
       controller.summonOrSelect()
       for _ in 0..<20 { await Task.yield() }
       XCTAssertTrue(controller.isVisible, "\(capture)")
       XCTAssertFalse(controller.isSelectionComposer, "\(capture)")
     }
+  }
+
+  /// Only the summon shortcut returns to the open chat; the selection one always starts another.
+  func testOnlySummoningAsksForTheOpenChatsSelection() async {
+    let asked = Mutex<[Bool]>([])
+    let controller = SpotlightPanelController(contentView: NSView(), reduceMotion: { true }, captureSelection: { isSummon in
+      asked.withLock { $0.append(isSummon) }
+      return .cancelled
+    })
+    defer { controller.hide() }
+    controller.summonSelectionContext()
+    for _ in 0..<20 { await Task.yield() }
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(asked.withLock { $0 }, [false, true])
+  }
+
+  /// After five minutes away the open chat is left, so the text still selected starts the next one.
+  func testSummoningAfterALongAbsenceTreatsTheSelectionAsNew() async {
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    let used = ChatReturnState(lastUsedAt: now.addingTimeInterval(-60))
+    let asked = Mutex<[Bool]>([])
+    let controller = SpotlightPanelController(contentView: NSView(), reduceMotion: { true }, now: { now }, chatState: { used },
+                                              captureSelection: { returnsToChat in
+      asked.withLock { $0.append(returnsToChat) }
+      return .cancelled
+    })
+    defer { controller.hide() }
+    controller.show()
+    controller.hide()
+    now += 60
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    controller.hide()
+    now += 361
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(asked.withLock { $0 }, [true, false])
+  }
+
+  func testTheOpenChatsSelectionIsRecognised() {
+    let service = SelectionContextService()
+    let context = ConversationContext(sourceName: "Test editor", text: "Selected passage")
+    XCTAssertFalse(service.isStillSelected(context.text, in: .current, openContextIDs: [context.id]), "Nothing captured yet")
+    service.remember(context, from: .current)
+    XCTAssertTrue(service.isStillSelected(context.text, in: .current, openContextIDs: [context.id]))
+    XCTAssertFalse(service.isStillSelected("Another passage", in: .current, openContextIDs: [context.id]))
+    XCTAssertFalse(service.isStillSelected(context.text, in: .current, openContextIDs: []), "That chat is closed")
+  }
+
+  /// The panel's window goes back to its size on the display it's on, when the old one is gone.
+  func testTheWindowComesBackOnThePanelsDisplay() throws {
+    let view = NSView()
+    var visible: NSRect?
+    let controller = SpotlightPanelController(contentView: view, reduceMotion: { true }, visibleFrame: { visible ?? $0.screen?.visibleFrame })
+    controller.show()
+    defer { controller.hide() }
+    let window = try XCTUnwrap(view.window)
+    let normal = window.frame
+    let screen = try XCTUnwrap(window.screen?.visibleFrame)
+    controller.presentSelectionContext(nil, cursor: NSPoint(x: screen.midX, y: screen.midY), selection: nil, visible: screen)
+    let other = NSRect(x: screen.minX - 3000, y: screen.minY, width: 2000, height: 1200)
+    visible = other
+    NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
+    XCTAssertEqual(window.frame.size, normal.size)
+    XCTAssertTrue(other.intersects(window.frame), "\(window.frame)")
+  }
+
+  /// Text selected from the keyboard can be on another display than the pointer.
+  func testThePanelOpensOnTheSelectionsDisplay() {
+    let screens = [NSRect(x: 0, y: 0, width: 1440, height: 900), NSRect(x: 1440, y: 0, width: 1920, height: 1080)]
+    let left = NSPoint(x: 100, y: 100)
+    XCTAssertEqual(SelectionPanelPlacement.screen(of: NSRect(x: 2000, y: 500, width: 80, height: 20), pointer: left, in: screens), 1)
+    XCTAssertNil(SelectionPanelPlacement.screen(of: NSRect(x: 300, y: 500, width: 80, height: 20), pointer: left, in: screens))
+    XCTAssertNil(SelectionPanelPlacement.screen(of: nil, pointer: left, in: screens))
+    // A long selection that runs past the pointer's display stays on it.
+    XCTAssertNil(SelectionPanelPlacement.screen(of: NSRect(x: 1000, y: 500, width: 2000, height: 20), pointer: left, in: screens))
+    XCTAssertNil(SelectionPanelPlacement.screen(of: NSRect(x: 9000, y: 0, width: 1, height: 1), pointer: left, in: screens))
   }
 
   func testReducedMotionOpensInTheWindowImmediatelyAndOnlyOnce() throws {
@@ -1487,6 +1572,17 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertEqual(keys.tap(keyCode: 58, modifiers: .option, timestamp: 1), .none)
     XCTAssertEqual(keys.tap(keyCode: 61, modifiers: [], timestamp: 1.1), .none)
     // The right Option key on its own is a tap like the left one.
+    var counter: UInt32 = 5
+    var typed = OptionDoubleTap { counter }
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: .option, timestamp: 1), .none)
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: [], timestamp: 1.05), .first)
+    counter += 1 // A key between the taps
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: .option, timestamp: 1.1), .none)
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: [], timestamp: 1.15), .first, "The first tap no longer counts")
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: .option, timestamp: 1.2), .none)
+    counter += 1 // ⌥ with a key
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: [], timestamp: 1.25), .none)
+
     var right = OptionDoubleTap()
     XCTAssertEqual(right.tap(keyCode: 61, modifiers: .option, timestamp: 1), .none)
     XCTAssertEqual(right.tap(keyCode: 61, modifiers: [], timestamp: 1.1), .first)
@@ -2228,11 +2324,11 @@ final class SelectionContextTests: XCTestCase {
     settings.keepsChatsPrivate = true
     XCTAssertTrue(SelectionEditingSettings(defaults: defaults).keepsChatsPrivate)
     XCTAssertEqual(SelectionEditingSettings.privateChatsTitle, "Keep selection chats private")
-    XCTAssertNotEqual(SelectionEditingSettings.privateChatsSubtitle(isOn: true),
-                      SelectionEditingSettings.privateChatsSubtitle(isOn: false))
+    XCTAssertNotEqual(SelectionEditingSettings.privateChatsSubtitle(isOn: true, openKeys: "⌘O"),
+                      SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O"))
     // Off, the subtitle says when the chat is saved: once it moves to the window.
-    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false).contains("send a question"))
-    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false).contains("⌘O"))
+    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O").contains("send a question"))
+    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O").contains("⌘O"))
   }
 
   /// Off, the panel's chat is written only once it opens in the window, and

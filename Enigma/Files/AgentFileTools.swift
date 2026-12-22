@@ -34,9 +34,6 @@ struct AgentToolResult: Sendable, Equatable {
   }
 }
 
-/// Reserved capability slots document the future extension point; command execution is not exposed.
-enum AgentCapability: Sendable { case readFiles, editFiles, runCommand, runTests }
-
 struct AgentFileTools: Sendable {
   let workspace: WorkspaceService
   let confirm: @Sendable (WorkspaceConfirmation) async -> Bool
@@ -245,6 +242,15 @@ struct AgentToolCall: Codable, Sendable, Equatable {
   let id: String
   var type = "function"
   let function: Function
+
+  /// The call as the next request repeats it. Chat templates read the arguments, and llama-server
+  /// refuses the whole request when they aren't a JSON object.
+  var readable: AgentToolCall {
+    guard case .object? = try? JSONDecoder().decode(CodexValue.self, from: Data(function.arguments.utf8)) else {
+      return AgentToolCall(id: id, type: type, function: .init(name: function.name, arguments: "{}"))
+    }
+    return self
+  }
 }
 
 struct AgentInferenceMessage: Codable, Sendable, Equatable {
@@ -320,17 +326,32 @@ struct LocalFileAgent: Sendable {
   var maximumRecoveries = 2
   var diagnostics: (@Sendable (CodexValue) async -> Void)? = nil
 
+  private static func systemPrompt(_ workspace: WorkspaceService) -> String {
+    ChatResponseStyle.instructions + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions
+      + "\nAccess: \(workspace.accessLevel.rawValue)\n" + workspace.selection.context
+  }
+
+  /// Drops older turns so the chat takes at most half the room beside the instructions and tools:
+  /// the rest is for what the model reads from the files.
+  static func prepare(_ messages: [ChatMessage], model: LocalModel, workspace: WorkspaceService) throws -> PreparedConversation {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let tools = (try? encoder.encode(CodexValue.array(AgentFileTools.definitions(access: workspace.accessLevel).map(\.llama))))
+      .map { String(decoding: $0, as: UTF8.self) } ?? ""
+    let thinks = ThinkCommand.enabled(in: messages)
+    let budget = ContextBudget(contextWindow: LocalFileRuntime.contextWindow(for: model), outputTokens: thinks ? 2_048 : 1_024,
+      overheadTokens: ContextEstimate.tokens(systemPrompt(workspace) + tools) + 64)
+    return try ChatContextPreparer.prepare(messages, budget: budget, reserving: .max,
+      countTokens: { $0.reduce(0) { $0 + ContextEstimate.tokens($1.content) + LocalToolAgent.messageTokens } })
+  }
+
   func run(messages: [ChatMessage], model: LocalModel, tools: AgentFileTools,
            onText: @Sendable (String) async -> Void) async throws {
-    let selection = tools.workspace.selection
     let level = tools.workspace.accessLevel
-    var history = [AgentInferenceMessage(role: "system", content:
-      ChatResponseStyle.instructions + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions + "\nAccess: \(level.rawValue)\n" + selection.context)]
+    var history = [AgentInferenceMessage(role: "system", content: Self.systemPrompt(tools.workspace))]
       + messages.map { AgentInferenceMessage(role: $0.role.rawValue, content: $0.content) }
-    if ThinkCommand.enabled(in: messages) {
-      history[0].extendedThinking = true
-      history[0].content = ThinkCommand.guidance + "\n\n" + (history[0].content ?? "")
-    }
+    // `prepare` put the guidance on the message itself.
+    if ThinkCommand.enabled(in: messages) { history[0].extendedThinking = true }
     let definitions = AgentFileTools.definitions(access: level)
     let mutationNames: Set<String> = ["apply_patch", "write_file", "append_file", "create_file", "move_file", "delete_file"]
     var successfulMutations = Set<Data>()
@@ -383,7 +404,7 @@ struct LocalFileAgent: Sendable {
       // first call, so a dependent edit cannot run before the model has seen the read result.
       // Discarded calls never enter history and are never executed, even if syntactically valid.
       let call = AgentToolCall(id: String(format: "file%05d", step), function: calls[0].function)
-      response.toolCalls = [call]
+      response.toolCalls = [call.readable]
       response.content = nil
       history.append(response)
       let mutating = mutationNames.contains(call.function.name)

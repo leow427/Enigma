@@ -16,8 +16,7 @@ struct WelcomeSetupView: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.enigmaAppearance) private var appearance
-  @AppStorage(SelectionShortcutMonitor.modifierKey, store: EnigmaStorage.defaults) private var selectionModifier = SelectionModifier.option.rawValue
-  @AppStorage(SelectionShortcutMonitor.enabledKey, store: EnigmaStorage.defaults) private var selectionShortcutEnabled = true
+  @ShortcutKeys(.summon) private var summonKeys
   @State private var selectedID: String?
   @State private var skipLocal = false
   /// Matches the window's corners, so the welcome covers the whole window.
@@ -124,7 +123,7 @@ struct WelcomeSetupView: View {
           .padding(.top, compact ? 14 : 30)
         primaryButton("Get started", isEnabled: true) { changeStep { setup.advance() } }
           .padding(.top, compact ? 14 : 30)
-        EnigmaHint("⌥⌃ opens me in any app · setup takes about a minute")
+        EnigmaHint(summonKeys.map { "\($0) opens me in any app · setup takes about a minute" } ?? "setup takes about a minute")
           .padding(.top, compact ? 6 : 12)
       }
       // The antenna reaches about 25 points above the slot.
@@ -226,7 +225,7 @@ struct WelcomeSetupView: View {
     HStack(spacing: 12) {
       Button("Back") { changeStep { setup.goBack() } }
         .enigmaButtonStyle(.text)
-        .disabled(!chat.canChangeModels)
+        .disabled(!WelcomeSetup.canGoBack(chat.modelOperation, canChangeModels: chat.canChangeModels))
         .padding(.leading, -8)
       Spacer(minLength: 12)
       if showsHint, let hint = footerHint {
@@ -257,7 +256,7 @@ struct WelcomeSetupView: View {
     case .welcome: return nil
     case .models:
       guard chat.canChangeModels else { return nil }
-      let size = selected.map { ByteCountFormatter.string(fromByteCount: $0.model.downloadByteCount, countStyle: .file) } ?? ""
+      let size = selected.map { ByteCountFormatter.string(fromByteCount: $0.downloadByteCount, countStyle: .file) } ?? ""
       switch modelAction {
       case .install: return "\(size) download, verified before install"
       case .update: return "\(size) update, verified before install"
@@ -330,7 +329,8 @@ struct WelcomeSetupView: View {
       if !setup.hasCheckedMac {
         EnigmaStatusLine(.busy, "checking this Mac…").padding(.top, 20)
       } else if !choices.isEmpty { EnigmaSectionHeader("Good fits for this Mac") } else { Spacer().frame(height: 20) }
-      let roles = advisor.recommendations(installedModels: chat.installedModels).roles
+      let recommendations = advisor.recommendations(installedModels: chat.installedModels)
+      let roles = recommendations.roles
       ForEach(choices) { assessment in
         LocalModelChoiceRow(assessment: assessment,
           role: roles.first { $0.id == assessment.id }?.tag,
@@ -341,6 +341,7 @@ struct WelcomeSetupView: View {
           .disabled(isModelWorkBusy)
           .welcomePerch("model.\(assessment.id)", character: character)
       }
+      if setup.hasCheckedMac, let text = recommendations.needsDiskNote { note(text).padding(.vertical, 10) }
       EnigmaRow("Skip local models", subtitle: "Use cloud models only. You can add a local model later in Settings.",
                 selection: skipLocal, action: { skipLocal = true })
         .disabled(!chat.canChangeModels)
@@ -412,9 +413,9 @@ struct WelcomeSetupView: View {
         }
       }
       .padding(.top, 14)
-      if chat.installedModel == nil && !cloud.isConfigured {
-        EnigmaStatusLine(.problem, "No model is ready yet. Connect Cloud or install a model in Settings before sending your first message.")
-          .padding(.top, 14)
+      if let line = WelcomeSetup.modelLine(hasModel: chat.installedModel != nil || cloud.isConfigured,
+                                           operation: chat.modelOperation) {
+        EnigmaStatusLine(line.isBusy ? .busy : .problem, line.text).padding(.top, 14)
       }
       VStack(alignment: .leading, spacing: 4) {
         note("The tour helps you turn on Accessibility, Screen Recording and Full Disk Access, only for what you want.")

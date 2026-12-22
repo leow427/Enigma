@@ -2,12 +2,29 @@ import Foundation
 
 enum LocalFileRuntime {
   static func executable(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
-    let candidates = [model.visionConfiguration?.serverExecutableURL.path, LocalFileRuntimeSetup.executable.path,
-      environment["AI_SPOTLIGHT_LLAMA_SERVER_PATH"]].compactMap { $0 }
-      + (TestHost.isIsolated ? [] : ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"])
-      + LocalModelInstallationStore().installedModels().compactMap { $0.visionConfiguration?.serverExecutableURL.path }
-    return candidates.first { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
-      .map { URL(fileURLWithPath: $0) }
+    let system = TestHost.isIsolated ? [] : ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+    // One Enigma installed comes first: Homebrew's may be any version.
+    return first(own(model, environment)) ?? first(ofInstalledModels()) ?? first(system)
+  }
+
+  /// Whether a server Enigma installed can run it. One from Homebrew may be any version, so
+  /// Settings still offers Enigma's own.
+  static func hasOwnRuntime(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+    (first(own(model, environment)) ?? first(ofInstalledModels())) != nil
+  }
+
+  private static func own(_ model: LocalModel, _ environment: [String: String]) -> [String] {
+    [model.visionConfiguration?.serverExecutableURL.path, LocalFileRuntimeSetup.executable.path,
+     environment["AI_SPOTLIGHT_LLAMA_SERVER_PATH"]].compactMap { $0 }
+  }
+
+  /// Reads the library from the disk, so it is asked after the model's own.
+  private static func ofInstalledModels() -> [String] {
+    LocalModelInstallationStore().installedModels().compactMap { $0.visionConfiguration?.serverExecutableURL.path }
+  }
+
+  private static func first(_ candidates: [String]) -> URL? {
+    candidates.first { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
   }
 
   static func textArguments(model: LocalModel, port: UInt16, alias: String) throws -> [String] {

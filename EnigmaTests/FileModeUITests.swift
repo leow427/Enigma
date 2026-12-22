@@ -203,9 +203,6 @@ final class FileModeUITests: XCTestCase {
   }
 
   func testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping() async throws {
-    XCTAssertEqual(PanelShortcut.resolve(characters: "A", modifiers: [.command, .shift], keyCode: 0), .fileMode)
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: [.command]))
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: [.option, .shift, .command]))
     let picker = FileTestPicker([project])
     let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: .init(applicationSupportDirectory: root))
@@ -408,6 +405,43 @@ final class FileModeUITests: XCTestCase {
     XCTAssertEqual(after, 2)
     XCTAssertNil(files.selection)
     XCTAssertTrue(chat.messages.contains { $0.content == "Normal chat" })
+  }
+
+  /// A chat too long for the local window is summarized, as on every other route, instead of failing.
+  func testALongChatWithAFileIsSummarizedFirst() async throws {
+    for (turns, summarizes) in [(1, false), (30, true)] {
+      let support = root.appendingPathComponent("Support\(turns)")
+      let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+      let inference = SummarizingFileInference()
+      let store = ChatSessionStore(applicationSupportDirectory: support)
+      var session = ChatSession(title: "Long")
+      for turn in 0..<turns {
+        session.append(ChatMessage(role: .user, content: "Q\(turn) " + String(repeating: "q", count: 900)))
+        session.append(ChatMessage(role: .assistant, content: "A\(turn) " + String(repeating: "a", count: 900)))
+      }
+      try store.save([session])
+      let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference, sessionStore: store)
+      sessionWriters.append(chat.sessionWriter)
+      chat.selectSession(id: session.id)
+      await chat.refreshInstalledModel()
+      await files.activate(from: .menu)
+      chat.submitFiles("What does hello.txt say?", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+      let deadline = ContinuousClock.now + .seconds(5)
+      while chat.isBusy || chat.activeRequest != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertNil(files.error, "\(turns)")
+      XCTAssertTrue(chat.messages.last?.content.hasSuffix("It says Hello.") == true, "\(turns)")
+      let sent = await inference.sent
+      XCTAssertEqual(sent.count, 1)
+      let messages = try XCTUnwrap(sent.first).dropFirst().compactMap(\.content)
+      if summarizes {
+        XCTAssertEqual(chat.selectedSession?.summary?.text, "Notes.")
+        XCTAssertTrue(messages.first?.hasPrefix(ChatCompactor.summaryPrefix) == true)
+      } else {
+        XCTAssertNil(chat.selectedSession?.summary)
+        XCTAssertEqual(messages, session.messages.map(\.content) + ["What does hello.txt say?"], "A short chat goes as it is")
+      }
+      XCTAssertNotNil(chat.contextUsage)
+    }
   }
 
   func testTranslateKeepsFileAccessReadOnlyEvenWithEditCommand() async throws {
@@ -689,6 +723,16 @@ private actor FileUITestInference: LocalToolInference {
     XCTAssertEqual(receipt["result"]["verified"].bool, true)
     XCTAssertEqual(receipt["result"]["read_back"]["text"].string, "Updated locally")
     return AgentInferenceMessage(role: "assistant", content: "Updated the file locally. Undo is available.")
+  }
+}
+
+/// Writes "Notes." for a summary request, which has no tools, and answers a file task at once.
+private actor SummarizingFileInference: LocalToolInference {
+  private(set) var sent: [[AgentInferenceMessage]] = []
+  func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
+    if tools.isEmpty { return AgentInferenceMessage(role: "assistant", content: "Notes.") }
+    sent.append(messages)
+    return AgentInferenceMessage(role: "assistant", content: "It says Hello.")
   }
 }
 

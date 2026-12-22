@@ -66,7 +66,7 @@ enum CloudToolLoop {
   /// With a `budget`, each step is measured first (F35): `count` is the request's input as it
   /// stands, and after tool results that leave no room, `shrink` rewrites the earlier steps'
   /// `web_search` results (the newest too, with `includingNewest`, when still over), then the step
-  /// is sent without tools (`offersTools` false).
+  /// is sent without tools (`offersTools` false). So is the last step, budget or not.
   static func run(
     toolbox: any AgentToolbox, budget: ContextBudget?, count: () -> Int, shrink: (_ includingNewest: Bool) -> Void,
     emit: (ChatEvent) -> Void,
@@ -82,6 +82,8 @@ enum CloudToolLoop {
         if index == 0 { steps.measure(budget, usedTokens: count()) }
         else { offersTools = steps.decide(usedTokens: count(), budget: budget) { shrink($0); return count() } != .answerWithoutTools }
       }
+      // The last step answers with what the tools found, rather than losing it to the limit.
+      if index == maximumSteps - 1 { offersTools = false }
       let text = StepText(afterEarlierText: emittedText)
       let turn = try await withoutActuallyEscaping(emit) { emit in
         try await step(index == 0, offersTools) { delta in
@@ -678,7 +680,7 @@ enum CodexToolMode {
     return fields.isEmpty ? nil : .object(fields)
   }
 
-  /// The first permission stop or provider-search restart of the request. Once it is recorded,
+  /// The first permission stop, provider-search restart or step limit of the request. Once it is recorded,
   /// later calls in the turn don't run.
   final class Stop: Sendable {
     private let recorded = Mutex<(any Error)?>(nil)
@@ -693,6 +695,21 @@ enum CodexToolMode {
     }
   }
 
+  /// Runs a request's calls one at a time, as the API loops do: only one
+  /// card can be open, and a second one asked for meanwhile would count as declined.
+  actor Calls {
+    private var last: Task<CodexValue, Never>?
+
+    func run(_ call: @escaping @Sendable () async -> CodexValue) async -> CodexValue {
+      let task = Task { [last] in
+        _ = await last?.value
+        return await call()
+      }
+      last = task
+      return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+  }
+
   static func handle(method: String, params: CodexValue, toolbox: any AgentToolbox, stop: Stop? = nil) async -> CodexValue {
     switch method {
     case "item/tool/call":
@@ -700,7 +717,16 @@ enum CodexToolMode {
             params["turnId"].string?.isEmpty == false, params["callId"].string?.isEmpty == false else {
         return AgentToolResult(text: "Invalid tool call.", success: false).codex
       }
-      if stop?.isStopped == true { return AgentToolResult(text: "The request was stopped.", success: false).codex }
+      guard stop?.isStopped != true, !Task.isCancelled else {
+        return AgentToolResult(text: "The request was stopped.", success: false).codex
+      }
+      switch toolbox.stepBudget?.countCall() ?? .run {
+      case .run: break
+      case .refuse: return AgentToolResult(text: ToolStepBudget.answerInstruction, success: false).codex
+      case .stop:
+        stop?.record(AgentToolError.stepLimit)
+        return AgentToolResult(text: ToolStepBudget.answerInstruction, success: false).codex
+      }
       let result = await toolbox.execute(name: name, arguments: params["arguments"])
       toolbox.stepBudget?.add(ContextEstimate.tokens(result.text))
       // Only a permission stop or a restart is recorded; a call cancelled by a dropped connection
@@ -765,6 +791,13 @@ enum ClaudeCodeToolMode {
       })]))
     case "tools/call":
       guard let name = message["params"]["name"].string else { break }
+      switch toolbox.stepBudget?.countCall() ?? .run {
+      case .run: break
+      case .refuse:
+        return result(.object(["content": .array([.object(["type": .string("text"), "text": .string(ToolStepBudget.answerInstruction)])]),
+          "isError": .bool(true)]))
+      case .stop: throw AgentToolError.stepLimit
+      }
       onCall(name)
       let arguments = message["params"]["arguments"] == .null ? CodexValue.object([:]) : message["params"]["arguments"]
       let output = await toolbox.execute(name: name, arguments: arguments)
