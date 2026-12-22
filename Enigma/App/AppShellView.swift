@@ -63,6 +63,19 @@ struct AppShellView: View {
   /// **Sign in…** on the empty page's question was pressed, and no provider is connected yet.
   @State private var choseProvider = false
   @State private var sentDraft: (text: String, messageID: UUID)?
+  /// What the composer last tried to send. A failure's card sends only that again.
+  @State private var lastAttempt: DraftAttempt?
+
+  private struct DraftAttempt: Equatable {
+    let text: String
+    let screenshot: ScreenAttachment?
+    let files: WorkspaceSelection?
+    let contexts: [UUID]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.text == rhs.text && lhs.screenshot?.id == rhs.screenshot?.id && lhs.files == rhs.files && lhs.contexts == rhs.contexts
+    }
+  }
 
   /// The accounts, models and saved settings have no defaults, so a test cannot reach the app's own
   /// by leaving one out.
@@ -249,23 +262,37 @@ struct AppShellView: View {
     guard !guidedTour.isActive, let failure = localChat.failure else { return nil }
     var shown = failure
     shown.answers = failure.answers.filter { offers($0, for: failure) }
+    if !shown.answers.contains(where: { [.tryAgain, .onThisMac].contains($0) }), shown.note?.hasSuffix(ReplyFailure.removesLater) == true {
+      let rest = shown.note?.dropLast(ReplyFailure.removesLater.count).trimmingCharacters(in: .whitespaces)
+      shown.note = rest?.isEmpty == false ? rest : nil
+    }
     return shown
+  }
+
+  private var currentAttempt: DraftAttempt {
+    DraftAttempt(text: draft, screenshot: screen.attachment, files: files.selection, contexts: localChat.attachedContexts.map(\.id))
+  }
+
+  /// Something else is in the composer than the message that failed, which is put within reach again.
+  private func holdFailedDraft() {
+    guard localChat.failure?.isDraft == true, !guidedTour.isActive, let lastAttempt, lastAttempt.text != draft else { return }
+    screen.holdFailed(lastAttempt.text, attachment: lastAttempt.screenshot)
   }
 
   private func offers(_ answer: ReplyFailure.Answer, for failure: ReplyFailure) -> Bool {
     switch answer {
     case .onThisMac:
       guard localChat.installedModel != nil, shell.selectedMode != .local, localChat.messageQueue.isEmpty else { return false }
-      return failure.questionID.map(canResend) ?? (failure.isDraft && draftChatMessage != nil)
+      return failure.questionID.map(canResend) ?? (failure.isDraft && lastAttempt == currentAttempt && draftChatMessage != nil)
     case .tryAgain:
       if let question = failure.questionID { return canResend(question) && canRegenerate }
-      // What failed here isn't sent to the cloud because the mode is Cloud now.
-      return failure.isDraft && canSendDraft && localChat.messageQueue.isEmpty
-        && (!failure.ranHere || shell.selectedMode != .cloud || draftChatMessage != nil)
+      // What failed here isn't sent to the cloud because the mode has changed or the network is back.
+      return failure.isDraft && lastAttempt == currentAttempt && canSendDraft && localChat.messageQueue.isEmpty
+        && (!failure.ranHere || shell.selectedMode == .local || draftChatMessage != nil)
     case .continueWithLocal: return localChat.installedModel != nil && shell.selectedMode != .local
     // The panel's chat has its own way to start again.
     case .newChat: return !shell.isSelectionComposer
-    case .openSettings, .openModelSettings, .chooseModel: return true
+    case .openSettings, .openModelSettings, .openSearchSettings, .openPermissions, .chooseModel: return true
     }
   }
 
@@ -319,6 +346,12 @@ struct AppShellView: View {
       }
     case .openSettings: performRouteAction(.openSettings)
     case .openModelSettings: performRouteAction(.openModelSettings)
+    case .openSearchSettings:
+      shell.prepareForSettings()
+      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.search)
+    case .openPermissions:
+      shell.prepareForSettings()
+      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.permissions)
     case .chooseModel: performRouteAction(.chooseModel)
     case .newChat: NotificationCenter.default.post(name: .newChatRequested, object: nil)
     case .continueWithLocal:
@@ -331,6 +364,7 @@ struct AppShellView: View {
   private func sendDraftHere() {
     guard let message = draftChatMessage else { return }
     let sent = draft
+    lastAttempt = currentAttempt
     submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
     rememberSentDraft(sent)
     finishSendFromPanel()
@@ -589,6 +623,7 @@ struct AppShellView: View {
   private var selectionObservedShell: some View {
     observedShell
     .onChange(of: localChat.state) { old, state in
+      if case .failed = state { holdFailedDraft() }
       if shell.isSelectionComposer, case .failed = state { shell.revealSelectionProblem() }
       SpokenStatus.announce(SpokenStatus.reply(from: old, to: state,
         phase: localChat.presentationMessages.last?.activity?.phase, failure: localChat.failure))
@@ -1515,6 +1550,10 @@ struct AppShellView: View {
     // Not for an earlier reply, where trying again removes what follows: that takes its button.
     if let failure = shownFailure, failure.answers.contains(.tryAgain),
        failure.questionID == nil || failure.replyID == localChat.presentationMessages.last?.id { return answerFailure(.tryAgain) }
+    // The message that failed isn't the last reply's question, so asking that again isn't what was meant.
+    if localChat.failure?.isDraft == true { return }
+    // The key wouldn't show that what failed here now goes to the cloud.
+    if localChat.failure?.ranHere == true, shell.selectedMode != .local { return }
     guard let regenerateAction,
           case .reply(let reply)? = conversationTranscript.rows.last, let question = reply.regeneratesFrom else { return }
     regenerateAction(question)
@@ -1709,6 +1748,7 @@ struct AppShellView: View {
     var finishesSend = true
     defer { if finishesSend { finishSendFromPanel() } }
     let originalDraft = draft
+    lastAttempt = currentAttempt
     let submission = ComposerSubmission.plan(composerIntent(recognizesCommands: recognizesCommands), hasFileSelection: files.selection != nil,
                                              hasScreenshot: screen.isEnabled, canSubmit: canSubmit)
     messages.withdraw([ComposerSubmission.needsPromptMessage, ComposerSubmission.nothingToFindMessage,

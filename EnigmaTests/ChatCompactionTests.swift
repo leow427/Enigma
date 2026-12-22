@@ -932,7 +932,8 @@ final class BackgroundCompactionTests: XCTestCase {
 
   /// The model picked during a reply loads after it fails, and gives the failure back only to its own chat.
   func testAFailureKeptOverAModelPickStaysWithItsChat() async throws {
-    for leaves in [false, true] {
+    let ways: [((LocalChatViewModel) -> Void)?] = [nil, { $0.newChat() }, { $0.startGhostChat() }, { $0.startTemporaryChat(context: nil) }]
+    for leave in ways {
       let engine = GatedEngine(replyFails: true, replyWaits: true)
       let chat = try await chat(engine)
       chat.submit("Now?")
@@ -940,9 +941,9 @@ final class BackgroundCompactionTests: XCTestCase {
       chat.selectModel(id: engine.other.id)
       await engine.replyGate.open()
       try await waitUntil { chat.pendingModelID == nil && chat.state == .preparing }
-      if leaves { chat.newChat() }
+      leave?(chat)
       try await waitUntil { !chat.isBusy }
-      XCTAssertEqual(chat.failure != nil, !leaves)
+      XCTAssertEqual(chat.failure != nil, leave == nil)
     }
   }
 

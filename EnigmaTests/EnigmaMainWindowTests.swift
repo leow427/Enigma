@@ -2860,6 +2860,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   private var window = 4_096
   private var preparationGates: [UUID: CheckedContinuation<Void, Never>] = [:]
   private var holdsPreparation = false
+  private var preparationFailure: (any Error)?
 
   init(model: LocalModel?) { self.model = model }
 
@@ -2874,6 +2875,11 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   var withholdsModel: Bool {
     get { lock.withLock { withholds } }
     set { lock.withLock { withholds = newValue } }
+  }
+  /// Preparation ends with this, so a question fails before it's accepted.
+  var preparationError: (any Error)? {
+    get { lock.withLock { preparationFailure } }
+    set { lock.withLock { preparationFailure = newValue } }
   }
   /// Preparation waits until `releasePreparation()`, so a sent message stays pending.
   func holdPreparation() { lock.withLock { holdsPreparation = true } }
@@ -2904,6 +2910,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
       lock.withLock { preparationGates.removeValue(forKey: id) }?.resume()
     }
     try Task.checkCancellation()
+    if let preparationError { throw preparationError }
     return try ChatContextPreparer.prepare(
       request.messages, budget: ContextBudget(contextWindow: contextWindow, outputTokens: request.maximumTokenCount, overheadTokens: 256),
       countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count + 32 } })
