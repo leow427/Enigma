@@ -24,6 +24,48 @@ enum CloudModelCompatibility: Equatable, Sendable {
   }
 }
 
+/// A model without its version, such as Luna, Opus or Flash-Lite, so a choice can follow its newest
+/// version. Nil for anything else: previews, dated snapshots, and names without a plain version.
+struct CloudModelLine {
+  let name: String
+  let version: [Int]
+
+  init?(_ id: String, provider: CloudProviderID) {
+    let match: (name: Substring, version: Substring)?
+    switch provider {
+    case .openAI, .chatGPT:
+      match = id.wholeMatch(of: /gpt-([0-9]+(?:\.[0-9]+)*)-([a-z]+)/).map { ($0.2, $0.1) }
+    case .anthropic:
+      match = id.wholeMatch(of: /claude-([a-z]+)-([0-9]{1,2}(?:-[0-9]{1,2})?)/).map { ($0.1, $0.2) }
+    case .gemini, .free:
+      match = id.wholeMatch(of: /gemini-([0-9]+(?:\.[0-9]+)*)-(flash-lite|flash|pro)/).map { ($0.2, $0.1) }
+    case .claudeCode:
+      // Its aliases already follow the newest model.
+      match = nil
+    }
+    guard let match, !["preview", "latest", "experimental"].contains(match.name) else { return nil }
+    let numbers = match.version.split { $0 == "." || $0 == "-" }.map { Int($0) }
+    guard !numbers.contains(nil) else { return nil }
+    name = String(match.name)
+    version = numbers.compactMap(\.self)
+  }
+
+  /// The newest of `ids` in `id`'s line, when it is newer than `id`.
+  static func newest(of id: String, provider: CloudProviderID, in ids: [String]) -> String? {
+    guard let line = Self(id, provider: provider) else { return nil }
+    return ids.compactMap { other in Self(other, provider: provider).map { (id: other, line: $0) } }
+      .filter { $0.line.name == line.name && line.version.lexicographicallyPrecedes($0.line.version) }
+      .max { $0.line.version.lexicographicallyPrecedes($1.line.version) }?.id
+  }
+
+  /// The second newest of `ids` in `id`'s line, or nil when there is only one version.
+  static func beforeNewest(of id: String, provider: CloudProviderID, in ids: [String]) -> String? {
+    let newest = newest(of: id, provider: provider, in: ids) ?? id
+    let older = ids.filter { self.newest(of: $0, provider: provider, in: [newest]) != nil }
+    return older.max { self.newest(of: $0, provider: provider, in: [$1]) != nil }
+  }
+}
+
 /// Endpoint compatibility and provider limits share exact, reviewed model IDs.
 /// Model-list membership alone does not establish Responses API compatibility; Codex is
 /// the exception, because it lists only the models the account can run through Codex.
@@ -91,7 +133,7 @@ enum CloudModelCapabilities {
     let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
     switch provider {
     case .openAI:
-      return openAITextModels.first { $0.ids.contains(id) }
+      return openAITextModels.first { $0.ids.contains(id) } ?? inherited(id, provider: provider, from: openAITextModels)
     case .chatGPT:
       // The API alias is not a verified Codex model identifier.
       if let reviewed = openAITextModels.first(where: { $0.supportsCodex && $0.ids.first == id }) { return reviewed }
@@ -105,15 +147,29 @@ enum CloudModelCapabilities {
       return ClaudeCodeSubscriptionClient.models.contains { $0.id == id }
         ? Metadata(ids: [id], contextWindow: 200_000, maximumOutputTokens: 32_000) : nil
     case .gemini:
-      return geminiTextModels.ids.contains(id) ? geminiTextModels : nil
+      return geminiTextModels.ids.contains(id) ? geminiTextModels
+        : inherited(id, provider: provider, from: [geminiTextModels])
     case .anthropic:
       return anthropicTextModels.first { $0.ids.contains(id) }
+        ?? inherited(id, provider: provider, from: anthropicTextModels)
     case .free:
       guard FreeModelCatalog.ranked.contains(id) else { return nil }
       return FreeModelCatalog.underlyingProvider(id) == nil
         ? Metadata(ids: [id], contextWindow: 32_768, maximumOutputTokens: 4_096)
         : metadata(provider: .gemini, modelID: id)
     }
+  }
+
+  /// What a version newer than every reviewed one in its line starts with: the newest reviewed one's
+  /// entry (owner, 2026-12-21). An older or unknown name gets nothing.
+  private static func inherited(_ id: String, provider: CloudProviderID, from entries: [Metadata]) -> Metadata? {
+    guard let line = CloudModelLine(id, provider: provider) else { return nil }
+    let reviewed = entries.flatMap { entry in
+      entry.ids.compactMap { id in CloudModelLine(id, provider: provider).map { (line: $0, entry: entry) } }
+    }.filter { $0.line.name == line.name }
+    guard let newest = reviewed.max(by: { $0.line.version.lexicographicallyPrecedes($1.line.version) }),
+          newest.line.version.lexicographicallyPrecedes(line.version) else { return nil }
+    return newest.entry
   }
 
   /// Reviewed models whose provider documents no function calling (F32 CP0). They
@@ -166,9 +222,14 @@ enum CloudModelCapabilities {
       id.hasPrefix("claude-") && !id.hasPrefix("claude-2") && !id.hasPrefix("claude-instant")
     case .gemini:
       geminiLatestAliases.contains(id)
-        || ["gemini-2.5", "gemini-3", "gemini-4", "gemini-helium"].contains { id.hasPrefix($0) } && !geminiWithoutTools.contains { id.contains($0) }
+        || (id.hasPrefix("gemini-helium") || geminiVersion(id).map { $0 >= 2.5 } ?? false) && !geminiWithoutTools.contains { id.contains($0) }
     default: false
     }
+  }
+
+  /// The version a Gemini model's ID starts with, such as 3.8 for `gemini-3.8-flash-preview`.
+  static func geminiVersion(_ id: String) -> Double? {
+    id.prefixMatch(of: /gemini-([0-9]+(?:\.[0-9])?)/).flatMap { Double($0.1) }
   }
 
   /// Whether a model takes images. Anthropic and Gemini go by family (owner, 2026-12-21), as their
@@ -224,6 +285,17 @@ enum CloudModelCapabilities {
       return unique
     }
     let byID = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, $0) })
-    return openAITextModels.flatMap(\.ids).compactMap { byID[$0] }
+    let reviewed = openAITextModels.flatMap(\.ids)
+    // A newer version of a reviewed line comes before the versions it follows.
+    var newer = unique.filter { !reviewed.contains($0.id) && metadata(provider: .openAI, modelID: $0.id) != nil }
+    var models: [CloudModel] = []
+    for id in reviewed {
+      let line = CloudModelLine(id, provider: .openAI)?.name
+      models += newer.filter { CloudModelLine($0.id, provider: .openAI)?.name == line }
+        .sorted { CloudModelLine.newest(of: $1.id, provider: .openAI, in: [$0.id]) != nil }
+      newer.removeAll { CloudModelLine($0.id, provider: .openAI)?.name == line }
+      if let model = byID[id] { models.append(model) }
+    }
+    return models
   }
 }

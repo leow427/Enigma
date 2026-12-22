@@ -123,6 +123,7 @@ extension EnigmaLog {
     case .timedOut: "codex-timedOut"
     case .browserUnavailable: "codex-browserUnavailable"
     case .server: "codex-server"
+    case .refused: "codex-refused"
     }
   }
 

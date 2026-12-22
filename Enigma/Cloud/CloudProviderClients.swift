@@ -47,6 +47,10 @@ struct CloudProviderRegistry: Sendable {
   }
 
   func provider(for id: CloudProviderID) -> any ChatProvider {
+    NewestModelProvider.wrapping(client(for: id), for: id)
+  }
+
+  private func client(for id: CloudProviderID) -> any ChatProvider {
     switch id {
     case .chatGPT: chatGPT
     case .claudeCode: claudeCode

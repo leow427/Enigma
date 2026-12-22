@@ -63,6 +63,8 @@ enum CodexError: LocalizedError, Equatable {
   case timedOut
   case browserUnavailable
   case server(String)
+  /// The request itself, or its model, wasn't accepted.
+  case refused(String)
 
   var errorDescription: String? {
     switch self {
@@ -80,7 +82,7 @@ enum CodexError: LocalizedError, Equatable {
       "Codex did not respond in time. Check your connection and try again."
     case .browserUnavailable:
       "The sign-in page could not be opened in your browser."
-    case .server(let message): message
+    case .server(let message), .refused(let message): message
     }
   }
 }

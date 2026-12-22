@@ -50,7 +50,7 @@ struct AdvancedCloudSettings: View {
       EnigmaRow("Preferred model",
                 subtitle: settings.models.isEmpty ? CloudSettingsForm.emptyModelsNotice(in: settings) : nil) {
         if !settings.models.isEmpty {
-          EnigmaMenu("Preferred model", selection: $settings.preferredModelID,
+          EnigmaMenu("Preferred model", selection: Binding { settings.preferredModelID } set: { settings.chooseModel($0) },
                      options: CloudSettingsForm.modelChoices(models: settings.models,
                                                              preferredModelID: settings.preferredModelID)
                        .map { EnigmaOption($0.id, $0.title) })
@@ -60,7 +60,7 @@ struct AdvancedCloudSettings: View {
         EnigmaStatusLine(Self.compatibilityStatus(compatibility), compatibility.message)
           .padding(.top, 4)
       } trailing: {
-        EnigmaTextField("Manual model ID", text: $settings.preferredModelID)
+        EnigmaTextField("Manual model ID", text: $settings.typedModelID)
           .frame(width: 220)
       }
       if settings.preferredProvider == .chatGPT {

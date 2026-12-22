@@ -2005,6 +2005,77 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.state, .failed(ReplyEndingError.empty.localizedDescription))
   }
 
+  // MARK: Following the newest version
+
+  /// Moves the saved choice as a daily refresh does, in the test host's own settings.
+  private func moveChoice(of provider: CloudProviderID, from old: String, to new: String) -> CloudPreferencesStore {
+    let store = CloudPreferencesStore()
+    // Choosing `new` forgets that an earlier pass had it refused.
+    store.setPreferredModel(new, for: provider)
+    store.setPreferredModel(old, for: provider)
+    store.followNewest(for: provider, in: [CloudModel(id: new, displayName: new, provider: provider)])
+    addTeardownBlock {
+      store.setPreferredModel("", for: provider)
+      store.forgetRefusedMoves(now: .distantFuture)
+      store.forgetRefusedMoves(now: Date())
+    }
+    return store
+  }
+
+  func testAReplySaysTheModelMovedAndGoesBackWhenItsRefused() async throws {
+    let store = moveChoice(of: .anthropic, from: "claude-sonnet-4-6", to: "claude-sonnet-9")
+    let route = Self.cloudRoute.using("claude-sonnet-9")
+    let provider = NativeToolProvider(steps: [[.token("From the cloud.")]])
+    provider.refusedModel = "claude-sonnet-9"
+    let chat = makeChat(cloud: provider)
+    try await send("Hi", to: chat, route: route)
+    XCTAssertEqual(chat.messages.last?.content, "From the cloud.")
+    XCTAssertEqual(chat.messages.last?.activity?.notice, "Answered with claude-sonnet-4-6, because claude-sonnet-9 didn't work.")
+    XCTAssertEqual(chat.messages.last?.origin?.modelName, "claude-sonnet-4-6")
+    XCTAssertEqual(store.chosenModel(for: .anthropic), "claude-sonnet-4-6")
+
+    let again = moveChoice(of: .anthropic, from: "claude-opus-4-8", to: "claude-opus-9")
+    let working = makeChat(cloud: NativeToolProvider(steps: [[.token("Hello.")], [.token("Again.")]]))
+    try await send("Hi", to: working, route: Self.cloudRoute.using("claude-opus-9"))
+    XCTAssertEqual(working.messages.last?.activity?.notice, "Now using claude-opus-9, the newest version of claude-opus-4-8.")
+    XCTAssertNil(again.modelMove(for: .anthropic), "Said and answered")
+    try await send("Hi", to: working, route: Self.cloudRoute.using("claude-opus-9"))
+    XCTAssertNil(working.messages.last?.activity?.notice)
+  }
+
+  func testAFileTaskOnARefusedModelGoesBackAndSaysSo() async throws {
+    let store = moveChoice(of: .chatGPT, from: "gpt-5.6-luna", to: "gpt-9-luna")
+    let project = root.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let files = FileModeCoordinator(picker: NativeTestPicker(urls: [project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let codex = SilentCodexTransport(turnError: .object(["message": .string("Not supported"), "codexErrorInfo": .string("badRequest")]))
+    let chat = makeChat(files: files, fileCodex: CodexSubscriptionClient(transport: codex))
+    await files.activate(from: .menu)
+    chat.submitFiles("What is here?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-9-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.state, .failed("gpt-9-luna didn't work, so Enigma went back to gpt-5.6-luna. Try again."))
+    XCTAssertEqual(store.chosenModel(for: .chatGPT), "gpt-5.6-luna")
+  }
+
+  /// ChatGPT's tool and Messages turns don't go through the provider registry.
+  func testAChatGPTTurnOnARefusedModelIsAnsweredByTheOneBefore() async throws {
+    let notice = "Answered with gpt-5.6-luna, because gpt-9-luna didn't work."
+    for isMessages in [false, true] {
+      let store = moveChoice(of: .chatGPT, from: "gpt-5.6-luna", to: "gpt-9-luna")
+      let chat = makeChat(fileCodex: CodexSubscriptionClient(transport: SilentCodexTransport(refusing: "gpt-9-luna", reply: "Hello.")))
+      if isMessages {
+        chat.submitMessages("Who texted me?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-9-luna")
+        try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+      } else {
+        try await send("Hi", to: chat, route: Route(mode: .cloud, providerID: CloudProviderID.chatGPT.rawValue,
+                                                    modelID: "gpt-9-luna", usesNetwork: true))
+      }
+      XCTAssertEqual(chat.messages.last?.content, "Hello.", "Messages: \(isMessages)")
+      XCTAssertEqual(chat.messages.last?.activity?.notice, notice, "Messages: \(isMessages)")
+      XCTAssertEqual(store.chosenModel(for: .chatGPT), "gpt-5.6-luna")
+    }
+  }
+
   func testRestartIsNotShownAsStop() async throws {
     let (chat, _) = try restartChat(second: [.token("Alice says hi.")])
     var phases: [AssistantActivity.Phase] = []
@@ -2788,6 +2859,9 @@ final class NativeToolProvider: ChatProvider, ToolCallingChatProvider, @unchecke
 
   init(steps: [[Event]]) { self.steps = steps }
 
+  /// A model this account can't use.
+  var refusedModel: String?
+
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     plainStreams.append(request.messages.last?.content ?? "")
     let reply = plainReply
@@ -2795,6 +2869,9 @@ final class NativeToolProvider: ChatProvider, ToolCallingChatProvider, @unchecke
   }
 
   func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> {
+    if request.route.modelID == refusedModel {
+      return AsyncThrowingStream { $0.finish(throwing: CloudProviderError.requestFailed(statusCode: 404, message: nil)) }
+    }
     toolStreams.append(request.messages.last?.content ?? "")
     let prepared = try? CloudContext.prepare(request, toolbox: toolbox)
     clientPreparation.append(prepared?.messages == request.messages ? "kept" : "trimmed")
@@ -2872,19 +2949,34 @@ final class BraveLikeProvider: WebSearchProvider, @unchecked Sendable {
   }
 }
 
-/// A Codex turn that completes without a word.
+/// A Codex turn that completes without a word, or with `reply`. `refusing` never starts a thread.
 private actor SilentCodexTransport: CodexRPCTransport {
   private var observers: [AsyncThrowingStream<CodexNotification, Error>.Continuation] = []
+  private let turnError: CodexValue?
+  private let refused: String?
+  private let reply: String?
+  init(turnError: CodexValue? = nil, refusing refused: String? = nil, reply: String? = nil) {
+    self.turnError = turnError
+    self.refused = refused
+    self.reply = reply
+  }
   func request(_ method: String, params: CodexValue) async throws -> CodexValue {
     switch method {
     case "account/read": return .object(["account": .object(["type": .string("chatgpt"), "planType": .string("plus")])])
-    case "thread/start": return .object(["thread": .object(["id": .string("thread-one")])])
+    case "thread/start":
+      if let refused, params["model"].string == refused { throw CodexError.server("The model \(refused) isn't supported.") }
+      return .object(["thread": .object(["id": .string("thread-one")])])
     case "turn/start":
       Task {
         try? await Task.sleep(for: .milliseconds(50))
         for o in observers {
+          if let reply {
+            o.yield(CodexNotification(method: "item/agentMessage/delta", params: .object(["threadId": .string("thread-one"),
+              "turnId": .string("turn-one"), "itemId": .string("item-one"), "delta": .string(reply)])))
+          }
           o.yield(CodexNotification(method: "turn/completed", params: .object(["threadId": .string("thread-one"),
-            "turn": .object(["id": .string("turn-one"), "status": .string("completed")])])))
+            "turn": .object(["id": .string("turn-one"), "status": .string(turnError == nil ? "completed" : "failed"),
+                             "error": turnError ?? .null])])))
         }
       }
       return .object(["turn": .object(["id": .string("turn-one")])])
