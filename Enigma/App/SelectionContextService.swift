@@ -46,6 +46,8 @@ struct SelectionPasteboardSnapshot {
 /// What the selection shortcut found, so it only replaces the open chat when it has something to show.
 enum SelectionCapture: Equatable {
   case attached(ConversationContext)
+  /// The text of the open chat, still selected: Enigma returns to that chat.
+  case unchanged
   /// Nothing to attach, with the line the main window shows if it keeps its chat instead.
   case nothing(String)
   /// Typing, clicking, scrolling or switching apps ended the capture.
@@ -162,7 +164,9 @@ final class SelectionContextService: ObservableObject {
 
   /// One quick Accessibility read, then ⌘C in any app. Nothing waits for an app's
   /// accessibility tree: an app that doesn't answer at once is copied from instead.
-  func capture() async -> SelectionCapture {
+  ///
+  /// `openContextIDs` is what the chat to return to holds, when the same selection shouldn't start another.
+  func capture(openContextIDs: Set<UUID> = []) async -> SelectionCapture {
     guard !isWorking else { return .cancelled }
     isWorking = true
     defer { isWorking = false }
@@ -225,6 +229,7 @@ final class SelectionContextService: ObservableObject {
       return .nothing(SelectionCaptureNotice.tooLarge)
     }
     result = .attached
+    if isStillSelected(text, in: app, openContextIDs: openContextIDs) { return .unchanged }
     discardTarget()
     // A copy from an app with no readable focused element places the panel beside the pointer.
     switch outcome.selection?.source {
@@ -250,6 +255,12 @@ final class SelectionContextService: ObservableObject {
       selectedText: { self.selectedText($0) },
       rangeText: { node in self.selectedRange(node).flatMap { self.textForRange(node, range: $0) } },
       markerText: { self.markerText($0) }))
+  }
+
+  /// Whether `text` in `app` is the selection an open chat already holds.
+  func isStillSelected(_ text: String, in app: NSRunningApplication, openContextIDs: Set<UUID>) -> Bool {
+    guard let target, openContextIDs.contains(target.contextID) else { return false }
+    return target.pid == app.processIdentifier && target.text == text
   }
 
   func selectionBounds() -> NSRect? { capturedBounds }
@@ -461,6 +472,14 @@ final class SelectionContextService: ObservableObject {
 
 /// Pure geometry shared by placement tests. Prefer a side with no selection overlap.
 enum SelectionPanelPlacement {
+  /// The display the selection is on, by its middle, when none of it is on the pointer's.
+  static func screen(of selection: NSRect?, pointer: NSPoint, in screens: [NSRect]) -> Int? {
+    guard let selection else { return nil }
+    if let own = screens.first(where: { NSMouseInRect(pointer, $0, false) }), own.intersects(selection) { return nil }
+    let middle = NSPoint(x: selection.midX, y: selection.midY)
+    return screens.firstIndex { NSMouseInRect(middle, $0, false) }
+  }
+
   static func frame(size: NSSize, cursor: NSPoint, selection: NSRect?, visible: NSRect) -> NSRect {
     let size = NSSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
     let anchor = selection ?? NSRect(origin: cursor, size: .zero)
@@ -816,7 +835,7 @@ private final class SelectionInteractionGuard {
   private(set) var copied = false
   private var global: Any?
   private var local: Any?
-  /// Releasing the shortcut's modifiers (⇧⌥ after ⇧⌥Space) must not cancel the capture it started.
+  /// Releasing the shortcut's modifiers (⇧⌥ after ⌥⇧Space) must not cancel the capture it started.
   private var modifiers = SelectionModifierTracker(previous: NSEvent.modifierFlags)
   /// Where this keyboard layout has C and X.
   private let copyKeys: [CGKeyCode]
@@ -861,7 +880,7 @@ struct SelectionModifierTracker {
 /// Which events during a capture mean the user has moved on.
 enum SelectionInteractionPolicy {
   /// Any key, click or scroll interrupts, and so does pressing a modifier. Releasing
-  /// modifiers, such as letting go of ⇧⌥ after ⇧⌥Space, doesn't. Enigma's own
+  /// modifiers, such as letting go of ⇧⌥ after ⌥⇧Space, doesn't. Enigma's own
   /// tagged events never do.
   static func interrupts(type: NSEvent.EventType, flags: NSEvent.ModifierFlags,
                          previousFlags: NSEvent.ModifierFlags, isOwnEvent: Bool) -> Bool {

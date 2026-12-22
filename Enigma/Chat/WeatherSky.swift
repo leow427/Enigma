@@ -157,16 +157,6 @@ enum WeatherSky {
     if flash > 0 { g.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white.opacity(0.14 * flash))) }
   }
 
-  /// A moment when a storm card shows a bolt, for snapshots.
-  static func strikeTime(for model: WeatherCardModel) -> Double {
-    var t = 0.0
-    while t < 200 {
-      if let strike = strike(at: t, seed: model.place), strike.showsBolt, strike.flash > 0.6 { return t }
-      t += 0.01
-    }
-    return 0
-  }
-
   /// Lightning at most once per 11 s, a dim flash (at most 14% brighter) with one flicker, so
   /// it stays calm and safe for people sensitive to flashing.
   private static func strike(at t: Double, seed: String) -> (flash: Double, showsBolt: Bool, seed: Int)? {

@@ -3,27 +3,10 @@ import AppKit
 import Combine
 import ApplicationServices
 
-enum GlobalHotKey: CaseIterable {
-  case selectionContext
-
-  var keyCode: UInt32 {
-    switch self {
-    case .selectionContext: UInt32(kVK_Space)
-    }
-  }
-
-  var modifiers: UInt32 { UInt32(optionKey | shiftKey) }
-
-  var identifier: UInt32 {
-    switch self {
-    case .selectionContext: 3
-    }
-  }
-
-  var displayName: String {
-    switch self {
-    case .selectionContext: "Shift-Option-Space"
-    }
+/// Key presses, clicks and scrolls anywhere on the Mac, counted by the system, so nothing here runs for each.
+enum SystemInput {
+  static func count(_ types: [CGEventType]) -> UInt32 {
+    types.reduce(0) { $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1) }
   }
 }
 
@@ -53,14 +36,6 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
   private let handler: @MainActor () -> Void
   private var eventHandler: EventHandlerRef?
   private var hotKey: EventHotKeyRef?
-
-  convenience init(
-    hotKey: GlobalHotKey,
-    handler: @escaping @MainActor () -> Void
-  ) {
-    self.init(keyCode: hotKey.keyCode, modifiers: hotKey.modifiers, identifier: hotKey.identifier,
-              name: hotKey.displayName, handler: handler)
-  }
 
   /// Any key and modifiers, for a shortcut chosen in Settings.
   init(keyCode: UInt32, modifiers: UInt32, identifier: UInt32, name: String,
@@ -172,13 +147,13 @@ struct PanelShortcutChord {
   }
 
   private var phase = Phase.idle
-  private var armedCounter: UInt32 = 0
+  private var startCounter: UInt32 = 0
   /// The modifiers pressed together, ⌥⌃ unless chosen in Settings.
   var chord: NSEvent.ModifierFlags = [.option, .control]
   /// A count of key and mouse-button presses system-wide. Global monitors never
   /// see a key another app consumes as a hot key (like Control-Option-Right in
-  /// a window manager), but this count does, so a change since the chord armed
-  /// means something else was pressed.
+  /// a window manager), but this count does, so a change since the first modifier
+  /// went down means something else was pressed.
   private let inputCounter: () -> UInt32
 
   init(inputCounter: @escaping () -> UInt32 = { 0 }) { self.inputCounter = inputCounter }
@@ -186,11 +161,6 @@ struct PanelShortcutChord {
   /// Adopts the current modifiers without firing, for when events were missed.
   mutating func synchronize(modifiers: NSEvent.ModifierFlags) {
     phase = modifiers.intersection(Self.tracked).isEmpty ? .idle : .cancelled
-  }
-
-  /// A key press or mouse click turns the held modifiers into another shortcut.
-  mutating func cancel() {
-    if phase != .idle { phase = .cancelled }
   }
 
   /// Returns true when the tap completes: the first release of either key.
@@ -206,8 +176,8 @@ struct PanelShortcutChord {
     }
     switch phase {
     case .idle, .partial:
+      if phase == .idle { startCounter = inputCounter() }
       phase = flags == chord ? .armed : .partial
-      if phase == .armed { armedCounter = inputCounter() }
       return false
     case .armed:
       if flags == chord { return false }
@@ -218,7 +188,7 @@ struct PanelShortcutChord {
     }
   }
 
-  private func completes() -> Bool { inputCounter() == armedCounter }
+  private func completes() -> Bool { inputCounter() == startCounter }
 
   private static let tracked: NSEvent.ModifierFlags = [.option, .control, .command, .shift, .function]
 }
@@ -254,11 +224,10 @@ final class PanelShortcutMonitor {
         }
       }
     }
-    let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-    global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+    global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
       self?.receive(event)
     }
-    local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+    local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
       self?.receive(event)
       return event
     }
@@ -275,11 +244,7 @@ final class PanelShortcutMonitor {
   }
 
   private static func makeDetector() -> PanelShortcutChord {
-    PanelShortcutChord {
-      [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
-        $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1)
-      }
-    }
+    PanelShortcutChord { SystemInput.count([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) }
   }
 
   private func receive(_ event: NSEvent) {
@@ -293,10 +258,6 @@ final class PanelShortcutMonitor {
       detector.chord = binding.flags
       detector.synchronize(modifiers: event.modifierFlags)
     }
-    guard event.type == .flagsChanged else {
-      detector.cancel()
-      return
-    }
     if detector.flagsChanged(modifiers: event.modifierFlags) {
       handler()
     }
@@ -304,12 +265,13 @@ final class PanelShortcutMonitor {
 }
 
 /// Global hot keys for the actions set to keys with modifiers in
-/// Settings → Shortcuts, registered again whenever the shortcuts change.
+/// Settings → Shortcuts, and the ⌥⇧Space backup, registered again whenever the shortcuts change.
+/// None is registered while a shortcut is being recorded, so the recorder receives their keys.
 @MainActor
 final class ShortcutHotKeys {
   private let store: ShortcutStore
   private let handlers: [ShortcutAction: @MainActor () -> Void]
-  private var monitors: [GlobalHotKeyMonitor] = []
+  private(set) var monitors: [GlobalHotKeyMonitor] = []
   private var observation: AnyCancellable?
   /// The last shortcut that worked for each action, of any kind: modifiers
   /// together and double taps are watched elsewhere and always work.
@@ -321,9 +283,9 @@ final class ShortcutHotKeys {
   }
 
   func start() {
-    observation = store.$overrides.combineLatest(store.$selectionSameAsSummon)
+    observation = store.$overrides.combineLatest(store.$selectionSameAsSummon, store.$isRecording)
       .receive(on: DispatchQueue.main)
-      .sink { [weak self] _, _ in self?.register() }
+      .sink { [weak self] _, _, _ in self?.register() }
   }
 
   func stop() {
@@ -335,6 +297,14 @@ final class ShortcutHotKeys {
   private func register() {
     monitors.forEach { $0.stop() }
     monitors = []
+    guard !store.isRecording else { return }
+    if let handler = handlers[.selection] {
+      if register(ShortcutStore.selectionBackup, identifier: 3, handler: handler) {
+        store.failedActions.remove(ShortcutStore.selectionBackupID)
+      } else {
+        store.failedActions.insert(ShortcutStore.selectionBackupID)
+      }
+    }
     for (index, action) in ShortcutAction.global.enumerated() {
       guard let binding = store.binding(action) else { registered[action] = nil; continue }
       guard binding.kind == .keys, let handler = handlers[action] else { registered[action] = binding; continue }

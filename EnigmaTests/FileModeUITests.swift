@@ -203,9 +203,6 @@ final class FileModeUITests: XCTestCase {
   }
 
   func testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping() async throws {
-    XCTAssertEqual(PanelShortcut.resolve(characters: "A", modifiers: [.command, .shift], keyCode: 0), .fileMode)
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: [.command]))
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: [.option, .shift, .command]))
     let picker = FileTestPicker([project])
     let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: .init(applicationSupportDirectory: root))

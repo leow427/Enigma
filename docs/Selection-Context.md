@@ -13,7 +13,7 @@ your selection.
 
 1. Select text in another app.
 2. Tap **Option** twice, on its own (**⌥ twice**). The backup shortcut is
-   **⇧⌥Space**.
+   **⌥⇧Space**.
 
 The panel opens beside the selection, on the side that doesn't cover it and
 closest to the pointer. It starts in the mode set under **Start mode** in
@@ -25,14 +25,11 @@ When nothing was selected, the panel still opens, empty, unless the open chat ha
 something unsent, queued or running: then Enigma's window comes forward with that chat
 unchanged and a line saying so. A cancelled capture, or the shortcut pressed in one of
 Enigma's own windows, does nothing. With **Same as summon**, the summon shortcut opens
-the window in all these cases.
+the window in all these cases, and also when the open chat already has this same
+selection: you come back to that chat, unless you've been away long enough for a new one.
 
-The shortcut settings are in **Help** (in the main window's sidebar, or the **?**
-button when the sidebar is hidden), under **Anywhere on your Mac**:
-
-- **Double-tap shortcut** turns the double tap on or off.
-- **Selection shortcut key** chooses **Option ⌥**, **Command ⌘** or **Shift ⇧**.
-- **Double-tap interval** chooses **Fast**, **Normal** or **Relaxed**.
+The shortcut settings are in **Settings → Shortcuts** (see
+[Welcome-and-Settings.md](Welcome-and-Settings.md#keyboard-shortcuts)).
 
 Each tap must be a short press of that key alone; holding it, adding another
 modifier, typing or clicking cancels the double tap. The double tap is ignored
@@ -241,7 +238,7 @@ any route; the question is written only once it's in the chat.
 
 Reading the selection and pasting a replacement both need macOS **Accessibility**
 permission. Accessibility also lets **⌥⌃** work while another app is active. The
-backup shortcut **⇧⌥Space** opens the panel without it, but no text is captured.
+backup shortcut **⌥⇧Space** opens the panel without it, but no text is captured.
 
 Without permission the panel still opens a temporary chat, explains what's
 missing, and offers **Open Accessibility Settings…**. That button asks macOS for
@@ -320,7 +317,7 @@ and add the app you're running.
   embedded web view), Enigma reads only that page, never the page around it.
 - Typing, clicking, scrolling, pressing a modifier key or switching apps during a
   capture cancels it. Letting go of the shortcut's keys (for example ⇧⌥ after
-  ⇧⌥Space) doesn't.
+  ⌥⇧Space) doesn't.
 - The selection is limited to 256,000 bytes; larger selections are refused with a
   notice. A model's context limit can be smaller, in which case the request is
   refused and your draft is kept.
@@ -365,9 +362,10 @@ selection may shape the query.
 
 - **Shortcuts.** `SelectionShortcutMonitor` and `OptionDoubleTap`
   (`Enigma/App/SelectionShortcut.swift`) detect the double tap from global and local
-  `flagsChanged` monitors; settings live under the `enigma.selection.*` defaults keys.
-  `GlobalHotKeyMonitor` (`Enigma/App/GlobalHotKeyMonitor.swift`) registers
-  **⇧⌥Space** as a Carbon hot key, and `PanelShortcutMonitor` handles **⌥⌃**, a tap that fires when Option and Control are
+  `flagsChanged` monitors; keys and clicks in between are noticed from the system's input
+  counters, so nothing you type is watched. The bindings are in `ShortcutStore`.
+  `ShortcutHotKeys` (`Enigma/App/GlobalHotKeyMonitor.swift`) registers
+  **⌥⇧Space** and any key combination you set as Carbon hot keys, and `PanelShortcutMonitor` handles **⌥⌃**, a tap that fires when Option and Control are
   released after being pressed together with no other key, modifier or click. They
   are started in `ApplicationDelegate` (`Enigma/App/ApplicationDelegate.swift`).
   Help's rows and strings are in `KeyboardShortcutsHelp`
@@ -540,7 +538,7 @@ straight to ⌘C. Its ⌘C column describes the older, narrower fallback rules.
 
 On 2026-10-23 a signed build with the capture fixes, before pre-warming was
 added, attached the selection in Claude (the message box and a reply), Slack
-(freshly relaunched, double Option), Discord (⇧⌥Space) and Safari (page text),
+(freshly relaunched, double Option), Discord (⌥⇧Space) and Safari (page text),
 with the first capture in a cold app still taking about 2 s. With pre-warming
 and its retries, the first capture in Slack and Discord was fast as well (its
 first version, without retries, was still slow in a freshly launched Slack). The
@@ -557,7 +555,7 @@ used if the Accessibility reads came up empty.
 |---|---|---|---|---|---|---|
 | Claude | `com.anthropic.claudefordesktop` | `AXGroup` (sometimes subrole `AXApplicationGroup`): `AXSelectedText`, `AXStringForRange` and text markers all return it | `AXTextArea` (message box): `AXSelectedText` | 2–3 ms (tree already on) | Not used | The app is 31–37 parents above the focused element (the message box: 36). Capture failed before because the walk stopped at 32. Verified on 2026-10-23 (message box and reply). |
 | Slack | `com.tinyspeck.slackmacgap` | `AXGroup`: `AXSelectedText` empty, range length 0; text markers on the focused element return it, and so does the `AXWebArea` ancestor's `AXSelectedText` | not tested | 2059 ms (cold) | Not used (range length 0, not a browser) | Failed before; verified on 2026-10-23 after a fresh relaunch (double Option), with the cold delay. |
-| Discord | `com.hnc.Discord` | `AXWebArea` focused with `AXSelectedTextMarkerRange` (no selection tested) | not tested | 2077 ms (cold); once none within 2 s | Not used | Verified on 2026-10-23 (⇧⌥Space). |
+| Discord | `com.hnc.Discord` | `AXWebArea` focused with `AXSelectedTextMarkerRange` (no selection tested) | not tested | 2077 ms (cold); once none within 2 s | Not used | Verified on 2026-10-23 (⌥⇧Space). |
 | VS Code | `com.microsoft.VSCode` | — | `AXTextArea` (editor): `AXSelectedText` | 2033 ms (cold) | Only when VS Code's metadata confirms a selection | |
 | Safari | `com.apple.Safari` | `AXWebArea`: `AXSelectedText` and range empty; text markers return it | `AXTextField`: `AXSelectedText` | 2 ms | Allowed (browser); the only way to read a PDF | `AXManualAccessibility` unsupported. Page text verified on 2026-10-23. A PDF opened as a page (`AXGroup`, subrole `AXPDFPluginSubrole`, five levels below the window) reports no focused element and no selection: `AXSelectedText` is listed on its text but stays empty (checked on 2026-10-26), so Enigma copies it. |
 | Chrome | `com.google.Chrome` | `AXGroup` (subrole `AXTabPanel`): `AXSelectedText`; sometimes the `AXWebArea` is focused with range length 0 and no markers | `AXTextField`: `AXSelectedText` | 2088 ms (cold) | Allowed (browser, as in every Chromium browser) | Chrome 156 rejects `AXManualAccessibility` (-25205) and showed no focused element for 6 s on any page; `AXEnhancedUserInterface` answers -25208 but builds the tree (checked on 2026-10-26). Its PDF viewer then gives the selection through `AXSelectedText` (verified on 2026-10-26). The 322 ms measured on 2026-10-23 (Chrome version not recorded; not a cold tree) no longer reproduces. |

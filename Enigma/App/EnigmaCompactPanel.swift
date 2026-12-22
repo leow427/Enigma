@@ -254,6 +254,8 @@ struct EnigmaCompactComposer: View {
   var dismissInferred: (SlashCommand) -> Void = { _ in }
 
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.fileMode)) private var attachKeys
+  @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
   /// The row's frame in the menu host's space, so the menu opens under the row.
   @State private var rowFrame: CGRect?
 
@@ -279,7 +281,7 @@ struct EnigmaCompactComposer: View {
         .disabled(isAttachDisabled)
         .accessibilityLabel("Attach files")
         .accessibilityValue(files.selection == nil ? "Off" : "On")
-        .help("Attach a file or folder · ⇧⌘A")
+        .help(ShortcutKeys.tip("Attach a file or folder", attachKeys))
         .enigmaTestMarker("Attach files")
 
         if !inferredCommands.isEmpty {
@@ -307,7 +309,7 @@ struct EnigmaCompactComposer: View {
         .enigmaButtonStyle(.keycap)
         .disabled(!isResponding && !canSend)
         .accessibilityLabel(isResponding ? "Stop response" : "Send message")
-        .help(isResponding ? "Stop the response · ⌘." : "Send · Return")
+        .help(isResponding ? ShortcutKeys.tip("Stop the response", stopKeys) : "Send · Return")
         .enigmaTestMarker(isResponding ? "Stop response" : "Send message")
       }
       .fixedSize()

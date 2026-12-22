@@ -38,6 +38,8 @@ struct AppShellView: View {
     nonmutating set { screen.draft = newValue }
   }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
+  @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
   @ObservedObject private var searchSettings: WebSearchSettings
   @State private var isModelImporterPresented = false
   @ObservedObject private var startPreferences: StartPreferences
@@ -865,7 +867,7 @@ struct AppShellView: View {
   private var compactPanel: some View {
     EnigmaCompactPanel(
       opensOverlaysAbove: compactOpensOverlaysAbove,
-      hints: CompactPanelHints.hints(isResponding: localChat.activeRequest != nil),
+      hints: CompactPanelHints.hints(isResponding: localChat.activeRequest != nil, stop: stopKeys, open: openInWindowKeys),
       isTemporary: localChat.isTemporaryChat,
       // The details are hidden, so the hint row says when file edits and sending turn off or on (F27).
       // It also says why a capture left this chat open.
