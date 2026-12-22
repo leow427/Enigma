@@ -129,6 +129,8 @@ struct ClaudeCodeRuntime: Sendable {
       "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
       "TMPDIR": FileManager.default.temporaryDirectory.path,
       "LANG": "en_US.UTF-8",
+      // No telemetry, error reports or update checks. Model names and web search still work (2026-12-22).
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     ]
   }
 

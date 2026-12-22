@@ -376,6 +376,25 @@ final class WebSearchTests: XCTestCase {
     for (question, hint) in cases {
       XCTAssertEqual(WebSearchPolicy.recency(question, now: now), hint, question)
     }
+    XCTAssertNil(WebSearchPolicy.recency("who founded fox news", now: now), "A company, not the news")
+    XCTAssertEqual(WebSearchPolicy.recency("apple news", now: now), .week)
+  }
+
+  /// Only news hides older pages; other recent questions rank the newer ones higher.
+  func testOnlyNewsIsFilteredByDate() {
+    for question in ["latest news today", "what happened today", "breaking news", "what did the fed say yesterday", "live scores premier league",
+                     "latest apple news", "google news today", "top stories on bbc news today"] {
+      XCTAssertEqual(WebSearchPolicy.dateFilter(question, recency: .day), .day, question)
+    }
+    for question in ["what's the latest stable version of node", "best laptops this month", "fox news owner", "weather today"] {
+      XCTAssertNil(WebSearchPolicy.dateFilter(question, recency: .week), question)
+    }
+    XCTAssertNil(WebSearchPolicy.dateFilter("latest news", recency: nil))
+    // A query a model wrote for a question follows the question.
+    var request = WebSearchRequest(query: "Acme Robotics announced", recency: .week, maximumTokens: 100)
+    XCTAssertEqual(request.dateFilter, .week)
+    request.dateQuestion = "which version is the latest?"
+    XCTAssertNil(request.dateFilter)
   }
 
   func testSearchCommandNearbyQuestionUsesPlacesRoute() async throws {
@@ -1294,6 +1313,22 @@ final class WebSearchTests: XCTestCase {
     } catch { XCTAssertEqual(error as? WebSearchError, .noResults) }
     let bodies = await transport.requests.compactMap { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } }
     XCTAssertEqual(bodies.map { $0.contains("freshness") }, [true, false])
+  }
+
+  /// One recent page is kept, first and once, with the older ones after it, or alone when asking again fails.
+  func testBraveAddsOlderPagesToTheFewRecentOnes() async throws {
+    func body(_ names: [String]) -> Data {
+      let pages = names.map { #"{"url":"https://\#($0).example/","title":"\#($0)","snippets":["About \#($0)."]}"# }
+      return Data(#"{"grounding":{"generic":[\#(pages.joined(separator: ","))]}}"#.utf8)
+    }
+    for (older, status, expected) in [(["old", "new"], 200, ["new.example", "old.example"]), ([], 429, ["new.example"])] {
+      let transport = SearchTransport(data: body(["new"]), undated: CloudDataResponse(data: body(older), statusCode: status))
+      let results = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+        .search(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048))
+      XCTAssertEqual(results.compactMap { $0.source.url.host() }, expected)
+      let count = await transport.requests.count
+      XCTAssertEqual(count, 2)
+    }
   }
 
   func testQueryLimitsAndCommandBoundaries() {
@@ -2238,13 +2273,17 @@ private actor SearchTransport: CloudNetworkTransport {
   var requests: [URLRequest] = []
   let response: CloudDataResponse
   let error: URLError?
-  init(data: Data = Data(), status: Int = 200, error: URLError? = nil) {
+  /// The answer to a search with no date filter, when it differs.
+  let undated: CloudDataResponse?
+  init(data: Data = Data(), status: Int = 200, error: URLError? = nil, undated: CloudDataResponse? = nil) {
     response = CloudDataResponse(data: data, statusCode: status)
+    self.undated = undated
     self.error = error
   }
   func data(for request: URLRequest) async throws -> CloudDataResponse {
     requests.append(request)
     if let error { throw error }
+    if let undated, !String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("freshness") { return undated }
     return response
   }
   nonisolated func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {

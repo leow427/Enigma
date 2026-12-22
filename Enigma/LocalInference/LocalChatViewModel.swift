@@ -215,6 +215,20 @@ final class LocalChatViewModel: ObservableObject {
   /// The selected chat's summary, as requests send it.
   var appliedSummary: ChatSummary? { selectedSession?.summary }
 
+  /// The chat so far, as a request on `route` carries it. Text read from a screenshot for a model on
+  /// this Mac doesn't go along to a cloud model.
+  private func requestMessages(for route: Route) -> [ChatMessage] {
+    route.mode == .cloud ? requestMessagesForAnywhere : requestMessages
+  }
+
+  private var requestMessagesForAnywhere: [ChatMessage] {
+    requestMessages.map { message in
+      var copy = message
+      if copy.screenText?.staysOnThisMac == true { copy.screenText = nil }
+      return copy
+    }
+  }
+
   private var requestMessages: [ChatMessage] { messages.map { message in
     var copy = message
     // Earlier messages keep the selection they were sent with, as part of the
@@ -242,8 +256,9 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// The history Auto estimates a request's size from: what the model will
-  /// receive, with the selection an earlier message carried.
-  var autoRoutingContextMessages: [ChatMessage] { requestMessages.map(ConversationContextPrompt.expand) }
+  /// receive, with the selection an earlier message carried. Screenshot text that stays on this Mac
+  /// must not make the chat look too long for it: the cloud model it went to wouldn't get that text.
+  var autoRoutingContextMessages: [ChatMessage] { requestMessagesForAnywhere.map(ConversationContextPrompt.expand) }
 
   /// The latest proposed revision of an attached selection, and the reply it came from.
   private var latestSelectionRevision: (revision: SelectionRevision, message: ChatMessage)? {
@@ -921,7 +936,7 @@ final class LocalChatViewModel: ObservableObject {
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .files
     userMessage.attachments = files.selection?.attachments.map { MessageAttachment(name: $0.name, isDirectory: $0.isDirectory) }
-    let history = requestMessages + [userMessage]
+    let history = requestMessages(for: route) + [userMessage]
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
     let responseID = UUID()
@@ -1022,7 +1037,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .messages
-    let history = requestMessages + [ConversationContextPrompt.expand(userMessage)]
+    let history = requestMessages(for: route) + [ConversationContextPrompt.expand(userMessage)]
     var toolbox = makeMessagesToolbox { [weak appleMessages, weak self] approval in
       let approved = await appleMessages?.confirm(approval) ?? false
       if approved { await self?.noteApprovedSend() }
@@ -1240,7 +1255,7 @@ final class LocalChatViewModel: ObservableObject {
       requestMessage.content += note
     }
     // Earlier turns stay unexpanded, so compaction can keep their attached context apart (F35).
-    let history = requestMessages + [requestMessage]
+    let history = requestMessages(for: route) + [requestMessage]
     // Greedy, as the tool choice was evaluated, except for another answer to the same question.
     let asksAgain = pendingResend.map { resend in
       resend.edit.map { edit in resend.saved.messages.first { $0.id == edit.messageID }?.content == edit.text } ?? true
@@ -1961,7 +1976,7 @@ final class LocalChatViewModel: ObservableObject {
     let requestText = attachment.map { ScreenPromptContext.text(userPrompt: userMessage.content, ocr: $0.ocrText, preferOCR: preferOCR) } ?? userMessage.content
     var current = userMessage
     current.content = requestText
-    let history = requestMessages + [current]
+    let history = requestMessages(for: model.route) + [current]
     let pixels = decision.sendsImage ? attachment?.originalImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
     if decision.sendsImage && pixels == nil { fail(ScreenCaptureError.invalidImage); return }
     // Sending tries a model whose warm-up failed again; its error, if any, now shows.
@@ -2108,6 +2123,9 @@ final class LocalChatViewModel: ObservableObject {
               // The preview is UI-only; persistence still saves just the user's question.
               var displayedMessage = userMessage
               displayedMessage.imagePreview = attachment?.messagePreview
+              if let text = attachment?.ocrText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                displayedMessage.screenText = ScreenText(text: text, staysOnThisMac: target.isLocal)
+              }
               owner.append(displayedMessage, to: session)
               owner.append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: session)
               owner.messagesFollowUpSessionID = nil
@@ -2223,14 +2241,14 @@ final class LocalChatViewModel: ObservableObject {
     contextNotice = nil
     do {
       prepared = try CloudContext.prepare(ChatRequest(
-        sessionID: selectedSessionID ?? UUID(), messages: requestMessages + [userMessage], route: route
+        sessionID: selectedSessionID ?? UUID(), messages: requestMessages(for: route) + [userMessage], route: route
       ))
     } catch {
       fail(error)
       return
     }
     // Searching, a saved summary and a chat compaction could fit need the asynchronous preparation (F35).
-    let history = requestMessages + [userMessage]
+    let history = requestMessages(for: route) + [userMessage]
     if searchEnabled || selectedSession?.summary != nil
       || (!ChatCompactor.keepsEveryTurn(prepared, of: history) && ChatCompactor.canCompact(history, existing: nil)) {
       submitCloudPreparing(userMessage, route: route, searches: searchEnabled, onAccepted: onAccepted)
@@ -2277,7 +2295,7 @@ final class LocalChatViewModel: ObservableObject {
   private func submitCloudPreparing(
     _ userMessage: ChatMessage, route: Route, searches: Bool, onAccepted: @escaping @MainActor () -> Void
   ) {
-    let history = requestMessages + [userMessage]
+    let history = requestMessages(for: route) + [userMessage]
     let compactedSession = selectedSessionID
     let active = beginGeneration(route: route, modelDisplayName: route.modelID, userMessage: userMessage)
     state = searches ? .searching : .preparing
@@ -2841,6 +2859,8 @@ final class LocalChatViewModel: ObservableObject {
     var request = WebSearchRequest(query: contextualQuery, route: decision.route, namedPlace: decision.namedPlace,
       recency: WebSearchPolicy.recency(typedQuestion), maximumTokens: maximumTokens)
     request.weatherDays = WeatherDays(question: typedQuestion)
+    // web_search's own query decides for itself, as its recency does.
+    if toolRecency == nil { request.dateQuestion = typedQuestion }
     if let toolRecency {
       request.route = .web
       request.namedPlace = nil
@@ -3070,7 +3090,7 @@ final class LocalChatViewModel: ObservableObject {
       contexts.append(ConversationContext(kind: .file, sourceName: "Latest proposed revision", text: draft))
     }
     instruction.contexts = contexts.isEmpty ? nil : contexts
-    let history = requestMessages + [instruction]
+    let history = requestMessages(for: active.route) + [instruction]
     let stream: AsyncThrowingStream<String, Error>
     if active.route.mode == .local {
       guard let model = await engine.installedModel(), model.id == active.route.modelID else {
@@ -3298,7 +3318,7 @@ final class LocalChatViewModel: ObservableObject {
   /// `/compact`: summarizes the selected chat's turns on `route`, whatever its usage. Nothing is sent to the model but the summary request.
   func compactNow(route: Route) async {
     guard !isBusy else { return }
-    let history = requestMessages
+    let history = requestMessages(for: route)
     guard let sessionID = selectedSessionID, ChatCompactor.canSummarize(history, existing: selectedSession?.summary) else {
       contextNotice = Self.nothingToSummarize
       return
@@ -3421,7 +3441,7 @@ final class LocalChatViewModel: ObservableObject {
           tourReply == nil, let session = selectedSession, messageTextMayGo(to: route) else { return }
     let localModel = route.mode == .local ? installedModel : nil
     if route.mode == .local, localModel == nil { return }
-    let history = requestMessages + [ChatMessage(role: .user, content: ".")]
+    let history = requestMessages(for: route) + [ChatMessage(role: .user, content: ".")]
     // The result is kept only while the chat still starts with what was summarized.
     let prefix = session.messages
     let existing = session.summary

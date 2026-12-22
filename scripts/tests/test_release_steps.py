@@ -28,6 +28,20 @@ case "$1 $2" in
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 """
+# $STUB/statuses.txt has Apple's answers, one a check; staple fails while $STUB/staple-fails counts down.
+XCRUN = r"""#!/bin/sh
+echo "$*" >> "$STUB/xcrun.log"
+case "$1 $2" in
+  "notarytool submit") echo '{"id": "abc"}' ;;
+  "notarytool info") status=$(head -n 1 "$STUB/statuses.txt"); sed -i '' 1d "$STUB/statuses.txt"
+    [ "$status" = offline ] && { echo "no connection" >&2; exit 1; }
+    echo "{\"status\": \"$status\"}" ;;
+  "notarytool log") echo "Apple's log" ;;
+  "stapler staple") [ ! -f "$STUB/staple-fails" ] || { rm "$STUB/staple-fails"; echo "no ticket yet"; exit 65; } ;;
+  "stapler validate") ;;
+  *) exit 9 ;;
+esac
+"""
 CURL = r"""#!/bin/sh
 echo "$*" >> "$STUB/curl.log"
 while [ "$#" -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
@@ -43,7 +57,7 @@ class ReleaseStepsTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         self.stub = self.root / "stub"
         self.stub.mkdir()
-        for name, text in (("gh", GH), ("curl", CURL)):
+        for name, text in (("gh", GH), ("curl", CURL), ("xcrun", XCRUN)):
             (self.stub / name).write_text(text)
             (self.stub / name).chmod(0o755)
         home = self.root / "home"
@@ -67,6 +81,32 @@ class ReleaseStepsTests(unittest.TestCase):
     def gh_log(self):
         log = self.stub / "gh.log"
         return log.read_text() if log.exists() else ""
+
+    # MARK: Notarizing
+
+    def notarize(self, *statuses):
+        (self.stub / "statuses.txt").write_text("".join(f"{status}\n" for status in statuses))
+        return self.sh('temporary=$PWD; notary_profile=p; notarize "$1" || { echo "refused: $submission_status"; exit 3; }; staple "$1"',
+                       "Enigma.dmg")
+
+    @unittest.skipUnless(shutil.which("plutil"), "needs macOS")
+    def test_an_accepted_file_is_stapled(self):
+        (self.stub / "staple-fails").touch()
+        status, output = self.notarize("In Progress", "offline", "Accepted")
+        self.assertEqual(status, 0, output)
+        self.assertIn("notarized (submission abc)", output)
+        log = (self.stub / "xcrun.log").read_text()
+        self.assertIn("notarytool submit Enigma.dmg", log)
+        self.assertEqual(log.count("stapler staple Enigma.dmg"), 2, "Apple's ticket can lag")
+        self.assertIn("stapler validate Enigma.dmg", log)
+
+    @unittest.skipUnless(shutil.which("plutil"), "needs macOS")
+    def test_a_refused_file_prints_apples_log_and_is_not_stapled(self):
+        status, output = self.notarize("Invalid")
+        self.assertEqual(status, 3)
+        self.assertIn("Apple's log", output)
+        self.assertIn("refused: Invalid", output)
+        self.assertNotIn("stapler", (self.stub / "xcrun.log").read_text())
 
     # MARK: CI
 

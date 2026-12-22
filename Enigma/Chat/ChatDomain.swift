@@ -88,6 +88,13 @@ struct ReplyOrigin: Sendable, Equatable {
   var braveSearch = false
 }
 
+/// The text read from a message's screenshot, kept while Enigma runs so a follow-up can ask about it.
+struct ScreenText: Sendable, Equatable {
+  let text: String
+  /// Only a model on this Mac has seen it, so a cloud model isn't sent it later.
+  let staysOnThisMac: Bool
+}
+
 struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   enum Role: String, Codable, Sendable {
     case user
@@ -107,6 +114,7 @@ struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   // Session-only UI data: never serialize screenshot pixels or send them as chat text.
   var activity: AssistantActivity? = nil
   var imagePreview: Data? = nil
+  var screenText: ScreenText? = nil
   var extendedThinking: Bool? = nil
   var attachments: [MessageAttachment]? = nil
   var contexts: [ConversationContext]? = nil

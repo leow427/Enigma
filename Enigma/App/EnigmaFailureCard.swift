@@ -117,6 +117,8 @@ struct EnigmaFailureCard: View {
     .accessibilityLabel("Request failed")
   }
 
+  @ShortcutKeys(.panel(.regenerateReply)) private var tryAgainKeys
+
   private var words: some View {
     VStack(alignment: .leading, spacing: 3) {
       if let place = failure.place { EnigmaPlaceLine(staysHere: place.staysHere, text: place.text) }
@@ -143,7 +145,7 @@ struct EnigmaFailureCard: View {
       Button { answer(choice) } label: { Text(choice.title) }
         .enigmaAnswerStyle()
         .disabled(!isEnabled)
-        .help(choice == .tryAgain ? "Try again (⌘R)" : "")
+        .help(choice == .tryAgain ? ShortcutKeys.tip("Try again", tryAgainKeys) : "")
         .enigmaTestMarker(choice.title)
     }
   }

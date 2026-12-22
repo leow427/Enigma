@@ -103,7 +103,8 @@ out of both Enigma and the CLI.
 - The CLI runs with a minimal environment (`HOME`, `USER`, `LOGNAME`, a fixed
   `PATH` with the `claude` executable's own folder first, so a Node-based
   install finds its `node`, `TMPDIR`, and `LANG`). It inherits no `ANTHROPIC_API_KEY`, auth
-  token, base URL, or Bedrock or Vertex settings.
+  token, base URL, or Bedrock or Vertex settings. Enigma also turns off Claude Code's own
+  telemetry, error reports and update checks (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`).
 - Each response is a separate `claude -p` process in an empty working folder
   under `~/Library/Application Support/AI Spotlight/Claude Code`. It runs with
   `--safe-mode` (no CLAUDE.md files, skills, plugins, hooks, or custom agents),

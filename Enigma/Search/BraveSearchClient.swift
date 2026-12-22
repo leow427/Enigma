@@ -79,12 +79,19 @@ struct BraveSearchClient: WebSearchProvider {
     if request.coordinate != nil, let city = request.city?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty {
       query = Self.query(from: query, suffix: "Approximate current location: " + city)
     }
-    do {
-      return try await search(query, maximumTokens: request.maximumTokens, recency: request.recency)
-    } catch WebSearchError.noResults where request.recency != nil {
-      // Nothing that recent: older pages still beat no answer.
+    guard let filter = request.dateFilter else {
       return try await search(query, maximumTokens: request.maximumTokens)
     }
+    var recent: [WebSearchResult] = []
+    do {
+      recent = try await search(query, maximumTokens: request.maximumTokens, recency: filter)
+      if recent.count >= WebSearchPolicy.fewestFilteredResults { return recent }
+    } catch WebSearchError.noResults {}
+    // Hardly anything that recent: older pages still beat no answer.
+    let seen = Set(recent.map(\.source.url))
+    do {
+      return recent + (try await search(query, maximumTokens: request.maximumTokens)).filter { !seen.contains($0.source.url) }
+    } catch where !recent.isEmpty && !(error is CancellationError) { return recent }
   }
 
   func search(_ query: String, maximumTokens: Int, recency: SearchRecency? = nil) async throws -> [WebSearchResult] {

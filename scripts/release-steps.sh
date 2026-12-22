@@ -11,6 +11,69 @@ say() {
   echo "release: $*"
 }
 
+# MARK: Notarizing
+
+# shellcheck disable=SC2154 # The caller sets temporary and notary_profile.
+# Sends $1 to Apple's notary service and waits for its answer. Returns 1, after printing Apple's
+# log, when it isn't accepted. Uses the caller's $temporary and $notary_profile, and sets
+# submission_id, submission_status and keep_app (so a later failure keeps the signed app).
+notarize() {
+  xcrun notarytool submit "$1" --keychain-profile "$notary_profile" \
+    --output-format json > "$temporary/submission.json" || fail "uploading to Apple's notary service failed"
+  submission_id=$(plutil -extract id raw -o - "$temporary/submission.json" 2>/dev/null || true)
+  [ -n "$submission_id" ] || fail "the notary service returned no submission ID"
+  # shellcheck disable=SC2034 # release.sh's cleanup reads it.
+  keep_app=true
+  say "submitted $submission_id; waiting for Apple"
+  # Poll rather than `notarytool wait`, so a dropped connection costs one check
+  # instead of the whole release. Gives up after about four hours.
+  submission_status=""
+  polls=0
+  while :; do
+    xcrun notarytool info "$submission_id" --keychain-profile "$notary_profile" \
+      --output-format json > "$temporary/notarization.json" 2> "$temporary/notarization.err" || true
+    submission_status=$(plutil -extract status raw -o - "$temporary/notarization.json" 2>/dev/null || true)
+    case "$submission_status" in
+      Accepted | Invalid | Rejected) break ;;
+    esac
+    polls=$((polls + 1))
+    [ "$polls" -lt 480 ] \
+      || fail "still waiting on Apple after four hours; check later with: xcrun notarytool info $submission_id --keychain-profile $notary_profile"
+    if [ $((polls % 10)) -eq 0 ]; then
+      if [ -n "$submission_status" ]; then
+        say "still $submission_status after $((polls / 2)) minutes"
+      else
+        say "could not reach the notary service after $((polls / 2)) minutes: $(tail -n 1 "$temporary/notarization.err" | cut -c 1-200)"
+      fi
+    fi
+    sleep "${RELEASE_POLL_SECONDS:-30}"
+  done
+  if [ "$submission_status" != Accepted ]; then
+    cat "$temporary/notarization.json" >&2 || true
+    xcrun notarytool log "$submission_id" --keychain-profile "$notary_profile" >&2 || true
+    return 1
+  fi
+  say "notarized (submission $submission_id)"
+}
+
+# shellcheck disable=SC2154
+# Attaches the ticket to $1 and checks it. Apple's ticket service can lag a moment behind an
+# Accepted result, so it retries. stapler reports its errors on stdout.
+staple() {
+  staples=0
+  until xcrun stapler staple "$1" > "$temporary/staple.log" 2>&1; do
+    staples=$((staples + 1))
+    if [ "$staples" -ge 5 ]; then
+      cat "$temporary/staple.log" >&2
+      fail "stapling the notarization ticket failed; submission $submission_id is notarized"
+    fi
+    say "stapling failed; trying again in 30 seconds ($staples of 5)"
+    sleep "${RELEASE_POLL_SECONDS:-30}"
+  done
+  xcrun stapler validate "$1" > "$temporary/staple.log" 2>&1 \
+    || { cat "$temporary/staple.log" >&2; fail "the stapled ticket does not validate"; }
+}
+
 # MARK: CI
 
 # Prints the ID of the CI run that vouches for commit $1: the newest one that

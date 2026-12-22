@@ -302,7 +302,8 @@ if it is on `main`. Its DerivedData and copies of the archives stay in
    kept in `~/Library/Caches/Enigma-Release/pending/<version>/`.
 5. **Package.** `ditto -c -k --sequesterRsrc --keepParent` makes
    `Enigma-<version>.zip` from the stapled app, for updates. A signed
-   `Enigma-<version>.dmg` is made from the same app, for first installs.
+   `Enigma-<version>.dmg` is made from the same app, for first installs, and is
+   notarized and stapled the same way, so a release waits on Apple twice.
 6. **Appcast.** Sparkle's `generate_appcast` signs the zip with the keychain
    key and adds an item to `appcast.xml`. The options are
    `--embed-release-notes --maximum-deltas 0 --maximum-versions 0` and a

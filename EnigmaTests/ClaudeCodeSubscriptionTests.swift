@@ -7,6 +7,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     let runtime = ClaudeCodeRuntime(directory: URL(fileURLWithPath: "/tmp/enigma-claude-code"))
     XCTAssertEqual(runtime.environment["USER"], NSUserName())
     XCTAssertNotNil(runtime.environment["HOME"])
+    XCTAssertEqual(runtime.environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
     for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
                 "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] {
       XCTAssertNil(runtime.environment[key], key)
