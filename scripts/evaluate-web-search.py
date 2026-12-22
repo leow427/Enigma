@@ -529,50 +529,6 @@ def run_judge(questions, runs, answers, judge, workers, out, limit=None):
     return merged
 
 
-def answer_map(folder):
-    return {(row["style"], row["provider"], row["id"]): row["answer"] for row in read_jsonl(Path(folder) / "answers.jsonl")}
-
-
-def run_head_to_head(questions, runs_a, answers_a, runs_b, answers_b, judge, workers, out, ids):
-    """Blind A/B between two on-device answers to the same question: `a` is the first folder's (for
-    example two queries), `b` the second's (one query). The order is hashed from the question, so it
-    is fixed and balanced, as in the main judge. Writes head-to-head.jsonl and returns the rows."""
-    jobs = []
-    for style, qid in ids:
-        a_answer, b_answer = answers_a.get((style, "onDevice", qid)), answers_b.get((style, "onDevice", qid))
-        a_record, b_record = runs_a.get((style, "onDevice"), {}).get(qid), runs_b.get((style, "onDevice"), {}).get(qid)
-        if a_answer is None or b_answer is None or a_record is None or b_record is None:
-            continue
-        sides = {"a": (a_answer, sorted({domain_of(s["url"]) for s in sources_of(a_record)})),
-                 "b": (b_answer, sorted({domain_of(s["url"]) for s in sources_of(b_record)}))}
-        jobs.append((qid, questions[qid]["question"], style, sides))
-    rows = []
-
-    def one(job):
-        qid, question, style, sides = job
-        first = "a" if hashlib.sha256(f"{qid}|{style}|ab".encode()).digest()[0] & 1 else "b"
-        second = "b" if first == "a" else "a"
-        prompt = judge_prompt(question, sides[first][0], sides[first][1], sides[second][0], sides[second][1])
-        for _ in range(2):
-            try:
-                raw = judge(prompt)
-                winners = search_judge.parse_verdict(raw)
-                names = {"A": first, "B": second, "tie": "tie"}
-                return {"id": qid, "style": style, "shownAsA": first, "reason": reason_of(raw),
-                        "verdict": {c: names[winners[c]] for c in search_judge.CRITERIA}}
-            except search_judge.JudgeError as failure:
-                last = str(failure)
-        return {"id": qid, "style": style, "error": last}
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(one, jobs))
-    rows.sort(key=lambda row: (row["style"], row["id"]))
-    with open(out / "head-to-head.jsonl", "w", encoding="utf-8") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    return rows
-
-
 def write_early_read(folder, questions, runs, judgments):
     """The early read: judged pairs by category, and the reasons for Brave's wins."""
     rows = [row for row in judgments.values() if "verdict" in row]

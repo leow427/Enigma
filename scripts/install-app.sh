@@ -92,7 +92,18 @@ if ! mkdir "$lock_directory" 2>/dev/null; then
   mkdir "$lock_directory"
 fi
 echo $$ > "$lock_directory/pid"
-trap 'rm -rf "$lock_directory"' EXIT HUP INT TERM
+installed_app="$install_directory/Enigma.app"
+staging_app="$install_directory/.Enigma-installing.app"
+previous_app="$install_directory/.Enigma-previous.app"
+cleanup() {
+  # Interrupted between the two renames below: put the old copy back.
+  if [ -d "$previous_app" ] && [ ! -e "$installed_app" ]; then mv "$previous_app" "$installed_app"; fi
+  rm -rf "$staging_app" "$previous_app" "$lock_directory"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+# The same after a power loss there, when nothing got to run.
+if [ -d "$previous_app" ] && [ ! -e "$installed_app" ]; then mv "$previous_app" "$installed_app"; fi
 
 while :; do
   rm -f "$pending_file"
@@ -106,11 +117,19 @@ while :; do
     -destination 'platform=macOS' \
     -derivedDataPath "$derived_data" \
     -allowProvisioningUpdates \
-    -quiet
+    -quiet \
+    CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
 
   built_app="$derived_data/Build/Products/Release/Enigma.app"
   codesign --verify --deep --strict "$built_app"
-  installed_app="$install_directory/Enigma.app"
+  # Xcode adds this entitlement to development builds. It lets any program of this
+  # user attach to the app and read its memory; releases don't have it either.
+  entitlements=$(codesign -d --entitlements - --xml "$built_app" 2>/dev/null)
+  case "$entitlements" in
+    *get-task-allow*)
+      echo "Not installed: the build still has the get-task-allow entitlement." >&2
+      exit 1 ;;
+  esac
 
   was_running=false
   if pgrep -f "$installed_app/Contents/MacOS/Enigma" >/dev/null 2>&1; then
@@ -120,14 +139,18 @@ while :; do
       pgrep -f "$installed_app/Contents/MacOS/Enigma" >/dev/null 2>&1 || break
       sleep 0.2
     done
+    if pgrep -f "$installed_app/Contents/MacOS/Enigma" >/dev/null 2>&1; then
+      echo "Not installed: Enigma is still running. Quit it, then run this again." >&2
+      exit 1
+    fi
   fi
 
-  # Copy beside the destination first so the swap is a quick rename.
-  staging_app="$install_directory/.Enigma-installing.app"
-  rm -rf "$staging_app"
+  # Copy beside the destination first so the swap is two quick renames.
+  rm -rf "$staging_app" "$previous_app"
   ditto "$built_app" "$staging_app"
-  rm -rf "$installed_app"
+  if [ -e "$installed_app" ]; then mv "$installed_app" "$previous_app"; fi
   mv "$staging_app" "$installed_app"
+  rm -rf "$previous_app"
   echo "Installed $installed_app ($revision)."
 
   if [ "$launch_mode" = always ] || { [ "$launch_mode" = if-running ] && [ "$was_running" = true ]; }; then

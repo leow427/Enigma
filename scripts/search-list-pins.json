@@ -1,0 +1,25 @@
+{
+  "checked": "2026-10-30",
+  "repositories": {
+    "Phishing-Database/Phishing.Database": {
+      "commit": "12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7",
+      "committed": "2026-10-02"
+    },
+    "blocklistproject/Lists": {
+      "commit": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
+      "committed": "2026-07-20"
+    },
+    "popcar2/BadWebsiteBlocklist": {
+      "commit": "8c1cee4370955cd8fbc8a5ce57cbafd113801ab4",
+      "committed": "2026-10-10"
+    },
+    "agsimmons/ai-content-blocklist": {
+      "commit": "91e0b84e9e389fd73df789dbdc1d507367d7f4e0",
+      "committed": "2026-05-03"
+    },
+    "quenhus/uBlock-Origin-dev-filter": {
+      "commit": "393af27d4d6daaf070035e7cd56d162dac36eef5",
+      "committed": "2025-04-24"
+    }
+  }
+}

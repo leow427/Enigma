@@ -82,8 +82,9 @@ ENIGMA_FOREGROUND_TESTS=1 scripts/verify-xcode.sh test
 ### What CI runs
 
 GitHub Actions (`.github/workflows/ci.yml`) runs for pushes to `main` and for
-pull requests. A new push to a pull request cancels its earlier run; runs on
-`main` always finish. It has three jobs:
+pull requests, and can be started by hand (`scripts/release.sh` does so for a
+commit without a run). A new push to a pull request cancels its earlier run;
+runs on `main` always finish. It has three jobs:
 
 - **build-and-test**, on `macos-26` with Xcode 26.6, runs the test suite (below).
 - **release-build**, on the `xcode-27` image with Xcode 27.2, compiles the
@@ -133,6 +134,10 @@ class or test. With the GitHub CLI:
 ```sh
 gh workflow run stress.yml -f runs=6 -f only-testing=EnigmaTests/ScreenViewTests
 ```
+
+`-f thread-sanitizer=true` reports data races instead of flakiness. It makes
+tests several times slower, so give it a class without UI, such as
+`EnigmaTests/CloudStreamingTransportTests`, and one or two runs.
 
 To stress a change before it is merged, push it to a branch whose name starts
 with `stress/`, which runs the workflow with the defaults:
@@ -201,10 +206,11 @@ python3 -I -B -m unittest discover -s scripts/tests
 `test_evaluate_native_search.py` covers F30's comparison script and its blind
 judge with fixture folders and a fake judge command. For web search (F29),
 `test_update_search_lists.py` covers the list refresh with saved list files,
-`test_evaluate_web_search.py` the evaluation script, `test_check_ddgs_upstream.py`
-the ddgs watch with saved GitHub API responses
-(`scripts/tests/fixtures/ddgs-upstream/`), and `test_check_search_lists_age.py`
-the release warning about old lists.
+`test_evaluate_web_search.py` the evaluation script,
+`test_check_ddgs_upstream.py` the ddgs watch with saved GitHub API responses
+(`scripts/tests/fixtures/ddgs-upstream/`), `test_release_steps.py` the
+release's CI check and publishing order against a scratch repository, and
+`test_check_search_lists_age.py` the release warning about old lists.
 
 `-B` keeps Python from writing `__pycache__` folders into the checkout. CI runs
 them too.

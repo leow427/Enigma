@@ -21,7 +21,9 @@ the `EnigmaTests` XCTest target. The app currently targets macOS 26.0.
 - `Packages/LlamaBridge/` is a local Swift package that wraps the pinned
   llama.cpp XCFramework. Its C++ bridge and public header are deliberately
   isolated from the Swift app target.
-- `scripts/` contains verification and file-mode evaluation helpers.
+- `scripts/` contains the build and test helper, the install and release
+  scripts, the search-list and upstream-change tools, the model-catalogue and
+  evaluation helpers, and their Python tests (`scripts/tests`).
 - `docs/` describes how each feature works now (indexed in `docs/README.md`),
   plus setup, testing, and distribution guides. `docs/design/UI-Style.md` is
   the visual-design reference, `docs/design/ui-revamp/` is the design record,
@@ -64,7 +66,8 @@ Git hooks that reinstall it after each commit or pull on `main`. See
 
 To publish a release that installed copies update to through Sparkle, run
 `scripts/release.sh <version>` from a clean, current `main` after adding
-`docs/release-notes/<version>.md`; `scripts/release.sh --dry-run <version>`
+`docs/release-notes/<version>.md`. It publishes only a commit whose CI run
+passed; `scripts/release.sh --dry-run <version>`
 builds and signs it in a temporary worktree and publishes nothing. Only the
 owner publishes releases. See `docs/Updates.md`.
 

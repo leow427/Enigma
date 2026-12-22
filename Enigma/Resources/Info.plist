@@ -24,6 +24,8 @@
   <string>enigmabugreporting@gmail.com</string>
   <key>EnigmaBugReportURL</key>
   <string>https://formspree.io/f/mjyyanzn</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key>
   <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
   <key>LSUIElement</key>

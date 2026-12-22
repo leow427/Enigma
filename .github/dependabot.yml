@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # The workflows pin actions by commit, so new versions need a pull request.
+  # Swift packages aren't covered: docs/Updates.md has the Sparkle check.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

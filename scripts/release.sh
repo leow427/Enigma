@@ -7,21 +7,32 @@
 #                                           in a temporary worktree; publish nothing
 #   --accept-new-identity                   allow this one release to change the
 #                                           signing identity (see docs/Updates.md)
+#   --skip-ci-check                         publish without a passing CI run, for a
+#                                           GitHub outage only
 #
 # For the manual end-to-end check, a dry run can build against a test feed:
 # ENIGMA_RELEASE_TEST_FEED_URL=<url> scripts/release.sh --dry-run <version>.
 # A real release refuses it.
 #
-# Steps: preflight, bump the version, archive, sign with Developer ID and verify
+# Everything happens in a temporary worktree of the released commit, so the
+# checkout can be used meanwhile; it is only fast-forwarded at the end.
+#
+# Steps: preflight, find or start the commit's CI run, bump the version, archive, sign with Developer ID and verify
 # the signature, notarize and staple, zip and DMG, sign the zip and add it to appcast.xml
-# with Sparkle's generate_appcast, then publish in an order that never leaves the
-# feed pointing at a missing file: commit and tag, push the tag, create the
-# GitHub release, push main.
+# with Sparkle's generate_appcast, wait for CI, then publish in an order that never
+# leaves the feed pointing at a missing file: commit and tag, push the tag, create
+# the GitHub release, check its download, push main.
 
 set -eu
 
+# In braces so the shell reads all of it first: sh reads as it goes, so editing this
+# file in the checkout during a release would otherwise change the running script.
+{
+
 # shellcheck disable=SC1007 # CDPATH is emptied for this cd only.
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=scripts/release-steps.sh
+. "$repository_root/scripts/release-steps.sh"
 work_directory="$HOME/Library/Caches/Enigma-Release"
 derived_data="$work_directory/DerivedData"
 repository_url="https://github.com/leow427/Enigma"
@@ -29,25 +40,18 @@ repository_url="https://github.com/leow427/Enigma"
 notary_profile="enigma"
 
 usage() {
-  echo "Usage: $0 [--dry-run] [--accept-new-identity] <version>" >&2
+  echo "Usage: $0 [--dry-run] [--accept-new-identity] [--skip-ci-check] <version>" >&2
   exit 64
-}
-
-fail() {
-  echo "release: $*" >&2
-  exit 1
-}
-
-say() {
-  echo "release: $*"
 }
 
 dry_run=false
 accept_new_identity=false
+skip_ci_check=false
 while [ "$#" -gt 1 ]; do
   case "$1" in
     --dry-run) dry_run=true ;;
     --accept-new-identity) accept_new_identity=true ;;
+    --skip-ci-check) skip_ci_check=true ;;
     *) usage ;;
   esac
   shift
@@ -121,7 +125,8 @@ branch=$(git -C "$repository_root" rev-parse --abbrev-ref HEAD)
 [ "$branch" = main ] || require "not on main (on $branch)"
 [ -z "$(git -C "$repository_root" status --porcelain)" ] || require "the working tree has uncommitted changes"
 git -C "$repository_root" fetch --quiet origin main
-[ "$(git -C "$repository_root" rev-parse HEAD)" = "$(git -C "$repository_root" rev-parse origin/main)" ] \
+release_base=$(git -C "$repository_root" rev-parse HEAD)
+[ "$release_base" = "$(git -C "$repository_root" rev-parse origin/main)" ] \
   || require "HEAD is not level with origin/main"
 gh auth status >/dev/null 2>&1 || fail "gh is not signed in (run gh auth login)"
 
@@ -138,37 +143,57 @@ signing_name=$(printf '%s\n' "$developer_ids" | sed 's/^[^"]*"\(.*\)"$/\1/')
 xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null 2>&1 \
   || fail "notarytool can't sign in with the keychain profile $notary_profile (run: xcrun notarytool store-credentials $notary_profile)"
 
+# The commit's tests must have passed before it is published. They can run while this builds.
+ci_run=""
+cd "$repository_root"
+if [ "$skip_ci_check" = true ]; then
+  echo "release: WARNING: --skip-ci-check: publishing without checking that the tests pass on CI" >&2
+elif [ "$dry_run" = true ]; then
+  if ! ci_run=$(ci_run_for "$release_base") || [ -z "$ci_run" ]; then
+    require "no passing or running CI run for $release_base"
+  fi
+else
+  find_or_start_ci "$release_base"
+  say "CI run $ci_run must pass before publishing"
+fi
+
 new_build=$((current_build + 1))
 say "releasing $version (build $new_build), after $current_version (build $current_build)"
 
-# Everything below works on `source`: the checkout itself, or a temporary worktree in a dry run.
+# Everything below works in `source`, a temporary worktree of the commit checked above.
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/enigma-release.XXXXXX")
+source="$temporary/source"
+app=""
 mount_point=""
-worktree=""
-# A real release edits the checkout's project and appcast before it commits them;
-# if it stops before the commit, put them back.
-restore_checkout=false
+# Notarizing can take hours, so once it has started a failure keeps the app.
+keep_app=false
+stapled=false
+# shellcheck disable=SC2329 # The trap below calls it.
 cleanup() {
   if [ -n "$mount_point" ]; then hdiutil detach -quiet "$mount_point" >/dev/null 2>&1 || true; fi
-  if [ -n "$worktree" ]; then git -C "$repository_root" worktree remove --force "$worktree" >/dev/null 2>&1 || true; fi
-  if [ "$restore_checkout" = true ]; then
-    git -C "$repository_root" checkout -- "$project" appcast.xml
-    echo "release: stopped before committing; restored $project and appcast.xml" >&2
+  if [ "$keep_app" = true ] && [ -d "$app" ]; then
+    pending="$work_directory/pending/$version"
+    rm -rf "$pending"
+    mkdir -p "$pending"
+    if mv "$app" "$pending/"; then
+      echo "release: kept the signed app: $pending/Enigma.app" >&2
+      [ "$stapled" = true ] \
+        || echo "release: once Apple accepts it, staple it with: xcrun stapler staple '$pending/Enigma.app'" >&2
+    fi
   fi
+  git -C "$repository_root" worktree remove --force "$source" >/dev/null 2>&1 || true
   rm -rf "$temporary"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
+git -C "$repository_root" worktree add --quiet --detach "$source" "$release_base"
 if [ "$dry_run" = true ]; then
-  worktree="$temporary/source"
-  git -C "$repository_root" worktree add --quiet --detach "$worktree" HEAD
-  source=$worktree
   # The app bundles the notes, which a dry run may not have committed yet.
   cp "$notes" "$source/docs/release-notes/"
-else
-  source=$repository_root
 fi
+notes="$source/docs/release-notes/$version.md"
+[ -f "$notes" ] || fail "docs/release-notes/$version.md is not committed"
 
 mkdir -p "$work_directory"
 say "resolving packages"
@@ -180,7 +205,6 @@ sparkle_tools="$derived_data/SourcePackages/artifacts/sparkle/Sparkle/bin"
 # MARK: 2. Bump
 
 cp "$source/$project" "$temporary/project.before"
-[ "$dry_run" = true ] || restore_checkout=true
 sed -e "s/^\\([[:space:]]*MARKETING_VERSION = \\)$current_version;\$/\\1$version;/" \
     -e "s/^\\([[:space:]]*CURRENT_PROJECT_VERSION = \\)$current_build;\$/\\1$new_build;/" \
     "$temporary/project.before" > "$source/$project"
@@ -204,6 +228,9 @@ xcodebuild archive -project "$source/Enigma.xcodeproj" -scheme Enigma -configura
   -allowProvisioningUpdates -quiet "$@"
 app="$archive/Products/Applications/Enigma.app"
 [ -d "$app" ] || fail "the archive has no Enigma.app"
+symbols_name="Enigma-$version-dSYMs.zip"
+keep_debug_symbols "$archive/dSYMs" "$temporary/$symbols_name" "$app/Contents/MacOS/Enigma"
+say "the debug symbols match the app"
 
 built_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 built_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
@@ -305,6 +332,7 @@ xcrun notarytool submit "$temporary/notarize.zip" --keychain-profile "$notary_pr
   --output-format json > "$temporary/submission.json" || fail "uploading to Apple's notary service failed"
 submission_id=$(plutil -extract id raw -o - "$temporary/submission.json" 2>/dev/null || true)
 [ -n "$submission_id" ] || fail "the notary service returned no submission ID"
+keep_app=true
 say "submitted $submission_id; waiting for Apple"
 # Poll rather than `notarytool wait`, so a dropped connection costs one check
 # instead of the whole release. Gives up after about four hours.
@@ -334,6 +362,7 @@ if [ "$submission_status" != Accepted ]; then
   if [ -n "$submission_id" ]; then
     xcrun notarytool log "$submission_id" --keychain-profile "$notary_profile" >&2 || true
   fi
+  keep_app=false
   fail "notarization did not succeed (status: ${submission_status:-unknown})"
 fi
 say "notarized (submission $submission_id)"
@@ -353,6 +382,7 @@ xcrun stapler validate "$app" > "$temporary/staple.log" 2>&1 \
   || { cat "$temporary/staple.log" >&2; fail "the stapled ticket does not validate"; }
 spctl --assess --type execute --verbose=2 "$app" 2>&1 | grep -q 'source=Notarized Developer ID' \
   || fail "Gatekeeper does not accept the app as notarized Developer ID"
+stapled=true
 say "stapled; Gatekeeper accepts it as notarized Developer ID"
 
 # MARK: 5. Package
@@ -431,35 +461,29 @@ if [ "$dry_run" = true ]; then
   output="$work_directory/dry-run/$version"
   rm -rf "$output"
   mkdir -p "$output"
-  cp "$feed/$archive_name" "$temporary/$dmg_name" "$feed/appcast.xml" "$source/$project" "$output/"
+  cp "$feed/$archive_name" "$temporary/$dmg_name" "$temporary/$symbols_name" "$feed/appcast.xml" "$source/$project" "$output/"
   diff -u "$temporary/appcast.before" "$feed/appcast.xml" || true
   say "dry run finished; the build was notarized, but nothing was committed, tagged, pushed or published."
   say "results: $output"
+  keep_app=false
   exit 0
 fi
 
 # MARK: 7. Publish
 
-remote_main=$(git -C "$repository_root" ls-remote origin refs/heads/main | cut -f 1)
-[ "$remote_main" = "$(git -C "$repository_root" rev-parse HEAD)" ] \
-  || fail "origin/main moved during the build; pull and run the release again"
 archive_copy="$work_directory/$archive_name"
 cp "$feed/$archive_name" "$archive_copy"
 dmg_copy="$work_directory/$dmg_name"
 cp "$temporary/$dmg_name" "$dmg_copy"
-git -C "$repository_root" add "$project" appcast.xml "docs/release-notes/$version.md"
-git -C "$repository_root" commit --quiet -m "Release $version"
-restore_checkout=false
-git -C "$repository_root" tag "$tag"
-say "pushing $tag"
-git -C "$repository_root" push --quiet origin "$tag" \
-  || fail "pushing $tag failed; nothing is published. Retry with: git push origin $tag, then gh release create $tag $archive_copy $dmg_copy --notes-file docs/release-notes/$version.md --prerelease and git push origin main. Or undo with: git tag -d $tag && git reset --hard HEAD~1"
-say "creating the GitHub release"
-# Every release is a pre-release while Enigma is in early development. Sparkle
-# reads the feed from main and downloads by tag, so it doesn't need a "Latest" release.
-(cd "$repository_root" && gh release create "$tag" "$archive_copy" "$dmg_copy" --notes-file "docs/release-notes/$version.md" --prerelease) \
-  || fail "gh release create failed; re-run it, or delete the pushed tag. main and the live feed are unchanged."
-say "pushing main"
-git -C "$repository_root" push --quiet origin main \
-  || fail "pushing main failed after the release was created. The live feed is unchanged and safe; retry with: git push origin main"
-say "released $version. Installed copies pick it up at their next daily check."
+cp "$temporary/$symbols_name" "$work_directory/$symbols_name"
+if [ -n "$ci_run" ]; then
+  say "waiting for CI run $ci_run"
+  require_ci_success "$ci_run" "$release_base"
+  say "CI passed"
+fi
+publish_release "$source" "$repository_root" "$release_base" "$version" "$archive_copy" "$dmg_copy" \
+  "$repository_url" "$project"
+keep_app=false
+rm -rf "$work_directory/pending/$version"
+exit 0
+}

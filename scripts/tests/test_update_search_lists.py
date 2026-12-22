@@ -10,8 +10,9 @@ import struct
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -340,6 +341,81 @@ class UpdateSearchListsTests(unittest.TestCase):
             if source["format"] not in ("rsp", "psl"):
                 self.assertRegex(source.get("commit") or "", r"^[0-9a-f]{40}$", source["name"])
                 self.assertIn(source["commit"], source["url"])
+
+    # --update-pins
+
+    def test_update_pins_refuses_saved_copies(self):
+        with mock.patch.object(lists, "update_pins") as update, redirect_stderr(io.StringIO()) as error:
+            with self.assertRaises(SystemExit):
+                lists.main(["--update-pins", "--sources", str(self.root)])
+        update.assert_not_called()
+        self.assertIn("saved copies", error.getvalue())
+
+    def update_pins(self, answer):
+        """Runs `update_pins` with GitHub's API answered by `answer(url)` and the saved lists."""
+        write_sources(self.sources)
+        pins = self.root / "pins.json"
+        if not pins.exists():
+            pins.write_bytes(lists.PINS.read_bytes())
+        out = io.StringIO()
+        with mock.patch.object(lists, "fetch", answer), redirect_stdout(out):
+            status = lists.update_pins(output=self.output, sources=self.sources, pins_path=pins,
+                                       today="2026-12-22", headroom=0)
+        return status, out.getvalue(), json.loads(pins.read_text())
+
+    @staticmethod
+    def commit(sha, date="2026-12-20"):
+        return json.dumps([{"sha": sha, "commit": {"committer": {"date": f"{date}T10:00:00Z"}}}]).encode()
+
+    def test_update_pins_moves_to_a_newer_commit_and_records_its_date(self):
+        old = json.loads(lists.PINS.read_text())["repositories"]
+        status, output, pins = self.update_pins(lambda url: self.commit("a" * 40))
+        self.assertEqual(status, 0, output)
+        self.assertEqual(pins["checked"], "2026-12-22")
+        self.assertEqual(set(pins["repositories"]), set(old))
+        for repo, pin in pins["repositories"].items():
+            self.assertEqual(pin, {"commit": "a" * 40, "committed": "2026-12-20"})
+            self.assertIn(f"{repo}: {old[repo]['commit'][:12]}", output)
+        manifest = json.loads((self.output / "manifest.json").read_text())
+        phishing = next(s for s in manifest["sources"] if s["name"] == "phishing-database-active")
+        self.assertEqual((phishing["version"], phishing["committed"]), ("a" * 40, "2026-12-20"))
+        self.assertIn("a" * 40, phishing["url"])
+
+    def test_update_pins_keeps_a_commit_that_is_still_the_newest(self):
+        old = json.loads(lists.PINS.read_text())["repositories"]
+
+        def answer(url):
+            pin = next(pin for repo, pin in old.items() if f"/{repo}/" in url)
+            return self.commit(pin["commit"], pin["committed"])
+        status, output, pins = self.update_pins(answer)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(pins, {"checked": "2026-12-22", "repositories": old})
+        self.assertIn("no newer commit", output)
+
+    def test_update_pins_changes_nothing_when_github_fails(self):
+        before = json.loads(lists.PINS.read_text())
+
+        def offline(url):
+            raise OSError("offline")
+        for answer in (offline, lambda url: b"{}", lambda url: self.commit("not-a-sha")):
+            status, output, pins = self.update_pins(answer)
+            self.assertEqual(status, 1)
+            self.assertIn("nothing was changed", output)
+            self.assertEqual(pins, before)
+            self.assertFalse(self.output.exists())
+
+    def test_update_pins_keeps_the_old_pins_when_a_list_fails(self):
+        before = json.loads(lists.PINS.read_text())
+        original = lists.load_source
+
+        def failing(source, sources_dir):
+            if source["name"] == "blocklistproject-malware":
+                raise lists.SourceError("HTTP 500")
+            return original(source, sources_dir)
+        with mock.patch.object(lists, "load_source", failing):
+            status, _, pins = self.update_pins(lambda url: self.commit("a" * 40))
+        self.assertEqual(status, 1)
+        self.assertEqual(pins, before)
 
     def test_sources_are_pinned_and_licensed(self):
         targets = {}

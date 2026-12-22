@@ -33,18 +33,36 @@ class CheckSearchListsAgeTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.folder)
         self.manifest = self.folder / "manifest.json"
         self.manifest.write_text(json.dumps({"generated": "2026-01-01", "sources": []}))
+        self.pins = self.folder / "pins.json"
+        self.pins.write_text(json.dumps({"checked": "2026-01-01", "repositories": {}}))
 
     def run_script(self, today):
         out = io.StringIO()
         with redirect_stdout(out):
-            status = age.main(["--manifest", str(self.manifest), "--today", today])
+            status = age.main(["--manifest", str(self.manifest), "--pins", str(self.pins), "--today", today])
         return status, out.getvalue()
 
     def test_warns_after_sixty_days(self):
         status, output = self.run_script("2026-03-03")  # 61 days
         self.assertEqual(status, 0)
-        self.assertEqual(output.strip(), "warning: search lists are 61 days old. "
-                         "Run scripts/update-search-lists.py before releasing.")
+        self.assertEqual(output.strip(), "warning: the search lists were last checked for newer versions 61 days ago. "
+                         "Run scripts/update-search-lists.py --update-pins before releasing.")
+
+    def test_rebuilding_from_old_pins_does_not_quiet_the_warning(self):
+        self.manifest.write_text(json.dumps({"generated": "2026-03-03", "sources": []}))
+        self.assertIn("61 days ago", self.run_script("2026-03-03")[1])
+
+    def test_a_dormant_list_checked_recently_is_quiet(self):
+        self.manifest.write_text(json.dumps({"generated": "2026-03-01", "sources": []}))
+        self.pins.write_text(json.dumps({"checked": "2026-03-01", "repositories": {
+            "a/b": {"commit": "0" * 40, "committed": "2024-01-01"}}}))
+        self.assertEqual(self.run_script("2026-03-03"), (0, ""))
+
+    def test_missing_pins_warn_and_exit_zero(self):
+        self.pins.unlink()
+        status, output = self.run_script("2026-03-02")
+        self.assertEqual(status, 0)
+        self.assertTrue(output.startswith("warning: "))
 
     def test_quiet_within_sixty_days(self):
         status, output = self.run_script("2026-03-02")  # 60 days
