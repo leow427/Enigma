@@ -711,8 +711,25 @@ final class EnigmaConversationTests: XCTestCase {
     try await clickTestControl("Try again", in: host.view)
     try await waitForUI("the question asked again", in: host.view) { fixture.engine.requestCount == 1 }
     XCTAssertEqual(fixture.engine.lastRequest?.messages.last?.content, "Explain actors")
-    XCTAssertEqual(fixture.screen.heldDraft?.text, nil)
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "Something else", "It was never sent, so it isn't lost")
+    fixture.engine.send("They protect state.")
     fixture.engine.finish()
+    try await waitForUI("the reply", in: host.view) { fixture.chat.activeRequest == nil && host.shows("Copy reply") }
+
+    // ⌘R asks the failed message again or nothing, never the last question that was answered.
+    fixture.engine.holdPreparation()
+    fixture.engine.preparationError = LocalInferenceError.bridgeFailure("It ran out of memory.")
+    try await send("And isolation?", in: host, fixture)
+    try await waitForUI("the next held question", in: host.view) { fixture.engine.isHoldingPreparation }
+    fixture.screen.draft = "Typed since"
+    fixture.engine.releasePreparation()
+    try await waitForUI("its card", in: host.view) {
+      host.shows("Failure Fixture 8B couldn't answer.") && !fixture.chat.isBusy && fixture.screen.heldDraft?.text == "And isolation?"
+    }
+    fixture.engine.preparationError = nil
+    NotificationCenter.default.post(name: .regenerateReplyRequested, object: nil)
+    XCTAssertNil(fixture.chat.activeRequest)
+    XCTAssertEqual(fixture.chat.messages.map(\.content), ["Explain actors", "They protect state."])
   }
 
   /// With no connection, one press answers the question here without leaving Cloud.

@@ -9,7 +9,7 @@ struct ReplyFailure: Equatable, Sendable {
   enum Answer: Equatable, Sendable {
     /// Runs this one question on this Mac, in any mode.
     case onThisMac
-    case tryAgain, openSettings, openModelSettings, openPermissions, chooseModel, newChat
+    case tryAgain, openSettings, openModelSettings, openSearchSettings, openPermissions, chooseModel, newChat
     /// Changes the mode to Local.
     case continueWithLocal
 
@@ -17,7 +17,7 @@ struct ReplyFailure: Equatable, Sendable {
       switch self {
       case .onThisMac: "Answer on this Mac"
       case .tryAgain: "Try again"
-      case .openSettings, .openModelSettings, .openPermissions: "Open Settings"
+      case .openSettings, .openModelSettings, .openSearchSettings, .openPermissions: "Open Settings"
       case .chooseModel: "Choose a model…"
       case .newChat: "New chat"
       case .continueWithLocal: "Continue with Local"
@@ -104,6 +104,8 @@ struct ReplyFailure: Equatable, Sendable {
     case is LocationError: answers = [.openPermissions]
     // The same draft is refused again: shortening it makes another one.
     case is ChatContextError where !context.isInChat: answers = []
+    case WebSearchError.contextTooSmall where !context.isInChat, WebSearchError.emptyQuery where !context.isInChat: answers = []
+    case WebSearchError.missingAPIKey, WebSearchError.invalidAPIKey: answers = [.openSearchSettings]
     default: break
     }
     // Codex and Claude Code don't report whether a message left. Only part of a reply shows it did.
@@ -119,7 +121,7 @@ struct ReplyFailure: Equatable, Sendable {
   private static func isRule(_ error: any Error) -> Bool {
     switch error {
     case is ChatContextError, ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
-         WebSearchError.missingAPIKey, WebSearchError.noResults, WebSearchError.emptyQuery, WebSearchError.contextTooSmall,
+         WebSearchError.missingAPIKey, WebSearchError.invalidAPIKey, WebSearchError.noResults, WebSearchError.emptyQuery, WebSearchError.contextTooSmall,
          WebSearchError.rateLimited, WebSearchError.braveRateLimited, CodexError.notInstalled,
          is LocationError, AgentToolError.stepLimit,
          FileModeError.readOnly, FileModeError.tooLarge, FileModeError.contextExhausted, FileModeError.tooManyAttachments,

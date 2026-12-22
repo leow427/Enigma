@@ -136,7 +136,7 @@ final class ReplyFailureTests: XCTestCase {
       CodexError.server("You've hit your usage limit."), CodexError.refused("Rate limit reached"), CodexError.notInstalled,
       ClaudeCodeError.server("You've reached your limit."), ClaudeCodeError.exited(1, "Usage limit reached"),
       ChatContextError.oversizedPrompt(inputLimit: 10), ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
-      WebSearchError.noResults, WebSearchError.missingAPIKey, LocationError.unavailable, AgentToolError.stepLimit,
+      WebSearchError.noResults, WebSearchError.missingAPIKey, WebSearchError.invalidAPIKey, LocationError.unavailable, AgentToolError.stepLimit,
       FileModeError.contextExhausted, FileModeError.tooLarge, FileModeError.readOnly, CloudProviderError.replyLimit(.openAI),
     ]
     for error in rules { XCTAssertFalse(failure(error, on: .chatGPT).isProblem, "\(error)") }
@@ -148,6 +148,9 @@ final class ReplyFailureTests: XCTestCase {
   /// What would only fail the same way isn't offered.
   func testAnswersFitWhatIsMissing() {
     XCTAssertEqual(failure(LocationError.unavailable).answers, [.openPermissions])
+    XCTAssertEqual(failure(WebSearchError.invalidAPIKey).answers, [.openSearchSettings])
+    XCTAssertEqual(failure(WebSearchError.missingAPIKey).answers, [.openSearchSettings])
+    XCTAssertEqual(ReplyFailure(WebSearchError.contextTooSmall, context: .init(route: route())).answers, [])
     let long = ChatContextError.oversizedPrompt(inputLimit: 10)
     XCTAssertEqual(ReplyFailure(long, context: .init(route: route())).answers, [])
     XCTAssertEqual(ReplyFailure(long, context: .init(route: route(), isInChat: true)).answers, [.tryAgain], "Another model may take it")

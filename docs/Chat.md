@@ -305,12 +305,12 @@ The answers depend on what failed:
 
 - **Try again** (**⌘R**) sends the same message on the same route. If you have typed
   something else since, it isn't offered, and the message that failed waits under
-  **Restore draft**. **Answer on this
+  **Restore draft**, with its screenshot, however many messages you send meanwhile. **Answer on this
   Mac** answers this one with your local model and leaves the mode as it was (trying
   that again stays on this Mac too); it's
   offered when the message was for the cloud and a local model can take it.
 - **Open Settings** or **Choose a model…** where something is missing or wrong, such as
-  a refused API key.
+  a refused API key. A message that is too long gets no button: shorten it and send it.
 - **New chat** or **Continue with Local** where a chat with text from your messages
   can't go to the cloud.
 
@@ -401,10 +401,11 @@ model gets it. See [Messages](Messages.md#permission-cards).
 - **Restore draft.** **New chat**, the ghost button and a captured selection start
   with an empty composer. Unsent text and a screenshot are set aside, and
   **Restore draft** over the composer puts them back; anything typed since is set
-  aside in their place. One draft is held at a time, so a newer one replaces it,
-  except that words left in a selection chat never replace a draft already set
-  aside. It is held in memory only, until the next message is sent outside a
-  selection chat, or Enigma quits.
+  aside in their place. A new chat's draft replaces the one the last new chat set
+  aside, except that words left in a selection chat never do. It is held until the
+  next message is sent outside a selection chat. A message that failed (see
+  [below](#when-a-request-fails)) is held beside it until you restore it. All of
+  them are in memory only, and go when Enigma quits.
 - **Temporary chats.** A chat started from selected text in the compact panel is
   temporary: it's marked **temporary · not saved** and nothing of it is written
   to disk, except what **Undo** needs if a task in it changes your files, which is

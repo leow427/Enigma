@@ -126,7 +126,8 @@ final class LocalChatViewModel: ObservableObject {
   /// Questions in the open chats known not to have left this Mac. One from before this launch isn't
   /// here, since nothing says where it went.
   private var questionsKeptHere: Set<UUID> = []
-  /// A message that never reached its chat may have left, and may be sent again from the composer.
+  /// A message that never reached its chat may have left, and may be sent again from the composer at
+  /// any time, so this stays true.
   private var unsentMayHaveLeft = false
   /// When a request last started, streamed, or ended, failed or not. In
   /// memory only: a failure doesn't move its chat in Recents, but it still
@@ -2677,10 +2678,7 @@ final class LocalChatViewModel: ObservableObject {
                                    braveSearch: braveSearchRequest == activeRequest.id)
       if let cards = pendingWeatherCards.removeValue(forKey: message.id) { message.weatherCards = cards }
     }
-    if message.role == .user, activeRequest != nil {
-      if !mayHaveLeft { questionsKeptHere.insert(message.id) }
-      unsentMayHaveLeft = false
-    }
+    if message.role == .user, activeRequest != nil, !mayHaveLeft { questionsKeptHere.insert(message.id) }
     sessions[index].append(message)
     if pendingUserMessage?.id == message.id { pendingUserMessage = nil }
     sortAndPersistSessions(changed: sessionID)
@@ -3186,7 +3184,8 @@ final class LocalChatViewModel: ObservableObject {
   /// What the running request did, for the words of its failure.
   private func failureContext() -> ReplyFailure.Context {
     let reply = messages.last.flatMap { $0.id == activityMessageID ? $0 : nil }
-    return .init(route: activeRequest?.route, modelName: activeRequest?.modelDisplayName, isInChat: reply != nil,
+    return .init(route: activeRequest?.route, modelName: activeRequest?.modelDisplayName,
+                 isInChat: reply != nil || pendingResend != nil,
                  hasText: reply?.content.allSatisfy(\.isWhitespace) == false, activity: activity, mayHaveLeft: mayHaveLeft)
   }
 

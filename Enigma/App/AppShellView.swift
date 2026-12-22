@@ -266,7 +266,7 @@ struct AppShellView: View {
   /// Something else is in the composer than the message that failed, which is put within reach again.
   private func holdFailedDraft() {
     guard localChat.failure?.isDraft == true, !guidedTour.isActive, let lastAttempt, lastAttempt.text != draft else { return }
-    screen.hold(lastAttempt.text, attachment: lastAttempt.screenshot?.id == screen.attachment?.id ? nil : lastAttempt.screenshot)
+    screen.holdFailed(lastAttempt.text, attachment: lastAttempt.screenshot)
   }
 
   private func offers(_ answer: ReplyFailure.Answer, for failure: ReplyFailure) -> Bool {
@@ -282,7 +282,7 @@ struct AppShellView: View {
     case .continueWithLocal: return localChat.installedModel != nil && shell.selectedMode != .local
     // The panel's chat has its own way to start again.
     case .newChat: return !shell.isSelectionComposer
-    case .openSettings, .openModelSettings, .openPermissions, .chooseModel: return true
+    case .openSettings, .openModelSettings, .openSearchSettings, .openPermissions, .chooseModel: return true
     }
   }
 
@@ -336,6 +336,9 @@ struct AppShellView: View {
       }
     case .openSettings: performRouteAction(.openSettings)
     case .openModelSettings: performRouteAction(.openModelSettings)
+    case .openSearchSettings:
+      shell.prepareForSettings()
+      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.search)
     case .openPermissions:
       shell.prepareForSettings()
       NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.permissions)
@@ -1495,6 +1498,8 @@ struct AppShellView: View {
     // Not for an earlier reply, where trying again removes what follows: that takes its button.
     if let failure = shownFailure, failure.answers.contains(.tryAgain),
        failure.questionID == nil || failure.replyID == localChat.presentationMessages.last?.id { return answerFailure(.tryAgain) }
+    // The message that failed isn't the last reply's question, so asking that again isn't what was meant.
+    if localChat.failure?.isDraft == true { return }
     // The key wouldn't show that what failed here now goes to the cloud.
     if localChat.failure?.ranHere == true, shell.selectedMode != .local { return }
     guard let regenerateAction,

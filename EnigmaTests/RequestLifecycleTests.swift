@@ -1191,6 +1191,29 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.failure?.place?.text, stayed)
   }
 
+  /// A message whose search left never says it stayed, whatever was sent between its two tries.
+  func testAMessageSentInBetweenDoesNotVouchForAnEarlierOne() async throws {
+    let answer = ControlledStream<String>()
+    let engine = LifecycleLocalEngine(streams: [answer], prepare: {
+      if $0.messages.last?.content.contains("A") == true { throw LocalInferenceError.bridgeFailure("Out of memory.") }
+      return try LifecycleLocalEngine.prepareContext($0)
+    })
+    let viewModel = LocalChatViewModel(engine: engine, webSearch: BrokenSearch(), sessionStore: makeStore())
+    viewModel.submit("A", searchEnabled: true)
+    await waitUntil("the search to fail") { !viewModel.isBusy }
+    XCTAssertEqual(viewModel.failure?.isDraft, true)
+    viewModel.submit("between", searchEnabled: false, allowsAutomaticSearch: false)
+    await fulfillment(of: [answer.started], timeout: 2)
+    answer.continuation.yield("Fine")
+    answer.continuation.finish()
+    await waitUntil("the reply") { !viewModel.isBusy }
+    XCTAssertNil(viewModel.failure)
+    viewModel.submit("A", searchEnabled: false, allowsAutomaticSearch: false)
+    await waitUntil("the model to fail") { !viewModel.isBusy }
+    XCTAssertNotNil(viewModel.failure)
+    XCTAssertNil(viewModel.failure?.place)
+  }
+
   func testAQueuedMessagesFailureIsNotAboutTheDraft() async throws {
     let streams = [ControlledStream<ChatEvent>()]
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
@@ -1381,6 +1404,10 @@ private final class ControlledStream<Element: Sendable>: Sendable {
       if case .cancelled = reason { cancelled.fulfill() }
     }
   }
+}
+
+private struct BrokenSearch: WebSearchProvider {
+  func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] { throw WebSearchError.unavailable }
 }
 
 private final class LifecycleLocalEngine: LocalModelEngine, @unchecked Sendable {
