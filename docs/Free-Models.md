@@ -65,9 +65,11 @@ When every model is busy, the reply ends with **The free models are busy right
 now. Try again in a moment.** "Free limits reached" is said only when every one
 has reached its daily limit.
 
-When every free model is out, Cloud requests to Free models answer on this Mac
-with **Free models are out until *time*. Answered on this Mac.** Free models
-never fall back to a paid provider.
+When every free model is out, chat and screenshots in Cloud answer on this Mac
+with **Free models are out until *time*. Answered on this Mac.** `/compact` uses
+this Mac's model too, without the notice. `/messages`, and a picture this Mac's
+model can't read, still go to Free models and say what's wrong. Free models never
+fall back to a paid provider.
 
 ## Auto
 
