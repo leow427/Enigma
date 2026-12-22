@@ -1705,9 +1705,14 @@ final class EnigmaConversationTests: XCTestCase {
     try await clickTestControl("Screen Settings", in: off.view)
     let error = CardHost(ScreenErrorCard(error: "Screen Recording is off.", permission: .permissionDenied) {
       calls.append("recording")
-    }, test: self)
+    } reopen: {}, test: self)
     try await clickTestControl("Open Screen Recording Settings…", in: error.view)
-    XCTAssertEqual(calls, ["retake", "remove", "decline", "allow", "review", "settings", "recording"])
+    // On already: only reopening helps.
+    let reopen = CardHost(ScreenErrorCard(error: "Reopen it.", permission: .restartRequired) { calls.append("wrong") } reopen: {
+      calls.append("reopen")
+    }, test: self)
+    try await clickTestControl("Reopen Enigma", in: reopen.view)
+    XCTAssertEqual(calls, ["retake", "remove", "decline", "allow", "review", "settings", "recording", "reopen"])
   }
 
   @MainActor
@@ -1919,7 +1924,7 @@ final class EnigmaConversationTests: XCTestCase {
       VStack(alignment: .trailing, spacing: 12) {
         ScreenAttachmentCard(attachment: attachment, place: .init(staysHere: false, text: "goes to ChatGPT when you send"), isBusy: false, remove: {}, retake: {})
         ScreenUploadsOffCard(recipient: "ChatGPT", review: {}, openSettings: {})
-        ScreenErrorCard(error: ScreenCaptureError.permissionDenied.localizedDescription, permission: .permissionDenied) {}
+        ScreenErrorCard(error: ScreenCaptureError.permissionDenied.localizedDescription, permission: .permissionDenied) {} reopen: {}
         FileAttachmentCard(files: files, access: .readWrite, isCloud: false, isBusy: false) {}
         FileAttachmentCard(files: files, access: .readWrite, isCloud: true, isBusy: false) {}
         FileChangeSummary(files: files, isBusy: false)

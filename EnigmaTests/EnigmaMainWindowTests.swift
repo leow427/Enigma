@@ -2021,14 +2021,36 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the sheet to close", in: host.view) { host.window.attachedSheet == nil }
     XCTAssertNil(fixture.chat.installedModel, "Closing installs nothing")
 
-    // With a provider connected, only the mode that has no model says so.
+    // **Sign in…** was pressed, so connecting one makes questions go there.
+    fixture.start.mode = .local
     try fixture.cloud.saveAPIKey("test-key", for: .openAI)
+    try await waitForUI("a mode that reaches the provider", in: host.view) {
+      host.shows("Routing mode: Local") && !host.shows("Page status Choose a model to chat on this Mac.")
+    }
+    // With a provider connected, only the mode that has no model says so.
     try await clickTestControl("Routing mode: Local", in: host.view)
     try await waitForUI("the missing-model status and its action", in: host.view) {
       !host.shows("Asks Where should I think?") && host.shows("Page status Choose a model to chat on this Mac.")
         && host.shows("Choose a model…")
     }
     XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
+  }
+
+  /// The smallest window still says what is missing, and how to fix it.
+  @MainActor
+  func testTheSmallestWindowStillOffersSetup() async throws {
+    let fixture = try await Fixture(test: self, model: nil)
+    let missing = "Route status Choose a model to chat on this Mac."
+    let host = Host(fixture, size: PanelSizeStore.minimumSize, test: self)
+    try await waitForUI("a way to choose a model", in: host.view) {
+      host.shows("Choose a model…") && (host.shows("Asks Where should I think?") || host.shows(missing))
+    }
+    let editor = try XCTUnwrap(composerEditor(in: host.view))
+    editor.insertText(String(repeating: "A longer question\n", count: 8), replacementRange: editor.selectedRange())
+    try await waitForUI("the status over a tall composer", in: host.view) {
+      host.shows(missing) && host.shows("Choose a model…")
+        && !host.shows("Asks Where should I think?")
+    }
   }
 
   func testTheSetupCardNamesTheDownloadOnlyWhenOneFits() {
@@ -2075,6 +2097,7 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testTheUploadsOffCardOpensTheScreenSettings() async throws {
     let fixture = try await Fixture(test: self)
+    fixture.start.mode = .auto
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     await fixture.screen.attach(imageData: try ScreenCaptureTests.png())
     fixture.screen.updateDecision(.needsCloudPermission)

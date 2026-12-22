@@ -9,9 +9,11 @@ struct ScreenAttachmentPlace: Equatable {
   var text: String
 
   /// `recipient` is the cloud provider the route could use, and `sendsPictures` whether it may get
-  /// pictures. Without that only the text read from them goes.
-  static func make(mode: ChatMode, hasLocalModel: Bool, recipient: String?, sendsPictures: Bool) -> Self {
-    guard mode != .local, let recipient else { return Self(staysHere: true, text: "stays on this Mac") }
+  /// pictures. Without that only the text read from them goes. A search's words are written from the picture.
+  static func make(mode: ChatMode, hasLocalModel: Bool, searches: Bool = false, recipient: String?, sendsPictures: Bool) -> Self {
+    guard mode != .local, let recipient else {
+      return Self(staysHere: true, text: searches ? "the picture stays on this Mac, the words searched for don't" : "stays on this Mac")
+    }
     let goes = mode == .auto && hasLocalModel ? "may go" : "goes"
     return Self(staysHere: false, text: "\(sendsPictures ? "" : "only its text ")\(goes) to \(recipient) when you send")
   }
@@ -154,14 +156,31 @@ struct ScreenErrorCard: View {
   /// The permission that is missing, or not in use until Enigma reopens.
   var permission: ScreenCaptureError?
   let openSettings: () -> Void
+  let reopen: () -> Void
+
+  static func title(_ permission: ScreenCaptureError) -> String {
+    permission == .restartRequired ? "Reopen Enigma to use Screen Recording" : "Turn on Screen Recording?"
+  }
+
+  /// `error` alone doesn't name the permission.
+  static func spoken(_ error: String, permission: ScreenCaptureError?) -> String {
+    [permission.map { title($0) + ($0 == .restartRequired ? "." : "") }, error].compactMap(\.self).joined(separator: " ")
+  }
 
   var body: some View {
     if let permission {
-      EnigmaPlainCard(title: permission == .restartRequired ? "Reopen Enigma to use Screen Recording" : "Turn on Screen Recording?",
-                      place: MacPermission.placeLine, note: error) {
-        Button("Open Screen Recording Settings…", action: openSettings)
-          .enigmaButtonStyle(.compactPrimary)
-          .enigmaTestMarker("Open Screen Recording Settings…")
+      EnigmaPlainCard(title: Self.title(permission),
+                      place: permission == .restartRequired ? "Reopening sends nothing by itself." : MacPermission.placeLine, note: error) {
+        // It's on already, so Settings has nothing left to turn on.
+        if permission == .restartRequired {
+          Button("Reopen Enigma", action: reopen)
+            .enigmaButtonStyle(.compactPrimary)
+            .enigmaTestMarker("Reopen Enigma")
+        } else {
+          Button("Open Screen Recording Settings…", action: openSettings)
+            .enigmaButtonStyle(.compactPrimary)
+            .enigmaTestMarker("Open Screen Recording Settings…")
+        }
       }
     } else {
       EnigmaStatusLine(.problem, error).enigmaCard(padding: 12)

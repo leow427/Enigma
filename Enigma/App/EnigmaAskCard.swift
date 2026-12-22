@@ -201,7 +201,6 @@ struct EnigmaSmallPlace: View {
 /// isn't on it.
 struct EnigmaPlainCard<Buttons: View>: View {
   let title: String
-  var staysHere = true
   let place: String
   var note: String?
   @ViewBuilder let buttons: Buttons
@@ -215,7 +214,7 @@ struct EnigmaPlainCard<Buttons: View>: View {
           .foregroundStyle(palette.textPrimary.color)
           .accessibilityAddTraits(.isHeader)
           .enigmaTestMarker(title)
-        EnigmaPlaceLine(staysHere: staysHere, text: place)
+        EnigmaPlaceLine(staysHere: true, text: place)
       }
       if let note {
         Text(note)

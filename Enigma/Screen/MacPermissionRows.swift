@@ -12,6 +12,7 @@ enum MacPermission: String, CaseIterable {
   nonisolated static let messagesBundleID = "com.apple.MobileSMS"
   /// Exact: what a permission lets Enigma read may be sent later, after another card asks.
   static let placeLine = "Turning this on sends nothing by itself."
+  static let placeLineForSeveral = "Turning them on sends nothing by itself."
 
   var title: String {
     switch self {
@@ -194,8 +195,8 @@ struct PermissionsAgainCard: View {
 
   var body: some View {
     EnigmaOfferCard(title: "Turn these on again?",
-                    text: "\(ListFormatter.localizedString(byJoining: permissions.map(\.title))). The update turned them off.",
-                    place: MacPermission.placeLine, answers: [
+                    text: "\(ListFormatter.localizedString(byJoining: permissions.map(\.title))). After an update like this one, macOS needs you to turn on the ones you use.",
+                    place: permissions.count == 1 ? MacPermission.placeLine : MacPermission.placeLineForSeveral, answers: [
       EnigmaAnswer(title: "Not now", action: dismiss),
       EnigmaAnswer(title: "Turn on…", action: openPermissions),
     ])

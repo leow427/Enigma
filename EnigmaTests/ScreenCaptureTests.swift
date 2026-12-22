@@ -61,6 +61,11 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertEqual(screen.draft, "keep this question")
     XCTAssertNotNil(screen.error)
     XCTAssertEqual(screen.permissionProblem, .permissionDenied)
+    XCTAssertEqual(screen.error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) }?.hasPrefix("Turn on Screen Recording? "), true)
+    screen.error = "Something else"
+    XCTAssertNil(screen.permissionProblem, "Another error isn't about the permission")
+    _ = await screen.capture()
+    XCTAssertEqual(screen.permissionProblem, .permissionDenied)
     screen.clearDraft()
     XCTAssertNil(screen.permissionProblem)
   }

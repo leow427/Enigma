@@ -37,7 +37,9 @@ struct BugReportView: View {
     case (false, true): "The chat is in it. Logs are off."
     case (true, true): "Logs and the chat are in it."
     }
-    return "Goes to Enigma's developer: your words, and which Mac, version and models you use. \(extra)"
+    let words = report.replyTo == nil ? "your words" : "your words, your email address"
+    return "Goes to Enigma's developer: \(words), and which Mac, version and models you use. \(extra)"
+      + (report.replyTo == nil ? " It's anonymous unless you add your email." : "")
   }
   static let sentNote = "Sent. Thank you for the report."
   static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead."

@@ -60,6 +60,8 @@ struct AppShellView: View {
   /// The draft as it was sent, and the pending message it became: while that
   /// message waits to be accepted, the field shows blank for the draft, but
   /// keeps anything typed meanwhile.
+  /// **Sign in…** on the empty page's question was pressed, and no provider is connected yet.
+  @State private var choseProvider = false
   @State private var sentDraft: (text: String, messageID: UUID)?
 
   /// The accounts, models and saved settings have no defaults, so a test cannot reach the app's own
@@ -107,10 +109,11 @@ struct AppShellView: View {
   /// Notices and cards over the composer, as opaque cards. The compact panel's
   /// details leave out the screenshot that sits under its input, so the
   /// screenshot's consent sheet has one home.
-  private func composerAccessories(showsScreenshot: Bool = true) -> some View {
+  /// `showsStatus` is for a page too short for its header, which says it otherwise.
+  private func composerAccessories(showsScreenshot: Bool = true, showsStatus: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       // The empty page shows the status under its greeting instead. The panel has no page.
-      if !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
+      if showsStatus || !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
         EnigmaRouteStatusLine(status: status, isActionEnabled: !localChat.isBusy,
                               performAction: performRouteAction)
           .transition(.opacity)
@@ -164,6 +167,9 @@ struct AppShellView: View {
       if let error = screen.error {
         ScreenErrorCard(error: error, permission: screen.permissionProblem) {
           MacPermissionRows.openScreenSettings()
+        } reopen: {
+          // Asks first when that would lose a message, a reply or a download.
+          if ChatReturnState.unfinishedWork(chat: localChat, screen: screen).confirmsRestart(forUpdate: false) { AppRelaunch.restart() }
         }
       }
       // Only the panel has the card; the window shows the selection as a bubble once sent (B22).
@@ -178,7 +184,9 @@ struct AppShellView: View {
       if showsScreenshot, let attachment = screen.attachment, localChat.pendingUserMessage == nil {
         screenshotAttachment(attachment)
       }
-      if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage) {
+      // The decision is the last send's, so not once uploads are on or the picture stays here anyway.
+      if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage),
+         shell.selectedMode != .local, !(screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission) {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
       }
@@ -386,7 +394,7 @@ struct AppShellView: View {
     let mode = shell.selectedMode
     let canUseCloud = mode == .cloud ? cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
       : mode == .auto && autoCloudConfiguration != nil
-    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil,
+    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil, searches: composerIntent.search,
                  recipient: canUseCloud ? cloudSettings.preferredProvider.recipientName : nil,
                  sendsPictures: screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission
                    && (mode == .auto || CloudModelCapabilities.takesImages(provider: cloudSettings.preferredProvider,
@@ -595,8 +603,11 @@ struct AppShellView: View {
       localChat.noteSensitiveTools(allowed: allowed)
       if let notice = localChat.contextNotice { AccessibilityNotification.Announcement(notice).post() }
     }
+    .onChange(of: cloudSettings.hasAnyCloudAccess) { _, connected in
+      if connected { useConnectedProvider() }
+    }
     .onChange(of: screen.error) { _, error in
-      SpokenStatus.announce(error)
+      SpokenStatus.announce(error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) })
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
     .onChange(of: files.error) { _, error in
@@ -686,7 +697,10 @@ struct AppShellView: View {
                                                targetChanged: { isDropTargeted = $0 }))
     .environment(\.composerDropTargeted, isDropTargeted)
     .sheet(isPresented: $modelAdvisor.isOnboardingPresented, onDismiss: { modelAdvisor.dismissOnboarding() }) {
-      LocalModelOnboardingView(advisor: modelAdvisor, chat: localChat)
+      LocalModelOnboardingView(advisor: modelAdvisor, chat: localChat) {
+        // Auto already prefers this Mac.
+        if shell.selectedMode == .cloud { shell.selectedMode = .local }
+      }
         .enigmaTheme(appearance.appearance)
     }
     .modifier(FileModeDialogs(files: files, reviewAppearance: appearance.appearance))
@@ -911,7 +925,7 @@ struct AppShellView: View {
         .allowsHitTesting(!guidedTour.isActive)
       },
       conversation: { messageList },
-      accessories: { composerAccessories().allowsHitTesting(!guidedTour.isActive) },
+      accessories: { composerAccessories(showsStatus: $0).allowsHitTesting(!guidedTour.isActive) },
       composer: { docked in
         VStack(spacing: 6) {
           composer(docked: docked)
@@ -1044,7 +1058,19 @@ struct AppShellView: View {
     guard needsSetup else { return nil }
     let recommended = modelAdvisor.recommendations(installedModels: []).recommended
     return EnigmaSetupCard(download: recommended?.downloadByteCount, isEnabled: !localChat.isBusy,
-                           chooseModel: { performRouteAction(.chooseModel) }, signIn: { performRouteAction(.openSettings) })
+                           chooseModel: { performRouteAction(.chooseModel) }, signIn: {
+                             choseProvider = true
+                             performRouteAction(.openSettings)
+                           })
+  }
+
+  /// "With a provider" was the answer to where to think, and one is connected now.
+  private func useConnectedProvider() {
+    guard choseProvider else { return }
+    choseProvider = false
+    guard localChat.installedModels.isEmpty, shell.selectedMode != .cloud else { return }
+    // Auto may not use every provider's models, such as Gemini's free ones.
+    shell.selectedMode = autoCloudConfiguration != nil ? .auto : .cloud
   }
 
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
@@ -1181,7 +1207,7 @@ struct AppShellView: View {
         isCloudConfigured: cloudSettings.isConfigured, hasAutoCloud: autoCloudConfiguration != nil, isBusy: false),
       hasProblem: hasRouteProblem || hasSelectionProblem,
       isTyping: isTypingInComposer,
-      isAsking: isCharacterAsking || shownFailure?.isProblem == false || (isChatEmpty && needsSetup)))
+      isAsking: isCharacterAsking || shownFailure?.isProblem == false || (isChatEmpty && needsSetup && !shell.isSelectionComposer)))
   }
 
   /// In the compact panel, the selection couldn't be read or Accessibility is missing.
