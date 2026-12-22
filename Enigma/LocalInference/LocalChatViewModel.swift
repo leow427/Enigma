@@ -236,7 +236,7 @@ final class LocalChatViewModel: ObservableObject {
   private var latestSelectionDraft: String? { latestSelectionRevision?.revision.text }
 
   /// A revision card still waiting to be applied or dismissed, ready or
-  /// failed. An automatic revision shows no card, so it never waits.
+  /// failed. An automatic revision shows no card unless its paste failed.
   var hasPendingSelectionRevision: Bool {
     messages.contains { message in
       guard let revision = selectionRevisions[message.id], !revision.automatic else { return false }
@@ -2786,7 +2786,11 @@ final class LocalChatViewModel: ObservableObject {
     let sent = await replaceSelection(revision.text, revision.contextID, revision.automatic)
     guard selectionRevisions[messageID]?.contextID == revision.contextID else { return }
     selectionRevisions[messageID]?.status = sent ? .sent : .failed
-    if !sent && revision.automatic { contextNotice = "Automatic replacement was not sent. Select the source text again and retry." }
+    if !sent && revision.automatic {
+      // Its text would otherwise be hidden, and the request have to run again.
+      selectionRevisions[messageID]?.automatic = false
+      contextNotice = "Automatic replacement was not sent. The revised text is in the card."
+    }
   }
 
   private func recoverSelectionResponse(active: ActiveRequest) async throws -> SelectionRevisionResponse.Recovery? {
