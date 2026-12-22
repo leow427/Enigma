@@ -1018,7 +1018,7 @@ final class EnigmaConversationTests: XCTestCase {
   func testListRendersSentImagesAndExpandedActivityAtCompactWidth() throws {
     let image = Self.sampleImage()
     var sent = ChatMessage(role: .user, content: "What's on screen?")
-    sent.imagePreview = try XCTUnwrap(try ScreenAttachment(image: image).makeMessagePreview())
+    sent.imagePreview = try XCTUnwrap(try ScreenAttachment(image: image).messagePreview)
     sent.attachments = [MessageAttachment(name: "Notes", isDirectory: true)]
     var activity = AssistantActivity(id: UUID())
     activity.apply(.phase(.searching))
@@ -1039,6 +1039,83 @@ final class EnigmaConversationTests: XCTestCase {
       XCTAssertLessThanOrEqual(view.convert(marker.bounds, from: marker).maxX, width, "The bubble fits at \(width)")
       XCTAssertNotNil(Host.marker("Activity", in: view))
     }
+  }
+
+  // MARK: Rows drawn only when they change
+
+  /// V7-4: every field of the key counts, or a row would stay as it was.
+  func testARowsKeyHoldsEverythingItShows() {
+    let message = ChatMessage(role: .assistant, content: "Hi")
+    func reply(_ content: String = "Hi", latest: Bool = true, running: Bool = false, from: UUID? = nil) -> ConversationTranscript.Row {
+      var changed = message
+      changed.content = content
+      return .reply(.init(id: message.id, message: changed, activity: nil, isLatest: latest, isInProgress: running, regeneratesFrom: from))
+    }
+    let base = EnigmaMessageRowKey(row: reply())
+    XCTAssertEqual(base, EnigmaMessageRowKey(row: reply()))
+    let revision = SelectionRevision(id: message.id, contextID: UUID(), text: "New", automatic: false)
+    var sent = revision
+    sent.status = .sent
+    let card = EnigmaMessageRowKey(row: reply(), revision: .init(revision: revision, isDisabled: false))
+    let different = [
+      EnigmaMessageRowKey(row: reply("Hi there")), EnigmaMessageRowKey(row: reply(latest: false)),
+      EnigmaMessageRowKey(row: reply(running: true)), EnigmaMessageRowKey(row: reply(from: UUID())),
+      EnigmaMessageRowKey(row: reply(), canRegenerate: true), EnigmaMessageRowKey(row: reply(), regenerates: true),
+      EnigmaMessageRowKey(row: reply(), edits: true), EnigmaMessageRowKey(row: reply(), editKeepsActions: true),
+      EnigmaMessageRowKey(row: reply(), returnedText: "Back"), EnigmaMessageRowKey(row: reply(), isActivityExpanded: true), card,
+    ]
+    for key in different { XCTAssertNotEqual(key, base) }
+    XCTAssertNotEqual(card, EnigmaMessageRowKey(row: reply(), revision: .init(revision: revision, isDisabled: true)))
+    XCTAssertNotEqual(card, EnigmaMessageRowKey(row: reply(), revision: .init(revision: sent, isDisabled: false)))
+  }
+
+  /// A key typed in the composer rebuilds the shell, and with it the list; no reply is drawn again
+  /// unless something it shows changed, and then only that one.
+  @MainActor
+  func testAnUpdateDrawsOnlyTheRowsThatChanged() async throws {
+    @MainActor final class Chat: ObservableObject {
+      @Published var draft = ""
+      @Published var disabled = false
+      @Published var messages: [ChatMessage] = [
+        ChatMessage(role: .user, content: "One?"), ChatMessage(role: .assistant, content: "First."),
+        ChatMessage(role: .user, content: "Two?"), ChatMessage(role: .assistant, content: "Second."),
+      ]
+      var drawn: [UUID] = []
+    }
+    struct List: View {
+      @ObservedObject var chat: Chat
+      var body: some View {
+        EnigmaMessageList(transcript: ConversationTranscript(messages: chat.messages, activity: nil, isResponding: false),
+                          scrollRevision: chat.draft, activityExpansion: { _ in .constant(false) },
+                          revisionState: { message in
+                            message.content == "First." ? SelectionRevisionState(
+                              revision: SelectionRevision(id: message.id, contextID: message.id, text: "x", automatic: false),
+                              isDisabled: chat.disabled) : nil
+                          }) { message in
+          let _ = chat.drawn.append(message.id)
+          EmptyView()
+        }
+      }
+    }
+    let chat = Chat()
+    let host = CardHost(List(chat: chat), test: self)
+    try await waitForUI("the replies", in: host.view) { Set(chat.drawn).count == 2 }
+    func settle() async throws {
+      host.view.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(60))
+      host.view.layoutSubtreeIfNeeded()
+    }
+    try await settle()
+    chat.drawn = []
+    for text in ["a", "ab", "abc"] { chat.draft = text; try await settle() }
+    XCTAssertEqual(chat.drawn, [], "Typing draws no reply again")
+    chat.messages[3].content += " And more."
+    try await settle()
+    XCTAssertEqual(Set(chat.drawn), [chat.messages[3].id], "Only the reply that grew")
+    chat.drawn = []
+    chat.disabled = true
+    try await settle()
+    XCTAssertEqual(Set(chat.drawn), [chat.messages[1].id], "Only the reply with the revision card")
   }
 
   // MARK: Cards
@@ -1439,7 +1516,7 @@ final class EnigmaConversationTests: XCTestCase {
     }
 
     var sent = ChatMessage(role: .user, content: "What's on screen?")
-    sent.imagePreview = try XCTUnwrap(attachment.makeMessagePreview())
+    sent.imagePreview = try XCTUnwrap(attachment.messagePreview)
     var answer = ChatMessage(role: .assistant, content: "Two windows are open: Xcode, with a failing test, and Safari.")
     answer.origin = ReplyOrigin(mode: .local, providerID: "local", modelName: "Qwen3 VL 8B")
     try EnigmaSnapshot.save("sent-image", size: CGSize(width: 600, height: 300)) {

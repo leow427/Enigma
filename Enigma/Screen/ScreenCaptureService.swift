@@ -13,7 +13,7 @@ extension ScreenCapturing {
 }
 
 enum ScreenCaptureError: LocalizedError, Equatable {
-  case permissionDenied, restartRequired, invalidImage, alreadyCapturing, unreadableImage, imageTooLarge
+  case permissionDenied, restartRequired, invalidImage, alreadyCapturing, unreadableImage, imageTooLarge, tooManyPixels, timedOut
   var errorDescription: String? {
     switch self {
     case .permissionDenied:
@@ -24,6 +24,8 @@ enum ScreenCaptureError: LocalizedError, Equatable {
     case .alreadyCapturing: "Finish the current screen selection first."
     case .unreadableImage: "This image couldn't be read. Try a PNG, JPEG or HEIC image."
     case .imageTooLarge: "Images over 50 MB can't be attached."
+    case .tooManyPixels: "Images over 100 megapixels can't be attached."
+    case .timedOut: "The screenshot took too long. Please try again. Your draft has been kept."
     }
   }
 }
@@ -37,6 +39,8 @@ final class ScreenCaptureService: ScreenCapturing {
     var run: (URL) async throws -> Void = ScreenCaptureService.runSelection
     var desktop: () async throws -> NSImage? = ScreenCaptureService.runDesktop
     var temporaryDirectory = FileManager.default.temporaryDirectory
+    /// Enigma's windows are hidden meanwhile. A region has no limit: the person is choosing it.
+    var desktopTimeout: Duration = .seconds(10)
   }
   private let environment: Environment
   private var isCapturing = false
@@ -63,18 +67,56 @@ final class ScreenCaptureService: ScreenCapturing {
     if !wasPrepared { try ensurePermission() }
     try await environment.waitForPanel()
     try Task.checkCancellation()
-    if fullDesktop { return try await environment.desktop() }
+    if fullDesktop { return try await timedDesktop() }
     let url = environment.temporaryDirectory.appendingPathComponent("enigma-screen-\(UUID().uuidString).png")
     defer { try? FileManager.default.removeItem(at: url) }
     try await environment.run(url)
     try Task.checkCancellation()
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    // Force decoding before unlinking, rather than keeping a lazy file-backed image.
-    let data = try Data(contentsOf: url)
-    guard let bitmap = NSBitmapImageRep(data: data), let pixels = bitmap.cgImage else {
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      // Escape writes no file either, so only a permission that has gone is an error.
+      guard environment.preflight() else { throw ScreenCaptureError.permissionDenied }
+      return nil
+    }
+    let pixels = try await Task.detached(priority: .userInitiated) { try Self.pixels(at: url) }.value
+    return NSImage(cgImage: pixels, size: NSSize(width: pixels.width, height: pixels.height))
+  }
+
+  private func timedDesktop() async throws -> NSImage? {
+    let limit = environment.desktopTimeout
+    let work = Task { try await environment.desktop() }
+    let timer = Task {
+      try await Task.sleep(for: limit)
+      work.cancel()
+    }
+    defer { timer.cancel() }
+    do {
+      return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    } catch is CancellationError where !Task.isCancelled {
+      throw ScreenCaptureError.timedOut
+    } catch ScreenCaptureError.invalidImage where !environment.preflight() {
+      throw ScreenCaptureError.permissionDenied
+    }
+  }
+
+  /// Decoded at once, since the file is deleted straight after.
+  nonisolated static func pixels(at url: URL) throws -> CGImage {
+    guard let data = try? Data(contentsOf: url), let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
       throw ScreenCaptureError.invalidImage
     }
-    return NSImage(cgImage: pixels, size: NSSize(width: pixels.width, height: pixels.height))
+    return image
+  }
+
+  /// Removes captures a crash left behind. Recent ones may belong to a capture under way.
+  nonisolated static func removeLeftovers(in directory: URL = FileManager.default.temporaryDirectory, now: Date = .now) {
+    let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    for file in files {
+      let name = file.lastPathComponent
+      guard name.hasPrefix("enigma-desktop-") || (name.hasPrefix("enigma-screen-") && name.hasSuffix(".png")),
+            let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+            now.timeIntervalSince(changed) > 60 else { continue }
+      try? FileManager.default.removeItem(at: file)
+    }
   }
 
   private func ensurePermission() throws {
@@ -93,15 +135,27 @@ final class ScreenCaptureService: ScreenCapturing {
     let urls = screens.indices.map { directory.appendingPathComponent("display-\($0).png") }
     try await runCapture(["-x"] + urls.map(\.path))
     try Task.checkCancellation()
-    let bounds = screens.reduce(NSRect.null) { $0.union($1.frame) }
-    let result = NSImage(size: bounds.size)
-    result.lockFocus()
-    defer { result.unlockFocus() }
-    for (screen, url) in zip(screens, urls) {
-      guard let image = NSImage(data: try Data(contentsOf: url)) else { throw ScreenCaptureError.invalidImage }
-      image.draw(in: screen.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY),
-                 from: .zero, operation: .copy, fraction: 1)
+    let frames = screens.map(\.frame)
+    let scale = screens.map(\.backingScaleFactor).max() ?? 1
+    let image = try await Task.detached(priority: .userInitiated) {
+      try composite(urls.map(pixels(at:)), frames: frames, scale: scale)
+    }.value
+    return NSImage(cgImage: image, size: frames.reduce(NSRect.null) { $0.union($1) }.size)
+  }
+
+  /// The displays in their arrangement, at the sharpest one's scale.
+  nonisolated static func composite(_ images: [CGImage], frames: [CGRect], scale: CGFloat) throws -> CGImage {
+    let bounds = frames.reduce(CGRect.null) { $0.union($1) }
+    guard let context = CGContext(data: nil, width: Int((bounds.width * scale).rounded()), height: Int((bounds.height * scale).rounded()),
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: images.first?.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw ScreenCaptureError.invalidImage }
+    context.interpolationQuality = .high
+    for (image, frame) in zip(images, frames) {
+      context.draw(image, in: CGRect(x: (frame.minX - bounds.minX) * scale, y: (frame.minY - bounds.minY) * scale,
+                                     width: frame.width * scale, height: frame.height * scale))
     }
+    guard let result = context.makeImage() else { throw ScreenCaptureError.invalidImage }
     return result
   }
 

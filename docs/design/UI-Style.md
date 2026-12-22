@@ -65,7 +65,8 @@ Rules:
 
 - Text people must read uses `textSecondary` or darker (4.5:1). `textTertiary`
   (3:1) is only for text people don't need to read, like hints and
-  placeholders. `EnigmaThemeTests` checks both on every surface, and the
+  placeholders. The panel's route chip says where a message goes, so it uses
+  `textSecondary`. `EnigmaThemeTests` checks both on every surface, and the
   `code…` tokens at 4.5:1 on `surface`, where code blocks sit.
 - Use at most one `accent`-filled control per view: Send in the composer, the
   primary button on a step or card. Every other button is outlined or text.
@@ -240,9 +241,13 @@ Swift code. Regenerate the committed icons with `scripts/generate-app-icons.sh`.
   instantly. Screens cross-fade instead of sliding.
 - **Reduce Transparency:** nothing changes, because every surface is opaque.
 - **Increase Contrast:** hairlines and borders use the `border` token at
-  double opacity (`EnigmaEdge`).
+  three times its opacity (`EnigmaEdge`), which is 3:1, and `textTertiary` is
+  drawn as `textSecondary`.
 - **VoiceOver:** the character is one element labeled "Enigma" that announces
-  its state. It is never a control.
+  its state. It is never a control. `SpokenStatus` says what happens away from
+  VoiceOver's focus: a reply ending or failing, a card waiting for an answer,
+  and the highlighted row in the command list and menus. It never says a
+  message's or a reply's text.
 - **Keyboard:** every clickable row is reachable with Tab, with an `accent`
   focus ring.
 

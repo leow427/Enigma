@@ -721,6 +721,7 @@ struct GuidedTourOverlay: View {
   var onAdvance: () -> Void
   var onFinish: () -> Void
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     GeometryReader { geometry in
@@ -741,12 +742,13 @@ struct GuidedTourOverlay: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tour.cardHeight = $0 }
             .offset(x: placement.cardOrigin.x, y: placement.cardOrigin.y)
             .id(stop)
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            .transition(reduceMotion ? .opacity.animation(EnigmaMotion.pageChange.animation) : .opacity.combined(with: .scale(scale: 0.96)))
         }
         // The card moves on its own only for a new stop or a new height. It
-        // follows a window that's growing or shrinking frame by frame.
-        .animation(EnigmaMotion.pageChange.animation, value: stop)
-        .animation(EnigmaMotion.pageChange.animation, value: tour.cardHeight)
+        // follows a window that's growing or shrinking frame by frame. With
+        // Reduce Motion it never moves: it goes straight to its place.
+        .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: stop)
+        .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: tour.cardHeight)
       }
     }
   }
@@ -809,7 +811,7 @@ struct GuidedTourCard: View {
       if let footnote = stop.footnote {
         Text(footnote)
           .font(EnigmaTypography.ui(12.5))
-          .foregroundStyle(palette.textTertiary.color)
+          .foregroundStyle(palette.textSecondary.color)
           .fixedSize(horizontal: false, vertical: true)
       }
       buttons.padding(.top, 2)

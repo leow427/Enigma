@@ -65,7 +65,7 @@ struct EnigmaPalette: Equatable, Sendable {
   let userBubble: EnigmaColor
   let textPrimary: EnigmaColor
   let textSecondary: EnigmaColor
-  let textTertiary: EnigmaColor
+  private(set) var textTertiary: EnigmaColor
   let hairline: EnigmaColor
   let border: EnigmaColor
   let hover: EnigmaColor
@@ -86,6 +86,14 @@ struct EnigmaPalette: Equatable, Sendable {
   let codeComment: EnigmaColor
   let codeType: EnigmaColor
   let codeVariable: EnigmaColor
+
+  /// Under Increase Contrast the faintest text reads as well as `textSecondary`.
+  func increasingContrast(_ isIncreased: Bool) -> EnigmaPalette {
+    guard isIncreased else { return self }
+    var palette = self
+    palette.textTertiary = textSecondary
+    return palette
+  }
 
   static let paper = EnigmaPalette(
     background: EnigmaColor(hex: 0xF3EEE4),
@@ -262,11 +270,12 @@ extension View {
 private struct EnigmaThemeModifier: ViewModifier {
   let appearance: EnigmaAppearance
   @Environment(\.colorScheme) private var systemScheme
+  @Environment(\.colorSchemeContrast) private var contrast
 
   func body(content: Content) -> some View {
     let scheme = appearance.colorScheme ?? systemScheme
     content
-      .environment(\.enigmaPalette, appearance.palette(for: scheme))
+      .environment(\.enigmaPalette, appearance.palette(for: scheme).increasingContrast(contrast == .increased))
       .environment(\.enigmaAppearance, appearance)
       .environment(\.colorScheme, scheme)
       .preferredColorScheme(appearance.colorScheme)

@@ -215,6 +215,101 @@ final class ScreenCaptureTests: XCTestCase {
     }
   }
 
+  /// Escape writes no file, and neither does a permission that has gone meanwhile.
+  func testNoFileWithoutPermissionSaysSo() async {
+    for desktop in [false, true] {
+      var allowed = true
+      var environment = ScreenCaptureService.Environment()
+      environment.preflight = { allowed }
+      environment.waitForPanel = {}
+      environment.run = { _ in allowed = false }
+      environment.desktop = { allowed = false; throw ScreenCaptureError.invalidImage }
+      let service = ScreenCaptureService(environment: environment)
+      do {
+        _ = try await desktop ? service.captureDesktop() : service.capture()
+        XCTFail("Expected permission failure, desktop: \(desktop)")
+      } catch { XCTAssertEqual(error as? ScreenCaptureError, .permissionDenied, "desktop: \(desktop)") }
+    }
+  }
+
+  /// Enigma's windows are hidden during a capture, so a stuck one can't be waited for forever.
+  func testAStuckDesktopCaptureEndsAndBringsThePanelBack() async {
+    let probe = CaptureNotificationProbe()
+    NotificationCenter.default.addObserver(probe, selector: #selector(CaptureNotificationProbe.ended),
+      name: .screenCaptureEnded, object: nil)
+    defer { NotificationCenter.default.removeObserver(probe) }
+    var environment = ScreenCaptureService.Environment()
+    environment.preflight = { true }
+    environment.waitForPanel = {}
+    environment.desktopTimeout = .milliseconds(20)
+    environment.desktop = { try await Task.sleep(for: .seconds(3_600)); return nil }
+    let screen = ScreenComposerCoordinator(captureService: ScreenCaptureService(environment: environment))
+    screen.draft = "/screen keep this question"
+    _ = await screen.capture(submittedCommand: true)
+    XCTAssertEqual(screen.error, ScreenCaptureError.timedOut.localizedDescription)
+    XCTAssertEqual(probe.endCount, 1)
+    XCTAssertFalse(screen.isBusy)
+    XCTAssertEqual(screen.draft, "/screen keep this question")
+  }
+
+  func testDesktopCompositeKeepsTheDisplaysArrangement() throws {
+    func display(_ color: NSColor, _ width: Int, _ height: Int) throws -> CGImage {
+      let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.setFillColor(color.cgColor)
+      context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+      return try XCTUnwrap(context.makeImage())
+    }
+    // A Retina laptop, and an ordinary display to its left that starts 10 points higher.
+    let image = try ScreenCaptureService.composite([display(NSColor(red: 1, green: 0, blue: 0, alpha: 1), 200, 100),
+                                                    display(NSColor(red: 0, green: 0, blue: 1, alpha: 1), 60, 50)],
+      frames: [CGRect(x: 0, y: 0, width: 100, height: 50), CGRect(x: -60, y: 10, width: 60, height: 50)], scale: 2)
+    XCTAssertEqual([image.width, image.height], [320, 120])
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    func pixel(_ x: Int, _ y: Int) -> [Int] {
+      var values = [Int](repeating: 0, count: 4)
+      bitmap.getPixel(&values, atX: x, y: y)
+      return values
+    }
+    // Counted from the top left.
+    XCTAssertEqual(pixel(10, 10), [0, 0, 255, 255])
+    XCTAssertEqual(pixel(300, 110), [255, 0, 0, 255])
+    XCTAssertEqual(pixel(10, 110), [0, 0, 0, 0], "Nothing is below the left display")
+    XCTAssertEqual(pixel(300, 5), [0, 0, 0, 0], "Nothing is above the laptop")
+  }
+
+  func testLeftoversOfACrashAreRemoved() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("enigma-leftovers-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let old = Date(timeIntervalSinceNow: -3_600)
+    for name in ["enigma-screen-1.png", "enigma-screen-new.png", "enigma-screen-notes.txt", "other.png"] {
+      let file = directory.appendingPathComponent(name)
+      try Data("x".utf8).write(to: file)
+      if !name.contains("new") { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path) }
+    }
+    let desktop = directory.appendingPathComponent("enigma-desktop-1")
+    try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: desktop.appendingPathComponent("display-0.png"))
+    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: desktop.path)
+    ScreenCaptureService.removeLeftovers(in: directory)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(),
+                   ["enigma-screen-new.png", "enigma-screen-notes.txt", "other.png"])
+  }
+
+  /// A tiny file can unpack to gigabytes, so the size in its header decides.
+  func testAnImageWithTooManyPixelsIsRefusedBeforeDecoding() async throws {
+    let context = try XCTUnwrap(CGContext(data: nil, width: 20_000, height: 5_001, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    let png = try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:]))
+    XCTAssertLessThan(png.count, ScreenAttachment.imageByteLimit)
+    let screen = ScreenComposerCoordinator(captureService: CaptureStub())
+    await screen.attach(imageData: png)
+    XCTAssertEqual(screen.error, ScreenCaptureError.tooManyPixels.localizedDescription)
+    XCTAssertNil(screen.attachment)
+    XCTAssertFalse(screen.isBusy)
+  }
+
   func testPanelIsRemovedDuringCaptureAndRestoresItsContentAndFrame() throws {
     let view = NSTextField(string: "draft")
     let panel = SpotlightPanelController(contentView: view)

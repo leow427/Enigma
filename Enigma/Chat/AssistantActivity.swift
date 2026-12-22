@@ -7,6 +7,8 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case sourcesSelected([WebSearchSource])
   /// One line shown above the reply, such as a switch to another free model (F34).
   case notice(String)
+  /// The provider ended the reply early, with this line about it.
+  case cutOff(String)
   /// The free pool answered on a model other than the chosen one (F34): its display name.
   case answeredBy(String)
 }
@@ -66,6 +68,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   mutating func apply(_ event: AssistantActivityEvent) {
     // A notice can arrive once the reply has ended (the local fallback names itself last).
     if case .notice(let text) = event { notice = text; return }
+    // The line above a reply may already say why another model answers.
+    if case .cutOff(let text) = event { notice = notice.map { $0 + " " + text } ?? text; return }
     if case .answeredBy(let model) = event { answeredBy = model; return }
     guard !phase.isTerminal else { return }
     switch event {
@@ -84,7 +88,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       sources = []
       selectedSourceIDs = Set(selected.filter(\.isSafeWebLink).map(\.id))
       apply(.sourcesDiscovered(selected))
-    case .notice, .answeredBy: break
+    case .notice, .cutOff, .answeredBy: break
     }
   }
 
@@ -98,11 +102,15 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   }
 }
 
-extension WebSearchSource {
+extension URL {
+  /// A web page, and not one that hides where it goes behind a user name (`https://bank.com@evil.example`).
   var isSafeWebLink: Bool {
-    ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host != nil
-      && url.user == nil && url.password == nil
+    ["http", "https"].contains(scheme?.lowercased() ?? "") && !(host ?? "").isEmpty && user == nil && password == nil
   }
+}
+
+extension WebSearchSource {
+  var isSafeWebLink: Bool { url.isSafeWebLink }
 
   var siteName: String {
     let host = url.host ?? url.absoluteString

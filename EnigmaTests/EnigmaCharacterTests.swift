@@ -652,8 +652,51 @@ final class EnigmaCharacterTests: XCTestCase {
     model.token()
     XCTAssertTrue(model.needsEveryFrame)
     model.state = .thinking
+    XCTAssertFalse(model.isOnlyThinking, "The change into thinking takes every frame")
     for _ in 0..<(120 * 3) { model.step(dt: 1.0 / 120) }
     XCTAssertTrue(model.needsEveryFrame)
+    XCTAssertTrue(model.isOnlyThinking)
+    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, isAtRest: false, needsEveryFrame: true,
+                                  isOnlyThinking: true), .thinking)
+    XCTAssertEqual(Pacing.thinking.interval, 1.0 / 60)
+    XCTAssertNil(Pacing.live.interval)
+  }
+
+  /// The idle loop eases to a stop after a few quiet minutes, or a few seconds in Low Power Mode,
+  /// and any event starts it again (owner, 2026-12-21).
+  func testIdleLoopRestsWhenNothingHappens() {
+    func run(_ model: inout EnigmaCharacterModel, seconds: Double) {
+      for _ in 0..<Int(seconds * 24) { model.step(dt: 1.0 / 24) }
+    }
+    var model = makeModel()
+    run(&model, seconds: 170)
+    XCTAssertFalse(model.isAtRest)
+    XCTAssertEqual(model.idleMotion, 1)
+    run(&model, seconds: 15)
+    XCTAssertTrue(model.isAtRest)
+    let time = model.time
+    run(&model, seconds: 1)
+    XCTAssertEqual(model.time, time, "Nothing moves, so nothing needs drawing")
+
+    model.token()
+    XCTAssertFalse(model.isAtRest)
+    run(&model, seconds: 5)
+    XCTAssertEqual(model.idleMotion, 1)
+
+    model.savesPower = true
+    run(&model, seconds: 5)
+    XCTAssertTrue(model.isAtRest, "Seconds, not minutes, in Low Power Mode")
+    for state in [EnigmaCharacterState.thinking, .answering] {
+      model.state = state
+      run(&model, seconds: 200)
+      XCTAssertFalse(model.isAtRest, "\(state): a reply is on its way")
+    }
+    model.state = .idle
+    run(&model, seconds: 10)
+    XCTAssertTrue(model.isAtRest)
+    model.savesPower = false
+    run(&model, seconds: 2)
+    XCTAssertFalse(model.isAtRest, "Low Power Mode off brings the loop back")
   }
 
   @MainActor

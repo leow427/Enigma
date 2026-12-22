@@ -84,6 +84,8 @@ struct MessagesContact: Sendable, Equatable {
 
 enum MessagesContactsAccess: String, Sendable, Equatable {
   case granted, denied
+  /// Allowed, but Contacts couldn't be read, so "nobody found" means nothing.
+  case unavailable
 }
 
 protocol MessagesContactDirectory: Sendable {
@@ -269,8 +271,11 @@ actor MessagesNameBook {
 
   private func load() async -> (access: MessagesContactsAccess, contacts: [MessagesContact], names: [String: String]) {
     if let loaded { return loaded }
-    let access = await directory.requestAccess()
-    let contacts = access == .granted ? ((try? await directory.contacts()) ?? []) : []
+    var access = await directory.requestAccess()
+    var contacts: [MessagesContact] = []
+    if access == .granted {
+      do { contacts = try await directory.contacts() } catch { access = .unavailable }
+    }
     var names: [String: String] = [:]
     for contact in contacts {
       for handle in contact.handles where names[MessagesHandle.key(handle)] == nil {

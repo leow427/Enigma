@@ -425,7 +425,8 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.state, .idle)
   }
 
-  func testFastLocalStreamPublishesEveryFragmentAndStopDoesNotWaitForArchive() async throws {
+  /// Retargeted (owner, 2026-12-21): a fast reply updates the window about 30 times a second, not once a fragment.
+  func testFastLocalStreamIsPacedAndStopDoesNotWaitForArchive() async throws {
     let probe = ChatArchiveWriteProbe(store: makeStore(), blockFirst: true)
     defer { probe.release() }
     let delay = ControlledChatSaveDelay()
@@ -436,15 +437,26 @@ final class RequestLifecycleTests: XCTestCase {
     viewModel.submit("Fast stream")
     await fulfillment(of: [stream.started, probe.started], timeout: 2)
     let received = expectation(description: "All fragments visible while disk is blocked")
-    var lengths: Set<Int> = []
+    var lengths: [Int] = []
+    var publishes = 0
+    let changes = viewModel.objectWillChange.sink { publishes += 1 }
+    let start = ContinuousClock.now
     let observation = viewModel.$sessions.sink { sessions in
       let count = sessions.first?.messages.last?.content.count ?? 0
-      if lengths.insert(count).inserted && count == 1_000 { received.fulfill() }
+      guard lengths.last != count else { return }
+      lengths.append(count)
+      if count == 1_000 { received.fulfill() }
     }
     for _ in 0..<1_000 { stream.continuation.yield("x") }
     await fulfillment(of: [received, delay.started], timeout: 5)
     observation.cancel()
-    XCTAssertEqual(lengths, Set(0...1_000), "Visible updates must not be coalesced")
+    changes.cancel()
+    let updates = Int(start.duration(to: .now) / viewModel.textInterval) + 2
+    XCTAssertTrue(Set(lengths).isSuperset(of: [0, 1, 1_000]), "The first fragment shows at once, and the last is shown: \(lengths)")
+    XCTAssertEqual(lengths, lengths.sorted(), "The reply never goes backwards")
+    XCTAssertLessThanOrEqual(lengths.count, updates + 1)
+    // The first fragment also changes the state, the activity and the reply's copy of it.
+    XCTAssertLessThanOrEqual(publishes, updates + 6)
     XCTAssertEqual(probe.snapshots.count, 1)
     XCTAssertTrue(viewModel.isBusy)
     await viewModel.stopStreaming()?.value
@@ -459,9 +471,56 @@ final class RequestLifecycleTests: XCTestCase {
     await writer.waitForPendingWrites()
     XCTAssertEqual(probe.snapshots.count, 2, "1,000 fragments should produce only the initial and final writes")
     XCTAssertEqual(probe.store.load().first?.messages.map(\.content), ["Fast stream", String(repeating: "x", count: 1_000)])
-    let evidence = XCTAttachment(string: "1,000 local fragments: all 1,000 incremental lengths published; 2 background archive writes (initial + Stop). Stop and producer cancellation completed with the first write blocked.")
+    let evidence = XCTAttachment(string: "1,000 local fragments shown in \(lengths.count - 1) updates; 2 background archive writes (initial + Stop). Stop and producer cancellation completed with the first write blocked.")
     evidence.lifetime = .keepAlways
     add(evidence)
+  }
+
+  /// Text still waiting to be shown is never lost: whatever ends or follows it shows it first.
+  func testHeldTextIsShownBeforeAnythingThatFollowsIt() async throws {
+    enum End: CaseIterable { case finish, fail, stop, step, quit, inactive }
+    for end in End.allCases {
+      let store = makeStore()
+      let stream = ControlledStream<ChatEvent>()
+      let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])), sessionStore: store)
+      viewModel.textInterval = .seconds(3_600)
+      viewModel.submitCloud("Question", provider: .chatGPT, modelID: "model")
+      await fulfillment(of: [stream.started], timeout: 2)
+      await receive(.token("One"), from: stream, in: viewModel, expecting: "One")
+      stream.continuation.yield(.token(" two"))
+      stream.continuation.yield(.token(" three"))
+      // Later fragments change nothing yet, so wait for them by the activity they count as.
+      var seen = viewModel.lastRequestActivityAt
+      var quiet = 0
+      while quiet < 20 {
+        try await Task.sleep(for: .milliseconds(2))
+        quiet = viewModel.lastRequestActivityAt == seen ? quiet + 1 : 0
+        seen = viewModel.lastRequestActivityAt
+      }
+      XCTAssertEqual(viewModel.messages.last?.content, "One", "\(end)")
+      switch end {
+      case .finish: stream.continuation.finish()
+      case .fail: stream.continuation.finish(throwing: LifecycleError.failed)
+      case .stop: await viewModel.stopStreaming()?.value
+      case .step: stream.continuation.yield(.activity(.phase(.searching)))
+      case .quit: viewModel.saveBeforeQuit()
+      case .inactive: viewModel.applicationBecameInactive()
+      }
+      try await waitUntilShown("One two three", in: viewModel, "\(end)")
+      if end == .quit {
+        XCTAssertEqual(store.load().first?.messages.map(\.content), ["Question", "One two three"], "Saved before quitting")
+      }
+      await viewModel.stopStreaming()?.value
+      await viewModel.sessionWriter.waitForPendingWrites()
+      XCTAssertEqual(store.load().first?.messages.last?.content, "One two three", "\(end)")
+    }
+  }
+
+  private func waitUntilShown(_ text: String, in viewModel: LocalChatViewModel, _ message: String) async throws {
+    let deadline = ContinuousClock.now + .seconds(2)
+    while viewModel.messages.last?.content != text, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+    XCTAssertEqual(viewModel.messages.last?.content, text, message)
   }
 
   func testCloudCompletionAndFailureFlushPartialHistoryWithoutWaitingForDelay() async {
@@ -844,11 +903,18 @@ final class RequestLifecycleTests: XCTestCase {
     }
   }
 
+  /// Each Anthropic text comes in a block of its own, since its blocks are announced once.
+  private var apiBlocks = 0
+
   private func apiToken(_ text: String, provider: CloudProviderID) -> CloudNetworkEvent {
+    let index = apiBlocks
+    apiBlocks += 1
+    let opening = provider == .openAI ? ""
+      : "{\"type\":\"content_block_start\",\"index\":\(index),\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: "
     let payload = provider == .openAI
       ? "{\"type\":\"response.output_text.delta\",\"delta\":\"\(text)\"}"
-      : "{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"\(text)\"}}"
-    return .data(Data("data: \(payload)\n\n".utf8))
+      : "{\"type\":\"content_block_delta\",\"index\":\(index),\"delta\":{\"type\":\"text_delta\",\"text\":\"\(text)\"}}"
+    return .data(Data("data: \(opening)\(payload)\n\n".utf8))
   }
 
   // MARK: Regenerate (F3)

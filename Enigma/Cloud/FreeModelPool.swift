@@ -28,8 +28,11 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
   /// The pool the app uses: models from the saved Gemini key, the Auto toggle from preferences,
   /// and switches announced to `CloudSettingsModel`.
   static func live(gemini: any ChatProvider, credentialStore: any CloudCredentialStore) -> FreeModelPool {
-    FreeModelPool(
-      gemini: gemini, apple: nil,
+    // Trying a busy model again would only delay the next model's answer.
+    var once = gemini as? GeminiContentClient
+    once?.retryDelays = []
+    return FreeModelPool(
+      gemini: once ?? gemini, apple: nil,
       models: {
         let hasKey = (try? credentialStore.containsAPIKey(for: .gemini)) ?? false
         return FreeModelCatalog.available(hasGeminiKey: hasKey, appleAvailable: false).map(\.id)

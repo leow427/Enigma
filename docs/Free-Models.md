@@ -79,6 +79,8 @@ model.
   requests.
 - Permission cards for Messages name **Google (Gemini's free tier)** as where
   the text goes.
+- A pasted key is saved first and then checked. If the check fails, the key stays
+  and the row says **last check failed** with a **Check again** button.
 - The key is stored in the Keychain, like the other API keys. See
   [Cloud-Model-Selection.md](Cloud-Model-Selection.md#privacy).
 
@@ -86,7 +88,8 @@ model.
 
 - `CloudProviderID.free` is a provider like the others. Its client,
   `FreeModelPool` (`Enigma/Cloud/FreeModelPool.swift`), tries the models in
-  order through the Gemini client (and later the Apple one).
+  order through the Gemini client (and later the Apple one), once each: the next
+  model answers sooner than a busy one tried again.
 - `FreeModelCatalog` (`Enigma/Cloud/FreeModels.swift`) holds the ranking.
   `FreeModelUsage` remembers which models are spent and until when, from
   Google's `QuotaFailure` (`PerDay` quota). Daily limits reset at midnight Pacific

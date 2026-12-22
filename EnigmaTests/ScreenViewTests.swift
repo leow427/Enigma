@@ -349,7 +349,7 @@ final class ScreenViewTests: XCTestCase {
           width: min(size.width, size.height) * 0.4, height: min(size.width, size.height) * 0.4)).fill()
         return true
       }
-      let data = try XCTUnwrap(try ScreenAttachment(image: source).makeMessagePreview())
+      let data = try XCTUnwrap(try ScreenAttachment(image: source).messagePreview)
       let image = try XCTUnwrap(NSImage(data: data))
       let view = NSHostingView(rootView: SentImagePreview(image: image))
       XCTAssertEqual(view.fittingSize.width, expected[index].width, accuracy: 0.5)
@@ -1497,10 +1497,12 @@ final class ScreenViewTests: XCTestCase {
     try submitComposer(in: fixture.view)
     await fulfillment(of: [probe.started, started], timeout: 2)
     let visible = expectation(description: "Fast stream is visible while disk is blocked")
-    var lengths: Set<Int> = []
+    var lengths: [Int] = []
     let observation = fixture.chat.$sessions.sink {
       let count = $0.first?.messages.last?.content.count ?? 0
-      if lengths.insert(count).inserted && count == 500 { visible.fulfill() }
+      guard lengths.last != count else { return }
+      lengths.append(count)
+      if count == 500 { visible.fulfill() }
     }
     defer { observation.cancel() }
     // Let the first response create the transcript and the composer as it is
@@ -1514,12 +1516,13 @@ final class ScreenViewTests: XCTestCase {
     // The first archive write stays blocked until `probe.release()` below, so
     // the burst can only finish if streaming never waits for the disk; a
     // regression would never finish, however long the wait. The limit only
-    // bounds how fast the runner re-renders the shell for each fragment,
+    // bounds how fast the runner re-renders the shell for each update,
     // which is not what this test checks.
     await fulfillment(of: [visible], timeout: 60)
     observation.cancel()
     XCTAssertFalse(probe.firstWriteFinished, "The burst finished while the first archive write was still blocked")
-    XCTAssertEqual(lengths, Set(0...500), "Every fragment must still publish while the archive is blocked")
+    XCTAssertEqual(lengths, lengths.sorted(), "The reply never goes backwards")
+    XCTAssertTrue(Set(lengths).isSuperset(of: [0, 1, 500]), "All of it shows while the archive is blocked: \(lengths)")
     await settleScreenshotView(fixture.view)
     let field = try composerField(in: fixture.view)
     XCTAssertTrue(field.isEditable, "The field takes typing during a reply, so the next message can be queued")

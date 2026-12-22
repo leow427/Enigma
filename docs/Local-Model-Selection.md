@@ -84,15 +84,24 @@ selected model selects another installed one, if any.
 
 ### Installing and updating
 
-One download contains three parts: the model weights, the matching image
-projector, and the pinned llama.cpp runtime (about 12 MB). Progress counts all
-three together, then reads **verifying and installing package…** while sizes and
-checksums are checked. **Cancel** works throughout. A failed or cancelled
-install leaves your previous model and selection untouched.
+One download contains three parts: the pinned llama.cpp runtime (about 12 MB),
+which comes first because it has to start on this Mac, the model weights, and
+the matching image projector. Progress counts all three together, says
+**verifying…** while a part's size and checksum are checked, and ends with
+**verifying and installing package…**. **Cancel** works throughout. A failed or
+cancelled install leaves your previous model and selection untouched.
 
 A dropped connection doesn't restart the package. Each part resumes from the
 bytes already on disk, so a brief Wi-Fi drop late in an 8 GB download costs
-seconds, not the whole transfer. While a package downloads and installs, Enigma
+seconds, not the whole transfer. Without a network Enigma shows **waiting to
+try again…** and keeps trying for about 27 minutes. If it gives up, or if you
+quit Enigma, what has been downloaded stays for 7 days and installing the same
+model again goes on from there. **Cancel** deletes it.
+
+A connection that crawls while the network could do better is replaced by a new
+one, at most every two minutes, and no more once two in a row haven't helped.
+To see why an install was slow or failed, look in Enigma's log: it has a line
+for each connection with its size, speed and error, and no addresses. While a package downloads and installs, Enigma
 keeps the Mac from idle-sleeping; the display can still sleep.
 
 A newly installed package becomes the selected model. Updating a package that
@@ -513,9 +522,12 @@ minimum Mac memory is its estimate.
 
 ### Install transaction
 
-`LocalModelCatalog.download` re-checks the assessment, requires free space of
-twice the total download plus 2 GiB, and downloads the model, projector and
-runtime archive into a staging folder. Each transfer stops as soon as it exceeds
+`LocalModelCatalog.download` re-checks the assessment and requires free space of
+twice the total download plus 2 GiB, less what an earlier attempt left. It
+downloads and unpacks the runtime in a staging folder (`.download-<UUID>`), then
+downloads the model and projector to `.partial-<SHA-256>` in the Models folder
+(`PartialDownload`). They move into the staging folder, and the runtime out of it,
+only when the install is about to commit. Each transfer stops as soon as it exceeds
 its expected size, then checks the exact size and SHA-256. Free space is checked
 again before installing.
 
@@ -530,19 +542,42 @@ CDN, not by the offline tests.
 - The first request must answer 200. A resumed request must answer 206 with a
   `Content-Range` that starts at the bytes on disk, runs to the last byte and
   totals the expected size; anything else, including a range that stops short,
-  fails. A server that answers 200 instead restarts the file from zero, and
-  progress moves back to zero each time that happens.
+  fails; for a model, that answer or a 416 empties the file and starts it over once. A server that answers 200 instead restarts the file from zero, and
+  progress moves back to zero each time that happens. A web page, or a 200 that is
+  shorter than the file, such as a network's sign-in page, is never written. An
+  answer that gives no length and ends early is taken out of the file again.
 - Transient failures are a lost connection, a timeout, no internet, a host
-  that can't be found or reached, a DNS failure, a blocked data connection, and
-  HTTP 408, 429, 500, 502, 503 and 504. Other errors, such as 401, 403, 404, a
-  size or checksum mismatch or a non-HTTPS response, fail at once.
-- The transfer gives up after five attempts in a row that bring no new bytes,
-  and reports the last network error. Only an attempt that takes the file past
+  that can't be found or reached, a DNS failure, a blocked data connection, a
+  secure connection or an answer cut short, a body that ends early, and
+  HTTP 408, 429, 500, 502, 503 and 504 (waiting as long as `Retry-After` asks, up
+  to 5 minutes). Other errors, such as 401, 403, 404, a body that is too long, a
+  checksum mismatch or a non-HTTPS response, fail at once.
+- A model's transfer gives up after 60 failed connections in a row that bring no
+  new bytes, or five such answers from a server; the Codex and file-tools
+  installs after five of either. It reports the last network error. Only an attempt that takes the file past
   the furthest point it has reached resets the count, so refilling a restarted
   file doesn't, and a server that always ignores `Range` and drops still runs
   out of retries. The waits between attempts without new bytes double from 1 s (1, 2,
   4, 8 s; capped at 30 s), and a retry after an attempt that brought bytes
   waits 1 s. Cancelling stops a retry wait at once.
+- Every retry uses a new `URLSession`, so it can't get the same connection back.
+  `TransferSpeedWatch` measures 30-second windows and asks for a new connection
+  when one is under a quarter of the file's best, or under 5 MB/s when the best is
+  too, if more than a minute is left. That is not a failure: it uses no retry and
+  no wait.
+- A stopped download keeps its partial files. Each part loses only its own bad bytes
+  (a checksum that doesn't match, a body that is too long) or what filled the disk;
+  a runtime that fails, a second disk check or a library that can't be saved costs
+  nothing, and whole files move back out of the staging folder. Cancelling removes
+  them. What is kept counts toward the free space a package needs
+  (`LocalModelSelector.assess(keptBytes:)`), so a download that fitted can go on.
+- `FileLock` holds a `flock` on the staging folder and on each partial file. macOS
+  drops it when Enigma quits or crashes. At launch
+  `LocalModelInstallationStore.removeAbandonedStaging` deletes staging folders
+  that nobody holds, partial files unchanged for 7 days, and what older versions
+  or an interrupted copy or delete left over a day ago. A delete that was cut
+  short is undone if the library still names the file. Installed files
+  (`model-*`, `mmproj-*`, `vision-runtime-*`) are never removed this way.
 - Progress goes through a stream that keeps only its newest update, and the
   transfer sends at most about ten updates a second plus the final byte count.
   The main actor never works through a backlog of stale updates, and
@@ -704,9 +739,8 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
 - Macs with a Metal GPU that isn't Apple unified memory can't run catalogue
   packages.
 - Remote catalogue updates are built but not configured.
-- Downloads resume only within one attempt to install. Quitting Enigma, or
-  running out of retries, discards the partial files, and the next attempt
-  starts from zero.
+- A crash in the moment between an install's last file move and saving the library
+  can leave an unused `model-*` file, which Enigma doesn't remove by itself.
 - Imported GGUFs are text-only.
 
 ## Tests
@@ -745,7 +779,8 @@ The suites are offline and deterministic; none touches the GPU:
 - `ResumableArtifactTransferTests`: resuming with `Range`, servers that ignore
   it, `Content-Range` mismatches, the retry budget and backoff, statuses that
   aren't retried, cancellation during backoff, the size limit, progress pacing,
-  and the response checks.
+  the response checks, a long time offline, replacing slow connections, the log
+  lines, and the memory a checksum uses.
 - `EnigmaWelcomeTests` and `EnigmaSettingsTests` cover the welcome step and the
   Settings pages, including **On this Mac**, **Check this Mac** and the removed
   Discover destination.

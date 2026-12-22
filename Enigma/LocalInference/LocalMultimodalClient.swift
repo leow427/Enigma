@@ -92,7 +92,7 @@ struct LocalMultimodalClient: Sendable {
           for try await event in transport.stream(for: request) {
             if Task.isCancelled { continue }
             switch event {
-            case .response(let code): status = code
+            case .response(let code, _, _): status = code
             case .data(let data):
               guard status == 200 else { throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.") }
               if api == .openAICompatible {
@@ -113,7 +113,7 @@ struct LocalMultimodalClient: Sendable {
           } else if !lineBuffer.isEmpty { try consume(lineBuffer) }
           guard complete else { throw CloudProviderError.streamEndedUnexpectedly }
           continuation.finish()
-        } catch { continuation.finish(throwing: error) }
+        } catch { continuation.finish(throwing: normalizedCloudError(error)) }
       }
       continuation.onTermination = { @Sendable _ in task.cancel() }
     }

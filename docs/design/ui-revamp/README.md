@@ -175,7 +175,10 @@ send events, and mark where the character sits with
 between slots, and handles dragging and poking. This replaces
 `EnigmaCoalescenceView`, the web-view animation that looked low resolution.
 The timeline pauses when the window is hidden or occluded and under Reduce
-Motion. Once the character settles, its idle loop redraws at 24 fps.
+Motion. Thinking redraws at 60 fps, and once the character settles, its idle
+loop redraws at 24 fps. After three minutes without input or a reply, or a few
+seconds in Low Power Mode, the loop eases to a stop and the timeline pauses
+until something happens.
 `EnigmaMark` draws the same pose at rest (`EnigmaCharacterModel.stillFrame`).
 
 ## App icon and mark

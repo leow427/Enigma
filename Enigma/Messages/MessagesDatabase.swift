@@ -121,8 +121,10 @@ struct MessagesSearchHit: Sendable, Equatable {
 
 struct MessagesSearchResult: Sendable, Equatable {
   let hits: [MessagesSearchHit]
-  /// False when the scan limit was reached before the whole history was searched.
+  /// False when the match or scan limit was reached before the whole history was searched.
   let searchedAll: Bool
+  /// The match limit stopped the search, so there may be more.
+  let mayHaveMore: Bool
 }
 
 /// Reads `chat.db` through short-lived read-only connections. Every connection is opened
@@ -140,8 +142,11 @@ struct MessagesDatabase: Sendable {
 
   init(url: URL = Self.defaultURL) { self.url = url }
 
-  /// Distinguishes a missing database from one macOS privacy controls hide from Enigma.
-  func checkAccess() throws {
+  func checkAccess() throws { try withConnection { _ in } }
+
+  /// Why SQLite couldn't open the file: missing, or hidden from Enigma by macOS privacy controls.
+  /// Only for one that didn't open: closing it here would drop the locks of an open connection.
+  private func explainFailedOpen() throws {
     let descriptor = open(url.path, O_RDONLY)
     if descriptor >= 0 { close(descriptor); return }
     switch errno {
@@ -155,6 +160,7 @@ struct MessagesDatabase: Sendable {
 
   func conversations(limit: Int, oldestFirst: Bool = false) throws -> [MessagesConversationRecord] {
     try withConnection { db in
+      let dates = try db.joinDates()
       let order = oldestFirst ? "ASC" : "DESC"
       let rows = try db.query("""
         SELECT c.ROWID, c.guid, c.chat_identifier, c.display_name, c.service_name, c.style,
@@ -163,7 +169,7 @@ struct MessagesDatabase: Sendable {
         JOIN message m ON m.ROWID = (
           SELECT j.message_id FROM chat_message_join j JOIN message x ON x.ROWID = j.message_id
           WHERE j.chat_id = c.ROWID AND x.associated_message_type = 0 AND x.item_type = 0
-          ORDER BY x.date DESC, x.ROWID DESC LIMIT 1)
+          ORDER BY \(dates ? "j.message_date DESC, j.message_id DESC" : "x.date DESC, x.ROWID DESC") LIMIT 1)
         LEFT JOIN handle h ON h.ROWID = m.handle_id
         ORDER BY m.date \(order), c.ROWID \(order)
         LIMIT ?1
@@ -185,9 +191,11 @@ struct MessagesDatabase: Sendable {
   /// Every chat with its latest activity, for resolving a recipient to an existing conversation.
   func chats() throws -> [MessagesChatRecord] {
     try withConnection { db in
+      let latest = try db.joinDates() ? "SELECT MAX(j.message_date) FROM chat_message_join j"
+        : "SELECT MAX(x.date) FROM chat_message_join j JOIN message x ON x.ROWID = j.message_id"
       var chats = try db.query("""
         SELECT c.ROWID, c.guid, c.chat_identifier, c.display_name, c.service_name, c.style,
-               (SELECT MAX(x.date) FROM chat_message_join j JOIN message x ON x.ROWID = j.message_id WHERE j.chat_id = c.ROWID)
+               (\(latest) WHERE j.chat_id = c.ROWID)
         FROM chat c
         """, []) { row in
         var chat = Self.chat(row, from: 0)
@@ -203,18 +211,7 @@ struct MessagesDatabase: Sendable {
   func messages(chatGUID: String, limit: Int, beforeMessageID: Int64? = nil) throws -> [MessagesMessageRecord] {
     try withConnection { db in
       guard try db.chat(guid: chatGUID) != nil else { throw MessagesError.chatNotFound }
-      return try db.query("""
-        SELECT \(Self.messageColumns)
-        FROM chat c
-        JOIN chat_message_join j ON j.chat_id = c.ROWID
-        JOIN message m ON m.ROWID = j.message_id
-        LEFT JOIN handle h ON h.ROWID = m.handle_id
-        WHERE c.guid = ?1 AND m.item_type = 0
-          AND (m.associated_message_type = 0 OR m.associated_message_type BETWEEN 2000 AND 2999)
-          AND (?2 IS NULL OR (m.date, m.ROWID) < (SELECT date, ROWID FROM message WHERE ROWID = ?2))
-        ORDER BY m.date DESC, m.ROWID DESC
-        LIMIT ?3
-        """, [.text(chatGUID), beforeMessageID.map(SQLiteValue.integer) ?? .null, .integer(Int64(limit))]) {
+      return try db.query(Self.pageSQL(joinDates: db.joinDates()), [.text(chatGUID), beforeMessageID.map(SQLiteValue.integer) ?? .null, .integer(Int64(limit))]) {
         Self.message($0, from: 0, chatGUID: chatGUID)
       }.reversed()
     }
@@ -229,17 +226,7 @@ struct MessagesDatabase: Sendable {
     return try withConnection { db in
       var matches: [MessagesMessageRecord] = []
       var scanned = 0
-      try db.each("""
-        SELECT \(Self.messageColumns), c.guid
-        FROM message m
-        JOIN chat_message_join j ON j.message_id = m.ROWID
-        JOIN chat c ON c.ROWID = j.chat_id
-        LEFT JOIN handle h ON h.ROWID = m.handle_id
-        WHERE m.associated_message_type = 0 AND m.item_type = 0
-          AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL)
-        ORDER BY m.date DESC, m.ROWID DESC
-        LIMIT ?1
-        """, [.integer(Int64(scanLimit))]) { row in
+      try db.each(Self.searchSQL, [.integer(Int64(scanLimit))]) { row in
         scanned += 1
         let record = Self.message(row, from: 0, chatGUID: row.text(Self.messageColumnCount) ?? "")
         if record.text?.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
@@ -252,7 +239,8 @@ struct MessagesDatabase: Sendable {
           before: try db.neighbors(of: match, count: context, after: false),
           after: try db.neighbors(of: match, count: context, after: true))
       }
-      return MessagesSearchResult(hits: hits, searchedAll: matches.count >= limit || scanned < scanLimit)
+      let mayHaveMore = matches.count >= limit
+      return MessagesSearchResult(hits: hits, searchedAll: !mayHaveMore && scanned < scanLimit, mayHaveMore: mayHaveMore)
     }
   }
 
@@ -308,6 +296,57 @@ struct MessagesDatabase: Sendable {
     }
   }
 
+  // MARK: Statements that must not sort
+
+  /// The date and message columns that order one chat. `chat_message_join` has a copy of the date,
+  /// indexed by chat, so a page of a long chat is read without sorting all of it.
+  private static func chatOrder(joinDates: Bool) -> (date: String, id: String) {
+    joinDates ? ("j.message_date", "j.message_id") : ("m.date", "m.ROWID")
+  }
+
+  static func pageSQL(joinDates: Bool) -> String {
+    let (date, id) = chatOrder(joinDates: joinDates)
+    return """
+      SELECT \(messageColumns)
+      FROM chat c
+      JOIN chat_message_join j ON j.chat_id = c.ROWID
+      JOIN message m ON m.ROWID = j.message_id
+      LEFT JOIN handle h ON h.ROWID = m.handle_id
+      WHERE c.guid = ?1 AND m.item_type = 0
+        AND (m.associated_message_type = 0 OR m.associated_message_type BETWEEN 2000 AND 2999)
+        AND (?2 IS NULL OR (\(date), \(id)) < (SELECT date, ROWID FROM message WHERE ROWID = ?2))
+      ORDER BY \(date) DESC, \(id) DESC
+      LIMIT ?3
+      """
+  }
+
+  static func neighborsSQL(after: Bool, joinDates: Bool) -> String {
+    let (date, id) = chatOrder(joinDates: joinDates)
+    let order = after ? "ASC" : "DESC"
+    return """
+      SELECT \(messageColumns)
+      FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id
+      LEFT JOIN handle h ON h.ROWID = m.handle_id
+      WHERE c.guid = ?1 AND m.associated_message_type = 0 AND m.item_type = 0
+        AND (\(date), \(id)) \(after ? ">" : "<") (SELECT date, ROWID FROM message WHERE ROWID = ?2)
+      ORDER BY \(date) \(order), \(id) \(order) LIMIT ?3
+      """
+  }
+
+  /// `CROSS JOIN` keeps SQLite on the index of message dates; otherwise it sorts every message
+  /// before the first row.
+  static let searchSQL = """
+    SELECT \(messageColumns), c.guid
+    FROM message m
+    CROSS JOIN chat_message_join j ON j.message_id = m.ROWID
+    JOIN chat c ON c.ROWID = j.chat_id
+    LEFT JOIN handle h ON h.ROWID = m.handle_id
+    WHERE m.associated_message_type = 0 AND m.item_type = 0
+      AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL)
+    ORDER BY m.date DESC, m.ROWID DESC
+    LIMIT ?1
+    """
+
   // MARK: Row mapping
 
   fileprivate static let messageColumns = """
@@ -349,8 +388,11 @@ struct MessagesDatabase: Sendable {
   }
 
   private func withConnection<T>(_ body: (SQLiteConnection) throws -> T) throws -> T {
-    try checkAccess()
-    let connection = try SQLiteConnection(readOnly: url)
+    let connection: SQLiteConnection
+    do { connection = try SQLiteConnection(readOnly: url) } catch {
+      try explainFailedOpen()
+      throw error
+    }
     defer { connection.close() }
     return try body(connection)
   }
@@ -420,7 +462,20 @@ final class SQLiteConnection {
     return results
   }
 
-  /// Calls `body` for each row until it returns false.
+  private var savedJoinDates: Bool?
+
+  /// Whether `chat_message_join` has every message's date. Older databases can lack some.
+  func joinDates() throws -> Bool {
+    if let savedJoinDates { return savedJoinDates }
+    let isMissing = try query("""
+      SELECT EXISTS(SELECT 1 FROM chat c CROSS JOIN chat_message_join j ON j.chat_id = c.ROWID
+        WHERE j.message_date = 0 OR j.message_date IS NULL)
+      """, []) { $0.integer(0) != 0 }.first ?? true
+    savedJoinDates = !isMissing
+    return !isMissing
+  }
+
+  /// Calls `body` for each row until it returns false. Ends with `CancellationError` once the task is cancelled.
   func each(_ sql: String, _ values: [SQLiteValue], body: (SQLiteRow) throws -> Bool) throws {
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw error() }
@@ -435,6 +490,7 @@ final class SQLiteConnection {
       }
     }
     while true {
+      try Task.checkCancellation()
       let status = sqlite3_step(statement)
       if status == SQLITE_DONE { return }
       guard status == SQLITE_ROW else { throw error() }
@@ -466,16 +522,8 @@ final class SQLiteConnection {
 
   fileprivate func neighbors(of message: MessagesMessageRecord, count: Int, after: Bool) throws -> [MessagesMessageRecord] {
     guard count > 0 else { return [] }
-    let comparison = after ? ">" : "<"
-    let order = after ? "ASC" : "DESC"
-    let rows = try query("""
-      SELECT \(MessagesDatabase.messageColumns)
-      FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id
-      LEFT JOIN handle h ON h.ROWID = m.handle_id
-      WHERE c.guid = ?1 AND m.associated_message_type = 0 AND m.item_type = 0
-        AND (m.date, m.ROWID) \(comparison) (SELECT date, ROWID FROM message WHERE ROWID = ?2)
-      ORDER BY m.date \(order), m.ROWID \(order) LIMIT ?3
-      """, [.text(message.chatGUID), .integer(message.rowID), .integer(Int64(count))]) {
+    let rows = try query(MessagesDatabase.neighborsSQL(after: after, joinDates: joinDates()),
+      [.text(message.chatGUID), .integer(message.rowID), .integer(Int64(count))]) {
       MessagesDatabase.message($0, from: 0, chatGUID: message.chatGUID)
     }
     return after ? rows : rows.reversed()

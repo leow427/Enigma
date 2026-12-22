@@ -124,7 +124,14 @@ enum ScreenRoutingPolicy {
     let text = prompt.lowercased()
     // Text extraction is meaningful even when the source is a chart or photo.
     let extraction = ["transcribe", "extract the text", "read the text", "copy the text", "ocr"]
-    let visual = #"\b(diagrams?|charts?|graphs?|photos?|photographs?|colors?|colours?|layout|appearance|alignment|positions?|spatial|shapes?|circles?|squares?|triangles?|arrows?|above|below|left|right|objects?|icons?|buttons?|flowcharts?)\b|what.*look like|visual (bug|issue)|where (is|are)|which (button|object)|overlap|cropped|cut off"#
+    // Directions count only as places: "on the left", not "is this right?" or "what's left to do".
+    let visual = [
+      #"\b(diagrams?|charts?|graphs?|photos?|photographs?|colors?|colours?|layout|appearance|alignment|spatial|shapes?|circles?|triangles?|arrows?|icons?|buttons?|flowcharts?)\b"#,
+      #"\b(?:on|to|at|in|from) the (?:far |(?:top|bottom|upper|lower)[- ])?(?:left|right)\b"#,
+      #"\b(?:left|right)(?:most|[- ](?:side|hand|corner|edge|column|panel|pane|half|sidebar|window|screen|monitor|display))\b|\bleft of (?:the|this|that)\b"#,
+      #"\b(?:above|below|beneath|next to) (?:the|this|that|it)\b|\bsquares?\b(?! (?:root|brackets?))"#,
+      #"where (?:is|are) (?!the (?:bug|error|mistake|problem|issue)\b)|what.*look like|visual (bug|issue)|which (button|object)|overlap|cropped|cut off"#,
+    ].joined(separator: "|")
     if extraction.contains(where: text.contains),
        text.range(of: #"\b(color|colour|position|layout|where|visual)\b"#, options: .regularExpression) == nil { return false }
     return text.range(of: visual, options: .regularExpression) != nil

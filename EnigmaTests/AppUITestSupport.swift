@@ -177,7 +177,7 @@ struct TestControlMarker: NSViewRepresentable {
 }
 
 @MainActor
-func clickTestControl(_ name: String, in view: NSView,
+func clickTestControl(_ name: String, in view: NSView, below distance: CGFloat? = nil,
                       file: StaticString = #filePath, line: UInt = #line) async throws {
   func marker(in node: NSView) -> TestControlMarker.Marker? {
     if let marker = node as? TestControlMarker.Marker, marker.identifier?.rawValue == name { return marker }
@@ -192,7 +192,8 @@ func clickTestControl(_ name: String, in view: NSView,
       && marker.visibleRect.width > 1 && marker.visibleRect.height > 1
   }
   let target = try XCTUnwrap(marker(in: view), file: file, line: line)
-  let location = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+  var location = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+  if let distance { location.y -= target.bounds.height / 2 + distance }
   let point = view.convert(location, from: nil)
   _ = try XCTUnwrap(view.hitTest(view.convert(point, to: view.superview)), "Control must be hittable", file: file, line: line)
   for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
