@@ -86,6 +86,8 @@ struct ReplyOrigin: Sendable, Equatable {
   var providerSearch = false
   /// Brave answered one of the reply's searches: a Brave key was saved (D128, D131).
   var braveSearch = false
+  /// The request failed, and its message is known not to have left this Mac.
+  var stayedHere = false
 }
 
 struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
@@ -122,6 +124,14 @@ struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   var weatherCards: [WeatherCardModel]? = nil
   /// Session-only: the turn a user message started, for Regenerate (F3).
   var turnKind: TurnKind? = nil
+
+  /// Whether writing this reply may have sent its question somewhere. A reply from before this launch
+  /// doesn't say, so it may have.
+  var mayHaveSentItsQuestion: Bool {
+    guard let origin else { return true }
+    return (origin.mode != .local && !origin.stayedHere) || searchSources?.isEmpty == false
+      || activity.map { $0.ranMoreThanTheModel || $0.notice != nil } == true
+  }
 
   private enum CodingKeys: String, CodingKey {
     case id, role, content, searchSources, createdAt, attachments

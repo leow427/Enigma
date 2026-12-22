@@ -33,6 +33,8 @@ final class ReplyFailureTests: XCTestCase {
       XCTAssertNil(later.place, "\(steps)")
       XCTAssertEqual(later.note, "No reply arrived.")
     }
+    let again = ReplyFailure(CloudProviderError.offline, context: .init(route: route(), mayHaveLeft: true))
+    XCTAssertNil(again.place, "An earlier try may have sent it")
     let partial = failure(CloudProviderError.connectionLost, hasText: true)
     XCTAssertEqual(partial.trip, .brokeOff)
     XCTAssertEqual(partial.place, .init(staysHere: false, text: "OpenAI has your message."))
@@ -81,8 +83,13 @@ final class ReplyFailureTests: XCTestCase {
     }
     let signIn = failure(CodexError.notSignedIn, on: .chatGPT)
     XCTAssertEqual(signIn.sentence, "Sign in to ChatGPT to use your plan.")
-    XCTAssertEqual(signIn.place, .nothingSent)
+    XCTAssertNil(signIn.place)
     XCTAssertFalse(signIn.isProblem)
+    // Codex can refuse a file task before it sends anything.
+    let refusedTask = failure(CloudProviderError.providerMessage("GPT-6 didn't work. Try again."), on: .chatGPT)
+    XCTAssertNil(refusedTask.trip)
+    XCTAssertNil(refusedTask.place)
+    XCTAssertEqual(failure(CloudProviderError.providerMessage("No.")).place?.text, "It reached OpenAI.")
     XCTAssertNil(failure(ClaudeCodeError.notSignedIn, on: .claudeCode).place, "Claude Code can find out from the server")
   }
 
@@ -112,6 +119,25 @@ final class ReplyFailureTests: XCTestCase {
     XCTAssertEqual(plain.note, "Try again.")
     XCTAssertEqual(plain.spoken, "gpt-5.6 didn't work. Try again.")
     XCTAssertEqual(ReplyFailure(message: "It stopped").sentence, "It stopped")
+  }
+
+  /// The character only sags for a fault.
+  func testLimitsAndRulesAreNotProblems() {
+    let rules: [any Error] = [
+      CodexError.server("You've hit your usage limit."), CodexError.refused("Rate limit reached"), CodexError.notInstalled,
+      ClaudeCodeError.server("You've reached your limit."), ClaudeCodeError.exited(1, "Usage limit reached"),
+      ChatContextError.oversizedPrompt(inputLimit: 10), ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
+      WebSearchError.noResults, WebSearchError.missingAPIKey,
+    ]
+    for error in rules { XCTAssertFalse(failure(error, on: .chatGPT).isProblem, "\(error)") }
+    for error in [CodexError.disconnected, CodexError.server("It broke"), ClaudeCodeError.exited(1, nil), WebSearchError.unavailable] as [any Error] {
+      XCTAssertTrue(failure(error, on: .chatGPT).isProblem, "\(error)")
+    }
+  }
+
+  func testARequestThatWasPartlySentDidNotStayHere() {
+    XCTAssertEqual((laterNetworkError(URLError(.notConnectedToInternet)) as? URLError)?.code, .networkConnectionLost)
+    XCTAssertEqual((laterNetworkError(URLError(.timedOut)) as? URLError)?.code, .timedOut)
   }
 
   /// A connection that breaks once a request is on its way doesn't prove that nothing left.

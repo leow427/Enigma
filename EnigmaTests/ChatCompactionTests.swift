@@ -930,6 +930,22 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertFalse(chat.isCompacting)
   }
 
+  /// The model picked during a reply loads after it fails, and gives the failure back only to its own chat.
+  func testAFailureKeptOverAModelPickStaysWithItsChat() async throws {
+    for leaves in [false, true] {
+      let engine = GatedEngine(replyFails: true, replyWaits: true)
+      let chat = try await chat(engine)
+      chat.submit("Now?")
+      try await waitUntil { engine.replies == 1 }
+      chat.selectModel(id: engine.other.id)
+      await engine.replyGate.open()
+      try await waitUntil { chat.pendingModelID == nil && chat.state == .preparing }
+      if leaves { chat.newChat() }
+      try await waitUntil { !chat.isBusy }
+      XCTAssertEqual(chat.failure != nil, !leaves)
+    }
+  }
+
   private static let route = Route(mode: .local, providerID: "local", modelID: "gated", usesNetwork: false)
 
   func testCompactionResultForAnotherChatIsDiscarded() async throws {

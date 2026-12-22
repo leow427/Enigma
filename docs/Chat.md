@@ -304,15 +304,18 @@ for Codex and Claude Code, which don't report it, the line is left out.
 The answers depend on what failed:
 
 - **Try again** (**⌘R**) sends the same message on the same route. **Answer on this
-  Mac** answers this one with your local model and leaves the mode as it was; it's
+  Mac** answers this one with your local model and leaves the mode as it was (trying
+  that again stays on this Mac too); it's
   offered when the message was for the cloud and a local model can take it.
-- **Open Settings…** or **Choose a model…** where something is missing or wrong, such as
+- **Open Settings** or **Choose a model…** where something is missing or wrong, such as
   a refused API key.
 - **New chat** or **Continue with Local** where a chat with text from your messages
   can't go to the cloud.
 
 A limit, a missing sign-in and a rule aren't faults, so there the character asks rather
-than sags. The card goes when you send again or open another chat. Only the latest
+than sags. An edit or a queued message that failed waits in its own place, so its card
+doesn't offer to send again. The card of an earlier reply says that asking again removes
+the messages after it. The card goes when you send again or open another chat. Only the latest
 failure is shown, and it isn't saved.
 
 ### Permission cards

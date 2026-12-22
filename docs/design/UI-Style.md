@@ -182,8 +182,8 @@ glyph is Stop, on the solid Send button.
 - **Failure cards** (`EnigmaFailureCard`, words in `ReplyFailure`). One serif sentence
   says what failed. The route line under it draws `●` and `○` with what happened between
   them, then says where the message is, only when that's known. Then a note, and outlined answers with
-  **Answer on this Mac** first. With no reply above it, the character stands on the
-  card's ledge. No red and no warning icon: the character's `warning` amber is the only alarm,
+  **Answer on this Mac** first. The character stands on the card's ledge, except under
+  a reply with no text, where it is already beside the card. No red and no warning icon: the character's `warning` amber is the only alarm,
   and only for a fault, not for a limit, a sign-in or a rule.
 - **Chat notes** (`EnigmaChatNote`). A line about the chat starts at the left with one
   mark: `●` for what's so, `›` for something to do, `!` for a problem.
