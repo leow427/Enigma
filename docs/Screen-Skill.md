@@ -85,6 +85,7 @@ The ordinary model picker decides; there is no separate screenshot model.
 |---|---|---|
 | **Local** | Selected local model | Selected local model, if it supports images. Pixels never leave your Mac. |
 | **Cloud** | Selected cloud model | Selected cloud model, if it supports images and you've allowed uploads |
+| **Cloud**, with every free model out of usage | Selected local model, with a notice above the reply | Selected local model with the same notice, if it supports images |
 | **Auto** | Whichever model Auto picks | Auto's pick. If that's a cloud model that can't take the image, or uploads aren't allowed, the selected local model is used instead when it supports images. |
 
 To read images on your Mac, install a recommended text-and-image package in
@@ -228,7 +229,8 @@ The capture flow runs from the composer to the request:
    ` | ` between items side by side on a row, such as two windows; it's usable at 40+ non-whitespace
    characters and confidence 0.55 or higher.
 6. `AppShellView.submitScreenAttachment` (`Enigma/App/AppShellView.swift`) asks
-   `AutoRouter` for Auto's route, then `ScreenRoutingPolicy.decide`
+   `SendPlanner.screen` (`Enigma/App/SendPlanner.swift`), which asks `AutoRouter`
+   for Auto's route, then `ScreenRoutingPolicy.decide`
    (`Enigma/Screen/ScreenRoutingPolicy.swift`) returns `.text`, `.vision`,
    `.needsCloudPermission` or `.blocked`. `requiresVision` holds the visual
    keywords; `hasConfidentTextForLookup` allows short lookups (1–40 characters,

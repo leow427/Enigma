@@ -714,3 +714,152 @@ extension ComposerSubmissionTests {
     XCTAssertFalse(chips(.auto, local: nil))
   }
 }
+
+/// One table for where a send goes, whichever way it starts: chat, a screenshot or /compact.
+final class SendPlannerTests: XCTestCase {
+  /// Chooses its own tools, so chat goes through `submitNative`.
+  private static let flagged = LocalModel(id: "gemma", displayName: "Gemma", fileURL: URL(fileURLWithPath: "/tmp/gemma.gguf"),
+    catalogDescriptor: BundledLocalModels.models.first { $0.inferenceProfile == .gemma4_12B })
+  private static let unflagged = LocalModel(id: "qwen", displayName: "Qwen", fileURL: URL(fileURLWithPath: "/tmp/qwen.gguf"),
+    catalogDescriptor: BundledLocalModels.models.first { $0.inferenceProfile == .qwen35_2B })
+  private static let seeing = LocalModel(id: "sees", displayName: "Sees", fileURL: URL(fileURLWithPath: "/tmp/sees.gguf"),
+    visionConfiguration: LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                  serverExecutableURL: URL(fileURLWithPath: "/tmp/llama-server")))
+  private static let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
+  private static let out = "Free models are out until 9:00. Answered on this Mac."
+
+  private func planner(_ mode: ChatMode, local: LocalModel? = nil, provider: CloudProviderID = .anthropic,
+                       model: String = "claude-sonnet-4-6", autoCloud: AutoRouter.CloudConfiguration? = cloud,
+                       offline: Bool = false, native: Bool = true, out: String? = nil) -> SendPlanner {
+    SendPlanner(mode: mode, localModel: local, provider: provider, modelID: model, isOffline: offline, nativeToolsEnabled: native,
+                isCloudConfigured: { true }, autoCloud: { autoCloud }, freeModelsOutNotice: { out })
+  }
+
+  private func chat(_ planner: SendPlanner) -> SendPlanner.Chat { planner.chat(prompt: "hi", searchEnabled: false).send }
+
+  func testChatGoesWhereTheModeSays() {
+    guard case .native(let route) = chat(planner(.local, local: Self.flagged)) else { return XCTFail("local tools") }
+    XCTAssertEqual(route, Route(mode: .local, providerID: "local", modelID: "gemma", usesNetwork: false))
+    XCTAssertEqual(chat(planner(.local, local: Self.unflagged)), .local)
+    XCTAssertEqual(chat(planner(.local, local: Self.flagged, native: false)), .local)
+    guard case .native(let cloudRoute) = chat(planner(.cloud, local: Self.flagged)) else { return XCTFail("cloud tools") }
+    XCTAssertEqual(cloudRoute.mode, .cloud)
+    XCTAssertEqual(chat(planner(.cloud, provider: .openAI, model: "an-unreviewed-model")),
+                   .cloud(.openAI, modelID: "an-unreviewed-model"))
+    XCTAssertEqual(chat(planner(.auto, local: Self.flagged)), .auto(Self.cloud))
+  }
+
+  func testAutoLeavesTheCloudAloneOfflineOnlyWhenThisMacCanAnswer() {
+    XCTAssertEqual(chat(planner(.auto, local: Self.flagged, offline: true)), .auto(nil))
+    XCTAssertEqual(chat(planner(.auto, offline: true)), .auto(Self.cloud), "Its error says the network is down")
+    XCTAssertEqual(planner(.auto, local: Self.flagged, offline: true).compactRoute()?.mode, .local)
+    XCTAssertEqual(planner(.auto, offline: true).compactRoute()?.mode, .cloud)
+    guard case .send(let decision, .auto, nil) = planner(.auto, local: Self.seeing, offline: true).screen(picture()) else {
+      return XCTFail("a screenshot")
+    }
+    XCTAssertEqual(decision, .vision(Self.seeing.screenModel))
+    // Searching needs the cloud, which can't be reached: refused only if Auto still counts on it.
+    var search = picture()
+    search.prompt = "Search the web for this"
+    guard case .send(let searched, .auto, nil) = planner(.auto, local: Self.seeing, offline: true).screen(search) else {
+      return XCTFail("a screenshot to search for")
+    }
+    XCTAssertEqual(searched.model?.isLocal, true)
+  }
+
+  func testMessagesStartOnThisMacInAuto() {
+    XCTAssertEqual(planner(.auto, local: Self.flagged).messagesRoute(prompt: "who texted?")?.mode, .local)
+    XCTAssertEqual(planner(.local, local: Self.flagged).messagesRoute(prompt: "who texted?")?.mode, .local)
+    XCTAssertEqual(planner(.cloud, local: Self.flagged).messagesRoute(prompt: "who texted?")?.mode, .cloud)
+    XCTAssertNil(planner(.cloud, local: Self.flagged, native: false).messagesRoute(prompt: "who texted?"))
+  }
+
+  func testCompactUsesTheSelectedModel() {
+    XCTAssertEqual(planner(.local, local: Self.flagged).compactRoute()?.modelID, "gemma")
+    XCTAssertNil(planner(.local).compactRoute())
+    XCTAssertEqual(planner(.auto, local: Self.flagged).compactRoute()?.mode, .local)
+    XCTAssertEqual(planner(.auto).compactRoute(),
+                   Route(mode: .cloud, providerID: "anthropic", modelID: "claude-sonnet-4-6", usesNetwork: true, isAuto: true))
+    XCTAssertNil(planner(.auto, autoCloud: nil).compactRoute())
+    XCTAssertEqual(planner(.cloud, model: " claude-sonnet-4-6 ").compactRoute(),
+                   Route(mode: .cloud, providerID: "anthropic", modelID: "claude-sonnet-4-6", usesNetwork: true))
+    XCTAssertNil(planner(.cloud, local: Self.flagged, model: "  ").compactRoute())
+  }
+
+  /// Chat already did this; a screenshot and /compact were sent to a provider that would refuse them.
+  func testEverySendUsesThisMacWhileFreeModelsAreOut() {
+    let plan = planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out)
+      .chat(prompt: "hi", searchEnabled: false)
+    XCTAssertEqual(plan.send, .local)
+    XCTAssertEqual(plan.notice, Self.out)
+    // A model that chooses its own tools, as real free models do: the notice says this Mac, so the route must too.
+    let tools = planner(.cloud, local: Self.flagged, provider: .free, model: "gemini-3.6-flash", out: Self.out)
+      .chat(prompt: "hi", searchEnabled: false)
+    XCTAssertEqual(tools.send, .native(Route(mode: .local, providerID: "local", modelID: "gemma", usesNetwork: false)))
+    XCTAssertEqual(tools.notice, Self.out)
+    XCTAssertEqual(planner(.cloud, local: Self.seeing, provider: .free, model: "free", out: Self.out).compactRoute()?.mode, .local)
+    XCTAssertEqual(planner(.cloud, local: Self.seeing, provider: .free, model: "free", out: Self.out).screen(picture()),
+                   .send(.vision(Self.seeing.screenModel), mode: .local, notice: Self.out))
+    XCTAssertEqual(planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out).screen(text()),
+                   .send(.text(Self.unflagged.screenModel), mode: .local, notice: Self.out))
+
+    let noModel = planner(.cloud, provider: .free, model: "free", out: Self.out)
+    XCTAssertNil(noModel.chat(prompt: "hi", searchEnabled: false).notice, "Nothing here can answer")
+    XCTAssertEqual(noModel.compactRoute()?.mode, .cloud)
+    guard case .send(_, .cloud, nil) = planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out).screen(picture()) else {
+      return XCTFail("A text-only model can't stand in for one that sees")
+    }
+    XCTAssertEqual(planner(.local, local: Self.unflagged, out: Self.out).chat(prompt: "hi", searchEnabled: false).notice, nil)
+  }
+
+  func testAScreenshotFollowsItsModeAndConsent() {
+    var shot = picture()
+    XCTAssertEqual(planner(.cloud).screen(shot), .send(.needsCloudPermission, mode: .cloud, notice: nil))
+    shot.hasExplainedCloudPermission = true
+    guard case .send(.blocked, .cloud, nil) = planner(.cloud).screen(shot) else { return XCTFail("uploads turned off") }
+    shot.allowsCloudScreenshots = true
+    var disconnected = planner(.cloud)
+    disconnected.isCloudConfigured = { false }
+    guard case .send(.blocked, .cloud, nil) = disconnected.screen(shot) else { return XCTFail("not connected") }
+    guard case .send(.vision(let model), .cloud, nil) = planner(.cloud).screen(shot) else { return XCTFail("cloud vision") }
+    XCTAssertFalse(model.isLocal)
+    XCTAssertFalse(model.isAuto)
+    guard case .send(.vision(let picked), .auto, nil) = planner(.auto).screen(shot) else { return XCTFail("Auto's cloud") }
+    XCTAssertTrue(picked.isAuto, "Kept on the route for the free pool")
+    guard case .send(.blocked, .cloud, nil) = planner(.cloud, offline: true).screen(shot) else { return XCTFail("offline") }
+    guard case .refused = planner(.auto, autoCloud: nil).screen(shot) else { return XCTFail("no model at all") }
+  }
+
+  /// Auto keeps a chat that used files, or holds message text, on this Mac.
+  func testAnAutoScreenshotStaysHereWithAPrivateChat() {
+    var shot = text()
+    shot.prompt = "Explain this " + String(repeating: "in great detail ", count: 4_000)
+    shot.autoMayUse = { $0.mode != .cloud }
+    shot.filesStay = { $0.mode == .cloud }
+    XCTAssertEqual(planner(.auto).screen(shot), .refused(AutoRouter.localFilesStayNotice))
+    guard case .send(let decision, .auto, let notice) = planner(.auto, local: Self.unflagged).screen(shot) else {
+      return XCTFail("answered here")
+    }
+    XCTAssertEqual(decision.model?.isLocal, true)
+    XCTAssertEqual(notice, AutoRouter.localFilesStayNotice)
+    shot.filesStay = { _ in false }
+    XCTAssertEqual(planner(.auto).screen(shot), .refused(NativeToolsError.messageTextStays.localizedDescription))
+  }
+
+  /// Asking whether a provider is connected can reach the Keychain.
+  func testOnlyTheSendsThatNeedTheCloudAskAboutIt() {
+    var planner = planner(.local, local: Self.seeing)
+    planner.isCloudConfigured = { XCTFail("asked"); return true }
+    planner.autoCloud = { XCTFail("asked"); return nil }
+    planner.freeModelsOutNotice = { XCTFail("asked"); return nil }
+    XCTAssertEqual(chat(planner), .local)
+    XCTAssertEqual(planner.compactRoute()?.mode, .local)
+  }
+
+  /// Nothing readable, so the picture itself has to go.
+  private func picture() -> SendPlanner.Screenshot { SendPlanner.Screenshot(prompt: "What is this?", ocr: .empty) }
+
+  private func text() -> SendPlanner.Screenshot {
+    SendPlanner.Screenshot(prompt: "Summarize this", ocr: ScreenOCRResult(text: String(repeating: "Readable words. ", count: 10), confidence: 0.95))
+  }
+}
