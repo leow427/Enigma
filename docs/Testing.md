@@ -46,6 +46,25 @@ scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests \
   -test-iterations 10 -test-repetition-relaunch-enabled YES
 ```
 
+### Tests without windows
+
+Most tests need no window. To run only those, which leaves the screen and your
+typing alone:
+
+```sh
+scripts/verify-xcode.sh test --headless
+```
+
+It uses the `EnigmaHeadless` test plan, which is the whole suite less the classes
+and tests in its `skippedTests`, in random order. A new test is in it by default, except in a
+class that is skipped whole because most of its tests are about windows, such as
+`EnigmaMainWindowTests`: put logic that needs no window in another class.
+In that plan `WindowGuard` (in `EnigmaTests/AppUITestSupport.swift`) fails a test that
+shows a window and says to add it to `skippedTests`; a view that is only laid out or
+drawn to an image is fine. The plan is for quick local runs: the full `Enigma` plan,
+which CI runs, is still the check before a merge. The **headless** choice in the
+Stress tests workflow runs it on GitHub.
+
 ### Isolated test host
 
 The test host has the installed app's bundle ID, so by default it could share the
@@ -134,6 +153,8 @@ class or test. With the GitHub CLI:
 ```sh
 gh workflow run stress.yml -f runs=6 -f only-testing=EnigmaTests/ScreenViewTests
 ```
+
+`-f headless=true` runs only the tests that show no window, in random order.
 
 `-f thread-sanitizer=true` reports data races instead of flakiness. It makes
 tests several times slower, so give it a class without UI, such as

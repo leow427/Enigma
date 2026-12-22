@@ -63,6 +63,8 @@ final class GuidedTour: ObservableObject {
   private var typing: Task<Void, Never>?
   private var playing: Task<Void, Never>?
   private var lastAdvance = Date.distantPast
+  /// Replaced in tests, which would otherwise wait between presses.
+  var now: () -> Date = { Date() }
   private var newChatObserver: NSObjectProtocol?
   private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -187,8 +189,8 @@ final class GuidedTour: ObservableObject {
   /// Finishes the typing, takes the step, or moves on. Returns what the window should do.
   func advance() -> Action? {
     // The composer and the card's button can both see one Return.
-    guard Date().timeIntervalSince(lastAdvance) > 0.25 else { return nil }
-    lastAdvance = Date()
+    guard now().timeIntervalSince(lastAdvance) > 0.25 else { return nil }
+    lastAdvance = now()
     switch beat {
     case .typing:
       finishTyping()

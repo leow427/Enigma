@@ -466,6 +466,23 @@ final class EnigmaWelcomeTests: XCTestCase {
   }
 
   @MainActor
+  func testASecondPressWithinTheDebounceIsIgnoredAndOneAfterItAdvances() throws {
+    let tour = GuidedTour()
+    var time = Date(timeIntervalSince1970: 1_000)
+    tour.now = { time }
+    defer { tour.end() }
+    tour.go(.newChat)
+    guard case .newChat? = tour.advance() else { return XCTFail("The first press takes the step") }
+    XCTAssertEqual(tour.beat, .finished)
+    time += 0.2
+    _ = tour.advance()
+    XCTAssertEqual(tour.stop, .newChat, "The composer and the card's button can both see one Return")
+    time += 0.1
+    _ = tour.advance()
+    XCTAssertNotEqual(tour.stop, .newChat)
+  }
+
+  @MainActor
   func testEndingTheTourMidSummonOpensNothing() async throws {
     let tour = GuidedTour()
     let summon = expectation(forNotification: .guidedTourSummon, object: nil)
@@ -474,8 +491,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     defer { tour.end() }
     tour.press()
     try await waitForUI("the summon step") { tour.currentStep?.kind == .summon && tour.beat == .ready }
-    // Return is taken once a quarter second.
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     XCTAssertEqual(tour.beat, .playing)
     // Between the two taps. A polling wait could miss it: Reduce Motion has no pauses.

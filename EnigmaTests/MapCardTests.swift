@@ -132,12 +132,14 @@ final class MapCardTests: XCTestCase {
 
   func testMapPlacesAreNeverSaved() throws {
     var message = ChatMessage(role: .assistant, content: "Café de Flore is near.")
-    message.mapPlaces = [Self.flore]
+    // Long enough that the chat's own saved times can't hold them by chance.
+    message.mapPlaces = [MapPlace(id: "flore", name: "Café de Flore", coordinate: SearchCoordinate(latitude: 48.8540123, longitude: 2.3326789),
+                                  distanceMeters: 320)]
     var session = ChatSession(title: "Cafes")
     session.messages = [message]
     let data = try JSONEncoder().encode([session])
     let json = String(decoding: data, as: UTF8.self)
-    for secret in ["mapPlaces", "48.85", "2.33", "flore"] {
+    for secret in ["mapPlaces", "48.8540123", "2.3326789", "flore"] {
       XCTAssertFalse(json.contains(secret), secret)
     }
     let decoded = try JSONDecoder().decode([ChatSession].self, from: data)

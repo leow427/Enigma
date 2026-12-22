@@ -4,12 +4,20 @@ import SwiftUI
 import XCTest
 @testable import Enigma
 
+/// The config file an opt-in check reads, from `TEST_RUNNER_<name>`. Its report goes beside it.
+private func smokeConfig(_ name: String) throws -> (config: URL, report: URL) {
+  guard let path = ProcessInfo.processInfo.environment[name], !path.isEmpty else {
+    throw XCTSkip("Optional real-model test: set TEST_RUNNER_\(name) to a config file, as docs/Screen-Skill.md says.")
+  }
+  let config = URL(fileURLWithPath: path)
+  return (config, config.deletingPathExtension().appendingPathExtension("result.txt"))
+}
+
 /// Opt-in hardware smoke test. Never downloads models or changes the user's installed library.
 @MainActor
 final class ScreenNativeSmokeTests: XCTestCase {
   func testInstalledGemmaThinkingAndOrdinaryReply() async throws {
-    let config = URL(fileURLWithPath: "/tmp/AI-Spotlight-Thinking-Smoke.json")
-    guard FileManager.default.fileExists(atPath: config.path) else { throw XCTSkip("Optional installed Gemma thinking test") }
+    let (config, reportURL) = try smokeConfig("ENIGMA_THINKING_SMOKE")
     let model = try JSONDecoder().decode(LocalModel.self, from: Data(contentsOf: config))
     let runtime = LlamaServerVisionEngine()
     var report = ""
@@ -23,14 +31,11 @@ final class ScreenNativeSmokeTests: XCTestCase {
       }
       await runtime.unload()
     } catch { await runtime.unload(); throw error }
-    try report.write(toFile: "/tmp/AI-Spotlight-Thinking-Smoke-Result.txt", atomically: true, encoding: .utf8)
+    try report.write(to: reportURL, atomically: true, encoding: .utf8)
   }
 
   func testGGUFAndProjectorThroughProductionLocalVisionEngine() async throws {
-    let configURL = URL(fileURLWithPath: "/tmp/AI-Spotlight-Vision-Smoke.json")
-    guard FileManager.default.fileExists(atPath: configURL.path) else {
-      throw XCTSkip("Optional real-model test: provide /tmp/AI-Spotlight-Vision-Smoke.json as documented in docs/Screen-Skill.md.")
-    }
+    let (configURL, reportURL) = try smokeConfig("ENIGMA_VISION_SMOKE")
     struct Config: Decodable {
       let model: URL; let projector: URL; let server: URL
       let prompts: [String]?
@@ -84,7 +89,7 @@ final class ScreenNativeSmokeTests: XCTestCase {
     reports.append("Native benchmark: \(String(describing: metrics))")
     await runtime.unload()
     let report = "Production llama-server vision smoke test\n" + reports.joined(separator: "\n")
-    try report.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Vision-Smoke-Result.txt"), atomically: true, encoding: .utf8)
+    try report.write(to: reportURL, atomically: true, encoding: .utf8)
     let attachment = XCTAttachment(string: report)
     attachment.lifetime = .keepAlways
     add(attachment)
@@ -97,10 +102,7 @@ final class ScreenNativeSmokeTests: XCTestCase {
 @MainActor
 final class ScreenSearchNativeSmokeTests: XCTestCase {
   func testReadingQueryAndAnswerWithInstalledModels() async throws {
-    let configURL = URL(fileURLWithPath: "/tmp/AI-Spotlight-Screen-Search-Smoke.json")
-    guard FileManager.default.fileExists(atPath: configURL.path) else {
-      throw XCTSkip("Opt-in real-model check: see docs/Screen-Skill.md.")
-    }
+    let (configURL, reportURL) = try smokeConfig("ENIGMA_SCREEN_SEARCH_SMOKE")
     struct Config: Decodable { let modelsDirectory: URL; let modelID: String; let liveSearch: Bool? }
     let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: configURL))
     let store = LocalModelInstallationStore(modelsDirectory: config.modelsDirectory)
@@ -157,7 +159,7 @@ final class ScreenSearchNativeSmokeTests: XCTestCase {
       let queries = await search.queries
       let answer = chat.messages.last?.content ?? ""
       reports.append("Search: \(config.liveSearch == true ? "live Brave" : "fixed evidence")\nModel outputs: \(log.outputs)\nScreen: \(visible)\nOCR: \(ocr.text)\nQuestion: \(prompt)\nQueries: \(queries)\nPhases: \(phases)\nSeconds: \(Date().timeIntervalSince(start))\nAnswer: \(answer)\n")
-      try reports.joined(separator: "\n").write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Screen-Search-Smoke-Result.txt"), atomically: true, encoding: .utf8)
+      try reports.joined(separator: "\n").write(to: reportURL, atomically: true, encoding: .utf8)
       XCTAssertEqual(chat.state, .idle)
       XCTAssertEqual(queries.count, 1)
       XCTAssertTrue(queries.first?.localizedCaseInsensitiveContains(subject) == true)

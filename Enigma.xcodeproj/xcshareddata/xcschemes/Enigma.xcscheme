@@ -47,6 +47,9 @@
             reference = "container:Enigma.xctestplan"
             default = "YES">
          </TestPlanReference>
+         <TestPlanReference
+            reference = "container:EnigmaHeadless.xctestplan">
+         </TestPlanReference>
       </TestPlans>
       <Testables>
          <TestableReference

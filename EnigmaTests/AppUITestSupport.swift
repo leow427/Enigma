@@ -67,6 +67,25 @@ func waitForOpenMenuToTakeFocus(in hostingView: NSView, file: StaticString = #fi
   }
 }
 
+/// Waits for something that no view shows; for a view, `waitForUI` lays it out as well.
+@MainActor
+func waitUntil(_ condition: @MainActor () -> Bool, timeout: Duration = .seconds(10),
+               file: StaticString = #filePath, line: UInt = #line) async throws {
+  let deadline = ContinuousClock.now + timeout
+  while !condition() {
+    guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+}
+
+extension GuidedTour {
+  /// Moves the tour's clock past the quarter second in which it ignores a second press.
+  func letTheNextPressCount() {
+    let before = now
+    now = { before().addingTimeInterval(0.3) }
+  }
+}
+
 /// Whether a click on test control `name` would reach it rather than a view
 /// drawn over it, such as the composer while the chat list scrolls to its end.
 @MainActor
@@ -217,7 +236,10 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     XCTestObservationCenter.shared.addTestObserver(self)
   }
 
-  func testCaseWillStart(_ testCase: XCTestCase) { rememberDeveloperApp() }
+  func testCaseWillStart(_ testCase: XCTestCase) {
+    rememberDeveloperApp()
+    if WindowGuard.isOn { _ = WindowGuard(testCase) }
+  }
 
   func testCaseDidFinish(_ testCase: XCTestCase) {
     guard ApplicationDelegate.runsTestsInBackground, NSApp.isActive, let developerApp, !developerApp.isTerminated else { return }
@@ -229,6 +251,36 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     guard let frontmost = NSWorkspace.shared.frontmostApplication,
           frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
     developerApp = frontmost
+  }
+}
+
+/// Fails a test that shows a window in the EnigmaHeadless plan, whose runs must leave the
+/// developer's screen and typing alone. Such a test belongs in that plan's `skippedTests`.
+/// It can miss a window that never becomes key and goes before the run loop turns.
+@MainActor
+private final class WindowGuard {
+  static let isOn = ProcessInfo.processInfo.environment["ENIGMA_HEADLESS_TESTS"] == "1"
+  /// Already up, such as a window an earlier test failed for and left.
+  private let earlier = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+  private var shown: String?
+  private var observers: [any NSObjectProtocol] = []
+
+  init(_ testCase: XCTestCase) {
+    observers = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification].map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.look() }
+      }
+    }
+    testCase.addTeardownBlock { @MainActor [self] in
+      look()
+      observers.forEach(NotificationCenter.default.removeObserver)
+      if let shown { XCTFail("Showed a window (\(shown)). Add this test to skippedTests in EnigmaHeadless.xctestplan.") }
+    }
+  }
+
+  private func look() {
+    guard shown == nil else { return }
+    shown = NSApp.windows.first { $0.isVisible && !earlier.contains(ObjectIdentifier($0)) }.map { "\(type(of: $0))" }
   }
 }
 

@@ -234,7 +234,7 @@ final class AppCommandTests: XCTestCase {
     await fulfillment(of: [stays], timeout: 0.3)
     // Return or the card's New chat button takes the step first, then asks for the chat.
     tour.go(.newChat)
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     guard case .newChat = tour.advance() else { return XCTFail("Return at the new-chat stop asks for a new chat") }
     let staysAfterReturn = expectation(forNotification: .guidedTourFinishRequested, object: nil)
     staysAfterReturn.isInverted = true
@@ -244,7 +244,7 @@ final class AppCommandTests: XCTestCase {
     // A Return the send card opened too recently to count leaves the step waiting for the next one.
     tour.go(.messages)
     while let kind = tour.currentStep?.kind, kind != .approve { tour.stepFinished() }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     guard case .approveSend = tour.advance() else { return XCTFail("Return at the approval step approves the card") }
     XCTAssertEqual(tour.beat, .playing)
     tour.approvalIgnored()
