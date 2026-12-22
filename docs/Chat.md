@@ -54,6 +54,11 @@ The composer holds the message field ("Ask anything, or type / for commands"),
 any commands recognized from your wording, the **Mode and model** menu
 (**⌘K**), and **Send**.
 
+The field has its own undo steps, cleared when Enigma replaces the draft (a
+send, a command removed as files are attached), so **⌘Z** never reaches back
+into a message that has gone. Text still being composed with an input method is
+part of the draft, so **Send** sends all of it. Quotes and dashes stay as typed.
+
 Once a chat has started, a small line under the docked composer says how far to
 trust a reply. It follows the **● local** / **○ cloud** indicator: "Local models
 make more mistakes, especially with tools. Check important info." on this Mac,
