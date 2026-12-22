@@ -1128,8 +1128,8 @@ deleting, the performance check, but not downloads; `blocksChat` in
   reply).
 - The queue lives in memory only and is never saved; a message is saved only
   once it is sent, by the usual path.
-- ⌘N, the selection shortcut and switching chats erase the queue. ⌘N and the
-  selection shortcut keep clearing the draft too.
+- ⌘N, a captured selection and switching chats erase the queue. ⌘N and a captured
+  selection keep clearing the draft too, set aside for **Restore draft**.
 - A held queue counts as unsent work in `ChatReturnState`, so the 5-minute
   return to a new chat doesn't erase it.
 - Text typed between Send and acceptance stays in the field: fix the

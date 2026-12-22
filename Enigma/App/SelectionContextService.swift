@@ -36,6 +36,17 @@ struct SelectionPasteboardSnapshot {
   }
 }
 
+/// What the selection shortcut found, so it only replaces the open chat when it has something to show.
+enum SelectionCapture: Equatable {
+  case attached(ConversationContext)
+  /// Nothing to attach, with the line the main window shows if it keeps its chat instead.
+  case nothing(String)
+  /// Typing, clicking, scrolling or switching apps ended the capture.
+  case cancelled
+  /// The shortcut was pressed in one of Enigma's own windows.
+  case ownWindow
+}
+
 @MainActor
 final class SelectionContextService: ObservableObject {
   static let shared = SelectionContextService()
@@ -43,6 +54,8 @@ final class SelectionContextService: ObservableObject {
   @Published var notice: String?
   private var target: Target?
   private var capturedBounds: NSRect?
+  /// What the empty panel says when a capture attached nothing.
+  private var emptyPanelNotice: String?
   private struct Target {
     let contextID: UUID
     // Retaining the running application also lets us detect its termination;
@@ -55,6 +68,13 @@ final class SelectionContextService: ObservableObject {
   var canReplace: Bool { (target != nil || GuidedTour.shared.stop == .selection) && !isWorking }
   func discardTarget() { target = nil; capturedBounds = nil; notice = nil }
 
+  /// The panel opens without a selection, saying why. Until then the open chat keeps its
+  /// target: a capture that attached nothing may leave it as it was.
+  func beginWithoutSelection() {
+    discardTarget()
+    notice = emptyPanelNotice
+  }
+
   /// Structural lookups (focus, parents, roles, ranges) are quick or the app is busy.
   private static let messagingTimeout: Float = 0.15
   /// String reads can take longer for a large selection; one that times out falls through to ⌘C.
@@ -62,29 +82,34 @@ final class SelectionContextService: ObservableObject {
 
   /// One quick Accessibility read, then ⌘C in any app. Nothing waits for an app's
   /// accessibility tree: an app that doesn't answer at once is copied from instead.
-  func capture() async -> ConversationContext? {
-    guard !isWorking else { return nil }
+  func capture() async -> SelectionCapture {
+    guard !isWorking else { return .cancelled }
     isWorking = true
     defer { isWorking = false }
-    discardTarget()
-    var failureNotice = SelectionCaptureNotice.text(for: .noSource, appName: nil)
-    defer {
-      if target == nil && notice == nil { notice = failureNotice }
-    }
+    emptyPanelNotice = SelectionCaptureNotice.text(for: .noSource, appName: nil)
     let interaction = SelectionInteractionGuard()
     defer { interaction.stop() }
-    guard NSApp.keyWindow?.isKeyWindow != true, let app = NSWorkspace.shared.frontmostApplication,
-          app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
-    guard AXIsProcessTrusted() else {
-      notice = "Enable Accessibility using the button in this chat to attach selected text. This temporary chat is still ready."
-      return nil
+    let app = NSWorkspace.shared.frontmostApplication
+    guard NSApp.keyWindow?.isKeyWindow != true, app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+      return .ownWindow
     }
-    failureNotice = SelectionCaptureNotice.text(for: .nothingRead, appName: app.localizedName)
+    guard let app else { return .nothing(SelectionCaptureNotice.chatKept) }
+    guard AXIsProcessTrusted() else {
+      emptyPanelNotice = "Enable Accessibility using the button in this chat to attach selected text. This temporary chat is still ready."
+      return .nothing(SelectionCaptureNotice.chatKeptWithoutAccess)
+    }
+    emptyPanelNotice = SelectionCaptureNotice.text(for: .nothingRead, appName: app.localizedName)
     let mayCapture = {
       !Task.isCancelled && !interaction.interrupted && !IsSecureEventInputEnabled()
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
     }
-    guard mayCapture() else { return nil }
+    // Secure input, as in a password field, is nobody's doing: only what the person did cancels.
+    let missed = {
+      Task.isCancelled || interaction.interrupted
+        || NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier
+        ? SelectionCapture.cancelled : .nothing(SelectionCaptureNotice.chatKept)
+    }
+    guard mayCapture() else { return missed() }
     let started = ContinuousClock.now
     let application = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(application, Self.messagingTimeout)
@@ -107,7 +132,7 @@ final class SelectionContextService: ObservableObject {
     var text = outcome.selection?.text
     if text == nil {
       guard mayCapture(), let resend = SelectionCapturePolicy.copyResend(mayCopy: outcome.mayCopy, range: range,
-              inWebContent: outcome.inWebContent, bundleID: app.bundleIdentifier) else { return nil }
+              inWebContent: outcome.inWebContent, bundleID: app.bundleIdentifier) else { return missed() }
       usedCopy = true
       text = await SelectionCopyTransaction.perform(board: .general, resend: resend, mayContinue: mayCapture,
         userCopied: { interaction.copied },
@@ -118,13 +143,14 @@ final class SelectionContextService: ObservableObject {
         },
         accept: { SelectionCapturePolicy.acceptsCopy(range: range, bundleID: app.bundleIdentifier, webCustomData: $0()) })
     }
-    guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, mayCapture() else { return nil }
+    guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, mayCapture() else { return missed() }
     guard text.utf8.count <= 256_000 else {
-      notice = "The selection is too large to attach. Select a smaller passage and try again."
+      emptyPanelNotice = SelectionCaptureNotice.tooLarge
       result = .tooLarge
-      return nil
+      return .nothing(SelectionCaptureNotice.tooLarge)
     }
     result = .attached
+    discardTarget()
     // A copy from an app with no readable focused element places the panel beside the pointer.
     switch outcome.selection?.source {
     case .focusedMarkers?:
@@ -137,7 +163,7 @@ final class SelectionContextService: ObservableObject {
     let context = ConversationContext(sourceName: app.localizedName ?? "Application", text: text)
     remember(context, from: app)
 
-    return context
+    return .attached(context)
   }
 
   func selectionBounds() -> NSRect? { capturedBounds }
@@ -575,6 +601,17 @@ enum SelectionCaptureNotice {
     case noSource
     /// The app was asked, but no selected text came back.
     case nothingRead
+  }
+
+  /// In the main window, when its chat had something unsent or running and stayed open.
+  static let chatKept = "No selected text was found, so this chat is unchanged."
+  static let chatKeptWithoutAccess =
+    "Enigma needs Accessibility to read selected text. Turn it on in Settings → Permissions. This chat is unchanged."
+
+  static let tooLarge = "The selection is too large to attach. Select a smaller passage and try again."
+  /// Whether a chat's notice is one of these, which the compact panel's hint row shows too.
+  static func keptChat(_ notice: String?) -> Bool {
+    [chatKept, chatKeptWithoutAccess, tooLarge].contains { $0 == notice }
   }
 
   static func text(for failure: Failure, appName: String?) -> String {

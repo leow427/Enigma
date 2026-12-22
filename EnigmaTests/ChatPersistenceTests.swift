@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -53,6 +54,67 @@ final class ChatPersistenceTests: XCTestCase {
     try Data("not json".utf8).write(to: root.appending(path: "chats.json"))
 
     XCTAssertEqual(store.load(), [])
+    XCTAssertEqual(try Data(contentsOf: store.unreadableCopyURL), Data("not json".utf8), "Kept for a repair")
+    try store.save([session])
+    XCTAssertEqual(store.load().map(\.title), [session.title])
+    XCTAssertEqual(try Data(contentsOf: store.unreadableCopyURL), Data("not json".utf8), "A later save leaves the copy")
+  }
+
+  func testOneUnreadableChatCostsOnlyItself() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    let chats = (0..<3).map { index in
+      ChatSession(title: "Chat \(index)", messages: [ChatMessage(role: .user, content: "Question \(index)")],
+                  lastActivityAt: Date(timeIntervalSince1970: 1_000 - Double(index)))
+    }
+    try store.save(chats)
+    let file = root.appending(path: "chats.json")
+    // As a later version's message role would look to this one.
+    var entries = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+    var messages = try XCTUnwrap(entries[1]["messages"] as? [[String: Any]])
+    messages[0]["role"] = "narrator"
+    entries[1]["messages"] = messages
+    let damaged = try JSONSerialization.data(withJSONObject: entries)
+    try damaged.write(to: file)
+
+    let loaded = store.load()
+    XCTAssertEqual(loaded.map(\.title), ["Chat 0", "Chat 2"])
+    XCTAssertEqual(try Data(contentsOf: store.unreadableCopyURL), damaged)
+    try store.save(loaded)
+    XCTAssertEqual(store.load().map(\.title), ["Chat 0", "Chat 2"])
+
+    let day: TimeInterval = 24 * 60 * 60
+    _ = store.load(now: Date(timeIntervalSinceNow: 6 * day))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: store.unreadableCopyURL.path))
+    _ = store.load(now: Date(timeIntervalSinceNow: 8 * day))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.unreadableCopyURL.path), "Gone after a week")
+  }
+
+  func testAHistoryThatCannotBeReadOnceIsStillThereNextTime() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    try store.save([ChatSession(title: "Fine", messages: [ChatMessage(role: .user, content: "Q")])])
+    let file = root.appending(path: "chats.json")
+    let saved = try Data(contentsOf: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    XCTAssertEqual(store.load(), [])
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    XCTAssertEqual(store.load().map(\.title), ["Fine"])
+
+    try store.save([ChatSession(title: "Newer")])
+    XCTAssertEqual(try Data(contentsOf: store.unreadableCopyURL), saved, "A save replaces the file, not its copy")
+  }
+
+  func testAReadableOrMissingHistoryLeavesNoCopy() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    XCTAssertEqual(store.load(), [])
+    try store.save([ChatSession(title: "Fine")])
+    XCTAssertEqual(store.load().count, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.unreadableCopyURL.path))
   }
 
   func testBundledModelManifestHasValidDownloadMetadata() throws {
@@ -135,6 +197,56 @@ final class ChatSessionWriterTests: XCTestCase {
       XCTAssertEqual(probe.snapshots.map { $0.map(\.title) }, [["Old"], latest.map(\.title)])
       XCTAssertEqual(probe.store.load().map(\.id), latest.map(\.id))
     }
+  }
+
+  /// What a quit writes: everything pending, whatever stage it had reached.
+  func testFlushSynchronouslyWritesTheNewestStateBeforeReturning() async {
+    let delay = ControlledChatSaveDelay()
+    let titles = Mutex<[String]>([])
+    let writer = ChatSessionWriter(sleep: { await delay.wait($0) }, write: { sessions in
+      titles.withLock { $0.append(contentsOf: sessions.map(\.title)) }
+    })
+    writer.flushSynchronously()
+    XCTAssertEqual(titles.withLock { $0 }, [], "Nothing pending")
+
+    writer.schedule { [ChatSession(title: "Waiting for its delay")] }
+    writer.flushSynchronously()
+    XCTAssertEqual(titles.withLock { $0 }, ["Waiting for its delay"])
+
+    // Saved in the same turn as the quit, so no task has run yet.
+    writer.schedule(immediately: true) { [ChatSession(title: "Claimed")] }
+    writer.flushSynchronously()
+    XCTAssertEqual(titles.withLock { $0.last }, "Claimed")
+
+    // Until that write is over a newer save waits, so let it end before starting the next.
+    await writer.waitForPendingWrites()
+    writer.schedule(immediately: true) { [ChatSession(title: "Being written")] }
+    writer.schedule(immediately: true) { [ChatSession(title: "Newest")] }
+    writer.flushSynchronously()
+    XCTAssertEqual(titles.withLock { Array($0.suffix(2)) }, ["Being written", "Newest"])
+
+    await writer.waitForPendingWrites()
+    XCTAssertEqual(titles.withLock { $0.last }, "Newest", "Nothing older is written afterwards")
+    XCTAssertEqual(titles.withLock { $0.count }, 4)
+    await delay.release()
+  }
+
+  func testARunOfFailedSavesIsLoggedOnceAndSoIsItsEnd() {
+    let events = Mutex<[String]>([])
+    let fails = Mutex(true)
+    let writer = ChatSessionWriter(log: { message, error in
+      events.withLock { $0.append("\(message)\(error == nil ? "" : " (error)")") }
+    }, write: { _ in
+      if fails.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+    })
+    for failing in [true, true, false, false, true] {
+      fails.withLock { $0 = failing }
+      writer.schedule(immediately: true) { [ChatSession(title: "Private title")] }
+      writer.flushSynchronously()
+    }
+    XCTAssertEqual(events.withLock { $0 }, [
+      "Chat history could not be saved (error)", "Chat history is saving again", "Chat history could not be saved (error)",
+    ])
   }
 
   private func makeProbe(blockFirst: Bool = false) -> ChatArchiveWriteProbe {
@@ -363,6 +475,23 @@ final class ChatTitleTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertFalse(chat.messageQueue.isEmpty)
     XCTAssertTrue(engine.titleRequests.isEmpty, "The queued message sends next, and would only cancel it")
+  }
+
+  /// The title of a saved chat lands while a temporary one is open: it's written, the temporary chat isn't.
+  func testATitleFinishingUnderATemporaryChatIsSaved() async throws {
+    let engine = TitleEngine(title: "Weekend trip to Lisbon", titleWaits: true)
+    let chat = await chat(engine)
+    try await reply(chat, Self.question)
+    try await waitUntil { engine.titleRequests.count == 1 }
+    let titled = try XCTUnwrap(chat.selectedSessionID)
+    await chat.sessionWriter.waitForPendingWrites()
+    chat.startGhostChat()
+    await engine.titleGate.open()
+    try await waitUntil { chat.sessions.first { $0.id == titled }?.title == "Weekend trip to Lisbon" }
+    await chat.sessionWriter.waitForPendingWrites()
+    let saved = ChatSessionStore(applicationSupportDirectory: root).load()
+    XCTAssertEqual(saved.map(\.id), [titled])
+    XCTAssertEqual(saved.map(\.title), ["Weekend trip to Lisbon"])
   }
 
   func testTemporaryChatsAreNotTitled() async throws {

@@ -300,6 +300,9 @@ final class LocalChatViewModel: ObservableObject {
     contextNotice = allowed ? SensitiveTools.backOn : installedModel.map { SensitiveTools.offNotice($0.displayName) }
   }
 
+  /// The selection shortcut found nothing to ask about, so this chat stayed open.
+  func selectionNotCaptured(_ notice: String) { contextNotice = notice }
+
   /// F10: the ghost button's temporary chat. Temporary like a selection's, but not a selection
   /// chat, so none of the selection's behaviour, such as the Accessibility card.
   func startGhostChat() {
@@ -375,7 +378,7 @@ final class LocalChatViewModel: ObservableObject {
     // It goes to the top of Recents, selected.
     sessions[index].lastActivityAt = .now
     openedSelectionChat = OpenedSelectionChat(id: id, isPrivate: false)
-    sortAndPersistSessions()
+    sortAndPersistSessions(changed: id)
     // Its first reply finished while it was temporary, so it's titled now (F38).
     if let pending = untitledTemporaryChat, pending.id == id, activeRequest == nil {
       titleInBackground(sessionID: id, route: pending.route)
@@ -563,7 +566,7 @@ final class LocalChatViewModel: ObservableObject {
       guard let index = self.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
       self.sessions[index].workspace = selection
       // Files on a chat with no messages are held in memory only.
-      if !self.isUnsaved(self.sessions[index]) { self.persistSessions() }
+      if !self.isUnsaved(self.sessions[index]) { self.persistSessions(changed: sessionID) }
     }
     selectionSettingsObservation = selectionEditingSettings.$automaticallyReplace.dropFirst().sink { [weak self] enabled in
       guard !enabled, let self else { return }
@@ -1383,6 +1386,7 @@ final class LocalChatViewModel: ObservableObject {
     guard let index = sessions.firstIndex(where: { $0.id == sessionID }),
           let question = sessions[index].messages.lastIndex(where: { $0.role == .user }) else { return }
     sessions[index].messages[question].turnKind = .messages
+    persistSessions(changed: sessionID)
   }
 
   /// Merges a search's sources onto the reply and saves them; a provider's are capped at `limit` (F30).
@@ -1395,7 +1399,7 @@ final class LocalChatViewModel: ObservableObject {
     if let limit { all = Array(all.prefix(limit)) }
     sessions[sessionIndex].messages[messageIndex].searchSources = all
     receiveActivity(.sourcesSelected(all), requestID: requestID)
-    persistSessions(immediately: false)
+    persistSessions(immediately: false, changed: sessionID)
   }
 
   /// The area a provider-search turn may send, looked up on the Mac (F30, spec §2a): only for a nearby
@@ -1545,7 +1549,7 @@ final class LocalChatViewModel: ObservableObject {
       sessions[sessionIndex].messages[messageIndex].content = ""
       sessions[sessionIndex].messages[messageIndex].searchSources = nil
       sessions[sessionIndex].messages[messageIndex].weatherCards = nil
-      persistSessions(immediately: false)
+      persistSessions(immediately: false, changed: sessionID)
     }
     replyPlaces[messageID] = nil
     pendingWeatherCards[messageID] = nil
@@ -1591,7 +1595,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     guard content != sessions[sessionIndex].messages[messageIndex].content else { return }
     sessions[sessionIndex].messages[messageIndex].content = content
-    persistSessions(immediately: false)
+    persistSessions(immediately: false, changed: proposals.sessionID)
   }
 
   /// F32: whether the selected chat's history may go to `route`. A chat holding message text
@@ -1616,7 +1620,7 @@ final class LocalChatViewModel: ObservableObject {
     guard toolPermissions.store.hasMessageText(session: sessionID),
           let index = sessions.firstIndex(where: { $0.id == sessionID }), sessions[index].holdsMessageText != true else { return }
     sessions[index].holdsMessageText = true
-    if !isUnsaved(sessions[index]) { persistSessions() }
+    if !isUnsaved(sessions[index]) { persistSessions(changed: sessionID) }
   }
 
   /// Ends what the permission cards granted for chats that are gone.
@@ -2247,7 +2251,7 @@ final class LocalChatViewModel: ObservableObject {
     let kept = Set(resend.saved.messages.map(\.id))
     sessions[index].messages.removeAll { !kept.contains($0.id) }
     sessions[index].lastActivityAt = resend.saved.lastActivityAt
-    sortAndPersistSessions()
+    sortAndPersistSessions(changed: resend.saved.id)
   }
 
   /// Stops the running request and holds the message queue. The returned
@@ -2336,6 +2340,9 @@ final class LocalChatViewModel: ObservableObject {
     return changes
   }
 
+  /// Everything not yet written, on this thread: the app quits as soon as this returns.
+  func saveBeforeQuit() { sessionWriter.flushSynchronously() }
+
   func applicationBecameActive() {
     scheduleIdleUnload()
   }
@@ -2402,7 +2409,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     sessions[index].append(message)
     if pendingUserMessage?.id == message.id { pendingUserMessage = nil }
-    sortAndPersistSessions()
+    sortAndPersistSessions(changed: sessionID)
   }
 
   private func append(_ fragment: String, to messageID: UUID, in sessionID: UUID) {
@@ -2418,7 +2425,7 @@ final class LocalChatViewModel: ObservableObject {
     sessions[sessionIndex].messages[messageIndex].content.append(fragment)
     sessions[sessionIndex].lastActivityAt = .now
     // Appending the assistant message already put this session first and applied retention.
-    persistSessions(immediately: false)
+    persistSessions(immediately: false, changed: sessionID)
   }
 
   /// A chat kept out of retention and of the saved file: the temporary chat,
@@ -2430,18 +2437,23 @@ final class LocalChatViewModel: ObservableObject {
     session.id == temporarySessionID || session.messages.isEmpty
   }
 
-  private func sortAndPersistSessions() {
+  private func sortAndPersistSessions(changed: UUID) {
     sessions.sort { $0.lastActivityAt > $1.lastActivityAt }
-    let retained = Set(sessions.filter { !isUnsaved($0) }
+    // The open chat and the changed one stay whatever their dates: after the clock moves back,
+    // ten others can look newer.
+    let saved = sessions.filter { !isUnsaved($0) }
+    let inUse = saved.filter { $0.id == selectedSessionID || $0.id == changed }
+    let retained = Set((inUse + saved.filter { !inUse.contains($0) })
       .prefix(ChatSessionStore.maximumRetainedSessions).map(\.id))
     let evicted = sessions.filter { !isUnsaved($0) && !retained.contains($0.id) }.map(\.id)
     sessions.removeAll { !isUnsaved($0) && !retained.contains($0.id) }
     endToolSessions(evicted)
-    persistSessions()
+    persistSessions(changed: changed)
   }
 
-  private func persistSessions(immediately: Bool = true) {
-    guard !isTemporaryChat else { return }
+  /// `changed` is the chat with something new to save, which may not be the open one.
+  private func persistSessions(immediately: Bool = true, changed: UUID) {
+    guard changed != temporarySessionID else { return }
     sessionWriter.schedule(immediately: immediately) { [weak self] in
       guard let self else { return nil }
       // A chat whose reply is being regenerated stays as it was until the new reply's first token (F3).
@@ -2784,6 +2796,7 @@ final class LocalChatViewModel: ObservableObject {
             if let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
                let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == message.id }) {
               sessions[sessionIndex].messages[index].content = response.formatted
+              persistSessions(changed: sessions[sessionIndex].id)
             }
           case .answer: break
           case nil: contextNotice = "The model could not prepare a revised-text card. Ask it to try again."
@@ -3117,7 +3130,7 @@ final class LocalChatViewModel: ObservableObject {
     guard let index = sessions.firstIndex(where: { $0.id == sessionID }),
           sessions[index].messages.contains(where: { $0.id == summary.throughMessageID }) else { return }
     sessions[index].summary = summary
-    persistSessions()
+    persistSessions(changed: sessionID)
   }
 
   /// The request a send prepared: its omitted-messages notice, and its usage for the context ring.
@@ -3227,7 +3240,7 @@ final class LocalChatViewModel: ObservableObject {
           log.record("Chat title not used")
           return
         }
-        persistSessions()
+        persistSessions(changed: sessionID)
         log.record("Chat title written")
       } catch is CancellationError {
         log.record("Chat title cancelled")

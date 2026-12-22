@@ -144,6 +144,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    // First, so nothing below can lose the last words of a reply.
+    // Without a panel, launch stopped before any chat was opened.
+    if !TestHost.isActive, panelController != nil { LocalChatViewModel.shared.saveBeforeQuit() }
     NotificationCenter.default.removeObserver(self)
     subscriptionRefreshTask?.cancel()
     panelShortcut?.stop()

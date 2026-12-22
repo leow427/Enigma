@@ -199,6 +199,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private var captureHiddenWindows: [NSWindow] = []
   private let now: @MainActor () -> Date
   private let chatState: @MainActor () -> ChatReturnState
+  private let captureSelection: @MainActor () async -> SelectionCapture
   /// When the user last hid the panel, for `ChatReturnPolicy`; nil while it's shown.
   private(set) var hiddenAt: Date?
   var isVisible: Bool { panel.isVisible && !isCapturingScreen }
@@ -213,8 +214,10 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     reduceMotion: @escaping @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
     visibleFrame: @escaping @MainActor (NSWindow) -> NSRect? = { $0.screen?.visibleFrame },
     now: @escaping @MainActor () -> Date = { .now },
-    chatState: (@MainActor () -> ChatReturnState)? = nil
+    chatState: (@MainActor () -> ChatReturnState)? = nil,
+    captureSelection: @escaping @MainActor () async -> SelectionCapture = { await SelectionContextService.shared.capture() }
   ) {
+    self.captureSelection = captureSelection
     self.sizeStore = sizeStore
     self.now = now
     // The window's own composer, so its unsent draft counts. Content given
@@ -330,20 +333,34 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     summonSelectionContext(orElse: { [weak self] in self?.show() })
   }
 
+  /// The selection shortcut. Only a captured selection replaces a chat with something unsent or
+  /// running; `orElse` is the summon shortcut's fallback, which opens the window as it was.
   func summonSelectionContext(orElse: (() -> Void)? = nil) {
     // During the tour's selection stop, ⌥⌥ takes its step instead of reading another app.
     if GuidedTour.shared.stop == .selection { GuidedTour.shared.shortcutPressed(); return }
     guard !isCapturingScreen, selectionInvocation == nil else { return }
     let cursor = NSEvent.mouseLocation
     let visible = (NSScreen.screens.first { NSMouseInRect(cursor, $0.frame, false) } ?? NSScreen.main)?.visibleFrame
-    selectionInvocation = Task { [weak self] in
+    selectionInvocation = Task { [weak self, captureSelection] in
       let service = SelectionContextService.shared
-      let context = await service.capture()
+      let capture = await captureSelection()
       guard let self else { return }
       defer { self.selectionInvocation = nil }
       guard !self.isCapturingScreen else { service.discardTarget(); return }
-      if context == nil, let orElse { service.discardTarget(); orElse(); return }
-      self.presentSelectionContext(context, cursor: cursor, selection: service.selectionBounds(), visible: visible)
+      if case .attached(let context) = capture {
+        self.presentSelectionContext(context, cursor: cursor, selection: service.selectionBounds(), visible: visible)
+        return
+      }
+      if let orElse { orElse(); return }
+      guard case .nothing(let notice) = capture else { return }
+      let chat = self.chatState()
+      guard chat.hasUnsentWork || chat.isBusy else {
+        service.beginWithoutSelection()
+        self.presentSelectionContext(nil, cursor: cursor, selection: nil, visible: visible)
+        return
+      }
+      self.show()
+      NotificationCenter.default.post(name: .selectionNotCaptured, object: notice)
     }
   }
 

@@ -122,6 +122,19 @@ struct AppShellView: View {
         }
         .transition(.opacity)
       }
+      if let held = screen.heldDraft, !guidedTour.isActive {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          EnigmaChatNote(held.text.isEmpty ? "Your screenshot was set aside." : "Your unsent message was set aside.")
+          Button("Restore draft") {
+            screen.restoreHeldDraft()
+            shell.isComposerFocused = true
+          }
+          .enigmaButtonStyle(.text)
+          .disabled(screen.isBusy)
+          .enigmaTestMarker("Restore draft")
+        }
+        .transition(.opacity)
+      }
       if let decision = localChat.screenRouteDecision {
         EnigmaChatNote(decision.status + (decision.sendsImage ? "" : " · Image not sent"), monospaced: true)
       }
@@ -298,13 +311,17 @@ struct AppShellView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .selectionContextRequested)) { notification in
       guard !welcomeSetup.isPresented else { return }
-      screen.clearDraft()
+      setDraftAside()
       shell.beginSelectionComposer(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.startTemporaryChat(context: notification.object as? ConversationContext)
     }
+    .onReceive(NotificationCenter.default.publisher(for: .selectionNotCaptured)) { notification in
+      guard !welcomeSetup.isPresented, let notice = notification.object as? String else { return }
+      localChat.selectionNotCaptured(notice)
+    }
     .onReceive(NotificationCenter.default.publisher(for: .newChatRequested)) { _ in
       guard !welcomeSetup.isPresented else { return }
-      screen.clearDraft()
+      setDraftAside()
       shell.startNewChat(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.newChat()
     }
@@ -464,7 +481,11 @@ struct AppShellView: View {
       if shell.sessionChanged(isTemporaryChat: localChat.isTemporaryChat) {
         NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
       }
-      if localChat.activeRequest == nil { screen.removeAttachment() }
+      // A screenshot stays with the draft, as its text does; a capture's error doesn't.
+      // Files left in the chat being opened take its place, as attaching them does.
+      if localChat.activeRequest == nil, screen.attachment == nil || localChat.files.selection != nil {
+        screen.removeAttachment()
+      }
     }
     .onChange(of: screenSettings.allowCloudScreenshots) { _, allowed in
       if !allowed, localChat.screenRouteDecision?.sendsImage == true, localChat.activeRequest?.route.mode == .cloud {
@@ -709,6 +730,12 @@ struct AppShellView: View {
     }
   }
 
+  /// Empties the composer for a new chat. A few words left in a selection's chat don't replace
+  /// the longer draft it set aside.
+  private func setDraftAside() {
+    screen.clearDraft(holding: !guidedTour.isActive && !(localChat.isSelectionChat && screen.heldDraft != nil))
+  }
+
   /// F10: the ghost button starts a temporary chat, reset as ⌘N resets a new chat; in one, it
   /// leaves it for an ordinary new chat.
   private func toggleTemporaryChat() {
@@ -716,7 +743,7 @@ struct AppShellView: View {
       NotificationCenter.default.post(name: .newChatRequested, object: nil)
       return
     }
-    screen.clearDraft()
+    setDraftAside()
     shell.startNewChat(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
     localChat.startGhostChat()
   }
@@ -822,7 +849,9 @@ struct AppShellView: View {
       hints: CompactPanelHints.hints(isResponding: localChat.activeRequest != nil),
       isTemporary: localChat.isTemporaryChat,
       // The details are hidden, so the hint row says when file edits and sending turn off or on (F27).
-      notice: SensitiveTools.isNotice(localChat.contextNotice) ? localChat.contextNotice : nil,
+      // It also says why a capture left this chat open.
+      notice: SensitiveTools.isNotice(localChat.contextNotice) || SelectionCaptureNotice.keptChat(localChat.contextNotice)
+        ? localChat.contextNotice : nil,
       selection: {
         EnigmaCompactSelectionLine(
           contexts: localChat.attachedContexts,
@@ -1339,7 +1368,7 @@ struct AppShellView: View {
     case .files(let prompt):
       localChat.submitFiles(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
         cloudModelID: cloudSettings.preferredModelID) {
-          draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: originalDraft)
+          acceptDraft(originalDraft)
         }
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
@@ -1360,7 +1389,7 @@ struct AppShellView: View {
       if let attachment = screen.attachment { submitScreenAttachment(attachment, recognizesCommands: recognizesCommands) }
     case .chat(let prompt, let searchEnabled):
       submitChat(prompt, searchEnabled: searchEnabled) {
-        draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: originalDraft)
+        acceptDraft(originalDraft)
       }
       rememberSentDraft(originalDraft)
     case .compact:
@@ -1444,6 +1473,12 @@ struct AppShellView: View {
     }
   }
 
+  /// A draft's message reached the chat. A question about a selection leaves a draft set aside for it.
+  private func acceptDraft(_ sent: String) {
+    draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: sent)
+    if !localChat.isSelectionChat { screen.forgetHeldDraft() }
+  }
+
   private func submitMessages(_ prompt: String) {
     defer { finishSendFromPanel() }
     let originalDraft = draft
@@ -1456,13 +1491,13 @@ struct AppShellView: View {
     if let route {
       // The permission card asks before any chat is read, so the one-time notice isn't needed.
       localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt))) {
-        draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: originalDraft)
+        acceptDraft(originalDraft)
       }
       return
     }
     localChat.submitMessages(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
       cloudModelID: cloudSettings.preferredModelID) {
-        draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: originalDraft)
+        acceptDraft(originalDraft)
       }
   }
 
@@ -1512,7 +1547,7 @@ struct AppShellView: View {
       localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: shell.selectedMode,
         searchEnabled: searchEnabled, allowsAutomaticSearch: false,
         cloudUploadAllowed: { screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission }) {
-          draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: originalDraft)
+          acceptDraft(originalDraft)
           if screen.attachment?.id == attachment.id { screen.removeAttachment() }
           shell.isComposerFocused = true
         }

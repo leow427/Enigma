@@ -497,6 +497,26 @@ final class RequestLifecycleTests: XCTestCase {
     }
   }
 
+  /// The clock was put back: ten chats look newer than the one being used now.
+  func testTheOpenChatIsKeptWhenEveryOtherLooksNewer() async throws {
+    let store = makeStore()
+    let limit = ChatSessionStore.maximumRetainedSessions
+    let tomorrow = Date(timeIntervalSinceNow: 24 * 60 * 60)
+    try store.save((0..<limit).map { index in
+      ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")], lastActivityAt: tomorrow.addingTimeInterval(Double(index)))
+    })
+    let stream = ControlledStream<String>()
+    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [stream]), sessionStore: store)
+    viewModel.submit("New question")
+    await fulfillment(of: [stream.started], timeout: 2)
+    await receive("New answer", from: stream, in: viewModel, expecting: "New answer")
+    await viewModel.stopStreaming()?.value
+    await viewModel.sessionWriter.waitForPendingWrites()
+    let open = try XCTUnwrap(viewModel.selectedSessionID)
+    XCTAssertEqual(viewModel.sessions.count, limit)
+    XCTAssertEqual(store.load().first { $0.id == open }?.messages.map(\.content), ["New question", "New answer"])
+  }
+
   func testTemporaryChatAndRetentionSurvivePendingArchiveWrites() async throws {
     let probe = ChatArchiveWriteProbe(store: makeStore(), blockFirst: true)
     defer { probe.release() }
