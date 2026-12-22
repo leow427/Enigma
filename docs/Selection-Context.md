@@ -233,9 +233,9 @@ What happens to the chat depends on
 The setting is read when the chat moves to the window; changing it later doesn't
 save or delete a chat that's already open.
 
-The question reaches the chat once its request is under way: with a text-only
-local model after the model has prepared it, with a vision-capable local model
-(every bundled one) when the reply's first words arrive, and with a cloud model
+The question reaches the chat once its request is under way: with an
+imported model after the model has prepared it, with a listed
+local model when the reply's first words arrive, and with a cloud model
 as soon as it's sent, or after the web search when it searches. Until then the
 chat is in Recents as an empty "New Chat" but isn't written to disk, and it
 doesn't count toward the ten saved chats. If the question fails or is stopped

@@ -938,7 +938,7 @@ final class LocalChatViewModel: ObservableObject {
     append(history.last!, to: sessionID)
     files.consumeSelection(for: fileTools.workspace)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
-    generationTask = Task { [weak self, fileInference, fileCodex, engine, files] in
+    generationTask = Task { [weak self, fileInference, fileCodex, files] in
       var failure: Error?
       do {
         try Task.checkCancellation()
@@ -1050,7 +1050,7 @@ final class LocalChatViewModel: ObservableObject {
     markMessageText(in: sessionID, destination: ToolDestination(route: route) ?? .thisMac)
     append(userMessage, to: sessionID)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
-    generationTask = Task { [weak self, fileInference, engine] in
+    generationTask = Task { [weak self, fileInference] in
       var failure: Error?
       do {
         try Task.checkCancellation()
@@ -1275,7 +1275,7 @@ final class LocalChatViewModel: ObservableObject {
     // Shown at once; it lands in the chat, and the draft clears, only once the request is under
     // way, as on plain turns. A failure before that keeps the draft.
     pendingUserMessage = userMessage
-    generationTask = Task { [weak self, fileInference, engine] in
+    generationTask = Task { [weak self, fileInference] in
       var failure: Error?
       do {
         try Task.checkCancellation()
@@ -2103,6 +2103,28 @@ final class LocalChatViewModel: ObservableObject {
             try Task.checkCancellation()
             guard owner.activeRequest?.id == active.id else { return }
             owner.receiveActivity(.phase(.thinking), requestID: active.id)
+            let accept = { @MainActor in
+              let session = owner.ensureSelectedSession()
+              acceptedSession = session
+              // The preview is UI-only; persistence still saves just the user's question.
+              var displayedMessage = userMessage
+              displayedMessage.imagePreview = attachment?.messagePreview
+              if let text = attachment?.ocrText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                displayedMessage.screenText = ScreenText(text: text, staysOnThisMac: target.isLocal)
+              }
+              owner.append(displayedMessage, to: session)
+              owner.append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: session)
+              owner.messagesFollowUpSessionID = nil
+              onAccepted()
+            }
+            // A question to an imported model joins the chat once the model has prepared it; every other
+            // waits for the reply's first word (docs/Selection-Context.md).
+            if localModel?.supportsVision == false {
+              owner.show(prepared)
+              accept()
+              try Task.checkCancellation()
+              guard owner.activeRequest?.id == active.id else { return }
+            }
             let output = try await owner.screenOutput(prepared, image: requestImage, target: target,
               localModel: localModel, activeID: active.id, cloudUploadAllowed: cloudUploadAllowed,
               temperature: searchEnabled ? 0.2 : 0.7,
@@ -2110,29 +2132,20 @@ final class LocalChatViewModel: ObservableObject {
             owner.show(prepared)
             owner.activeRequest = ActiveRequest(id: active.id, route: route,
                                                       modelDisplayName: owner.displayName(localModel?.displayName ?? target.id, on: route))
+            var hasText = false
             for try await fragment in output {
               try Task.checkCancellation()
               guard owner.activeRequest?.id == active.id else { return }
               guard !fragment.isEmpty else { continue }
               if acceptedSession == nil {
-                let session = owner.ensureSelectedSession()
-                acceptedSession = session
-                // The preview is UI-only; persistence still saves just the user's question.
-                var displayedMessage = userMessage
-                displayedMessage.imagePreview = attachment?.messagePreview
-                if let text = attachment?.ocrText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                  displayedMessage.screenText = ScreenText(text: text, staysOnThisMac: target.isLocal)
-                }
-                owner.append(displayedMessage, to: session)
-                owner.append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: session)
-                owner.messagesFollowUpSessionID = nil
-                onAccepted()
+                accept()
                 try Task.checkCancellation()
                 guard owner.activeRequest?.id == active.id else { return }
               }
+              hasText = true
               owner.append(fragment, to: responseID, in: acceptedSession!)
             }
-            guard acceptedSession != nil else {
+            guard hasText else {
               throw target.isLocal ? ReplyEndingError.empty : CloudProviderError.streamEndedUnexpectedly
             }
             break

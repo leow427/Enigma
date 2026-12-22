@@ -203,7 +203,6 @@ extension EnigmaLog {
     switch error {
     case .missingCurrentPrompt: "context-missingCurrentPrompt"
     case .oversizedPrompt: "context-oversizedPrompt"
-    case .invalidText: "context-invalidText"
     }
   }
 

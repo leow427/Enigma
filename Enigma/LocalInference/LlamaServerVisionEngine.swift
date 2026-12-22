@@ -69,6 +69,20 @@ enum LocalVisionModelValidation {
     }
   }
 
+  /// The most tokens a model file says it was trained on, or nil when it doesn't say near its start,
+  /// where the model's sizes come before its vocabulary.
+  static func trainedWindow(_ url: URL) -> Int? {
+    guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? file.close() }
+    // The end of the key ("llama.context_length"), then 4, which says its value is a 32-bit number.
+    let key = Data(".context_length".utf8) + Data([4, 0, 0, 0])
+    guard let start = try? file.read(upToCount: 1_024 * 1_024), let found = start.range(of: key) else { return nil }
+    let value = start[found.upperBound...].prefix(4)
+    guard value.count == 4 else { return nil }
+    let window = value.reversed().reduce(0) { $0 << 8 | Int($1) }
+    return window > 0 ? window : nil
+  }
+
   /// A GGUF by its first bytes, whatever its name says.
   static func validateGGUF(_ url: URL) throws {
     guard url.isFileURL, url.pathExtension.lowercased() == "gguf" else { throw LocalInferenceError.invalidModelFile }
@@ -274,7 +288,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
 
   private static func runtimeModel(_ model: LocalModel, session: LocalModelRuntimeSession) -> ScreenModel {
     ScreenModel(id: session.alias, provider: "llama.cpp", isLocal: true,
-                capabilities: model.screenModel.capabilities, visionProjectorPath: model.visionProjectorPath)
+                capabilities: model.screenModel.capabilities, visionProjectorPath: model.visionProjectorPath,
+                mayAlwaysThink: model.catalogDescriptor == nil)
   }
 
   /// `window` is the one the server gave the model, once it is loaded.
@@ -287,7 +302,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       throw LocalInferenceError.bridgeFailure("This legacy SmolVLM package cannot process images with its runtime. Install and select a recommended model in Settings → On this Mac. Your draft has been kept.")
     }
     if let image { try ScreenRequestGuard.validateImage(image) }
-    return ContextBudget(contextWindow: window ?? model.contextWindow, 
+    return ContextBudget(contextWindow: window ?? model.contextWindow,
                          outputTokens: outputTokens ?? ThinkCommand.localOutputTokens(messages), overheadTokens: 256)
   }
 
@@ -533,7 +548,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
            let properties = try? await toolJSON(path: "props", payload: .object([:]), session: session, method: "GET") {
           diagnostic["runtime_settings"] = properties["default_generation_settings"]
         }
-        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
+        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias, mayAlwaysThink: model.catalogDescriptor == nil,
           maximumTokens: fileMaximumTokens, cachePrompt: true)
         // Render and tokenize the exact tool-aware template before inference. This avoids silently
         // truncating a tool result or dropping the user's request when the agent reaches its budget.
@@ -628,7 +643,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           throw FileModeError.invalidArguments
         }
         let session = try await load(model, requestID: id)
-        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
+        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias, mayAlwaysThink: model.catalogDescriptor == nil,
           maximumTokens: maximumTokens, stream: true, cachePrompt: true, requiresTool: required != nil, temperature: temperature)
         let template = try await toolJSON(path: "apply-template", payload: payload, session: session, task: "request")
         guard let prompt = template["prompt"].string else {
@@ -739,7 +754,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       let session = try await load(model, requestID: id)
       switch request {
       case .tools(let messages, let tools):
-        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
+        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias, mayAlwaysThink: model.catalogDescriptor == nil,
                                                    maximumTokens: 1, cachePrompt: true)
         try beginReading(id: id)
         _ = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session, task: "warm-up")
@@ -844,7 +859,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     }
     if !model.supportsVision { try LocalVisionModelValidation.validateChatTemplate(model.fileURL) }
     guard let executable = LocalFileRuntime.executable(for: model) else {
-      throw LocalInferenceError.bridgeFailure(LocalFileToolsInstallation.neededText)
+      throw LocalInferenceError.bridgeFailure(model.catalogDescriptor == nil ? LocalFileToolsInstallation.neededText
+        : "This model's engine is missing. Reinstall the model in Settings → On this Mac.")
     }
     let port = try Self.availablePort()
     let session = LocalModelRuntimeSession(model: model, port: port, silenceLimit: silenceLimit)

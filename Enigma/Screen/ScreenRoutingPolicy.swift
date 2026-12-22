@@ -13,6 +13,8 @@ struct ScreenModel: Sendable, Equatable {
   let isLocal: Bool
   let capabilities: ModelInputCapabilities
   var visionProjectorPath: String? = nil
+  /// An imported model whose chat format may ignore being told not to think.
+  var mayAlwaysThink = false
   /// Auto picked this cloud model (F34); kept on the route for the free pool.
   var isAuto = false
   var supportsText: Bool { capabilities.supportsText }

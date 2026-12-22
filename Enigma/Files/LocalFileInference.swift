@@ -52,7 +52,7 @@ enum LocalFileRuntime {
 
   /// `cachePrompt` lets the server reuse what it read last: a chat's system prompt and tools, or
   /// a File Mode task's earlier steps. `stream` is for chat turns only.
-  static func payload(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], alias: String,
+  static func payload(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], alias: String, mayAlwaysThink: Bool = false,
                       maximumTokens: Int = 1_024, stream: Bool = false, cachePrompt: Bool = false,
                       requiresTool: Bool = false, temperature: Double = 0) throws -> CodexValue {
     let encoded = try JSONEncoder().encode(messages)
@@ -61,8 +61,9 @@ enum LocalFileRuntime {
       "tools": .array(tools.map(\.llama)), "tool_choice": .string(requiresTool ? "required" : "auto"), "parallel_tool_calls": .bool(false),
       "chat_template_kwargs": .object(["enable_thinking": .bool(thinks)]),
       "stream": .bool(stream), "max_tokens": .number(Double(maximumTokens)), "temperature": .number(temperature), "cache_prompt": .bool(cachePrompt)]
-    // Half the reply's tokens, so an answer always has room. Without /think, `enable_thinking` is enough.
-    if thinks { body["reasoning_budget_tokens"] = .number(Double(ThinkCommand.localThinkingTokens)) }
+    if let limit = ThinkCommand.localThinkingLimit(thinks: thinks, mayAlwaysThink: mayAlwaysThink, replyTokens: maximumTokens) {
+      body["reasoning_budget_tokens"] = .number(Double(limit))
+    }
     return .object(body)
   }
 
