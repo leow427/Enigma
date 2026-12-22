@@ -511,6 +511,37 @@ final class EnigmaCharacterTests: XCTestCase {
     XCTAssertLessThan(controller.model.bodyRadius, fullRadius * 0.5, "Replay shows the grow-in again")
   }
 
+  /// SwiftUI may never end a drag whose handle went with the stage.
+  @MainActor
+  func testADragEndsWithItsStage() {
+    let slot = mainSlot
+    let controller = EnigmaCharacterController(seed: 6)
+    controller.move(to: "main", .instant)
+    _ = controller.frame(at: 1, slots: ["main": slot], targets: [:], reduceMotion: false)
+    controller.beginDrag(at: slot.center)
+    controller.moveDrag(to: CGPoint(x: 300, y: 40))
+    XCTAssertTrue(controller.model.isDragging)
+    controller.stageDidDisappear()
+    XCTAssertFalse(controller.model.isDragging)
+    XCTAssertEqual(controller.model.position.x, slot.center.x, accuracy: 0.01)
+  }
+
+  /// The drag's handle also goes when only the slot does, as when its reply is scrolled away.
+  @MainActor
+  func testADragEndsWithItsSlot() async throws {
+    let slot = mainSlot
+    let controller = EnigmaCharacterController(seed: 6)
+    controller.move(to: "main", .instant)
+    _ = controller.frame(at: 1, slots: ["main": slot], targets: [:], reduceMotion: false)
+    controller.beginDrag(at: slot.center)
+    controller.moveDrag(to: CGPoint(x: 300, y: 40))
+    _ = controller.frame(at: 1.1, slots: [:], targets: [:], reduceMotion: false)
+    let deadline = ContinuousClock.now + .seconds(3)
+    while controller.isPresent, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertFalse(controller.isPresent)
+    XCTAssertFalse(controller.model.isDragging)
+  }
+
   @MainActor
   func testStageDrawsTheCharacterAtItsSlot() throws {
     for (appearance, palette) in [(EnigmaAppearance.paper, EnigmaPalette.paper), (.ink, .ink)] {

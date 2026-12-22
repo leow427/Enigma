@@ -103,7 +103,8 @@ final class LocalModelAdvisor: ObservableObject {
   }
 
   func refreshCatalog(force: Bool = false) async {
-    manifest = await updater.catalog(force: force)
+    let latest = await updater.catalog(force: force)
+    if latest != manifest { manifest = latest }
   }
 
   func recommendations(installedModels: [LocalModel]) -> LocalModelRecommendations {

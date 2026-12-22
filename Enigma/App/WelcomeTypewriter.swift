@@ -24,6 +24,7 @@ struct WelcomeTypewriter: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var shown = ""
   @State private var cursorOn = true
+  @State private var isWindowVisible = false
   static let target: EnigmaCharacterTargetID = "welcome.typewriter"
   static let examples = [
     "cafes near me",
@@ -66,7 +67,8 @@ struct WelcomeTypewriter: View {
     .enigmaCharacterTarget(Self.target)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Examples of what you can ask")
-    .task { await run() }
+    .background(EnigmaWindowVisibilityReader { isWindowVisible = $0 })
+    .task(id: isWindowVisible) { if isWindowVisible { try? await run() } }
   }
 
   /// The command in `accentText`, the rest in body text, as the composer shows them.
@@ -83,25 +85,28 @@ struct WelcomeTypewriter: View {
     return Text(text)
   }
 
-  private func run() async {
+  /// Until cancelled, as when the window is hidden; it starts over once the window is back.
+  private func run() async throws {
+    shown = ""
+    cursorOn = true
     if reduceMotion { shown = Self.examples[0]; return }
     var index = 0
-    while !Task.isCancelled {
+    while true {
       let example = Self.examples[index % Self.examples.count]
       for character in example {
         shown.append(character)
         self.character.key(towards: Self.target)
-        try? await Task.sleep(for: .milliseconds(Int.random(in: 45...95)))
+        try await Task.sleep(for: .milliseconds(Int.random(in: 45...95)))
       }
-      for _ in 0..<4 { cursorOn.toggle(); try? await Task.sleep(for: .milliseconds(350)) }
+      for _ in 0..<4 { cursorOn.toggle(); try await Task.sleep(for: .milliseconds(350)) }
       cursorOn = true
       self.character.token()
-      try? await Task.sleep(for: .milliseconds(500))
+      try await Task.sleep(for: .milliseconds(500))
       while !shown.isEmpty {
         shown.removeLast()
-        try? await Task.sleep(for: .milliseconds(18))
+        try await Task.sleep(for: .milliseconds(18))
       }
-      try? await Task.sleep(for: .milliseconds(300))
+      try await Task.sleep(for: .milliseconds(300))
       index += 1
     }
   }

@@ -52,5 +52,7 @@
   <string>v8eVXW9StSTDzjwlkuaazzNMrusqirn/+DFRzNEdGhw=</string>
   <key>SUScheduledCheckInterval</key>
   <integer>86400</integer>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
 </dict>
 </plist>

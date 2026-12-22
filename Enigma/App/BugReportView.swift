@@ -12,6 +12,8 @@ struct BugReportView: View {
   let close: () -> Void
   /// The email is open: the form stops floating over the mail app.
   let composed: () -> Void
+  /// What to start with next time, as the form changes; nil once the report has gone.
+  let keepDraft: (BugReport?) -> Void
   @State private var report: BugReport
   @State private var notice: String?
   @State private var logText = ""
@@ -29,10 +31,11 @@ struct BugReportView: View {
   static let sentNote = "Sent. Thank you for the report."
   static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead."
 
-  /// `draft` starts the form filled in, for tests.
+  /// `draft` starts the form filled in, as after closing it by mistake.
   init(chat: LocalChatViewModel, diagnostics: BugReport.Diagnostics, recipient: String?, endpoint: URL?,
        transport: CloudNetworkTransport = BugReportSender.transport, draft: BugReport = BugReport(),
-       close: @escaping () -> Void, composed: @escaping () -> Void = {}) {
+       close: @escaping () -> Void, composed: @escaping () -> Void = {},
+       keepDraft: @escaping (BugReport?) -> Void = { _ in }) {
     self.chat = chat
     self.diagnostics = diagnostics
     self.recipient = recipient
@@ -40,6 +43,7 @@ struct BugReportView: View {
     self.transport = transport
     self.close = close
     self.composed = composed
+    self.keepDraft = keepDraft
     var report = draft
     report.chatID = report.chatID ?? BugReport.defaultChatID(in: chat)
     _report = State(initialValue: report)
@@ -84,6 +88,7 @@ struct BugReportView: View {
     .enigmaMenuHost()
     .onExitCommand(perform: dismiss)
     .onDisappear { sending?.cancel() }
+    .onChange(of: report) { _, report in if !sent { keepDraft(report.kept) } }
     .onChange(of: report.includesLogs) { _, includes in logText = includes ? EnigmaLog.shared.text() : "" }
   }
 
@@ -180,6 +185,7 @@ struct BugReportView: View {
       sending = nil
       sent = delivered
       sendFailed = !delivered
+      if delivered { keepDraft(nil) }
       show(delivered ? Self.sentNote : Self.sendFailedNote)
     }
   }
@@ -192,6 +198,7 @@ struct BugReportView: View {
       return show("No mail app could open the report. Email it to \(recipient).")
     }
     show(Self.composedNote(recipient: recipient))
+    keepDraft(nil)
     composed()
   }
 

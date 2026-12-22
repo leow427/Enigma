@@ -14,7 +14,8 @@ a release with one script, `scripts/release.sh`. The design is in
   tried again the next day.
 - **Quiet downloads.** With automatic download on, a new version downloads in
   the background and installs when Enigma quits.
-- **Menu-bar items.** The Enigma menu has **Check for Updates…** at all times.
+- **Menu-bar items.** The Enigma menu has **Check for Updates…**, greyed out
+  while Sparkle is busy or an update waits to install.
   Once an update has downloaded, **Restart to Update to X** appears above it
   and installs and relaunches straight away. If Sparkle found an update but
   could not download it by itself (automatic download is off, or installing
@@ -37,7 +38,9 @@ a release with one script, `scripts/release.sh`. The design is in
 - **Settings → About.** One switch turns the daily check on or off.
   Another turns automatic download and install on or off; it is unavailable
   while checks are off. The **Version** row shows the version and build, when
-  Enigma last checked, and a **Check Now** button.
+  Enigma last checked, and a **Check Now** button. Once an update has
+  downloaded, it says "X is ready. Restart to update." instead, and the button
+  is off, since Sparkle doesn't look for another one until that installs.
 - **What's new?** After Enigma launches on a newer build than last time, an
   outlined **What's new?** button sits at the top right of the main window
   (VoiceOver: "What's new in Enigma X"). It opens the release notes, rendered
@@ -98,11 +101,12 @@ it runs and offers to move itself:
   reopens it, without copying.
 - **Replace confirmation.** If Applications already has an Enigma, a second
   alert names its version (and warns when it is newer). **Replace** quits that
-  copy if it is running and moves it to the Trash; **Cancel** keeps everything
-  as it was.
+  copy if it is running, sets it aside, and moves it to the Trash once the new
+  one is in its place. If anything fails, the old copy goes back; **Cancel** keeps
+  everything as it was.
 - **Quarantine removal.** A copy moved by anything other than Finder keeps
   `com.apple.quarantine` and would be translocated again. Enigma removes the
-  attribute from the installed copy; the user has already approved this
+  attribute from the new copy before touching an old one; the user has already approved this
   build, and the code signature is unchanged, so permissions carry over.
 - **Not Now and Don't ask again.** **Not Now** keeps Enigma running where it
   is, and the offer returns at the next launch. Checking **Don't ask again**,
@@ -169,7 +173,9 @@ the `.notice` cases in `EnigmaControlsTests` and the sheet's closing in
 
 Every update archive is signed with an EdDSA (Ed25519) key. Installed copies
 trust only archives signed with the key whose public half is `SUPublicEDKey` in
-`Info.plist`.
+`Info.plist`, and check that before unpacking one
+(`SUVerifyUpdateBeforeExtraction`). Sparkle reads the setting from the installed
+copy, so it protects every update after the one that brings it.
 
 1. Resolve the packages (any build does this). Sparkle's tools are in the
    DerivedData folder under
@@ -184,7 +190,9 @@ Losing the private key no longer strands installed copies once they run a
 Developer ID release. Sparkle lets one update change either the EdDSA key or
 the Apple code signing certificate, never both. So a release signed with the
 same Developer ID and a new key, with the new public key in `SUPublicEDKey`,
-moves them to the new key. Copies older than the first Developer ID release
+moves them to the new key. Because copies check an archive before unpacking it,
+that release's update must be the Developer ID-signed DMG: a zip carries no code
+signature of its own, so they would refuse it. Copies older than the first Developer ID release
 would still need a manual download.
 
 The first `release.sh` run on a Mac asks for keychain access to the key when

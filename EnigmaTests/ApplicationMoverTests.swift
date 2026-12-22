@@ -14,15 +14,17 @@ private final class MoverRecorder {
     self.trashFolder = trashFolder
   }
 
-  func mover() -> ApplicationMover {
+  func mover(fileManager: FileManager = .default) -> ApplicationMover {
     ApplicationMover(
+      fileManager: fileManager,
       trash: { [self] url in
         events.append("trash")
         if let trashError { throw trashError }
         trashed.append(url)
         try FileManager.default.createDirectory(at: trashFolder, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(
-          at: url, to: trashFolder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+        let item = trashFolder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+        try FileManager.default.moveItem(at: url, to: item)
+        return item
       },
       quitRunningCopy: { [self] url in
         events.append("quit")
@@ -32,6 +34,16 @@ private final class MoverRecorder {
 }
 
 private struct FakeTrashError: Error {}
+
+/// Fails the second rename: the new copy's, after the old one was set aside.
+private final class FailingRenames: FileManager {
+  private var renames = 0
+  override func moveItem(at source: URL, to destination: URL) throws {
+    renames += 1
+    guard renames != 2 else { throw CocoaError(.fileWriteUnknown) }
+    try super.moveItem(at: source, to: destination)
+  }
+}
 
 final class ApplicationMoverTests: XCTestCase {
   private var root: URL!
@@ -145,7 +157,7 @@ final class ApplicationMoverTests: XCTestCase {
     try mover.install(from: downloadedBundle, to: destination, replacingExisting: true)
 
     XCTAssertEqual(recorder.quit, [destination])
-    XCTAssertEqual(recorder.trashed, [destination])
+    XCTAssertEqual(recorder.trashed.map(\.lastPathComponent), ["Enigma.app"], "Under its own name")
     XCTAssertEqual(recorder.events, ["quit", "trash"])
     XCTAssertEqual(mover.existingVersion(at: destination), "0.10.1")
     XCTAssertEqual(try stagingItems(in: applications), [])
@@ -178,6 +190,43 @@ final class ApplicationMoverTests: XCTestCase {
     }
     XCTAssertEqual(mover.existingVersion(at: destination), "0.10.0")
     XCTAssertEqual(try stagingItems(in: applications), [])
+  }
+
+  func testARenameThatFailsPutsTheOldCopyBack() throws {
+    try makeBundle(at: destination, version: "0.10.0")
+    try makeBundle(at: downloadedBundle, version: "0.10.1")
+    let mover = recorder.mover(fileManager: FailingRenames())
+
+    XCTAssertThrowsError(try mover.install(from: downloadedBundle, to: destination, replacingExisting: true)) {
+      guard case .couldNotRename = $0 as? ApplicationMover.MoveError else {
+        return XCTFail("Expected couldNotRename, got \($0)")
+      }
+    }
+    XCTAssertEqual(recorder.trashed, [], "The old copy goes to the Trash last")
+    XCTAssertEqual(mover.existingVersion(at: destination), "0.10.0")
+    XCTAssertEqual(try stagingItems(in: applications), [])
+  }
+
+  func testAQuarantineFailureLeavesTheOldCopyAlone() throws {
+    try makeBundle(at: destination, version: "0.10.0")
+    try makeBundle(at: downloadedBundle, version: "0.10.1")
+    // A locked file keeps its attributes, and its copy is locked too.
+    let locked = downloadedBundle.appendingPathComponent("Contents/MacOS/Enigma")
+    setQuarantine(locked)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked.path) }
+
+    XCTAssertThrowsError(try recorder.mover().install(from: downloadedBundle, to: destination, replacingExisting: true)) {
+      guard case .couldNotClearQuarantine = $0 as? ApplicationMover.MoveError else {
+        return XCTFail("Expected couldNotClearQuarantine, got \($0)")
+      }
+    }
+    XCTAssertEqual(recorder.events, [], "The old copy neither quits nor moves")
+    XCTAssertEqual(recorder.mover().existingVersion(at: destination), "0.10.0")
+    for item in try stagingItems(in: applications) {
+      let binary = applications.appendingPathComponent(item + "/Contents/MacOS/Enigma")
+      try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: binary.path)
+    }
   }
 
   func testCopyFailureLeavesNoStagingItem() throws {

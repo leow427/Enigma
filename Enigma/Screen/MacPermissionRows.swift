@@ -62,43 +62,58 @@ enum MacPermission: String, CaseIterable {
   /// apply), then asks macOS: its dialog for Accessibility, Screen Recording,
   /// Contacts and Automation, the pane and Enigma in Finder for Full Disk Access.
   func turnOn() {
-    Self.resetEntry(self)
-    switch self {
-    case .accessibility: SelectionAccessibilityAccess.shared.requestAccess()
-    case .screenRecording:
-      // Adds Enigma to the list, so turning it on is one switch.
-      _ = CGRequestScreenCaptureAccess()
-      MacPermissionRows.openScreenSettings()
-    case .fullDiskAccess:
-      // macOS can't add an app to this list itself: the person drags Enigma in.
-      NSWorkspace.shared.open(MessagesPrivacyPane.fullDiskAccess.url)
-      NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-    case .contacts:
-      Task {
+    Task {
+      // Automation's state is known only once Messages is open, so it's reset there.
+      if self != .automation { await Self.resetEntry(self) }
+      switch self {
+      case .accessibility: SelectionAccessibilityAccess.shared.requestAccess()
+      case .screenRecording:
+        // Adds Enigma to the list, so turning it on is one switch.
+        _ = CGRequestScreenCaptureAccess()
+        MacPermissionRows.openScreenSettings()
+      case .fullDiskAccess:
+        // macOS can't add an app to this list itself: the person drags Enigma in.
+        NSWorkspace.shared.open(MessagesPrivacyPane.fullDiskAccess.url)
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+      case .contacts:
         let granted = (try? await CNContactStore().requestAccess(for: .contacts)) ?? false
         if !granted { NSWorkspace.shared.open(MessagesPrivacyPane.contacts.url) }
         NotificationCenter.default.post(name: .macPermissionChanged, object: nil)
+      case .automation: await Self.askToControlMessages()
       }
-    case .automation: Task { await Self.askToControlMessages() }
     }
   }
 
   /// Removes this permission's entry for Enigma. Never in a debug build,
   /// which shares the installed app's bundle ID and would clear its switches.
-  static func resetEntry(_ permission: MacPermission) {
+  static func resetEntry(_ permission: MacPermission) async {
     #if DEBUG
-    return
+    let mayReset = false
     #else
-    guard !TestHost.isActive, let id = Bundle.main.bundleIdentifier else { return }
+    let mayReset = !TestHost.isActive
+    #endif
+    guard mayReset, let id = Bundle.main.bundleIdentifier else { return }
+    await run(URL(fileURLWithPath: "/usr/bin/tccutil"), arguments: ["reset", permission.tccService, id])
+  }
+
+  /// Runs a tool to its end without holding up the window.
+  static func run(_ tool: URL, arguments: [String]) async {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-    process.arguments = ["reset", permission.tccService, id]
+    process.executableURL = tool
+    process.arguments = arguments
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
-    guard (try? process.run()) != nil else { return }
-    process.waitUntilExit()
-    #endif
+    await withCheckedContinuation { continuation in
+      process.terminationHandler = { _ in continuation.resume() }
+      do { try process.run() } catch {
+        process.terminationHandler = nil
+        continuation.resume()
+      }
+    }
   }
+
+  /// Only an entry that says no is cleared: a yes would be lost, and an unanswered one has no entry.
+  nonisolated static func shouldReset(status: OSStatus) -> Bool { status == OSStatus(errAEEventNotPermitted) }
 
   /// macOS asks about Automation only while Messages is open, so it opens
   /// hidden for the question and quits again if Enigma opened it.
@@ -110,7 +125,8 @@ enum MacPermission: String, CaseIterable {
       configuration.hides = true
       _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
-    // The answer waits on the person, so it's asked off the main thread.
+    // Off the main thread, since the answer waits on the person.
+    if shouldReset(status: await Task.detached { automationStatus(asking: false) }.value) { await resetEntry(.automation) }
     let status = await Task.detached { automationStatus(asking: true) }.value
     if status != noErr { NSWorkspace.shared.open(MessagesPrivacyPane.automation.url) }
     if !wasRunning {
@@ -144,14 +160,14 @@ enum PermissionUpdateCleanup {
   /// The permissions it cleared, for the card that asks to turn them on again.
   @MainActor
   static func run(defaults: UserDefaults, signer: String?, usedBefore: Bool,
-                  isGranted: (MacPermission) -> Bool?, reset: (MacPermission) -> Void) -> [MacPermission] {
+                  isGranted: (MacPermission) -> Bool?, reset: (MacPermission) async -> Void) async -> [MacPermission] {
     guard let signer, defaults.string(forKey: signerKey) != signer else { return [] }
     defaults.set(signer, forKey: signerKey)
     guard usedBefore else { return [] }
     // Automation can't be checked without opening Messages; it asks again on the next send.
     let cleared = [MacPermission.accessibility, .screenRecording, .fullDiskAccess, .contacts]
       .filter { isGranted($0) == false }
-    cleared.forEach(reset)
+    for permission in cleared { await reset(permission) }
     return cleared
   }
 
