@@ -53,6 +53,8 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(manager.locationRequests, 1)
     XCTAssertTrue(service.isAllowed)
     service.locationManager(manager, didFailWithError: CLError(.locationUnknown))
+    XCTAssertEqual(service.status, "Finding your location…", "Unknown for now isn't an answer")
+    service.locationManager(manager, didFailWithError: CLError(.network))
     do {
       _ = try await request.value
       XCTFail("A failed fix must fail the request")
@@ -81,8 +83,106 @@ final class WebSearchTests: XCTestCase {
     try await waitUntil { manager.locationRequests == 1 }
     XCTAssertEqual(manager.authorizationRequests, 1, "Answered: macOS isn't asked again")
     XCTAssertEqual(made, 1)
-    service.locationManager(manager, didFailWithError: CLError(.locationUnknown))
+    service.locationManager(manager, didFailWithError: CLError(.network))
     _ = try? await next.value
+  }
+
+  private func fix(_ latitude: Double, accuracy: CLLocationAccuracy, age: TimeInterval = 0) -> CLLocation {
+    CLLocation(coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: -87.63), altitude: 0,
+               horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: Date(timeIntervalSinceNow: -age))
+  }
+
+  private func locationService(_ manager: FakeLocationManager, settle: Duration = .seconds(60), addressTimeout: Duration = .seconds(60),
+                               address: @escaping @MainActor (CLLocation) async -> LocationService.Address? = { _ in .init(area: "Chicago, IL", city: "Chicago") })
+    -> LocationService {
+    manager.status = .authorizedAlways
+    return LocationService(defaults: makeDefaults(), makeManager: { manager }, settleTime: settle, addressTimeout: addressTimeout,
+                           address: address)
+  }
+
+  /// A Mac locates by Wi-Fi, to about 65 m: that's enough, without waiting for 10 m.
+  func testAGoodFixAnswersAtOnceAndOnlyTheRoundedPointIsLookedUp() async throws {
+    let manager = FakeLocationManager()
+    var lookedUp: [CLLocationDegrees] = []
+    let service = locationService(manager) { location in
+      lookedUp.append(location.coordinate.latitude)
+      return .init(area: "Chicago, IL", city: "Chicago")
+    }
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.8712, accuracy: 40, age: 200), fix(41.8781, accuracy: 65)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.8781)
+    XCTAssertEqual(location.city, "Chicago")
+    XCTAssertEqual(lookedUp, [41.88])
+  }
+
+  func testACoarseFixWaitsBrieflyForABetterOne() async throws {
+    let manager = FakeLocationManager()
+    let service = locationService(manager, settle: .milliseconds(100))
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.1, accuracy: 3_000)])
+    service.locationManager(manager, didUpdateLocations: [fix(41.2, accuracy: 500)])
+    service.locationManager(manager, didUpdateLocations: [fix(41.3, accuracy: 2_000)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.2, "The best of them")
+  }
+
+  func testTheTimeLimitUsesACoarseFixThatWasWaiting() async throws {
+    let manager = FakeLocationManager()
+    manager.status = .authorizedAlways
+    let service = LocationService(defaults: makeDefaults(), makeManager: { manager }, fixTimeout: .milliseconds(300),
+                                  settleTime: .seconds(60), address: { _ in nil })
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.2, accuracy: 500)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.2)
+  }
+
+  /// MapKit never calls back for a request that was cancelled. No network: it is cancelled before it starts.
+  func testACancelledAddressLookupEnds() async throws {
+    let ended = expectation(description: "The lookup ended")
+    let lookup = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      let address = await LocationService.liveAddress(CLLocation(latitude: 41.88, longitude: -87.63))
+      XCTAssertNil(address)
+      ended.fulfill()
+    }
+    await fulfillment(of: [ended], timeout: 5)
+    lookup.cancel()
+  }
+
+  func testASlowAddressLeavesTheCoordinates() async throws {
+    let manager = FakeLocationManager()
+    let service = locationService(manager, addressTimeout: .milliseconds(50)) { _ in
+      try? await Task.sleep(for: .seconds(60))
+      return nil
+    }
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.8781, accuracy: 65)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.8781)
+    XCTAssertNil(location.city)
+  }
+
+  func testQuestionsAskedTogetherShareOneRequest() async throws {
+    let manager = FakeLocationManager()
+    let service = locationService(manager)
+    let stopped = Task { try await service.currentLocation() }
+    let kept = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    stopped.cancel()
+    do {
+      _ = try await stopped.value
+      XCTFail("Expected cancellation")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    service.locationManager(manager, didUpdateLocations: [fix(41.8781, accuracy: 65)])
+    let location = try await kept.value
+    XCTAssertEqual(location.city, "Chicago")
+    XCTAssertEqual(manager.locationRequests, 1)
   }
 
   func testDeniedLocationFailsAtOnceWithoutAsking() async {
@@ -1165,6 +1265,43 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(results.first?.snippets, ["Fresh fact", "Second excerpt"])
   }
 
+  func testBraveSendsRecencyRegionAndLanguage() async throws {
+    let reply = Data(#"{"grounding":{"generic":[{"url":"https://example.com/a","snippets":["Fact"]}]}}"#.utf8)
+    func body(_ request: WebSearchRequest, _ region: SearchRegion) async throws -> [String: Any] {
+      let transport = SearchTransport(data: reply)
+      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport, region: region).search(request)
+      let requests = await transport.requests
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(requests.first?.httpBody)) as? [String: Any])
+    }
+    let news = try await body(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048), SearchRegion(country: "de", language: "de"))
+    XCTAssertEqual(news["freshness"] as? String, "pd")
+    XCTAssertEqual(news["country"] as? String, "DE")
+    XCTAssertEqual(news["search_lang"] as? String, "de")
+    // Brave refuses values it doesn't list, so they're left out.
+    let plain = try await body(WebSearchRequest(query: "news", maximumTokens: 2_048), SearchRegion(country: "is", language: "ga"))
+    for field in ["freshness", "country", "search_lang"] { XCTAssertNil(plain[field], field) }
+    for (country, language, code) in [("br", "pt", "pt-br"), ("pt", "pt", "pt-pt"), ("tw", "zh", "zh-hant"), ("no", "no", "nb")] {
+      XCTAssertEqual(BraveSearchClient.language(SearchRegion(country: country, language: language)), code)
+    }
+    // A long question keeps the city.
+    let long = try await body(WebSearchRequest(query: String(repeating: "word ", count: 60), city: "Chicago",
+      coordinate: SearchCoordinate(latitude: 41.88, longitude: -87.63), maximumTokens: 2_048), SearchRegion(country: "us", language: "en"))
+    let query = try XCTUnwrap(long["q"] as? String)
+    XCTAssertTrue(query.hasSuffix(" Approximate current location: Chicago"), query)
+    XCTAssertEqual(query.split(separator: " ").count, 50)
+  }
+
+  func testBraveSearchesOlderPagesWhenNothingIsThatRecent() async throws {
+    let transport = SearchTransport(data: Data(#"{"grounding":{"generic":[]}}"#.utf8))
+    do {
+      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+        .search(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048))
+      XCTFail("Expected no results")
+    } catch { XCTAssertEqual(error as? WebSearchError, .noResults) }
+    let bodies = await transport.requests.compactMap { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } }
+    XCTAssertEqual(bodies.map { $0.contains("freshness") }, [true, false])
+  }
+
   func testQueryLimitsAndCommandBoundaries() {
     XCTAssertEqual(BraveSearchClient.query(from: String(repeating: "word ", count: 70)).split(separator: " ").count, 50)
     XCTAssertEqual(BraveSearchClient.query(from: String(repeating: "ø", count: 500)).count, 400)
@@ -1308,7 +1445,11 @@ final class WebSearchTests: XCTestCase {
       WebSearchResult(source: WebSearchSource(title: name, url: URL(string: "https://\(name).example/")!),
                       snippets: [(0..<words).map { "w\($0)" }.joined(separator: " ")], site: name, kind: .article)
     }
-    let results = [result("long", words: 600), result("short", words: 20), result("mid", words: 300)]
+    var long = result("long", words: 600)
+    long.weatherCard = WeatherCardModel(place: "London", caption: "Now", code: 61, light: .day,
+      content: .now(temperature: 11, feelsLike: 8, high: 12, low: 7, rainChance: 80, wind: 24, hours: []))
+    long.places = [testPlace(1).place]
+    let results = [long, result("short", words: 20), result("mid", words: 300)]
     // 700 tokens ÷ 1.4 = 500 words: the short one keeps its 20, the other two share 480.
     let fitted = WebSearchExcerpts.fitted(results, maximumTokens: 700)
     let counts = fitted.map { TextWords.count(in: $0.snippets.joined()) }
@@ -1318,6 +1459,8 @@ final class WebSearchTests: XCTestCase {
     XCTAssertTrue(fitted[0].snippets[0].hasSuffix("w239"), "Cut at a word boundary")
     XCTAssertEqual(fitted[0].source, results[0].source)
     XCTAssertEqual(fitted[0].site, "long")
+    XCTAssertEqual(fitted[0].weatherCard, long.weatherCard, "A cut result keeps its card")
+    XCTAssertEqual(fitted[0].places, long.places)
     // Within the budget, nothing changes.
     XCTAssertEqual(WebSearchExcerpts.fitted(results, maximumTokens: 8_192), results)
   }
@@ -1813,6 +1956,30 @@ final class WebSearchTests: XCTestCase {
     }
   }
 
+  /// On a local server each measurement is two requests, before the reply can start.
+  func testFittingEvidenceTakesFewMeasurements() async throws {
+    for (window, text) in [(8_192, "Useful evidence. "), (16_384, "東京の天気は晴れです。"), (4_096, "Mixed 🌍 \"quoted\"\n"), (32_768, "a")] {
+      let results = (0..<8).map { index in
+        WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
+                        snippets: [String(repeating: text, count: 200 * (index + 1))])
+      }
+      let budget = ContextBudget(contextWindow: window, outputTokens: 512, overheadTokens: 256)
+      var calls = 0
+      let count: ([ChatMessage]) -> Int = { $0.reduce(0) { $0 + ($1.content.utf8.count + 3) / 4 + 16 } }
+      let question = ChatMessage(role: .user, content: "Question")
+      let grounded = try await WebSearchContext.prepare(messages: [question], results: results) {
+        calls += 1
+        return try ChatContextPreparer.prepare($0, budget: budget, countTokens: count)
+      }
+      let base = count([question]), limit = base + (budget.availableInputTokens - base) / 2
+      XCTAssertLessThanOrEqual(calls, 20, text)
+      XCTAssertLessThanOrEqual(grounded.prepared.inputTokenCount, limit, text)
+      // Room left over is room wasted, unless every excerpt is whole.
+      let whole = try decodedExcerpts(grounded).map { $0["text"]?.count ?? 0 }.reduce(0, +) == text.count * 200 * 36
+      XCTAssertTrue(whole || grounded.prepared.inputTokenCount > limit * 9 / 10, "\(text): \(grounded.prepared.inputTokenCount) of \(limit)")
+    }
+  }
+
   func testQuestionOutputAndImageReservesReduceEvidenceWithoutClassifyingQuestion() async throws {
     let results = (0..<10).map { index in
       WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
@@ -2169,6 +2336,6 @@ private final class FakeLocationManager: CLLocationManager {
   var locationRequests = 0
   override var authorizationStatus: CLAuthorizationStatus { status }
   override func requestWhenInUseAuthorization() { authorizationRequests += 1 }
-  override func requestLocation() { locationRequests += 1 }
+  override func startUpdatingLocation() { locationRequests += 1 }
   override func stopUpdatingLocation() {}
 }

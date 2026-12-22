@@ -34,12 +34,23 @@ function metaValue(...keys) {
 const jsonLDNodes = [];
 (function scanJSONLD() {
   if (typeof pageHTML !== "string") return;
-  const pattern = /<script\b[^>]*\btype\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script\s*>/gi;
-  let match;
+  // One pass forward: a single pattern for the whole element would search to the end of the page
+  // again for every tag that is never closed.
+  const opening = /<script\b/gi;
+  const closing = /<\/script\s*>/gi;
   let count = 0;
-  while ((match = pattern.exec(pageHTML)) !== null && count < MAX_JSONLD_BLOCKS) {
+  while (count < MAX_JSONLD_BLOCKS && opening.exec(pageHTML) !== null) {
+    const tagEnd = pageHTML.indexOf(">", opening.lastIndex);
+    if (tagEnd < 0) break;
+    const tag = pageHTML.slice(opening.lastIndex, tagEnd);
+    opening.lastIndex = tagEnd + 1;
+    if (!/\btype\s*=\s*["']?application\/ld\+json/i.test(tag)) continue;
+    closing.lastIndex = tagEnd + 1;
+    const end = closing.exec(pageHTML);
+    if (end === null) break;
+    opening.lastIndex = closing.lastIndex;
     count += 1;
-    const source = match[1];
+    const source = pageHTML.slice(tagEnd + 1, end.index);
     if (source.length > MAX_JSONLD_CHARACTERS) continue;
     let data;
     try {

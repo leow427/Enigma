@@ -84,9 +84,9 @@ enum WebSearchExcerpts {
     }
     return results.enumerated().map { index, result in
       guard words[index] > share else { return result }
-      return WebSearchResult(source: result.source,
-                             snippets: [prefix(result.snippets.joined(separator: "\n"), words: share)],
-                             site: result.site, published: result.published, kind: result.kind, places: result.places)
+      var cut = result
+      cut.snippets = [prefix(result.snippets.joined(separator: "\n"), words: share)]
+      return cut
     }
   }
 
@@ -158,72 +158,98 @@ enum WebSearchContext {
     let sourceCap = min(WebSearchLimits.tokensPerSource, payloadBudget / min(3, candidates.count))
     guard sourceCap > 0 else { throw WebSearchError.contextTooSmall }
 
-    var excerpts: [Excerpt] = []
-    var retained: [WebSearchSource] = []
-    var fullTexts: [[Character]] = []
-    var costs: [Int] = []
-    var count = empty.inputTokenCount
-
     func measure(_ excerpts: [Excerpt]) async throws -> Int {
       try Task.checkCancellation()
       do { return try await prepare([message(excerpts)]).inputTokenCount }
       catch ChatContextError.oversizedPrompt { return Int.max }
     }
 
+    // On a local server each measurement is two requests, so the few made here set how many tokens
+    // a byte takes, and the rest is worked out from that. Only what was measured to fit is sent.
+    let texts = all.map { Array($0.text) }
+
     // Seed as many ranked sources as fit before expanding any single excerpt.
     // Keep Unicode graphemes intact; short excerpts are retained in full.
-    for (result, full) in zip(candidates, all) {
-      let text = Array(full.text)
+    var seeds = try zip(all.indices, all).map { index, full in
       var excerpt = full
-      excerpt.id = excerpts.count + 1  // 1, 2, 3… over the excerpts that fit
-      excerpt.text = String(text.prefix(32))
-      let candidateCount = try await measure(excerpts + [excerpt])
-      guard candidateCount <= target else { continue }
-      let cost = max(0, candidateCount - count)
-      guard cost <= sourceCap else { continue }
-      excerpts.append(excerpt)
-      retained.append(result.source)
-      fullTexts.append(text)
-      costs.append(cost)
-      count = candidateCount
+      excerpt.text = String(texts[index].prefix(32))
+      return (index: index, excerpt: excerpt, bytes: try WebSearchExcerpts.encode([excerpt]).utf8.count)
     }
-    guard !excerpts.isEmpty else { throw WebSearchError.contextTooSmall }
-
-    // Fair-share growth, redistributing unused shares from short sources. Every
-    // candidate is measured with the actual prompt wrapper and model tokenizer.
-    for _ in 0..<excerpts.count + 1 {
-      let expandable = excerpts.indices.filter { excerpts[$0].text.count < fullTexts[$0].count && costs[$0] < sourceCap }
-      guard !expandable.isEmpty, count < target else { break }
-      let share = max(1, (target - count) / expandable.count)
-      var progressed = false
-      for index in expandable {
-        let allowance = min(share, sourceCap - costs[index], target - count)
-        guard allowance > 0 else { continue }
-        var low = excerpts[index].text.count
-        var high = fullTexts[index].count
-        var bestCount = count
-        while low < high {
-          let middle = low + (high - low + 1) / 2
-          var candidate = excerpts
-          candidate[index].text = String(fullTexts[index].prefix(middle))
-          let candidateCount = try await measure(candidate)
-          if candidateCount <= count + allowance {
-            low = middle
-            bestCount = candidateCount
-          } else { high = middle - 1 }
-        }
-        if low > excerpts[index].text.count {
-          excerpts[index].text = String(fullTexts[index].prefix(low))
-          costs[index] += max(0, bestCount - count)
-          count = bestCount
-          progressed = true
-        }
+    func numbered(_ excerpts: [Excerpt]) -> [Excerpt] {
+      excerpts.enumerated().map { number, excerpt in
+        var excerpt = excerpt
+        excerpt.id = number + 1  // 1, 2, 3… over the excerpts that fit
+        return excerpt
       }
-      if !progressed { break }
+    }
+    /// Tokens a byte takes; a typical English page's until something is measured.
+    var rate = 0.25
+    var count = Int.max
+    while !seeds.isEmpty {
+      count = try await measure(numbered(seeds.map(\.excerpt)))
+      let bytes = seeds.reduce(0) { $0 + $1.bytes }
+      if count < .max { rate = Double(max(1, count - empty.inputTokenCount)) / Double(bytes) } else { rate *= 2 }
+      func cost(_ bytes: Int) -> Int { Int((Double(bytes) * rate).rounded(.up)) }
+      let affordable = seeds.filter { cost($0.bytes) <= sourceCap }
+      if count <= target, affordable.count == seeds.count { break }
+      // One with an oversized title or link doesn't keep the others out; past that, the last go.
+      var left = target - empty.inputTokenCount
+      var kept: [(index: Int, excerpt: Excerpt, bytes: Int)] = []
+      for seed in affordable where cost(seed.bytes) <= left {
+        left -= cost(seed.bytes)
+        kept.append(seed)
+      }
+      seeds = kept.count == seeds.count ? Array(kept.dropLast()) : kept
+    }
+    guard !seeds.isEmpty else { throw WebSearchError.contextTooSmall }
+    let retained = seeds.map { candidates[candidates.index(candidates.startIndex, offsetBy: $0.index)].source }
+    var excerpts = numbered(seeds.map(\.excerpt))
+
+    // Then give the rest of the room out fairly, redistributing what short sources leave.
+    let sizes = seeds.map { seed in texts[seed.index].map(\.utf8.count) }
+    let seeded = seeds.map { min(32, texts[$0.index].count) }
+    let base = count
+    var kept = 0
+    for _ in 0..<6 {
+      let wants = seeds.indices.map { index in
+        min(sizes[index].dropFirst(seeded[index]).reduce(0, +),
+            max(0, Int(Double(sourceCap) / rate) - seeds[index].bytes))
+      }
+      let share = fairShare(of: Int(Double(target - base) / rate), among: wants)
+      var candidate = excerpts, added = 0
+      for index in seeds.indices {
+        var room = min(share, wants[index]), end = seeded[index]
+        while end < sizes[index].count, sizes[index][end] <= room {
+          room -= sizes[index][end]
+          added += sizes[index][end]
+          end += 1
+        }
+        candidate[index].text = String(texts[seeds[index].index].prefix(end))
+      }
+      guard added > kept else { break }
+      let measured = try await measure(candidate)
+      if measured <= target {
+        excerpts = candidate
+        kept = added
+        rate = max(0.01, Double(measured - base) / Double(added)) * 1.01
+      } else {
+        rate = max(rate * 1.03, measured == .max ? rate * 2 : Double(measured - base) / Double(added) * 1.01)
+      }
     }
     try Task.checkCancellation()
     let grounded = try message(excerpts)
     let prepared = try await prepare(Array(messages.dropLast()) + [grounded])
     return GroundedConversation(prepared: prepared, sources: retained)
+  }
+
+  /// The largest equal share of `total` when those that want less take only that.
+  private static func fairShare(of total: Int, among wants: [Int]) -> Int {
+    var left = max(0, total)
+    for (index, want) in wants.sorted().enumerated() {
+      let share = left / (wants.count - index)
+      guard want <= share else { return share }
+      left -= want
+    }
+    return wants.max() ?? 0
   }
 }

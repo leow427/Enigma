@@ -161,9 +161,10 @@ enum ArticleExtractorError: Error, Equatable {
   let timeout: Duration
   private let idleRelease: Duration
   private let clock: any Clock<Duration>
+  private let testScript: String?
   private var view: SealedWebView?
   private var busy = false
-  private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+  private var waiters: [(id: UUID, size: Int, continuation: CheckedContinuation<Void, any Error>)] = []
   private var idleTask: Task<Void, Never>?
   private var warmTask: Task<Void, Never>?
   private var created = 0
@@ -175,8 +176,10 @@ enum ArticleExtractorError: Error, Equatable {
   /// The most a blank load may hold the view.
   static let warmLoadLimit: Duration = .seconds(2)
 
+  /// `script` stands in for the bundled ones in tests.
   init(timeout: Duration = ArticleExtractor.defaultTimeout, idleRelease: Duration = ArticleExtractor.defaultIdleRelease,
-       clock: any Clock<Duration> = ContinuousClock()) {
+       clock: any Clock<Duration> = ContinuousClock(), script: String? = nil) {
+    testScript = script
     self.timeout = timeout
     self.idleRelease = idleRelease
     self.clock = clock
@@ -214,7 +217,7 @@ enum ArticleExtractorError: Error, Equatable {
 
   private func warm(_ view: SealedWebView) async {
     guard let rules = await Self.ruleList() else { return }
-    do { try await waitForTurn() } catch { return }
+    do { try await waitForTurn(size: 0) } catch { return }
     defer {
       endTurn()
       if !busy { scheduleIdleRelease() }
@@ -238,17 +241,18 @@ enum ArticleExtractorError: Error, Equatable {
     }
   }
 
-  /// One page at a time, in arrival order (D63); the time limit starts with this page's turn.
+  /// One page at a time, the shortest waiting page first, so a huge one doesn't hold up the rest;
+  /// the time limit starts with this page's turn (D63).
   func extract(html: String, url: URL) async throws -> ExtractedArticle {
     idleTask?.cancel()
     idleTask = nil
-    try await waitForTurn()
+    try await waitForTurn(size: html.utf8.count)
     defer {
       endTurn()
       if !busy { scheduleIdleRelease() }
     }
     try Task.checkCancellation()
-    guard let script = Self.script, let rules = await Self.ruleList() else { throw ArticleExtractorError.unavailable }
+    guard let script = testScript ?? Self.script, let rules = await Self.ruleList() else { throw ArticleExtractorError.unavailable }
     try Task.checkCancellation()
     let view = currentView()
     view.install(rules)
@@ -258,13 +262,17 @@ enum ArticleExtractorError: Error, Equatable {
     } catch {
       // A timed-out or cancelled script may still be running in the WebContent process, and a
       // crashed one has none: the view goes, and a fresh one warms up for the next page (D63, D78).
-      if self.view === view {
+      // A script that only threw has finished, so its view is as good as before.
+      if self.view === view, !(error is ScriptThrew) {
         discardView()
         warmUp()
       }
       throw Self.normalized(error)
     }
   }
+
+  /// The extraction script raised an exception and ended.
+  private struct ScriptThrew: Error {}
 
   /// Cancellation and Enigma's own errors as they are; anything else becomes `.scriptFailed`, so
   /// the pipeline falls back to the page's snippet (D78).
@@ -275,7 +283,7 @@ enum ArticleExtractorError: Error, Equatable {
 
   // MARK: Turns
 
-  private func waitForTurn() async throws {
+  private func waitForTurn(size: Int) async throws {
     guard busy else {
       busy = true
       return
@@ -286,7 +294,7 @@ enum ArticleExtractorError: Error, Equatable {
         if Task.isCancelled {
           continuation.resume(throwing: CancellationError())
         } else {
-          waiters.append((id, continuation))
+          waiters.append((id, size, continuation))
         }
       }
     } onCancel: {
@@ -299,13 +307,13 @@ enum ArticleExtractorError: Error, Equatable {
     waiters.remove(at: index).continuation.resume(throwing: CancellationError())
   }
 
-  /// Hands the view to the next waiter, which keeps `busy` set.
+  /// Hands the view to the shortest waiting page, the earliest of equals, which keeps `busy` set.
   private func endTurn() {
-    if waiters.isEmpty {
+    guard let next = waiters.indices.min(by: { waiters[$0].size < waiters[$1].size }) else {
       busy = false
-    } else {
-      waiters.removeFirst().continuation.resume()
+      return
     }
+    waiters.remove(at: next).continuation.resume()
   }
 
   // MARK: Running one page
@@ -333,6 +341,8 @@ enum ArticleExtractorError: Error, Equatable {
             view.evaluate(script, arguments: ["pageHTML": html], world: .world(name: Self.contentWorldName)) { result in
               switch result {
               case .success(let value as String): job.finish(.success(value))
+              case .failure(let error) where (error as? WKError)?.code == .javaScriptExceptionOccurred:
+                job.finish(.failure(ScriptThrew()))
               default: job.finish(.failure(ArticleExtractorError.scriptFailed))
               }
             }

@@ -123,8 +123,8 @@ Mac into one of three routes, from its wording alone:
   salmon" or "snow boots sale this week" aren't weather.
 - **Places** ("cafes near me", "nearest gas station", "ramen in Soho"): Apple Maps and a web search run
   side by side, and the places list comes first. Apple Maps looks within 5 km,
-  widening to 20 km when it finds fewer than 3 places, and returns at most 10,
-  with their category, address, distance, phone and website. If Apple Maps
+  widening to 20 km and then without a limit when it finds fewer than 3 places,
+  and returns the nearest 10 at most, with their category, address, distance, phone and website. If Apple Maps
   fails or finds nothing, the web results answer alone. For example,
   `/search cafe near me` takes this route. A question about places in general
   ("gym culture in Japan", "why did restaurants in Chicago close") is a web
@@ -429,11 +429,11 @@ and the answer.
 | DuckDuckGo | The query (commands removed, at most 50 words and 400 characters, your city for nearby questions), the region and language, Safari's user agent, your IP address | Every web search |
 | Wikipedia | The query, Enigma's user agent, your IP address | Every web search (not for today or this-week questions) |
 | Wikidata | The entity name the query rewrite wrote, or the title of the Wikipedia article the search found; Enigma's user agent; your IP address | Web searches about a named thing |
-| Google News | The first keyword query, the language and region codes, Enigma's user agent, your IP address. No cookies and no location: a search that carries your city skips Google News. No article link is followed. Nothing once you've blocked Google News | News and recency questions |
+| Google News | The first keyword query, the language and region codes, Enigma's user agent, your IP address. No cookies and no location: a search that carries your city skips Google News. No article link is followed, only a redirect to the same feed for your region. Nothing once you've blocked Google News | News and recency questions |
 | Result sites, up to 6 at a time; more when a read fails or the "enough?" check reads again | One GET each, over HTTPS, following up to 5 redirects, with no cookies, `Referer`, images, scripts or other subresources | Every web search |
 | Open-Meteo | Coordinates rounded to about 1 km, or a named place to geocode | Weather questions |
 | Apple (MapKit) | The place query and your approximate area or the named area; your coordinates rounded to about 1 km, to find your city; map tiles for the card's region | Places questions, and any nearby question |
-| Brave, only while a key is saved | The query and, for nearby questions, your city only; your key; your IP address | Web searches only |
+| Brave, only while a key is saved | The query and, for nearby questions, your city only; how recent the pages should be; your Mac's region and language, where Brave lists them; your key; your IP address | Web searches only; a second time without the date limit when nothing that recent is found |
 | The model's provider, on cloud routes | The excerpts, places list or forecast; for a nearby question, your exact location and places' distances measured from it | Every search a cloud model makes |
 
 - **The query.** Normally it's your current question, trimmed to 50 words and
@@ -496,7 +496,9 @@ and the answer.
 default. It's used only for a nearby question without a named place: places and
 weather near you. macOS asks for permission the first time, or when you choose
 **Turn on…** for Location in Settings → Permissions. The area is used for that
-question only, is not saved, and requests give up after 20 seconds (a minute
+question only and is not saved. A location within 100 m is used at once, otherwise
+the best one of the next 2 seconds; finding its city may take 2 seconds more, after
+which the answer goes on without it. Requests give up after 20 seconds (a minute
 while macOS's prompt waits for an answer). The
 model answering, local or cloud, can get your exact location: when Enigma
 searches for a nearby question, the model gets your area and exact
@@ -544,8 +546,11 @@ A web search on this Mac goes through these steps:
    results arriving, stopping once 5 pass the checks, or once 3 have passed and
    no other does for 0.7 seconds. Each page is fetched over
    HTTPS only (at most 3 MB and 5 redirects; addresses on your local network are
-   refused), and Readability extracts its text in a sealed WebKit view with
-   scripts, images and every other subresource blocked, within 0.8 seconds.
+   refused; the body of an error or a file that isn't text is never downloaded;
+   behind a proxy set in System Settings, a name this Mac can't look up is left
+   to the proxy), and Readability extracts its text in a sealed WebKit view with
+   scripts, images and every other subresource blocked, within 0.8 seconds,
+   the shortest waiting page first.
    Pages that are too short, walled, duplicates, in another language or off
    topic are dropped; stale pages count half for recency questions. When too
    few pages can be read, results' snippets stand in, up to 4 sources in all.

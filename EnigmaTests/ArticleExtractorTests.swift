@@ -353,6 +353,42 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertTrue(second.title.hasPrefix("Configuring the Lantern cache"), second.title)
   }
 
+  func testTheShortestWaitingPageGoesFirst() async throws {
+    let extractor = Self.patient()
+    let news = fixture("article-news.html"), docs = fixture("article-docs.html"), url = pageURL
+    let long = news.replacingOccurrences(of: "</body>", with: String(repeating: "<p>More of the same.</p>", count: 2_000) + "</body>")
+    var finished: [String] = []
+    let pages = [("first", news), ("long", long), ("short", docs)].map { name, html in
+      Task {
+        _ = try await extractor.extract(html: html, url: url)
+        finished.append(name)
+      }
+    }
+    for page in pages { try await page.value }
+    XCTAssertEqual(finished, ["first", "short", "long"])
+  }
+
+  /// A script that only threw has ended, so its view serves the next page.
+  func testAScriptExceptionKeepsTheView() async {
+    let extractor = ArticleExtractor(timeout: .seconds(10), script: "throw new Error('odd page');")
+    for _ in 0..<2 {
+      do {
+        _ = try await extractor.extract(html: "<p>x</p>", url: pageURL)
+        XCTFail("expected a failure")
+      } catch { XCTAssertEqual(error as? ArticleExtractorError, .scriptFailed) }
+    }
+    XCTAssertEqual(extractor.viewsCreated, 1)
+    XCTAssertFalse(extractor.isWarming)
+  }
+
+  /// Each unclosed tag used to search to the end of the page again.
+  func testUnclosedJSONLDTagsDoNotStallExtraction() async throws {
+    let tags = String(repeating: "<script type=\"application/ld+json\">", count: 600_000 / 35)
+    let html = fixture("article-news.html").replacingOccurrences(of: "</body>", with: tags + "</body>")
+    let article = try await ArticleExtractor(timeout: .seconds(3)).extract(html: html, url: pageURL)
+    XCTAssertEqual(article.title, "Harbor Council Backs Tidal Barrier Plan")
+  }
+
   /// Any error that isn't Enigma's own becomes a normal extraction failure, so a search falls
   /// back to the page's snippet (D78). No WebKit needed.
   func testForeignWebKitErrorBecomesExtractionFailure() {
