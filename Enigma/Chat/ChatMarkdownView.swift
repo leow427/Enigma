@@ -189,27 +189,30 @@ private struct ChatMarkdownBlockView: View {
       let code = ChatMarkdownStyle.displayedCode(block)
       let language = ChatMarkdownStyle.languageHint(block)
       let known = CodeLanguage(hint: language)
+      let copy = ChatCopyButton(label: "Copy code") {
+        ChatCopyPayload(plain: ChatCopy.copyableCode(code, language: language))
+      }
       VStack(spacing: 0) {
-        HStack(spacing: 8) {
-          if known == .shell {
-            Image(systemName: "terminal")
-              .font(EnigmaTypography.symbol(11))
+        if let language {
+          HStack(spacing: 8) {
+            if known == .shell {
+              Image(systemName: "terminal")
+                .font(EnigmaTypography.symbol(11))
+                .foregroundStyle(palette.textSecondary.color)
+                .accessibilityHidden(true)
+            }
+            Text(verbatim: language)
+              .font(EnigmaTypography.mono(11))
               .foregroundStyle(palette.textSecondary.color)
-              .accessibilityHidden(true)
+              .lineLimit(1)
+            Spacer(minLength: 0)
+            copy
           }
-          Text(verbatim: language ?? "")
-            .font(EnigmaTypography.mono(11))
-            .foregroundStyle(palette.textSecondary.color)
-            .lineLimit(1)
-          Spacer(minLength: 0)
-          ChatCopyButton(label: "Copy code") {
-            ChatCopyPayload(plain: ChatCopy.copyableCode(code, language: language))
-          }
+          .padding(.leading, 12)
+          .padding(.trailing, 4)
+          .padding(.vertical, 3)
+          EnigmaHairline()
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 4)
-        .padding(.vertical, 3)
-        EnigmaHairline()
         ScrollView(.horizontal) {
           Group {
             if let known {
@@ -223,10 +226,18 @@ private struct ChatMarkdownBlockView: View {
           .foregroundStyle(palette.textPrimary.color)
           .fixedSize(horizontal: true, vertical: true)
           .padding(12)
+          // Clear of the copy button once a long line is scrolled to its end.
+          .padding(.trailing, language == nil ? 28 : 0)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .accessibilityLabel("Code")
         .accessibilityValue(String(block.text.characters))
+      }
+      // Without a language there's no header, only the button over the code's corner.
+      .overlay(alignment: .topTrailing) {
+        if language == nil {
+          copy.background(palette.surface.color, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).padding(6)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(palette.surface.color, in: shape)
@@ -266,35 +277,40 @@ private struct ChatMarkdownBlockView: View {
 }
 
 /// A table on an opaque `surface` with a `border` edge and hairlines between
-/// rows. A wide table scrolls sideways rather than squeezing the reply.
+/// rows, as wide as its content. A table too wide for the reply scrolls sideways rather than squeezing it.
 private struct ChatMarkdownTable: View {
   let rows: [ChatMarkdown.TableRow]
   @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-    ScrollView(.horizontal) {
-      Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 7) {
-        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-          if index > 0 {
-            EnigmaHairline().gridCellUnsizedAxes(.horizontal)
-          }
-          GridRow {
-            ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
-              Text(ChatMarkdownStyle.styled(cell, palette: palette))
-                .font(ChatMarkdownStyle.tableFont)
-                .fontWeight(row.isHeader ? .semibold : .regular)
-                .foregroundStyle(palette.textPrimary.color)
-            }
+    ViewThatFits(in: .horizontal) {
+      grid
+      ScrollView(.horizontal) { grid }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+    .background(palette.surface.color, in: shape)
+    .enigmaEdge(shape)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var grid: some View {
+    Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 7) {
+      ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+        if index > 0 {
+          EnigmaHairline().gridCellUnsizedAxes(.horizontal)
+        }
+        GridRow {
+          ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+            Text(ChatMarkdownStyle.styled(cell, palette: palette))
+              .font(ChatMarkdownStyle.tableFont)
+              .fontWeight(row.isHeader ? .semibold : .regular)
+              .foregroundStyle(palette.textPrimary.color)
           }
         }
       }
-      .lineSpacing(3)
-      .padding(12)
     }
-    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(palette.surface.color, in: shape)
-    .enigmaEdge(shape)
+    .lineSpacing(3)
+    .padding(12)
   }
 }

@@ -10,15 +10,15 @@ enum SlashCommand: String, CaseIterable, Identifiable {
   var token: String { "/" + rawValue }
   var description: String {
     switch self {
-    case .search: "Search the web for this answer"
-    case .screen: "Capture all displays"
-    case .snapshot: "Select a screen region to capture"
-    case .think: "Think more deeply for this answer"
-    case .edit: "Revise selected text with your instructions"
-    case .translate: "Translate to English or a language you name"
-    case .messages: "Read, search, and send your Messages"
-    case .maps: "Find places with Apple Maps"
-    case .compact: "Summarize earlier messages to free up context"
+    case .search: "Search the web"
+    case .screen: "Ask about your whole screen"
+    case .snapshot: "Ask about part of your screen"
+    case .think: "Take longer, answer more carefully"
+    case .edit: "Rewrite the selected text"
+    case .translate: "Translate, into English by default"
+    case .messages: "Read, search and send Messages"
+    case .maps: "Find places in Apple Maps"
+    case .compact: "Shorten this chat to free up room"
     }
   }
 
@@ -31,8 +31,18 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     let commands: [SlashCommand]
   }
 
-  /// Every command, /search and /maps included: search needs no setup (spec §8).
-  static func available() -> [SlashCommand] { allCases }
+  /// What the list offers, most useful first. A command it leaves out still works when typed.
+  /// /search and /maps are always there: search needs no setup (spec §8).
+  static func available(hasSelection: Bool = false, hasChat: Bool = true) -> [SlashCommand] {
+    let offered = allCases.filter { $0 != .edit && ($0 != .compact || hasChat) }
+    return hasSelection ? [.edit, .translate] + offered.filter { $0 != .translate } : offered + [.edit]
+  }
+
+  /// Whether the draft is only the start of a command, like "/" or "/scr", with nothing to send yet.
+  static func isUnfinished(_ draft: String) -> Bool {
+    let word = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return word.hasPrefix("/") && !allCases.contains { $0.token == word } && allCases.contains { $0.token.hasPrefix(word) }
+  }
 
   // Quoted examples and code are literal. Requiring whitespace before a slash
   // avoids interpreting URLs, paths, and escaped commands as tool requests.

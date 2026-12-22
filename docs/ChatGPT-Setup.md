@@ -11,7 +11,7 @@ alternative; neither route falls back to the other.
    cloud?** step of welcome setup. Nothing needs to be
    installed first. If Enigma finds no Codex on this Mac, the row says that
    signing in the first time downloads Codex from OpenAI, and its size.
-   **Check sign-in status** shows **Checking…** while it runs and then always
+   Under **Having trouble?**, **Check sign-in status** shows **Checking…** while it runs and then always
    reports the result under the row: signed in as an account, not signed in
    (choose **Sign in**), not signed in with a note that **Sign in** downloads
    Codex from OpenAI and its size (when this Mac has no Codex yet; that isn't
@@ -178,7 +178,7 @@ next refresh.
 `/think` raises thinking capacity to at least Extra High for that message, or to
 the most the model offers.
 
-**Sign out** in the ChatGPT row signs Enigma out. Cloud sending then stays off
+**Sign out**, beside your account under the ChatGPT row, signs Enigma out. Cloud sending then stays off
 until you sign in again or choose another provider.
 
 ## Privacy and data handling

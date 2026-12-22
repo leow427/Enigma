@@ -173,7 +173,7 @@ read-only. Asking "translate this" in plain words gets the same defaults.
 **Replace text** pastes into whatever is currently selected (or at the insertion
 point) in the app the text came from, so moving the selection there first is
 fine. The panel steps aside, Enigma activates that app, sends one **⌘V** to it,
-then restores your clipboard and comes back. The card then says
+then restores your clipboard. Enigma stays hidden, so you see the edited text. The card then says
 **Replaced in** and the app's name. If the paste couldn't be sent, it says
 **Not replaced.**, why, and offers **Try again**. If the app has quit since, select
 the text again or copy the revised text.
@@ -202,11 +202,10 @@ you have moved on: summon it to see the card and the reason.
 An app that doesn't share its selection (see [Limitations](#limitations)) can't be
 checked this way, so there the paste goes to whatever is selected.
 
-After an automatic paste, Enigma stays hidden, as if you had pressed Escape, so
-you stay in your app looking at the edited text. Summon Enigma again to see the
-same chat. If a paste that was tried fails, Enigma comes back to show why, with the
-revised text and **Replace text** in a card. After
-you click **Replace text** yourself, Enigma comes back once the paste is sent.
+After a paste, automatic or your own **Replace text**, Enigma stays hidden, as if
+you had pressed Escape, so you stay in your app looking at the edited text. Summon
+Enigma again to see the same chat. If a paste that was tried fails, Enigma comes
+back to show why, with the revised text and **Replace text** in a card.
 
 ### Opening the chat in the main window
 
@@ -252,6 +251,10 @@ any route; the question is written only once it's in the chat.
 Reading the selection and pasting a replacement both need macOS **Accessibility**
 permission. Accessibility also lets **⌥⌃** work while another app is active. The
 backup shortcut **⌥⇧Space** opens the panel without it, but no text is captured.
+
+Click the selected text in the panel to read up to six lines of it, and again to
+close it. The panel's **!** button shows only while something needs you, such as a
+missing permission, an error or a question.
 
 Without permission the panel still opens a temporary chat, explains what's
 missing, and offers **Open Accessibility Settings…**. That button asks macOS for
@@ -459,7 +462,7 @@ selection may shape the query.
   `Enigma/App/EnigmaCompactPanelLogic.swift`. `AppShellView` (`Enigma/App/AppShellView.swift`)
   owns the state and actions; `ShellPresentation` (`Enigma/App/ShellPresentation.swift`)
   tracks whether the panel or the window layout is showing.
-- **Cards.** `SelectionRevisionCard`, `SelectionContextCard` and
+- **Cards.** `SelectionRevisionCard` and
   `AccessibilityNeededCard` are in `Enigma/Chat/SelectionCards.swift`.
 - **Chat and requests.** `LocalChatViewModel` (`Enigma/LocalInference/LocalChatViewModel.swift`)
   owns the temporary chat (`startTemporaryChat`, `openTemporaryChatInWindow`),

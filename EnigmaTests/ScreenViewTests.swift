@@ -166,6 +166,40 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertEqual(scroll.contentView.bounds.minY, 1000, accuracy: 1)
   }
 
+  /// Well above the end, a button goes back there, and the list follows again.
+  func testGoingBackToTheEndFollowsAgain() async throws {
+    let document = ConversationTestDocument(flipped: true)
+    document.frame = NSRect(x: 0, y: 0, width: 400, height: 1600)
+    let observer = ConversationScrollObserver.ObserverView()
+    let end = ChatEnd()
+    observer.end = end
+    observer.frame = document.bounds
+    document.addSubview(observer)
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    scroll.documentView = document
+    let window = NSWindow(contentRect: scroll.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = scroll
+    defer { window.contentView = nil }
+    observer.scrollToBottomIfFollowing()
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: 700))
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+    try await waitForScreenshotState { end.isAway }
+    XCTAssertFalse(observer.followsLatest)
+    // Close to the end on the way back is the end; the same place on the way up isn't.
+    let bottom = document.bounds.maxY - scroll.contentView.bounds.height
+    for (start, stop, follows) in [(CGFloat(700), bottom - 20, true), (bottom, bottom - 20, false)] {
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: start))
+      NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: stop))
+      NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+      XCTAssertEqual(observer.followsLatest, follows, "from \(start)")
+    }
+    observer.returnToTheEnd()
+    try await waitForScreenshotState { !end.isAway && abs(scroll.contentView.bounds.maxY - document.bounds.maxY) < 2 }
+    XCTAssertTrue(observer.followsLatest)
+  }
+
   func testStreamRevisionFollowsEvenWithoutObserverFrameChanges() async throws {
     let document = ConversationTestDocument(flipped: true)
     document.frame = NSRect(x: 0, y: 0, width: 400, height: 1600)
@@ -651,7 +685,7 @@ final class ScreenViewTests: XCTestCase {
       await Task.yield()
       view.layoutSubtreeIfNeeded()
       // Retargeted (CP8): /search and /maps are offered with no key.
-      XCTAssertEqual(field.completion?.commands, SlashCommand.allCases.filter { $0 != .compact })
+      XCTAssertEqual(field.completion?.commands, SlashCommand.available(hasChat: false))
       XCTAssertEqual(view.convert(field.bounds, from: field), composerFrame,
                      "Suggestions must not resize or move the compact composer")
       XCTAssertEqual(field.font?.pointSize, 15, "The composer's field is 15 pt at every width")

@@ -123,7 +123,7 @@ Deleting a file always asks first: **Delete this file?** with **Delete** and
 After a task changes files, a line above the composer shows **N files changed** and
 where, or the one attached file's name, with **Undo** and **Review**, and an **Earlier changes** menu for older tasks in
 the same chat. **Review** lists each file as Created, Edited or Deleted (a move
-shows as both), with **Undo Changes**. Opening an edited file shows the lines that
+shows as both), the first one open, with **Undo Changes** and **Done** (Return). Opening an edited file shows the lines that
 changed, with three unchanged lines around them; a new or deleted one shows its
 text. **Save Original…** saves the file as it was before the task, wherever you
 choose.

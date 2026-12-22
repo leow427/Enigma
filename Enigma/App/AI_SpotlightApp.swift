@@ -56,7 +56,9 @@ final class SettingsWindow: NSWindow {
 
 @MainActor
 final class SettingsWindowController: NSWindowController {
+  /// The smallest it gets, and how it first opens. It grows downward only.
   static let contentSize = NSSize(width: 820, height: 680)
+  static let heightKey = "settings.window.height"
   private let appearance: EnigmaAppearancePreference
   private var observations: Set<AnyCancellable> = []
 
@@ -73,7 +75,7 @@ final class SettingsWindowController: NSWindowController {
     self.appearance = appearance
     let window = SettingsWindow(
       contentRect: NSRect(origin: .zero, size: Self.contentSize),
-      styleMask: [.titled, .closable, .miniaturizable],
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered,
       defer: false
     )
@@ -94,9 +96,20 @@ final class SettingsWindowController: NSWindowController {
     window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.isReleasedWhenClosed = false
     window.contentView = contentView
+    window.minSize = frame.size
+    window.maxSize = NSSize(width: frame.width, height: .greatestFiniteMagnitude)
     super.init(window: window)
     apply(.chrome(appearance: appearance.appearance))
+    let height = Self.height(saved: EnigmaStorage.defaults.double(forKey: Self.heightKey), smallest: frame.height,
+                             screen: (window.screen ?? .main)?.visibleFrame.height)
+    if height > frame.height { window.setFrame(NSRect(origin: frame.origin, size: NSSize(width: frame.width, height: height)), display: false) }
     window.center()
+    NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: window)
+      .sink { notification in
+        guard let window = notification.object as? NSWindow else { return }
+        EnigmaStorage.defaults.set(Double(window.frame.height), forKey: Self.heightKey)
+      }
+      .store(in: &observations)
     // Published values arrive before they're stored; apply them once they are,
     // on the next turn of the main queue, so SwiftUI sees the change first.
     appearance.$appearance.dropFirst().removeDuplicates()
@@ -110,6 +123,11 @@ final class SettingsWindowController: NSWindowController {
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  /// The height it was left at, when that still fits the screen.
+  static func height(saved: Double, smallest: CGFloat, screen: CGFloat?) -> CGFloat {
+    max(smallest, min(CGFloat(saved), screen ?? .greatestFiniteMagnitude))
   }
 
   private func apply(_ chrome: SettingsWindowChrome) {

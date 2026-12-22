@@ -402,6 +402,14 @@ final class ComposerSubmissionTests: XCTestCase {
 }
 
 final class ChatHistoryListTests: XCTestCase {
+  func testARowsTipHasTheWholeTitleAndWhenItWasUsed() throws {
+    let title = String(repeating: "A long title ", count: 8)
+    let row = ChatHistoryRow(target: .newChat, title: title, date: Date(), isSelected: false)
+    let used = try XCTUnwrap(row.used)
+    XCTAssertEqual(row.tip, title + "\n" + used)
+    XCTAssertEqual(ChatHistoryRow(target: .newChat, title: "New Chat", date: nil, isSelected: true).tip, "New Chat")
+  }
+
   func testEmptyHistoryShowsASelectedNewChatRow() {
     XCTAssertEqual(ChatHistoryList.rows(sessions: [], selectedSessionID: nil),
                    [ChatHistoryRow(target: .newChat, title: "New Chat", date: nil, isSelected: true)])
@@ -571,7 +579,7 @@ final class ChatReturnTests: XCTestCase {
     XCTAssertEqual(newChatRequests { controller.show() }, 1)
   }
 
-  func testAManualReplacementBringingTheWindowBackEndsTheTimeAway() {
+  func testAFailedReplacementBringingTheWindowBackEndsTheTimeAway() {
     let clock = TestClock(hidden)
     let controller = makeController(clock: clock)
     controller.show()
@@ -579,7 +587,7 @@ final class ChatReturnTests: XCTestCase {
     clock.now += 3_600
     NotificationCenter.default.post(name: .selectionReplacementBegan, object: nil)
     NotificationCenter.default.post(name: .selectionReplacementEnded,
-                                    object: SelectionReplacementEnd(automatic: false, sent: true))
+                                    object: SelectionReplacementEnd(automatic: false, sent: false))
     XCTAssertTrue(controller.isVisible)
     XCTAssertNil(controller.hiddenAt)
     controller.hide()

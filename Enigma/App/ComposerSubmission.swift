@@ -120,7 +120,7 @@ enum ComposerSubmission: Equatable {
   /// taken at a moment the person doesn't see.
   static func canQueue(_ draft: String, in queue: MessageQueue, hasAttachments: Bool = false) -> Bool {
     let commands = ComposerCommands(draft)
-    return !queue.isFull && !hasAttachments && commands.hasPrompt && !commands.screen
+    return !queue.isFull && !hasAttachments && commands.hasPrompt && !commands.screen && !SlashCommand.isUnfinished(draft)
   }
 
   /// Whether the selected mode has a model ready and no request is running. The cloud

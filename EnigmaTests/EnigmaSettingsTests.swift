@@ -325,6 +325,83 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertNil(Destination.firstMatch("zzz"))
   }
 
+  @MainActor
+  func testSettingsSearchFindsRowsByTheirTitles() {
+    typealias Destination = SettingsView.SettingsDestination
+    XCTAssertEqual(Destination.general.matchingRows("sideb").map(\.title), ["Show sidebar"])
+    XCTAssertEqual(Destination.search.matchingRows("blocked").map(\.inAdvanced), [true])
+    XCTAssertEqual(Destination.cloud.matchingRows("api").count, 3)
+    XCTAssertTrue(Destination.shortcuts.matchingRows("e").count <= 3, "Three at most")
+    XCTAssertTrue(Destination.general.matchingRows("  ").isEmpty)
+    XCTAssertTrue(Destination.allCases.allSatisfy { $0.matchingRows("zzz").isEmpty })
+  }
+
+  /// Every row the search offers is on its page under that title, or choosing it would land nowhere.
+  @MainActor
+  func testEveryRowTheSearchOffersIsOnItsPage() async throws {
+    let fixture = try await Fixture(test: self)
+    for page in SettingsView.SettingsDestination.allCases where !page.rows.isEmpty {
+      let host = Host(fixture.settings(page, size: Self.tall, opensAdvanced: true).enigmaTheme(.paper), size: Self.tall, test: self)
+      for row in page.rows {
+        try await waitForUI("\(row.title) on \(page.title)", in: host.view) { host.shows(row.title) }
+      }
+    }
+  }
+
+  @MainActor
+  func testChoosingAFoundRowOpensItsPageAndAdvancedAndLightsIt() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
+    try await search("blocked", in: host)
+    try await waitForUI("the row under its page", in: host.view) { host.shows("Found Blocked sites") }
+    try await clickTestControl("Found Blocked sites", in: host.view)
+    try await waitForUI("the row, inside Advanced", in: host.view) {
+      host.shows("Settings page Search and maps") && host.shows("Blocked sites") && host.shows("Landed on Blocked sites")
+    }
+    try await waitForUI("its light gone", in: host.view) { !host.shows("Landed on Blocked sites") }
+    // Closed by hand, Advanced opens again for the next row found in it.
+    try await clickTestControl("Advanced", in: host.view)
+    try await waitForUI("Advanced closed", in: host.view) { !host.shows("Blocked sites") }
+    try await clickTestControl("Found Blocked sites", in: host.view)
+    try await waitForUI("the row again", in: host.view) { host.shows("Landed on Blocked sites") }
+  }
+
+  /// A check of the account that gets no answer leaves "connected", so it leaves the way out too.
+  @MainActor
+  func testChatGPTCanBeSignedOutOfWithoutAnAnswerAboutTheAccount() async throws {
+    let credentials = ScreenTestCredentialStore()
+    let preferences = CloudPreferencesStore(defaults: try makeDefaults())
+    preferences.setIsSignedIn(true, to: .chatGPT)
+    let cloud = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(),
+                                 cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "SignOut-\(UUID())")),
+      preferences: preferences, codexAvailable: { false },
+      codexShellLookup: LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in nil })
+    let host = Host(ChatGPTConnectionControls(settings: cloud).frame(width: 520).enigmaTheme(.paper), test: self)
+    guard case .failed = await cloud.refreshChatGPTAccount() else { return XCTFail("The check got an answer") }
+    XCTAssertNil(cloud.chatGPTAccount)
+    try await waitForUI("Sign out", in: host.view) { host.shows("Sign out of ChatGPT") }
+  }
+
+  /// A letter can find more rows than the window has room for: the field stays, and the list scrolls.
+  @MainActor
+  func testALongListOfFoundRowsLeavesTheSearchFieldInPlace() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture.settings(.general).enigmaTheme(.paper), size: SettingsView.windowSize, test: self)
+    let field = try XCTUnwrap(host.frame(of: "Search Settings"))
+    try await search("a", in: host)
+    try await waitForUI("rows found", in: host.view) { host.shows("Found Appearance") }
+    XCTAssertEqual(host.frame(of: "Search Settings"), field)
+  }
+
+  @MainActor
+  func testTheSettingsWindowOpensAtTheHeightItWasLeftAt() {
+    XCTAssertEqual(SettingsWindowController.height(saved: 0, smallest: 700, screen: 1000), 700)
+    XCTAssertEqual(SettingsWindowController.height(saved: 900, smallest: 700, screen: 1000), 900)
+    XCTAssertEqual(SettingsWindowController.height(saved: 1400, smallest: 700, screen: 1000), 1000, "Never taller than the screen")
+  }
+
   /// Messages elsewhere in the app name the pages as they are now.
   @MainActor
   func testAppMessagesUseTheNewPageNames() {
@@ -931,8 +1008,10 @@ final class EnigmaSettingsTests: XCTestCase {
   func testCloudPageShowsTheAnthropicAPIKeyRouteWhenClaudeCodeIsMissing() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the Terminal steps disclosure", in: host.view) { host.shows("Terminal steps") }
-    XCTAssertTrue(host.shows("Anthropic API key note"))
+    try await waitForUI("one button and its help", in: host.view) { host.shows("Having trouble?") }
+    XCTAssertFalse(host.shows("Anthropic API key note"), "Out of the way until it's needed")
+    await fixture.cloud.checkClaudeCodeSignIn()
+    try await waitForUI("the help, opened by the failed check", in: host.view) { host.shows("Anthropic API key note") }
   }
 
   @MainActor
@@ -1356,6 +1435,16 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertTrue(EnigmaSnapshot.matches(color, expected), "\(message): \(color) at \(point)", file: file, line: line)
   }
 
+  /// Types into the Settings search field.
+  @MainActor
+  private func search(_ text: String, in host: Host) async throws {
+    try await waitForUI("the search field", in: host.view) { host.plainFields.first != nil }
+    let field = try XCTUnwrap(host.plainFields.first)
+    XCTAssertTrue(host.window.makeFirstResponder(field))
+    try await waitForUI("the field's editor", in: host.view) { field.currentEditor() != nil }
+    field.currentEditor()?.insertText(text)
+  }
+
   /// Types into the `index`th secure field on the page, as a person would.
   @MainActor @discardableResult
   private func type(_ text: String, intoFieldAt index: Int, of host: Host,
@@ -1526,6 +1615,15 @@ final class EnigmaSettingsTests: XCTestCase {
           eventNumber: 0, clickCount: 1, pressure: 1), file: file, line: line)
         targetWindow.sendEvent(event)
       }
+    }
+
+    /// The fields people type ordinary text in, top to bottom.
+    var plainFields: [NSTextField] {
+      func search(_ node: NSView) -> [NSTextField] {
+        if let field = node as? NSTextField, field.isEditable, !(field is NSSecureTextField) { return [field] }
+        return node.subviews.flatMap(search)
+      }
+      return search(view)
     }
 
     var secureFields: [NSSecureTextField] {
