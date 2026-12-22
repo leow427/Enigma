@@ -34,6 +34,7 @@ jobs:
           persist-credentials: false
       - name: Show the Xcode version
         run: xcodebuild -version
+      # `-testPlan Enigma` is every test. The scheme's default plan leaves out those that show windows.
       # The slowest test takes about 10 seconds on the runner. A test still
       # running after 2 minutes is hung: XCTest records a spindump of the test
       # host in the result bundle, fails that one test, and continues with the
@@ -43,6 +44,7 @@ jobs:
           xcodebuild test
           -project Enigma.xcodeproj
           -scheme Enigma
+          -testPlan Enigma
           -destination 'platform=macOS'
           -resultBundlePath "$RUNNER_TEMP/Enigma.xcresult"
           -test-timeouts-enabled YES

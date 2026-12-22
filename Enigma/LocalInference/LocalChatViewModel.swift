@@ -72,6 +72,8 @@ final class LocalChatViewModel: ObservableObject {
     messagesFollowUpSessionID != nil && messagesFollowUpSessionID == selectedSessionID
   }
   @Published private(set) var installedModel: LocalModel?
+  /// The model downloading, or the last one downloaded this launch.
+  @Published private(set) var downloadedModelName: String?
   /// A local model picked while a reply ran, loaded once the chat is free (B21).
   @Published private(set) var pendingModelID: String?
   @Published private(set) var installedModels: [LocalModel] = []
@@ -715,6 +717,7 @@ final class LocalChatViewModel: ObservableObject {
     // Updating a model you aren't using leaves the one you are using alone.
     let updatesAnother = installedModel != nil && installedModel?.id != descriptor.id
       && installedModels.contains { $0.id == descriptor.id }
+    downloadedModelName = descriptor.displayName
     modelOperation = .downloading(ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: descriptor.downloadByteCount))
     installationTask = Task { [weak self, engine] in
       do {
@@ -1013,14 +1016,16 @@ final class LocalChatViewModel: ObservableObject {
       return approved
     }
     let sendingOff = local && model?.allowsSensitiveTools != true
+    let responseID = UUID()
     if var messages = toolbox as? MessagesTools {
       messages.allowsSending = !sendingOff
       messages.stepBudget = ToolStepBudget()
+      messages.chooseRecipient = { [weak appleMessages] in await appleMessages?.choose($0) }
+      messages.onReceipt = { [weak self] id, receipt in await self?.noteReceipt(receipt, id: id, messageID: responseID) }
       toolbox = messages
     }
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
-    let responseID = UUID()
     state = .preparing
     // Says why before the model can't send (F27); the shell offers Switch to Cloud beside it.
     contextNotice = sendingOff ? model.map { SensitiveTools.offNotice($0.displayName) } : nil
@@ -1518,6 +1523,8 @@ final class LocalChatViewModel: ObservableObject {
         await self?.saveToolMarks(sessionID)
       }
       if let sendLedger { messages.ledger = sendLedger }
+      messages.chooseRecipient = { [weak appleMessages] in await appleMessages?.choose($0) }
+      messages.onReceipt = { [weak self] id, receipt in await self?.noteReceipt(receipt, id: id, messageID: responseID) }
       messages.stepBudget = stepBudget
       // Every local route runs on the installed model (F27).
       messages.allowsSending = destination != .thisMac || installedModel?.allowsSensitiveTools == true
@@ -1679,6 +1686,26 @@ final class LocalChatViewModel: ObservableObject {
       }
     }
     pendingWeatherCards[messageID] = merged(pendingWeatherCards[messageID])
+  }
+
+  /// Puts what became of a send on its reply. Not only while its request runs: Stop can come after
+  /// Messages has the message, and what happened to it still counts.
+  private func noteReceipt(_ receipt: MessagesReceipt?, id: UUID, messageID: UUID) {
+    // A reply that has sent something can't give its place back to the one it replaces.
+    if receipt?.outcome == .sending { commitResend() }
+    for sessionIndex in sessions.indices {
+      guard let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+      var all = sessions[sessionIndex].messages[index].messageReceipts ?? []
+      if let place = all.firstIndex(where: { $0.id == id }) {
+        if let receipt { all[place] = receipt } else { all.remove(at: place) }
+      } else if let receipt, receipt.outcome != .duplicate || !all.contains(where: { $0.outcome == .duplicate }) {
+        // A model that keeps repeating itself is told of once.
+        all.append(receipt)
+      }
+      sessions[sessionIndex].messages[index].messageReceipts = all.isEmpty ? nil : all
+      if let receipt, sessions[sessionIndex].id == selectedSessionID { SpokenStatus.announce(MessagesReceiptCard.spoken(receipt)) }
+      return
+    }
   }
 
   /// Merges places in arrival order without duplicates. They stay in memory until the reply ends;
@@ -3073,11 +3100,13 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// Whether the running request's reply has nothing to show: no text, which a proposal has
-  /// become by now, and no weather card.
+  /// become by now, and no weather card. A message that wasn't sent is worth a receipt, but not the
+  /// reply this one would replace.
   private var isReplyEmpty: Bool {
     guard let messageID = activityMessageID,
           let reply = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageID }) else { return true }
     return reply.content.allSatisfy(\.isWhitespace) && reply.weatherCards?.isEmpty != false
+      && !(reply.messageReceipts ?? []).contains { pendingResend == nil || $0.outcome.mayBeSent }
   }
 
   /// The request's one line in the log: how it ended, and how long each part took.

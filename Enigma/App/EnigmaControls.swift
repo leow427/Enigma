@@ -1735,6 +1735,8 @@ private struct EnigmaMenuList: View {
 
 /// Along the bottom of a menu whose last rows don't fit.
 struct EnigmaMoreRowsStrip: View {
+  /// What it stands on.
+  var fill: KeyPath<EnigmaPalette, EnigmaColor> = \.menu
   @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
@@ -1745,7 +1747,7 @@ struct EnigmaMoreRowsStrip: View {
         .foregroundStyle(palette.textTertiary.color)
         .frame(maxWidth: .infinity)
         .frame(height: 16)
-        .background(palette.menu.color)
+        .background(palette[keyPath: fill].color)
     }
     .allowsHitTesting(false)
     .accessibilityHidden(true)

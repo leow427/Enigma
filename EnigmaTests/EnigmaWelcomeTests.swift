@@ -27,8 +27,7 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   /// VoiceOver reads the counter in words and each checklist step's state.
   @MainActor
-  func testTourCardSpeaksItsCounterAndSteps() {
-    XCTAssertEqual(GuidedTour.Stop.ask.counterLabel, "Stop 1 of \(GuidedTour.Stop.allCases.count)")
+  func testTourCardSpeaksItsSteps() {
     XCTAssertEqual(GuidedTour.Stop.stepState(isDone: true, isCurrent: false), "done")
     XCTAssertEqual(GuidedTour.Stop.stepState(isDone: false, isCurrent: true), "current")
     XCTAssertEqual(GuidedTour.Stop.stepState(isDone: false, isCurrent: false), "to do")
@@ -41,6 +40,43 @@ final class EnigmaWelcomeTests: XCTestCase {
       XCTAssertEqual(GuidedTourCard.advanceLabel(at: stop), "Next", "\(stop)")
     }
     XCTAssertEqual(GuidedTourCard.advanceLabel(at: .done), "Start chatting")
+  }
+
+  /// Four stops, then the end, which goes on to the other five only when asked.
+  @MainActor
+  func testTheTourHasFourStopsAndMoreWhenAsked() {
+    let tour = GuidedTour(defaults: UserDefaults(suiteName: #function)!, persists: false)
+    defer { tour.end() }
+    func walk() -> [GuidedTour.Stop] {
+      var stops: [GuidedTour.Stop] = []
+      while let stop = tour.stop, stops.count < 20 { stops.append(stop); if stop == .done { break }; tour.next() }
+      return stops
+    }
+    // `go` would open the pretend document at the selection stop, so only the order is checked here.
+    XCTAssertEqual(GuidedTour.main, [.ask, .keys, .selection, .permissions, .done])
+    XCTAssertEqual(Set(GuidedTour.main + GuidedTour.more), Set(GuidedTour.Stop.allCases))
+    XCTAssertTrue(tour.position(of: .permissions).map { $0 == (4, 4) } == true)
+    XCTAssertNil(tour.position(of: .done))
+    tour.go(.done)
+    XCTAssertTrue(tour.offersMore)
+    tour.showMore()
+    XCTAssertFalse(tour.canGoBack(from: .code))
+    XCTAssertTrue(tour.position(of: .files).map { $0 == (2, 5) } == true)
+    XCTAssertEqual(walk(), GuidedTour.more + [.done])
+    XCTAssertFalse(tour.offersMore, "Everything has been shown")
+    tour.back()
+    XCTAssertEqual(tour.stop, .modes)
+
+    tour.show(.files)
+    XCTAssertNil(tour.position(of: .files), "One stop on its own isn't counted")
+    XCTAssertFalse(tour.canGoBack(from: .files))
+    XCTAssertEqual(walk(), [.files, .done])
+    tour.next()
+    XCTAssertNil(tour.stop)
+
+    // Picked up after a restart at a stop of the longer route.
+    tour.go(.messages)
+    XCTAssertEqual(tour.route, GuidedTour.more + [.done])
   }
 
   func testInviteShowsOnceToExistingUsersOnly() {
@@ -236,7 +272,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     let fixture = try await Fixture(test: self)
     for (appearance, palette) in [(EnigmaAppearance.paper, EnigmaPalette.paper), (.ink, .ink)] {
       let image = try EnigmaSnapshot.render(
-        LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat).enigmaTheme(appearance),
+        LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat, useThisMac: {}).enigmaTheme(appearance),
         size: CGSize(width: 560, height: 650))
       try assertPixel(image, at: CGPoint(x: 8, y: 325), is: palette.background, "\(appearance) sheet")
     }
@@ -430,6 +466,23 @@ final class EnigmaWelcomeTests: XCTestCase {
   }
 
   @MainActor
+  func testASecondPressWithinTheDebounceIsIgnoredAndOneAfterItAdvances() throws {
+    let tour = GuidedTour()
+    var time = Date(timeIntervalSince1970: 1_000)
+    tour.now = { time }
+    defer { tour.end() }
+    tour.go(.newChat)
+    guard case .newChat? = tour.advance() else { return XCTFail("The first press takes the step") }
+    XCTAssertEqual(tour.beat, .finished)
+    time += 0.2
+    _ = tour.advance()
+    XCTAssertEqual(tour.stop, .newChat, "The composer and the card's button can both see one Return")
+    time += 0.1
+    _ = tour.advance()
+    XCTAssertNotEqual(tour.stop, .newChat)
+  }
+
+  @MainActor
   func testEndingTheTourMidSummonOpensNothing() async throws {
     let tour = GuidedTour()
     let summon = expectation(forNotification: .guidedTourSummon, object: nil)
@@ -438,8 +491,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     defer { tour.end() }
     tour.press()
     try await waitForUI("the summon step") { tour.currentStep?.kind == .summon && tour.beat == .ready }
-    // Return is taken once a quarter second.
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     XCTAssertEqual(tour.beat, .playing)
     // Between the two taps. A polling wait could miss it: Reduce Motion has no pauses.
@@ -741,7 +793,7 @@ extension EnigmaWelcomeTests {
   func testReturnInTheModelSheetNeverStartsADownload() async throws {
     let engine = RecordingModelEngine()
     let fixture = try await Fixture(test: self, engine: engine)
-    let view = NSHostingView(rootView: LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat)
+    let view = NSHostingView(rootView: LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat, useThisMac: {})
       .enigmaTheme(.paper))
     let window = KeyableTestWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 650), styleMask: [.borderless],
                                    backing: .buffered, defer: false)

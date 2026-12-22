@@ -1,8 +1,12 @@
 import SwiftUI
 
-/// Help: every shortcut, as hairline rows with monospace keys, and the
-/// selection shortcut settings.
+/// Help: every shortcut, as hairline rows with monospace keys, the
+/// selection shortcut settings, and the tour's stops one at a time.
 struct KeyboardShortcutsHelpView: View {
+  /// Off while the tour would take something with it: a draft, a running reply or a temporary chat.
+  var canShowStops = true
+  /// Called before the sheet closes; the stop starts once it has.
+  var show: (GuidedTour.Stop) -> Void = { _ in }
   @Environment(\.dismiss) private var dismiss
   @Environment(\.enigmaPalette) private var palette
 
@@ -24,7 +28,10 @@ struct KeyboardShortcutsHelpView: View {
         .padding(.top, 4)
         .padding(.bottom, 8)
       ScrollView {
-        KeyboardShortcutsList()
+        VStack(alignment: .leading, spacing: 0) {
+          KeyboardShortcutsList()
+          stops
+        }
         .padding(.horizontal, 28)
         .padding(.bottom, 16)
       }
@@ -56,6 +63,28 @@ struct KeyboardShortcutsHelpView: View {
     .tint(palette.accent.color)
     .enigmaMenuHost()
     .onExitCommand { dismiss() }
+  }
+
+  /// Each stop of the tour that shows something, for later.
+  private var stops: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      EnigmaSectionHeader("Show me")
+      EnigmaNote(canShowStops ? "A short example in the window. Nothing real is sent."
+                 : "These need an empty message box, and no reply running, change waiting or temporary chat open.")
+      ForEach(GuidedTour.main.filter { $0 != .done && $0 != .permissions } + GuidedTour.more, id: \.self) { stop in
+        EnigmaRow(stop.title) {
+          Button("Show me") {
+            show(stop)
+            dismiss()
+          }
+          .enigmaButtonStyle(.text)
+          .disabled(!canShowStops)
+          .accessibilityLabel("Show me: \(stop.title)")
+          .enigmaTestMarker("Show \(stop.title)")
+        }
+      }
+      EnigmaHairline()
+    }
   }
 }
 

@@ -260,14 +260,11 @@ struct AccessibilityNeededCard: View {
   @SelectionShortcutPhrase private var selectionShortcut
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      EnigmaCardTitle("Action needed: allow Accessibility", systemImage: "exclamationmark.triangle")
-      EnigmaNote("Allow \(appName) (Enigma) in System Settings → Privacy & Security → Accessibility to attach selected text when you \(selectionShortcut).")
+    EnigmaPlainCard(title: "Turn on Accessibility?", place: MacPermission.placeLine,
+                    note: "Enigma can't read or replace selected text without it. Turn on \(appName) in System Settings, then \(selectionShortcut) with text selected.") {
       Button("Open Accessibility Settings…", action: openSettings)
         .enigmaButtonStyle(.compactPrimary)
-        .padding(.top, 2)
         .enigmaTestMarker("Open Accessibility Settings…")
     }
-    .enigmaCard()
   }
 }

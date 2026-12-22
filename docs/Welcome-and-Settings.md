@@ -13,6 +13,17 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
 - **⌥⌃** (press Option and Control together, then release them, on their own) in any app. The same
   shortcut hides it again. It needs the **Accessibility** permission to work
   while another app is active. You can change it in **Settings → Shortcuts**.
+  - For a new question it opens the **small panel**: 720 points wide, centered on the
+    display the pointer is on, its top edge 22% down the screen, always at the same
+    spot. **Return** sends, and the chat moves to the full window for the answer.
+    **⌘O** opens the full window without sending.
+  - The chat is an ordinary one, saved like any other, unless ghost mode was on.
+  - With something to come back to, it opens the **full window** instead: a chat you
+    hid less than five minutes ago, a draft (typed, or set aside for **Restore
+    draft**), queued messages, attached files, a selection, or a running reply.
+  - Something typed in the panel stays there when you hide it, and the shortcut brings
+    it back.
+  - **Settings → General → Open with ⌥⌃ → Window** always opens the full window.
 - The menu bar item, which shows the Enigma character as a monochrome icon. Its
   menu has **Open**, **New Chat**, **Privacy Hide** (hides the window),
   **Check for Updates…**, **Settings**, and **Quit**. When an update is
@@ -74,7 +85,7 @@ whatever you click. Each step has one primary button, which Return presses.
 
 Leaving setup selects **Auto** for the current chat and sets **Start mode** to
 Auto, whether or not a model or cloud account is ready. Setup doesn't grant any
-permissions; the tour's last stops offer them.
+permissions; the tour's last stop offers them.
 
 ### The tour
 
@@ -93,30 +104,37 @@ still leave the tour.
 
 ![A tour stop](design/ui-revamp/screenshots/f14/guided-ask-paper.png)
 
-Ten stops, some with a checklist of steps:
+Four stops, some with a checklist of steps:
 
 1. **Just ask**: search the web, find places, check the weather, in plain words.
-2. **Code, and thinking it through**: a coding question, then `/think`.
-3. **Always one keystroke away**: ⌥⌃ in any app, ⌥⌥ for a selection, Esc to
+2. **Always one keystroke away**: ⌥⌃ in any app, ⌥⌥ for a selection, Esc to
    hide, menu bar only, and kept out of screenshots.
-4. **Ask about anything you select**: a pretend "Shmoogle Docs" window opens
+3. **Ask about anything you select**: a pretend "Shmoogle Docs" window opens
    and Enigma's window steps aside. ⌥⌥ (or Return) opens the real selection
    panel under the selected line, a question gets a revised-text card, and
    **Replace text** puts it back into the pretend document.
-5. **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
-6. **Your Messages, in your own words**: read and search a chat, ask for a
-   text, and approve it on the real approval card. Nothing is sent.
-7. **Start fresh anytime**: ⌘N or **New chat**.
-8. **Auto is on by default**: the mode menu (⌘K), and what to expect.
-9. **Choose what I can do**: Accessibility, Full Disk Access, Screen
+4. **Choose what I can do**: Accessibility, Full Disk Access, Screen
    Recording and Location, each with **Turn on…**, all optional. Only Screen Recording
    needs Enigma to restart: it works the next time Enigma opens, or right away
    with **Restart now**, and a restart mid-tour picks up at the same stop.
    Here the window shrinks to the tour's card at the screen's right edge, so
    System Settings has the rest of the screen, and it opens that way after a
    restart too; the next stop grows it back.
-10. **You're all set**: Help lists every shortcut, and Settings → General
-    replays the tour.
+
+Then **You're all set**: Help lists every shortcut, and Settings → General
+replays the tour. **Show me more** there goes on to five more stops:
+
+- **Code, and thinking it through**: a coding question, then `/think`.
+- **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
+- **Your Messages, in your own words**: read and search a chat, ask for a
+  text, and approve it on the real approval card. Nothing is sent.
+- **Start fresh anytime**: ⌘N or **New chat**.
+- **Auto is on by default**: the mode menu (⌘K), and what to expect.
+
+Help, at the bottom of the sidebar, opens any of these on its own under **Show
+me**, except the permissions, which are in Settings. It waits until there's no
+draft, running reply, change to a selection or open temporary chat that the
+example would replace. Leaving the stop returns to the chat and mode you were in.
 
 **End tour**, Esc, or ⌘N outside the new-chat stop leaves the tour: the
 window returns to its normal size and the pretend document closes. At the
@@ -130,7 +148,7 @@ System Settings and come back to the same stop.
 - A fresh install shows setup on first launch.
 - An existing install with a local model, or one that had dismissed the older
   model onboarding, is marked as set up and doesn't see it. Instead, the empty
-  chat shows **See what Enigma can do** once, with **Take the tour** and
+  chat shows **See what Enigma can do?** once, with **Take the tour** and
   **Not now**; either answer retires it.
 - Quitting partway through resumes at the same step next time. Installation and
   account status are read from their own stores, so an interrupted model
@@ -170,17 +188,16 @@ Rarely needed settings are under a page's **› Advanced**.
 
 - **General:** **Look → Appearance** (System by default, Light, or Dark; see
   [design/UI-Style.md](design/UI-Style.md)); **New chats → Start mode** (Auto,
-  Local, or Cloud) and **Show sidebar**, used at launch, for each new chat, and
+  Local, or Cloud), **Open with ⌥⌃** (**Panel** or **Window** for a new question;
+  see [Opening Enigma](#opening-enigma)) and **Show sidebar**, used at launch, for each new chat, and
   for each selection chat; **Commands → Recognize commands from your wording**
   (off by default; see
   [Slash-Commands.md](Slash-Commands.md#recognized-commands)); **Welcome →
   Replay**.
 - **Shortcuts:** every shortcut, changeable (see [Keyboard
   shortcuts](#keyboard-shortcuts)).
-- **On this Mac:** this Mac's memory, disk, chip and memory bandwidth, with
-  **Check this Mac** and **Check performance**; **For this Mac**, **On this
-  Mac**, **All models**, **Files** (the **Local file tools** runtime and
-  **Saved file changes**), and **Advanced: Import text GGUF…**. See
+- **On this Mac:** installed models, then **For this Mac**, **All models**, **Files** (the **Local file tools** runtime and
+  **Saved file changes**), **Advanced: Import text GGUF…**, and this Mac in one line with **Check again**. See
   [Local-Model-Selection.md](Local-Model-Selection.md).
 - **Cloud:** one row each for **ChatGPT**, **Claude** and **Free models**, with
   their status and one button. **› Advanced** has the preferred provider and model, a manual
@@ -214,7 +231,7 @@ Rarely needed settings are under a page's **› Advanced**.
 - **After an update from a differently signed copy** (anything before 0.13,
   which wasn't signed with a Developer ID): on the first launch, for someone
   who used Enigma before, the permissions that aren't working are cleared
-  once, and the empty page asks to turn them on again. Working permissions,
+  once, and a card on the empty page asks **Turn these on again?** Working permissions,
   new installs and debug builds are never touched; the signer is saved
   (`permissions.signer.v1`) so it never runs twice.
 - **Approvals:** everything you've answered with **Always**, each with where

@@ -8,6 +8,9 @@ struct ShellPresentation: Equatable {
   /// chat moves to the window's own layout: by sending a question, ⌘O, or
   /// Open in window.
   var isSelectionComposer = false
+  /// The compact panel is for a new question, not one about a selection: an ordinary, saved chat.
+  var isQuestionPanel: Bool { isSelectionComposer && asksNewQuestion }
+  private var asksNewQuestion = false
   /// The window is still moving from the panel to its normal frame, so its
   /// layout mustn't hold it to the window's minimum height on the way.
   var isSettlingIntoWindow = false
@@ -33,8 +36,9 @@ struct ShellPresentation: Equatable {
 
   /// The selection shortcut (a double tap, or ⌥⇧Space) opens the compact selection
   /// panel.
-  mutating func beginSelectionComposer(mode: ChatMode, showsSidebar: Bool) {
+  mutating func beginSelectionComposer(mode: ChatMode, showsSidebar: Bool, asksNewQuestion: Bool = false) {
     isSelectionComposer = true
+    self.asksNewQuestion = asksNewQuestion
     isSelectionDetailsPresented = false
     isModePalettePresented = false
     isHelpPresented = false
@@ -75,9 +79,10 @@ struct ShellPresentation: Equatable {
   }
 
   /// Returns true when the selection panel should be reset, because a saved chat
-  /// replaced the temporary one it was showing.
-  mutating func sessionChanged(isTemporaryChat: Bool) -> Bool {
-    guard isSelectionComposer, !isTemporaryChat else { return false }
+  /// replaced the temporary one it was showing. A new question's chat is saved, and starts
+  /// (`isFirst`) once it has something in it.
+  mutating func sessionChanged(isTemporaryChat: Bool, isFirst: Bool = false) -> Bool {
+    guard isSelectionComposer, !isTemporaryChat, !(asksNewQuestion && isFirst) else { return false }
     isSelectionComposer = false
     return true
   }

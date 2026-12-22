@@ -10,6 +10,9 @@ enum MacPermission: String, CaseIterable {
   case accessibility, screenRecording, fullDiskAccess, contacts, automation
 
   nonisolated static let messagesBundleID = "com.apple.MobileSMS"
+  /// Exact: what a permission lets Enigma read may be sent later, after another card asks.
+  static let placeLine = "Turning this on sends nothing by itself."
+  static let placeLineForSeveral = "Turning them on sends nothing by itself."
 
   var title: String {
     switch self {
@@ -189,20 +192,14 @@ struct PermissionsAgainCard: View {
   let permissions: [MacPermission]
   let openPermissions: () -> Void
   let dismiss: () -> Void
-  @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
-    HStack(spacing: 10) {
-      Text("Used these before this update? Turn \(ListFormatter.localizedString(byJoining: permissions.map(\.title))) on again.")
-        .font(EnigmaTypography.ui(13))
-        .foregroundStyle(palette.textSecondary.color)
-        .fixedSize(horizontal: false, vertical: true)
-      Button("Turn on…", action: openPermissions)
-        .enigmaButtonStyle(.primary)
-        .accessibilityLabel("Turn permissions on again in Settings")
-      Button("Not now", action: dismiss)
-        .enigmaButtonStyle(.text)
-    }
+    EnigmaOfferCard(title: "Turn these on again?",
+                    text: "\(ListFormatter.localizedString(byJoining: permissions.map(\.title))). After an update like this one, macOS needs you to turn on the ones you use.",
+                    place: permissions.count == 1 ? MacPermission.placeLine : MacPermission.placeLineForSeveral, answers: [
+      EnigmaAnswer(title: "Not now", action: dismiss),
+      EnigmaAnswer(title: "Turn on…", action: openPermissions),
+    ])
     .enigmaTestMarker("Permissions again")
   }
 }

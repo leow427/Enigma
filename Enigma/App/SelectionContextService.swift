@@ -513,6 +513,14 @@ enum SelectionPanelPlacement {
     return screens.firstIndex { NSMouseInRect(middle, $0, false) }
   }
 
+  /// A new question's panel: centered, its top edge 22% down the visible area.
+  static func questionFrame(size: NSSize, visible: NSRect) -> NSRect {
+    let size = NSSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
+    return NSRect(x: (visible.midX - size.width / 2).rounded(),
+                  y: max((visible.maxY - visible.height * 0.22).rounded() - size.height, visible.minY),
+                  width: size.width, height: size.height)
+  }
+
   static func frame(size: NSSize, cursor: NSPoint, selection: NSRect?, visible: NSRect) -> NSRect {
     let size = NSSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
     let anchor = selection ?? NSRect(origin: cursor, size: .zero)

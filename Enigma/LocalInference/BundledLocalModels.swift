@@ -276,7 +276,7 @@ enum BundledLocalModels {
       // Artificial Analysis Intelligence Index v4.3.2, October 2026: 34 at xhigh reasoning; 28 at medium.
       qualityScore: 28,
       allowsSensitiveTools: true,
-      summary: "The strongest model here, for detailed reasoning on Max and Ultra chips.",
+      summary: "Detailed reasoning, for the fastest Macs.",
       repository: "unsloth/Qwen3.8-27B-GGUF", revision: "4ca720788d1e01f1bff70c033e0d0028fd02e502",
       projectorFile: "mmproj-F16.gguf", projectorByteCount: 927607488,
       projectorSHA256: "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e", supportsAudio: false,
@@ -342,7 +342,7 @@ enum BundledLocalModels {
       // against 81.73). 28 × 0.928.
       qualityScore: 26,
       allowsSensitiveTools: true,
-      summary: "A ternary build of Qwen3.8 27B that brings strong reasoning to Macs with 24 GB or more.",
+      summary: "A ternary build of Qwen3.8 27B that brings strong reasoning to Macs with 18 GB or more.",
       repository: "prism-ml/Ternary-Bonsai-2-27B-gguf", revision: "94dd51cdbbec5309ed8b76a12f3268bc4fdceb93",
       projectorFile: "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf", projectorByteCount: 629246976,
       projectorSHA256: "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903", supportsAudio: false,

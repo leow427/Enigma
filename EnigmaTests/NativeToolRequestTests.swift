@@ -112,15 +112,6 @@ final class NativeToolRequestTests: XCTestCase {
     try await send(prompt, to: chat, route: route, answers: answers, cards: &cards)
   }
 
-  private func waitUntil(_ condition: @MainActor () -> Bool, timeout: Duration = .seconds(3),
-                         file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-      guard ContinuousClock.now < deadline else { XCTFail("Timed out", file: file, line: line); return }
-      try await Task.sleep(for: .milliseconds(5))
-    }
-  }
-
   private func waitForWarms(_ inference: NativeScriptedInference, count: Int) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
     while await inference.warms.count < count {

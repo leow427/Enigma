@@ -3,7 +3,14 @@ import SwiftUI
 /// How far a message got: this Mac at one end, who it was for at the other, and a break where the
 /// trip ended. The words under it say the same, so VoiceOver skips it.
 struct EnigmaRouteLine: View {
-  let trip: ReplyFailure.Trip
+  enum Way: Equatable {
+    case stopped(ReplyFailure.Trip)
+    /// All the way, with no word yet that it arrived.
+    case underWay
+    case arrived
+  }
+  let way: Way
+  var source = "this Mac"
   let destination: String
   /// Whether something failed, rather than a rule or a limit stopping it.
   var isProblem = true
@@ -11,15 +18,16 @@ struct EnigmaRouteLine: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
 
-  static let narrowWidth: CGFloat = 330
+  nonisolated static let narrowWidth: CGFloat = 330
 
   var body: some View {
     HStack(spacing: 7) {
       Circle().fill(palette.statusLocal.color).frame(width: 9, height: 9)
-      if !isNarrow { label("this Mac").fixedSize() }
+      if !isNarrow { label(source).fixedSize() }
       track
-      Circle().strokeBorder((trip == .turnedAway ? palette.statusCloud : rest).color, lineWidth: 2)
+      Circle().strokeBorder((way == .stopped(.turnedAway) ? palette.statusCloud : way == .arrived ? palette.accent : rest).color, lineWidth: 2)
         .background(Circle().fill(palette.background.color))
+        .overlay { if way == .arrived { Circle().fill(palette.accent.color).frame(width: 5, height: 5) } }
         .frame(width: 12, height: 12)
       label(destination).lineLimit(1).truncationMode(.middle)
     }
@@ -39,16 +47,18 @@ struct EnigmaRouteLine: View {
     HStack(spacing: 4) {
       let travelled = Rectangle().fill(palette.accent.color).frame(height: 2)
       let ahead = Rectangle().fill((contrast == .increased ? palette.textSecondary : palette.contextTrack).color).frame(height: 1.5)
-      switch trip {
-      case .notReached:
+      switch way {
+      case .underWay, .arrived:
+        travelled
+      case .stopped(.notReached):
         travelled.frame(width: 22)
         mark
         ahead
-      case .brokeOff:
+      case .stopped(.brokeOff):
         travelled
         mark
         ahead
-      case .turnedAway:
+      case .stopped(.turnedAway):
         travelled
         mark
       }
@@ -81,7 +91,7 @@ struct EnigmaFailureCard: View {
         .accessibilityAddTraits(.isHeader)
         .enigmaTestMarker("Failure \(failure.sentence)")
       if let trip = failure.trip {
-        EnigmaRouteLine(trip: trip, destination: failure.destination, isProblem: failure.isProblem)
+        EnigmaRouteLine(way: .stopped(trip), destination: failure.destination, isProblem: failure.isProblem)
       }
       ViewThatFits(in: .horizontal) {
         HStack(alignment: .bottom, spacing: 12) {

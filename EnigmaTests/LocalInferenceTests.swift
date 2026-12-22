@@ -918,6 +918,12 @@ final class ConcurrentModelInstallTests: XCTestCase {
       LocalModelOperationView.text(for: ModelDownloadProgress(receivedByteCount: received, expectedByteCount: 100, phase: phase))
     }
     XCTAssertEqual(text(42, .downloading), "downloading 42%")
+    func line(_ received: Int64, _ phase: ModelDownloadProgress.Phase) -> String {
+      ModelDownloadLine.text(for: ModelDownloadProgress(receivedByteCount: received, expectedByteCount: 4_900_000_000, phase: phase))
+    }
+    XCTAssertEqual(line(2_107_000_000, .downloading), "43% of 4.9 GB")
+    XCTAssertEqual(line(2_107_000_000, .waitingForNetwork), "43% of 4.9 GB, waiting to try again…")
+    XCTAssertEqual(line(4_900_000_000, .verifying), "verifying and installing…")
     XCTAssertEqual(text(42, .waitingForNetwork), "42% · waiting to try again…")
     XCTAssertEqual(text(42, .verifying), "42% · verifying…")
     XCTAssertEqual(text(100, .verifying), "verifying and installing package…")

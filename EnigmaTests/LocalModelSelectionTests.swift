@@ -769,7 +769,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
     await advisor.detectHardware()
     let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
-    try render(LocalModelOnboardingView(advisor: advisor, chat: chat).enigmaTheme(.paper),
+    try render(LocalModelOnboardingView(advisor: advisor, chat: chat, useThisMac: {}).enigmaTheme(.paper),
                size: NSSize(width: 560, height: 650), name: "local-model-onboarding")
     try render(LocalModelManagerSection(advisor: advisor, chat: chat).padding(24)
                  .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

@@ -759,6 +759,44 @@ final class MessagesRequestTests: XCTestCase {
     await chat.sessionWriter.waitForPendingWrites()
   }
 
+  /// A send's receipt stays with its reply, also when Stop comes after Messages was asked.
+  func testAReplyShowsWhatBecameOfItsSendEvenAfterStop() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let reviewed = try XCTUnwrap(BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+    let model = LocalModel(id: reviewed.id, displayName: reviewed.displayName, fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
+                           catalogDescriptor: reviewed)
+    for stops in [false, true] {
+      let inference = NativeScriptedInference(steps: [
+        .call("send_message", #"{"recipient":"Alice Smith","text":"On my way"}"#), .text("Done.")])
+      let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
+          var tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender { _, _, _ in
+            guard stops else { return ProcessOutput(status: 0, output: "sent\n", error: "") }
+            do { try await Task.sleep(for: .seconds(60)) } catch { throw MessagesError.sendUncertain }
+            return ProcessOutput(status: 0, output: "sent\n", error: "")
+          }, confirmSend: confirm)
+          tools.sendConfirmationTimeout = .zero
+          return tools
+        }, messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: inference,
+        sessionStore: .init(applicationSupportDirectory: root))
+      await chat.refreshInstalledModel()
+      chat.submitMessages("Text Alice I'm on my way", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+      let deadline = ContinuousClock.now + .seconds(5)
+      while chat.appleMessages.pendingSend == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+      chat.appleMessages.answer(true)
+      if stops {
+        while chat.messages.last?.messageReceipts?.first?.outcome != .sending, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        await chat.stopStreaming()?.value
+      }
+      let expected: MessagesReceipt.Outcome = stops ? .uncertain : .handedOver
+      while chat.messages.last?.messageReceipts?.first?.outcome != expected, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+      let receipts = try XCTUnwrap(chat.messages.last?.messageReceipts, "stops: \(stops)")
+      XCTAssertEqual(receipts.map(\.outcome), [expected])
+      XCTAssertEqual(receipts.map(\.name), ["Alice Smith"])
+      XCTAssertFalse(String(decoding: try JSONEncoder().encode(chat.messages), as: UTF8.self).contains("Alice Smith"), "Never saved")
+      await chat.sessionWriter.waitForPendingWrites()
+    }
+  }
+
   /// F27: a model not reviewed to act reads Messages, is never offered send_message, and says why.
   func testSmallLocalModelReadsMessagesButCannotSend() async throws {
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)

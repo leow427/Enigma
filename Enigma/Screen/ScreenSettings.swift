@@ -44,16 +44,20 @@ struct ScreenUploadConsent: Identifiable {
   /// False when the request came straight from a typed capture, which runs only typed commands.
   var recognizesCommands = true
   var title: String {
-    let name = switch attachment.source {
-    case .fullDesktop: "full desktop"
-    case .screenRegion: "selected region"
-    case .attachedImage: "attached image"
+    "Send this picture to \(provider.recipientName)?"
+  }
+  /// What the picture shows.
+  var scope: String {
+    switch attachment.source {
+    case .fullDesktop: "all your displays"
+    case .screenRegion: "part of your screen"
+    case .attachedImage: "an image you attached"
     }
-    return "Send \(name) to \(provider.recipientName)?"
   }
   var explanation: String {
-    let sent = "will be sent to \(provider.recipientName) for image analysis, under that provider’s data policies."
-    return (attachment.source == .attachedImage ? "This image \(sent)" : "This image captures \(attachment.source.captureScope). It \(sent)")
-      + (provider == .free ? " On Google's free tier, prompts may be used to improve Google's products." : "")
+    "\(provider.recipientName) will see this picture\(attachment.source == .fullDesktop ? " of all your displays" : ""), under its own data policy."
+      + (provider == .free ? " On the free tier, Google may use it to improve its products." : "")
   }
+  static let lasts = "Enigma won't ask again for screenshots or attached images, with any cloud provider. You can turn this off in Settings → Screen."
+  static let otherModes = "Local mode never sends images. In Auto or Cloud, text read from a screenshot may be sent even if the image isn't."
 }

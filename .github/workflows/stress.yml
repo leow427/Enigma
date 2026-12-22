@@ -11,11 +11,20 @@ on:
   workflow_dispatch:
     inputs:
       runs:
-        description: Suite runs per runner (5 runners run in parallel)
+        description: Suite runs per runner
         default: "6"
+      runners:
+        description: Runners working in parallel
+        type: choice
+        options: ["5", "1"]
+        default: "5"
       only-testing:
         description: Optional test filter, for example EnigmaTests/ScreenViewTests (empty runs everything)
         default: ""
+      headless:
+        description: Only the tests that never show a window, in random order (the EnigmaHeadless plan)
+        type: boolean
+        default: false
       thread-sanitizer:
         description: Report data races (slow; give a test filter without UI tests, which time out)
         type: boolean
@@ -34,11 +43,12 @@ jobs:
       fail-fast: false
       # Five is the free plan's limit of macOS jobs running at once.
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(inputs.runners == '1' && '[1]' || '[1, 2, 3, 4, 5]') }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       RUNS: ${{ inputs.runs || '6' }}
       ONLY_TESTING: ${{ inputs.only-testing || '' }}
+      TEST_PLAN: ${{ inputs.headless && 'EnigmaHeadless' || 'Enigma' }}
       THREAD_SANITIZER: ${{ inputs.thread-sanitizer && 'YES' || 'NO' }}
     steps:
       - name: Check out repository
@@ -50,6 +60,7 @@ jobs:
           xcodebuild build-for-testing
           -project Enigma.xcodeproj
           -scheme Enigma
+          -testPlan "$TEST_PLAN"
           -destination 'platform=macOS'
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           -enableThreadSanitizer "$THREAD_SANITIZER"
@@ -69,7 +80,7 @@ jobs:
             start=$(date +%s)
             # Same settings as ci.yml, so a hang fails one test with a spindump.
             xcodebuild test-without-building \
-              -project Enigma.xcodeproj -scheme Enigma -destination 'platform=macOS' \
+              -project Enigma.xcodeproj -scheme Enigma -testPlan "$TEST_PLAN" -destination 'platform=macOS' \
               -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$bundle" \
               -enableThreadSanitizer "$THREAD_SANITIZER" \
               -test-timeouts-enabled YES \
@@ -81,6 +92,11 @@ jobs:
             summary=$(xcrun xcresulttool get test-results summary --path "$bundle" 2>/dev/null || echo '{}')
             passed=$(echo "$summary" | jq -r '.passedTests // "?"')
             failed=$(echo "$summary" | jq -r '.failedTests // "?"')
+            # xcodebuild also succeeds when the filter matches nothing, or only tests the plan skips.
+            if [ "$passed" = 0 ] && [ "$failed" = 0 ]; then
+              echo "::error::No tests ran"
+              status=1
+            fi
             echo "Run $run: exit $status, $passed passed, $failed failed, ${seconds}s"
             printf 'run\t%s\t%s\t%s\t%s\t%s\t%s\n' "${{ matrix.shard }}" "$run" "$status" "$passed" "$failed" "$seconds" >> "$results"
             echo "$summary" | jq -r --arg shard "${{ matrix.shard }}" --arg run "$run" \

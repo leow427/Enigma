@@ -10,8 +10,8 @@ struct ScreenAttachment: Identifiable {
 
     var label: String {
       switch self {
-      case .screenRegion: "Screen region"
-      case .fullDesktop: "Full desktop · All displays"
+      case .screenRegion: "Part of your screen"
+      case .fullDesktop: "All your displays"
       case .attachedImage: "Attached image"
       }
     }

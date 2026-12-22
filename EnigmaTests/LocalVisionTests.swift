@@ -967,7 +967,6 @@ final class LocalVisionTests: XCTestCase {
     attachment.name = "Guided image-model downloads"
     attachment.lifetime = .keepAlways
     add(attachment)
-    try png.write(to: URL(fileURLWithPath: "/tmp/ai-spotlight-vision-download-preview.png"))
     let text = try await ScreenOCRService().recognize(try XCTUnwrap(bitmap.cgImage)).text
     XCTAssertTrue(text.contains("On this Mac"), text)
     XCTAssertFalse(text.contains("Image understanding"), text)
@@ -975,7 +974,8 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertTrue(text.contains("All models"), text)
     XCTAssertFalse(text.contains("Lightweight"), text)
     XCTAssertFalse(text.contains("Middleweight"), text)
-    XCTAssertTrue(text.contains("Check this Mac"), text)
+    XCTAssertTrue(text.contains("Check again"), text)
+    XCTAssertTrue(text.contains("see images"), text)
     XCTAssertFalse(text.contains("Detect Mac"), text)
     XCTAssertFalse(text.contains("Download files"), text)
     XCTAssertFalse(text.contains("Models for other memory sizes"), text)
@@ -1033,7 +1033,6 @@ final class LocalVisionTests: XCTestCase {
     attachment.name = "Update the incompatible 2.2B package"
     attachment.lifetime = .keepAlways
     add(attachment)
-    try png.write(to: URL(fileURLWithPath: "/tmp/ai-spotlight-vision-update-preview.png"))
   }
 
   /// Settings' Local models page, as the Settings window shows it, with

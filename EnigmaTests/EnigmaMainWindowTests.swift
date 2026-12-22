@@ -81,6 +81,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     var context = ChatRouteStatus.Context(mode: .auto)
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
       text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel))
+    let free = ChatRouteStatus.Context(mode: .auto, cloudProvider: .free, hasCloudAccess: true, isCloudConfigured: true)
+    XCTAssertEqual(ChatRouteStatus.make(free)?.action, .openSettings, "Connected, but Auto may not use it yet")
+    XCTAssertEqual(ChatRouteStatus.make(.init(mode: .auto, cloudProvider: .openAI, hasCloudAccess: true))?.action, .openModelSettings)
     context.localModelName = "Qwen3 8B"
     XCTAssertNil(ChatRouteStatus.make(context), "Either route is enough")
     context.hasAutoCloud = true
@@ -1552,7 +1555,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     tour.press()
     try await waitForUI("the line selected", in: view) { tour.scene.phase == .selected && tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the real panel under the selection", in: view) {
       controller.isSelectionComposer && window.isVisible && window.frame.height < 200
@@ -1574,9 +1577,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(300))
     XCTAssertTrue(controller.isSelectionComposer, "⌘O doesn't move the tour's chat early")
     let editor = try XCTUnwrap(composerEditor(in: view))
-    // With Reduce Motion on (as on CI) the panel and typing are instant, so
-    // wait out the tour's 0.25 s between presses or it drops this Return.
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
       isARepeat: false, keyCode: 36)))
@@ -1604,9 +1605,9 @@ final class EnigmaMainWindowTests: XCTestCase {
       tour.scene.phase == .replaced && window.isVisible && tour.beat == .finished
         && fixture.chat.selectionRevisions.values.first?.status == .sent
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
-    try await waitForUI("the next stop back in the window", in: view) { tour.stop == .files && window.isVisible }
+    try await waitForUI("the next stop back in the window", in: view) { tour.stop == .permissions && window.isVisible }
   }
 
   /// The tour's text to Sam waits on the real approval card,
@@ -1621,7 +1622,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     addTeardownBlock { @MainActor in tour.end() }
     tour.go(.ask)
     try await waitForUI("the first question typed", in: host.view, timeout: .seconds(10)) { tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the reply playing", in: host.view, timeout: .seconds(5)) {
       tour.beat == .playing && fixture.chat.isBusy
@@ -1643,7 +1644,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     tour.go(try XCTUnwrap(GuidedTour.Stop.allCases.first { $0.steps.last?.kind == .approve }))
     while let step = tour.currentStep, step.kind != .approve { tour.stepFinished() }
     XCTAssertEqual(tour.beat, .ready)
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the stop finished", in: host.view) { tour.beat == .finished }
   }
@@ -1658,7 +1659,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     addTeardownBlock { @MainActor in tour.end() }
     tour.go(.code)
     try await waitForUI("the coding question typed", in: host.view, timeout: .seconds(10)) { tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the one-phase reply thinking", in: host.view, timeout: .seconds(5)) {
       tour.beat == .playing && fixture.chat.isBusy
@@ -1716,7 +1717,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let before = fixture.chat.historySessions.map(\.id)
     tour.go(.ask)
     try await waitForUI("the first question typed", in: host.view, timeout: .seconds(10)) { tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the first demo answered", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 1 && !fixture.chat.isBusy
@@ -1727,6 +1728,60 @@ final class EnigmaMainWindowTests: XCTestCase {
     NotificationCenter.default.post(name: .newChatRequested, object: nil)
     try await waitForUI("a fresh chat", in: host.view) { !fixture.chat.isTemporaryChat }
     XCTAssertEqual(fixture.chat.historySessions.map(\.id), before, "Leaving the tour doesn't keep its chat")
+  }
+
+  /// A stop from Help starts once the sheet is gone, and leaving it returns to the chat and mode.
+  @MainActor
+  func testAStopFromHelpReturnsToTheOpenChatAndMode() async throws {
+    let session = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")])
+    let fixture = try await Fixture(test: self, sessions: [session])
+    fixture.start.mode = .cloud
+    let host = Host(fixture, size: CGSize(width: 1280 + GuidedTourPlacement.railWidth, height: 860), test: self)
+    fixture.start.mode = .local
+    let tour = GuidedTour.shared
+    addTeardownBlock { @MainActor in tour.end() }
+    fixture.chat.selectSession(id: session.id)
+    try await waitForUI("the chat in Cloud", in: host.view) { host.shows("Route ○ cloud") }
+
+    func openHelp() async throws -> NSView {
+      try await clickTestControl("Help", in: host.view)
+      try await waitForUI("the Help sheet", in: host.view) { host.window.attachedSheet?.contentView != nil }
+      host.window.attachedSheet?.makeKey()
+      let sheet = try XCTUnwrap(host.window.attachedSheet?.contentView)
+      try await waitForUI("the end of the list", in: sheet) {
+        Self.scrollView(in: sheet).map { scroll in
+          scroll.documentView?.scrollToVisible(NSRect(x: 0, y: (scroll.documentView?.bounds.height ?? 1) - 1, width: 1, height: 1))
+        }
+        return Host.marker("Show \(GuidedTour.Stop.newChat.title)", in: sheet) != nil
+      }
+      return sheet
+    }
+    var sheet = try await openHelp()
+    var hadSheet: Bool?
+    let watch = tour.$stop.sink { if $0 != nil, hadSheet == nil { hadSheet = host.window.attachedSheet != nil } }
+    defer { watch.cancel() }
+    try await clickTestControl("Show \(GuidedTour.Stop.newChat.title)", in: sheet)
+    try await waitForUI("the stop", in: host.view, timeout: .seconds(5)) { tour.stop == .newChat }
+    XCTAssertEqual(hadSheet, false, "The sheet is gone first")
+    // The stop's own step opens a new chat, in the start mode.
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    try await waitForUI("the new chat", in: host.view) { fixture.chat.selectedSessionID != session.id && !host.shows("Route ○ cloud") }
+    tour.requestFinish()
+    try await waitForUI("the chat and mode from before", in: host.view) {
+      tour.stop == nil && fixture.chat.selectedSessionID == session.id && host.shows("Route ○ cloud")
+    }
+
+    // ⌘N leaves another stop for a new chat instead.
+    sheet = try await openHelp()
+    try await clickTestControl("Show \(GuidedTour.Stop.files.title)", in: sheet)
+    try await waitForUI("the files stop", in: host.view, timeout: .seconds(5)) { tour.stop == .files }
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    try await waitForUI("a new chat", in: host.view) { tour.stop == nil && fixture.chat.selectedSessionID != session.id }
+  }
+
+  private static func scrollView(in view: NSView) -> NSScrollView? {
+    if let scroll = view as? NSScrollView, scroll.documentView.map({ $0.bounds.height > scroll.bounds.height }) == true { return scroll }
+    return view.subviews.lazy.compactMap(scrollView).first
   }
 
   /// The card sits in the rail right of the page; its button and Return each take a beat.
@@ -1742,12 +1797,12 @@ final class EnigmaMainWindowTests: XCTestCase {
     let button = try XCTUnwrap(host.marker("Tour next"))
     let frame = button.convert(button.bounds, to: nil)
     XCTAssertGreaterThanOrEqual(frame.minX, size.width - GuidedTourPlacement.railWidth, "The card is in the rail")
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     try await clickTestControl("Tour next", in: host.view)
     try await waitForUI("the button took the first step", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 1 && tour.beat == .ready
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     let editor = try XCTUnwrap(composerEditor(in: host.view))
     editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
@@ -1837,12 +1892,12 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the second question typed", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 1 && tour.beat == .ready
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the approval card, waiting", in: host.view, timeout: .seconds(10)) {
       host.shows("Send") && host.shows("Don't Send") && tour.currentStep?.kind == .approve && tour.beat == .ready
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     let editor = try XCTUnwrap(composerEditor(in: host.view))
     editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
@@ -1997,14 +2052,20 @@ final class EnigmaMainWindowTests: XCTestCase {
   }
 
   @MainActor
-  func testChoosingAModelFromTheMainPageOpensTheModelSheet() async throws {
+  func testWithNothingSetUpTheMainPageAsksWhereToThink() async throws {
     let fixture = try await Fixture(test: self, model: nil)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
-    try await clickTestControl("Routing mode: Local", in: host.view)
-    try await waitForUI("the missing-model status and its action", in: host.view) {
-      host.shows("Choose a model to chat on this Mac.") && host.shows("Choose a model…")
+    try await waitForUI("the question, with the character standing on it", in: host.view) {
+      host.shows("Asks Where should I think?") && host.shows("Choose a model…") && host.shows("Sign in…")
+        && fixture.character.state == .asking && fixture.character.activeSlot == MainWindowCharacter.mainSlot
     }
-    XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
+    XCTAssertFalse(host.shows("Page status Choose a local model or connect Cloud to use Auto."), "Asked once")
+    XCTAssertFalse(host.shows("Routing mode: Local"), "There is nothing to route to yet")
+    let settings = expectation(forNotification: .settingsRequested, object: nil) {
+      ($0.object as? SettingsView.SettingsDestination) == .cloud
+    }
+    try await clickTestControl("Sign in…", in: host.view)
+    await fulfillment(of: [settings], timeout: 3)
 
     try await clickTestControl("Choose a model…", in: host.view)
     try await waitForUI("the model sheet, which recommends one", in: host.view) {
@@ -2014,6 +2075,62 @@ final class EnigmaMainWindowTests: XCTestCase {
     fixture.advisor.dismissOnboarding()
     try await waitForUI("the sheet to close", in: host.view) { host.window.attachedSheet == nil }
     XCTAssertNil(fixture.chat.installedModel, "Closing installs nothing")
+
+    // **Sign in…** was pressed, but a model for this Mac was looked at since, so the mode stays.
+    try fixture.cloud.saveAPIKey("test-key", for: .openAI)
+    try await waitForUI("the modes", in: host.view) { host.shows("Routing mode: Local") }
+    XCTAssertTrue(host.shows("Page status Choose a model to chat on this Mac."), "Still Local")
+    XCTAssertEqual(fixture.cloud.preferredProvider, .chatGPT)
+    // With a provider connected, only the mode that has no model says so.
+    try await clickTestControl("Routing mode: Local", in: host.view)
+    try await waitForUI("the missing-model status and its action", in: host.view) {
+      !host.shows("Asks Where should I think?") && host.shows("Page status Choose a model to chat on this Mac.")
+        && host.shows("Choose a model…")
+    }
+    XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
+  }
+
+  /// Connecting after **Sign in…** picks that provider, and moves only Local, which can't use it: to
+  /// Auto, never to Cloud.
+  @MainActor
+  func testConnectingAfterSignInUsesThatProviderWithoutChoosingCloud() async throws {
+    for mode in [ChatMode.local, .auto, .cloud] {
+      let fixture = try await Fixture(test: self, model: nil)
+      fixture.start.mode = mode
+      let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+      try await waitForUI("the question", in: host.view) { host.shows("Sign in…") && host.shows("Asks Where should I think?") }
+      try await clickTestControl("Sign in…", in: host.view)
+      try fixture.cloud.saveAPIKey("test-key", for: .openAI)
+      try await waitForUI("the provider in \(mode)", in: host.view) {
+        fixture.cloud.preferredProvider == .openAI && !host.shows("Asks Where should I think?")
+          && !host.shows("Page status Choose a model to chat on this Mac.")
+      }
+      // No model is chosen, so Auto has no route to show.
+      XCTAssertEqual(host.shows("Route ○ cloud"), mode == .cloud, "\(mode)")
+      XCTAssertFalse(host.shows("Route ● local"), "\(mode)")
+    }
+  }
+
+  /// The smallest window still says what is missing, and how to fix it.
+  @MainActor
+  func testTheSmallestWindowStillOffersSetup() async throws {
+    let fixture = try await Fixture(test: self, model: nil)
+    let missing = "Route status Choose a model to chat on this Mac."
+    let host = Host(fixture, size: PanelSizeStore.minimumSize, test: self)
+    try await waitForUI("a way to choose a model", in: host.view) {
+      host.shows("Choose a model…") && (host.shows("Asks Where should I think?") || host.shows(missing))
+    }
+    let editor = try XCTUnwrap(composerEditor(in: host.view))
+    editor.insertText(String(repeating: "A longer question\n", count: 8), replacementRange: editor.selectedRange())
+    try await waitForUI("the status over a tall composer", in: host.view) {
+      host.shows(missing) && host.shows("Choose a model…")
+        && !host.shows("Asks Where should I think?")
+    }
+  }
+
+  func testTheSetupCardNamesTheDownloadOnlyWhenOneFits() {
+    XCTAssertEqual(EnigmaSetupCard.local(download: nil), "Your questions stay here. Works offline.")
+    XCTAssertEqual(EnigmaSetupCard.local(download: 3_200_000_000), "Your questions stay here. Works offline. One download, 3.2 GB.")
   }
 
   @MainActor
@@ -2055,13 +2172,14 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testTheUploadsOffCardOpensTheScreenSettings() async throws {
     let fixture = try await Fixture(test: self)
+    fixture.start.mode = .auto
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     await fixture.screen.attach(imageData: try ScreenCaptureTests.png())
     fixture.screen.updateDecision(.needsCloudPermission)
     let opened = expectation(forNotification: .settingsRequested, object: nil) {
       ($0.object as? SettingsView.SettingsDestination) == .screen
     }
-    try await clickTestControl("Open Screen Settings", in: host.view)
+    try await clickTestControl("Screen Settings", in: host.view)
     await fulfillment(of: [opened], timeout: 3)
   }
 
@@ -2476,6 +2594,10 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     host.window.setContentSize(PanelSizeStore.minimumSize)
     try await snapshot("minimum-size", host, fixture) { host.shows("Send message") }
+
+    let empty = try await Fixture(test: self, model: nil)
+    let first = Host(empty, size: size, test: self)
+    try await snapshot("nothing-set-up", first, empty) { first.shows("Asks Where should I think?") && first.shows("Example /screen") }
 
     try EnigmaSnapshot.save("help", size: KeyboardShortcutsHelpView.size) {
       KeyboardShortcutsHelpView()

@@ -126,7 +126,13 @@ glyph is Stop, on the solid Send button.
   status line only when the route is missing something or a model is being set up,
   the Auto / Local / Cloud text
   control, the composer, and the slash commands as monospace example lines.
-  On short windows the examples drop first, then the character.
+  On short windows the examples drop first, then the character. With nothing
+  set up, the greeting moves above the character, which stands on the card that
+  asks where to think (`EnigmaSetupCard`); its two choices weigh the same.
+- **Plain cards.** Things that inform or offer, rather than ask for consent, use
+  `EnigmaPlainCard` or `EnigmaOfferCard`: a title, one `●`/`○` line, and
+  answers of equal weight, without the character. Attachments are single rows
+  with the same marks (`EnigmaSmallPlace`).
 - **Composer.** One rounded opaque `surface` box with the message field,
   Attach and `/` on the left, a monospace `● local` or `○ cloud` indicator,
   chips for any commands recognized from the wording, the context ring once
@@ -187,6 +193,13 @@ glyph is Stop, on the solid Send button.
   and only for a fault, not for a limit, a sign-in or a rule.
 - **Chat notes** (`EnigmaChatNote`). A line about the chat starts at the left with one
   mark: `●` for what's so, `›` for something to do, `!` for a problem.
+- **Picking a person** (`MessagesRecipientCard`). An asking card with 34 pt rows: name, then the
+  number in monospace, then when you were last in touch. Six show, or fewer in a short window, and
+  the rest scroll under a chevron. In a narrow one the date goes first, then the end of the name,
+  never the number. As picking sends nothing, the arrow keys and Return work here, unlike on the other asking cards.
+- **Receipts** (`MessagesReceiptCard`). What became of a send, in the reply: the failure card's route
+  line from "Messages" to the person, one sentence with its first words in semibold, and at most
+  one ordinary button. A filled ring means the history confirmed it; an open one, not yet.
 - **The edit card.** The revised text is the card: no title and no icon, as the
   character is beside the reply. New words have a `userBubble` fill, unless more
   than half are new. Under the text, `●` says which app it goes back into. Edit,

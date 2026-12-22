@@ -120,6 +120,8 @@ struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   /// Session-only: the reply's weather cards (F36), one per place, shown as soon as the forecast
   /// arrives. Never saved; a reopened chat shows the text only.
   var weatherCards: [WeatherCardModel]? = nil
+  /// Session-only: what became of the messages this reply sent.
+  var messageReceipts: [MessagesReceipt]? = nil
   /// Session-only: the turn a user message started, for Regenerate (F3).
   var turnKind: TurnKind? = nil
 

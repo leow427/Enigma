@@ -821,7 +821,6 @@ final class FileModeUITests: XCTestCase {
     // Only the glyphs' solid cores match; their antialiased edges blend into the card.
     XCTAssertGreaterThan(accentPixels, 50)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-FileMode-Preview.png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = "File Mode · Read, Edit and Undo"
     attachment.lifetime = .keepAlways

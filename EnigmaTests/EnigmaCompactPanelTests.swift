@@ -650,6 +650,159 @@ final class EnigmaCompactPanelTests: XCTestCase {
     XCTAssertFalse(host.shows("Route status \(message)"), "No second line over the composer")
   }
 
+  // MARK: A new question
+
+  /// The summon shortcut opens the panel for a new question, at the same spot each time. Its chat is
+  /// an ordinary saved one, which opens in the window as its request starts.
+  @MainActor
+  func testSummoningAsksANewQuestionInThePanel() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen, opensPanel: true)
+    host.controller.summon()
+    XCTAssertFalse(host.controller.isVisible, "In front, the shortcut hides the window")
+    host.controller.summon()
+    try await host.waitForComposer()
+    XCTAssertTrue(host.controller.isQuestionPanel)
+    XCTAssertEqual(host.window.frame.width, 720)
+    XCTAssertEqual(host.window.frame.midX, Self.testScreen.midX)
+    XCTAssertEqual(host.window.frame.maxY, 624, "22% down the screen")
+    XCTAssertFalse(host.shows("No text selected"))
+    XCTAssertFalse(host.shows("Selection details"))
+    XCTAssertFalse(host.shows("Hint tag \(CompactPanelHints.temporaryTag)"), "It will be saved")
+    XCTAssertTrue(host.shows("Hint ⌘O open in window"))
+    XCTAssertFalse(fixture.chat.isTemporaryChat)
+    XCTAssertNil(fixture.chat.selectedSessionID)
+
+    // Hidden with something typed, it comes back as it was, where it was.
+    fixture.screen.draft = "Why is the sky blue?"
+    let placed = host.window.frame
+    host.controller.summon()
+    XCTAssertFalse(host.controller.isVisible)
+    host.controller.summon()
+    try await host.waitForComposer()
+    XCTAssertEqual(host.window.frame, placed)
+    XCTAssertEqual(fixture.screen.draft, "Why is the sky blue?")
+
+    let editor = try XCTUnwrap(composerEditor(in: host.view))
+    try await waitForUI("the draft in the field", in: host.view) { editor.string == "Why is the sky blue?" && editor.isEditable }
+    try host.pressReturn()
+    try await waitForUI("the chat in the window", in: host.view) { !host.shows("Compact panel") && fixture.chat.activeRequest != nil }
+    XCTAssertFalse(host.controller.isSelectionComposer)
+    XCTAssertEqual(host.window.frame.size, host.normalFrame.size)
+    XCTAssertFalse(fixture.chat.isTemporaryChat)
+    try await waitForUI("the chat in Recents", in: host.view) { fixture.chat.historySessions.count == 1 }
+    XCTAssertFalse(host.shows("Chat footnote \(CompactPanelHints.savedNote)"), "Nothing new to say about that")
+    fixture.chat.stopStreaming()
+  }
+
+  /// Choosing the window in Settings counts for a question already in the panel, which comes along.
+  @MainActor
+  func testTheWindowSettingAppliesToAQuestionLeftInThePanel() async throws {
+    let fixture = try await Fixture(test: self)
+    var opensPanel = true
+    let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen, opensPanel: opensPanel)
+    host.controller.hide()
+    host.controller.summon()
+    try await host.waitForComposer()
+    XCTAssertTrue(host.controller.isQuestionPanel)
+    fixture.screen.draft = "Half a question"
+    host.controller.hide()
+    opensPanel = false
+    host.controller.summon()
+    try await waitForUI("the window", in: host.view) { !host.shows("Compact panel") && host.shows("Send message") }
+    XCTAssertFalse(host.controller.isQuestionPanel)
+    XCTAssertEqual(host.window.frame.size, host.normalFrame.size)
+    XCTAssertEqual(fixture.screen.draft, "Half a question")
+  }
+
+  /// Anything to come back to opens the window as before; so does the setting.
+  @MainActor
+  func testSummoningOpensTheWindowWithSomethingToComeBackTo() async throws {
+    let start = Date.now
+    var now = start
+    let session = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")], lastActivityAt: start)
+    let fixture = try await Fixture(test: self, sessions: [session])
+    let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen, now: { now }, opensPanel: true)
+    func summonAgain() { if host.controller.isVisible { host.controller.hide() }; host.controller.summon() }
+    fixture.screen.draft = "Half a question"
+    summonAgain()
+    XCTAssertFalse(host.controller.isSelectionComposer, "A draft")
+    XCTAssertEqual(fixture.screen.draft, "Half a question")
+    // ⌘N sets it aside, and the window offers to restore it.
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    XCTAssertNotNil(fixture.screen.heldDraft)
+    summonAgain()
+    XCTAssertFalse(host.controller.isSelectionComposer, "A draft to restore")
+    XCTAssertNotNil(fixture.screen.heldDraft)
+    fixture.screen.forgetHeldDraft()
+
+    host.present("Selected passage")
+    try await host.waitForComposer()
+    host.controller.openSelectionChatInWindow()
+    summonAgain()
+    XCTAssertFalse(host.controller.isSelectionComposer, "A selection")
+    XCTAssertEqual(fixture.chat.attachedContexts.count, 1)
+
+    // A chat just used opens; after five minutes away, a new question does.
+    fixture.chat.selectSession(id: session.id)
+    summonAgain()
+    XCTAssertFalse(host.controller.isSelectionComposer, "A chat used just now")
+    XCTAssertEqual(fixture.chat.selectedSessionID, session.id)
+    host.controller.hide()
+    now = start.addingTimeInterval(400)
+    host.controller.summon()
+    try await host.waitForComposer()
+    XCTAssertTrue(host.controller.isQuestionPanel)
+    XCTAssertNil(fixture.chat.selectedSessionID)
+    XCTAssertTrue(fixture.chat.historySessions.contains { $0.id == session.id }, "Still in Recents")
+
+    // The menu bar opens the window, and the question comes along.
+    fixture.screen.draft = "Typed in the panel"
+    host.controller.hide()
+    host.controller.show()
+    try await waitForUI("the window", in: host.view) { !host.shows("Compact panel") && host.shows("Send message") }
+    XCTAssertFalse(host.controller.isSelectionComposer)
+    XCTAssertEqual(host.window.frame.size, host.normalFrame.size)
+    XCTAssertEqual(fixture.screen.draft, "Typed in the panel")
+  }
+
+  /// ⌘O opens the empty window, and a temporary chat from the ghost button stays one in the panel.
+  @MainActor
+  func testANewQuestionsPanelKeepsGhostModeAndTheChosenMode() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen, opensPanel: true)
+    try await clickTestControl("Temporary chat", in: host.view)
+    try await waitForUI("ghost mode", in: host.view) { fixture.chat.isTemporaryChat }
+    let ghost = fixture.chat.selectedSessionID
+    host.controller.hide()
+    host.controller.summon()
+    try await host.waitForComposer()
+    XCTAssertEqual(fixture.chat.selectedSessionID, ghost)
+    XCTAssertTrue(host.shows("Hint tag \(CompactPanelHints.temporaryTag)"))
+    XCTAssertNotEqual(fixture.character.state, .error, "No selection, so nothing is wrong with one")
+    try host.press("o", keyCode: 31, modifiers: .command)
+    try await waitForUI("the window", in: host.view) { !host.shows("Compact panel") && host.shows("Send message") }
+    XCTAssertTrue(fixture.chat.isTemporaryChat, "Opening it in the window doesn't save it")
+    XCTAssertTrue(host.shows("Window tag \(CompactPanelHints.temporaryTag)"))
+  }
+
+  /// Selecting text while a question waits in the panel starts a chat about the text; the question is
+  /// set aside, as any draft is.
+  @MainActor
+  func testASelectionTakesOverFromANewQuestion() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen, opensPanel: true)
+    host.controller.hide()
+    host.controller.summon()
+    try await host.waitForComposer()
+    fixture.screen.draft = "Typed first"
+    host.present("Selected passage")
+    try await waitForUI("the selection", in: host.view) { host.shows("Selected text") }
+    XCTAssertFalse(host.controller.isQuestionPanel)
+    XCTAssertTrue(fixture.chat.isTemporaryChat)
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "Typed first")
+  }
+
   /// F27: the panel's details are hidden, so its hint row says when file edits and sending turn off or on.
   @MainActor
   func testHintRowShowsTheSensitiveToolsNotice() async throws {
@@ -1405,7 +1558,11 @@ final class EnigmaCompactPanelTests: XCTestCase {
     let passage = "Actor isolation means each actor protects its own mutable state, so only one task can touch it at a time."
     let fixture = try await Fixture(test: self)
     fixture.start.mode = .auto
-    let host = try await CompactPanelHost(fixture, test: self)
+    let host = try await CompactPanelHost(fixture, test: self, opensPanel: true)
+    host.controller.hide()
+    host.controller.summon()
+    try await host.waitForComposer()
+    try await snapshot("panel-question", host, fixture) { host.shows("Route chip auto · local") }
     host.present(passage)
     try await host.waitForComposer()
     try await snapshot("panel-selection", host, fixture) { host.shows("Route chip auto · local") }
@@ -1468,13 +1625,14 @@ final class CompactPanelHost {
   /// `visible` sets the screen the panel is on, instead of the Mac's own.
   /// `now` is the controller's clock, for the 5-minute return.
   init(_ fixture: EnigmaMainWindowTests.Fixture, test: XCTestCase, reduceMotion: Bool = true,
-       visible screen: NSRect? = nil, now: @escaping @MainActor () -> Date = { .now }) async throws {
+       visible screen: NSRect? = nil, now: @escaping @MainActor () -> Date = { .now }, opensPanel: @escaping @autoclosure @MainActor () -> Bool = false) async throws {
     let view = NSHostingView(rootView: fixture.shell())
     let sizes = PanelSizeStore(defaults: fixture.defaults)
     sizes.save(NSSize(width: 900, height: 600))
     let controller = SpotlightPanelController(sizeStore: sizes, contentView: view, reduceMotion: { reduceMotion },
       visibleFrame: { window in screen ?? window.screen?.visibleFrame }, now: now,
-      chatState: { ChatReturnState(chat: fixture.chat, screen: fixture.screen) })
+      chatState: { ChatReturnState(chat: fixture.chat, screen: fixture.screen) },
+      opensPanel: opensPanel, activeVisibleFrame: { screen ?? NSScreen.main?.visibleFrame })
     controller.show()
     test.addTeardownBlock { @MainActor in
       controller.hide()
