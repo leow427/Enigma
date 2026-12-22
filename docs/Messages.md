@@ -251,8 +251,9 @@ cards share a name; two cards with the same name and exactly the same numbers
 and emails count as one. If a name matches more than one person or group, a card asks
 **Which Alex do you mean?** and lists up to 20 of them, the one you were last in touch
 with first, each with its number or address or the size of a group. Click one, or use
-the arrow keys and Return. Picking sends nothing: the send card comes next. A name is
-asked about once in a request.
+the arrow keys and Return. The keys work at once if the message field is empty; otherwise
+press Tab first. Picking sends nothing: the send card comes next. A name is asked about
+once in a request, unless the people it matches change.
 
 With **None of these** (Escape), the model is told to ask you which one in the chat, from
 at most 20 choices: groups first, then people sorted by name. People with different names are listed by name. People who share a name with

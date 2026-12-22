@@ -194,8 +194,9 @@ glyph is Stop, on the solid Send button.
 - **Chat notes** (`EnigmaChatNote`). A line about the chat starts at the left with one
   mark: `●` for what's so, `›` for something to do, `!` for a problem.
 - **Picking a person** (`MessagesRecipientCard`). An asking card with 34 pt rows: name, then the
-  number in monospace, then when you were last in touch. Six show and the rest scroll. As picking
-  sends nothing, the arrow keys and Return work here, unlike on the other asking cards.
+  number in monospace, then when you were last in touch. Six show, or fewer in a short window, and
+  the rest scroll under a chevron. In a narrow one the date goes first, then the end of the name,
+  never the number. As picking sends nothing, the arrow keys and Return work here, unlike on the other asking cards.
 - **Receipts** (`MessagesReceiptCard`). What became of a send, in the reply: the failure card's route
   line from "Messages" to the person, one sentence with its first words in semibold, and at most
   one ordinary button. A filled ring means the history confirmed it; an open one, not yet.

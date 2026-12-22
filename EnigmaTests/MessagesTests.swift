@@ -865,6 +865,29 @@ final class MessagesToolsTests: XCTestCase {
     XCTAssertEqual(sent, 3)
   }
 
+  /// The card's words are the same for names it doesn't repeat, so an answer belongs to the name.
+  func testAnAnswerForOneNameIsNeverUsedForAnother() async throws {
+    var contacts = FixtureContacts()
+    contacts.list = ["Alex Kim", "Alan Kim", "Anna Kim"].enumerated().map {
+      MessagesContact(name: $1, phones: ["+1555000400\($0)"], emails: [])
+    } + [1, 2].map { MessagesContact(name: "Rene Phones", phones: ["+1555000500\($0)", "+1555000600\($0)"], emails: []) }
+    let seen = ApprovalRecorder()
+    let chooser = Chooser { choice in
+      (choice.options.first { ["Alex Kim", "Alan Kim"].contains($0.name) && choice.options.count == ($0.name == "Alex Kim" ? 3 : 2) }
+        ?? choice.options.first)?.id
+    }
+    var tools = tools(contacts: contacts) { await seen.record($0); return true }
+    tools.chooseRecipient = { await chooser.choose($0) }
+    for name in ["Kim, A", "Kim, Al"] {
+      _ = await tools.execute(name: "send_message", arguments: .object(["recipient": .string(name), "text": .string("Hi")]))
+    }
+    let asked = await chooser.asked
+    XCTAssertEqual(asked.map(\.question), ["Which one do you mean?", "Which one do you mean?"])
+    XCTAssertEqual(asked.map(\.options.count), [3, 2])
+    let names = await seen.approvals.compactMap(\.recipients.first?.name)
+    XCTAssertEqual(names, ["Alex Kim", "Alan Kim"])
+  }
+
   func testTheChoiceListsTwentyAndRepeatsOnlyAPlainName() async throws {
     var contacts = FixtureContacts()
     contacts.list = (0..<25).map { MessagesContact(name: "Sam \($0)", phones: ["+1555000\(1000 + $0)"], emails: []) }
@@ -1401,6 +1424,51 @@ final class MessagesCoordinatorTests: XCTestCase {
     slow.answer(false)
     let sentNext = await next.value
     XCTAssertFalse(sentNext)
+  }
+
+  private func choice() -> MessagesRecipientChoice {
+    MessagesRecipientChoice(question: "Which Alex do you mean?", options: [
+      .init(id: 0, name: "Alex Kim", detail: "+1", lastContact: nil), .init(id: 1, name: "Alex Moreno", detail: "+2", lastContact: nil)])
+  }
+
+  func testAPickCountsOnlyForItsOwnCardAndNotAtOnce() async {
+    let defaults = UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!
+    let coordinator = MessagesCoordinator(defaults: defaults)
+    let pending = Task { await coordinator.choose(choice()) }
+    while coordinator.pendingChoice == nil { await Task.yield() }
+    XCTAssertFalse(coordinator.pick(1, for: UUID()))
+    XCTAssertFalse(coordinator.pick(nil, for: UUID()))
+    XCTAssertTrue(coordinator.pick(1, for: coordinator.pendingChoice!.id))
+    let picked = await pending.value
+    XCTAssertEqual(picked, 1)
+    XCTAssertNil(coordinator.pendingChoice)
+    XCTAssertNil(coordinator.pendingSend, "Picking sends nothing")
+
+    let slow = MessagesCoordinator(defaults: defaults, grantDelay: .seconds(600))
+    let next = Task { await slow.choose(choice()) }
+    while slow.pendingChoice == nil { await Task.yield() }
+    XCTAssertFalse(slow.pick(0, for: slow.pendingChoice!.id), "Too soon to have read it")
+    XCTAssertTrue(slow.pick(nil, for: slow.pendingChoice!.id), "None of these always counts")
+    let none = await next.value
+    XCTAssertNil(none)
+  }
+
+  func testStopAndNewChatsCloseTheChoice() async {
+    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let stopped = Task { await coordinator.choose(choice()) }
+    while coordinator.pendingChoice == nil { await Task.yield() }
+    // The next request's card opens before the cancellation lands.
+    let next = Task { await coordinator.choose(choice()) }
+    coordinator.decline()
+    stopped.cancel()
+    let first = await stopped.value
+    XCTAssertNil(first)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertNotNil(coordinator.pendingChoice, "The next request's card stays")
+    next.cancel()
+    let second = await next.value
+    XCTAssertNil(second)
+    XCTAssertNil(coordinator.pendingChoice)
   }
 
   func testApprovalResolvesOnlyFromTheUsersAnswer() async {

@@ -1440,6 +1440,37 @@ final class EnigmaConversationTests: XCTestCase {
     try await waitForUI("Escape to answer none of these", in: typed.view) { answers.last == .some(nil) }
   }
 
+  /// VoiceOver names whoever Return would pick, from the start.
+  @MainActor
+  func testTheHighlightedRecipientIsAnnounced() async throws {
+    var spoken: [String] = []
+    SpokenStatus.onAnnounce = { spoken.append($0) }
+    defer { SpokenStatus.onAnnounce = nil }
+    let card = CardHost(MessagesRecipientCard(choice: Self.choice) { _ in }, test: self)
+    try await waitForUI("the first row", in: card.view) { spoken.last?.hasPrefix("Alex Kim, ") == true }
+    XCTAssertTrue(spoken.last?.hasSuffix("1 of 3") == true, spoken.last ?? "")
+    try await waitForUI("the last row", in: card.view) {
+      try? card.press("\u{F701}", keyCode: 125)
+      return spoken.last?.hasSuffix("3 of 3") == true
+    }
+  }
+
+  /// In a short window the card shows fewer people instead of scrolling as a whole.
+  @MainActor
+  func testAShortWindowShowsFewerPeopleAndSaysThereAreMore() async throws {
+    XCTAssertEqual(MessagesRecipientCard.rows(for: 20, room: .infinity), 6)
+    XCTAssertEqual(MessagesRecipientCard.rows(for: 3, room: .infinity), 3)
+    XCTAssertEqual(MessagesRecipientCard.rows(for: 20, room: 226), 2)
+    let many = MessagesRecipientChoice(question: "Which Sam do you mean?", options: (0..<12).map {
+      .init(id: $0, name: "Sam \($0)", detail: "+1 555 01\($0)", lastContact: nil)
+    }, more: 5)
+    var height: CGFloat = 0
+    let card = CardHost(MessagesRecipientCard(choice: many) { _ in }.environment(\.enigmaAccessoriesRoom, 226)
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }, test: self)
+    try await waitForUI("the sign of more rows", in: card.view) { height > 0 && card.shows("Menu has more rows") }
+    XCTAssertLessThan(height, 270)
+  }
+
   @MainActor
   func testAReceiptSaysWhatHappenedAndOffersMessagesWhenItIsNotSure() throws {
     let approval = MessagesSendApproval(conversationName: nil, recipients: [.init(name: "Alex Kim", handle: "+1 555 0101")],
@@ -1453,7 +1484,7 @@ final class EnigmaConversationTests: XCTestCase {
       (.failed(isUnreachable: true), "Not sent. Messages couldn't reach Alex Kim over iMessage.", true),
       (.failed(isUnreachable: false), "Not sent. Messages couldn't send it.", true),
       (.declined, "You chose not to send this.", false),
-      (.duplicate, "Already sent in this request, so it wasn't sent again.", false),
+      (.duplicate, "Already tried in this request, so it wasn't sent again.", false),
     ]
     for (outcome, words, offers) in cases {
       let receipt = MessagesReceipt(approval, outcome)
@@ -1966,6 +1997,13 @@ final class EnigmaConversationTests: XCTestCase {
       }
       .padding(24)
       .frame(width: 600, alignment: .topLeading)
+    }
+    let alike = (0..<9).map { MessagesRecipientChoice.Option(id: $0, name: "Christopher Andersson-Lindqvist ❤️",
+      detail: $0 == 1 ? "christopher.andersson@example.com" : "+1 555 010\($0)", lastContact: .now.addingTimeInterval(-90_000)) }
+    try EnigmaSnapshot.save("cards-messages-narrow", size: CGSize(width: 450, height: 400)) {
+      MessagesRecipientCard(choice: .init(question: "Which Christopher do you mean?", options: alike, more: 3), takesFocus: false) { _ in }
+        .padding(24)
+        .frame(width: 450, alignment: .topLeading)
     }
     try EnigmaSnapshot.save("cards-messages", size: CGSize(width: 600, height: 800)) {
       VStack(alignment: .leading, spacing: 12) {

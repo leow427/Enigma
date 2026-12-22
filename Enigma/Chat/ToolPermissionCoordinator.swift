@@ -97,16 +97,13 @@ struct ToolPermissionRequest: Sendable, Equatable, Identifiable {
   }
 
   /// Model-written queries and other people's chat names can't add lines to the card, such as a
-  /// fake "It stays on this Mac.", or hide text in characters that draw nothing: those show as �.
+  /// fake "It stays on this Mac.", or hide text in characters that draw nothing: those show as �,
+  /// unless they shape an emoji or a letter.
   static func oneLine(_ text: String) -> String {
     let flat = String(String.UnicodeScalarView(text.unicodeScalars.map { scalar -> Unicode.Scalar in
-      if CharacterSet.newlines.contains(scalar) || scalar == "\t" { return " " }
-      if CharacterSet.controlCharacters.contains(scalar) || scalar.properties.isDefaultIgnorableCodePoint {
-        return "\u{FFFD}"
-      }
-      return scalar
+      CharacterSet.newlines.contains(scalar) || scalar == "\t" ? " " : scalar
     }))
-    return flat.trimmingCharacters(in: .whitespaces)
+    return MessagesSendApprovalCard.visible(flat).trimmingCharacters(in: .whitespaces)
   }
 }
 

@@ -49,6 +49,12 @@ struct MessagesRecipientChoice: Identifiable, Sendable, Equatable {
 struct MessagesReceipt: Identifiable, Sendable, Equatable {
   enum Outcome: Sendable, Equatable {
     case sending, sent(Date), handedOver, uncertain, failed(isUnreachable: Bool), declined, duplicate
+    var mayBeSent: Bool {
+      switch self {
+      case .sending, .sent, .handedOver, .uncertain: true
+      case .failed, .declined, .duplicate: false
+      }
+    }
   }
   /// The approval's.
   let id: UUID
@@ -76,11 +82,17 @@ actor MessagesSendLedger {
   func claim(_ approval: MessagesSendApproval) -> Bool { sent.insert(Self.key(approval)).inserted }
   func release(_ approval: MessagesSendApproval) { sent.remove(Self.key(approval)) }
 
+  /// What the person was asked: the name, and the keys of the options for it. Not the card's words,
+  /// which are the same for every name it doesn't repeat.
+  struct Question: Hashable {
+    let name: String
+    let options: Set<String>
+  }
   /// The person's answers to "Which one do you mean?": the option's key, or nil for none of them. A
   /// name is asked about once in a request.
-  private var answers: [String: String?] = [:]
-  func answer(to question: String) -> String?? { answers[question] }
-  func remember(_ answer: String?, to question: String) { answers[question] = .some(answer) }
+  private var answers: [Question: String?] = [:]
+  func answer(to question: Question) -> String?? { answers[question] }
+  func remember(_ answer: String?, to question: Question) { answers[question] = .some(answer) }
 
   /// By person, not target: the first message to a new number creates the chat the next one finds.
   private static func key(_ approval: MessagesSendApproval) -> String {
@@ -569,7 +581,7 @@ struct MessagesTools: AgentToolbox {
     if groups.count + cards.count > 1 {
       let candidates = groups.map { (option: Self.option(for: $0), key: $0.guid, group: Optional($0), person: MessagesContact?.none) }
         + cards.map { (option: Self.option(for: $0, in: chats), key: $0.distinguishingDescription(), group: nil, person: $0) }
-      guard let index = try await choose(Self.question(about: recipient), from: candidates.map { ($0.option, $0.key) }) else {
+      guard let index = try await choose(Self.question(about: recipient), about: recipient, from: candidates.map { ($0.option, $0.key) }) else {
         throw MessagesError.ambiguousRecipient(recipient, candidates: Self.choices(groups: groups, people: cards, chats: chats))
       }
       if let group = candidates[index].group { return try await approval(for: group, text: text) }
@@ -589,7 +601,7 @@ struct MessagesTools: AgentToolbox {
       let listed = (phones + person.emails).filter { seenKeys.insert(MessagesHandle.key($0)).inserted }
       let isPhones = person.emails.isEmpty
       let question = "Which \(isPhones ? "number" : "address") should I use for \(ToolPermissionRequest.oneLine(person.name))?"
-      guard !listed.isEmpty, let index = try await choose(question, from: listed.map {
+      guard !listed.isEmpty, let index = try await choose(question, about: "", from: listed.map {
         ((name: $0, detail: person.labels[$0] ?? "", lastContact: nil), MessagesHandle.key($0))
       }) else { throw MessagesError.ambiguousRecipient(recipient, candidates: listed) }
       handle = listed[index]
@@ -604,8 +616,9 @@ struct MessagesTools: AgentToolbox {
 
   /// The candidate the person picked, asking at most once in a request. Nil when they picked none, or
   /// can't be asked.
-  private func choose(_ question: String, from candidates: [(option: Candidate, key: String)]) async throws -> Int? {
-    if let earlier = await ledger.answer(to: question) {
+  private func choose(_ question: String, about name: String, from candidates: [(option: Candidate, key: String)]) async throws -> Int? {
+    let asked = MessagesSendLedger.Question(name: name.lowercased(), options: Set(candidates.map(\.key)))
+    if let earlier = await ledger.answer(to: asked) {
       return earlier.flatMap { key in candidates.firstIndex { $0.key == key } }
     }
     guard let chooseRecipient else { return nil }
@@ -620,7 +633,7 @@ struct MessagesTools: AgentToolbox {
     // Stop closes the card too, and isn't an answer.
     try Task.checkCancellation()
     let index = picked.flatMap { picked in choice.options.contains { $0.id == picked } ? picked : nil }
-    await ledger.remember(index.map { candidates[$0].key }, to: question)
+    await ledger.remember(index.map { candidates[$0].key }, to: asked)
     return index
   }
 

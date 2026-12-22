@@ -3076,11 +3076,13 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// Whether the running request's reply has nothing to show: no text, which a proposal has
-  /// become by now, and no weather card.
+  /// become by now, and no weather card. A message that wasn't sent is worth a receipt, but not the
+  /// reply this one would replace.
   private var isReplyEmpty: Bool {
     guard let messageID = activityMessageID,
           let reply = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageID }) else { return true }
-    return reply.content.allSatisfy(\.isWhitespace) && reply.weatherCards?.isEmpty != false && reply.messageReceipts == nil
+    return reply.content.allSatisfy(\.isWhitespace) && reply.weatherCards?.isEmpty != false
+      && !(reply.messageReceipts ?? []).contains { pendingResend == nil || $0.outcome.mayBeSent }
   }
 
   /// The request's one line in the log: how it ended, and how long each part took.

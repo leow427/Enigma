@@ -54,7 +54,7 @@ struct MessagesSendApprovalCard: View {
     return lines.joined(separator: "\n")
   }
 
-  private static func visible(_ line: Substring) -> String {
+  static func visible(_ line: some StringProtocol) -> String {
     line.reduce(into: "") { result, character in
       let scalars = character.unicodeScalars
       var previous: Unicode.Scalar?
@@ -123,13 +123,25 @@ struct MessagesRecipientCard: View {
   /// The picked option's ID, or nil for none of them.
   let answer: (Int?) -> Void
   @State private var highlighted = 0
+  /// Where the pointer was when the card opened or a key moved the highlight. Rows moving under a
+  /// pointer that rests there don't change what Return picks.
+  @State private var restingPointer = CGPoint.zero
+  @State private var hasMoreBelow = false
   @FocusState private var isFocused: Bool
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.enigmaAccessoriesRoom) private var room
 
   static let rowHeight: CGFloat = 34
   /// More than this scroll.
   static let visibleRows = 6
+  /// The card without its rows: the question, where it stays, the answer and the padding.
+  static let frameHeight: CGFloat = 130
+
+  /// How many rows show at once: fewer where the card would scroll, so the highlighted one is in sight.
+  static func rows(for count: Int, room: CGFloat) -> Int {
+    min(count, max(2, min(visibleRows, Int(max(0, (room - frameHeight) / rowHeight)))))
+  }
 
   static func ask(_ choice: MessagesRecipientChoice) -> EnigmaAsk {
     EnigmaAsk(question: choice.question, staysHere: true, place: "Choosing sends nothing. You see the message first.",
@@ -142,6 +154,15 @@ struct MessagesRecipientCard: View {
   }
 
   private var rows: some View {
+    let shown = Self.rows(for: choice.options.count, room: room)
+    return VStack(spacing: 0) {
+      list(shown)
+      // Under the rows, not over them: the last one in sight may be the highlighted one.
+      if choice.options.count > shown { EnigmaMoreRowsStrip(fill: \.surface).opacity(hasMoreBelow ? 1 : 0) }
+    }
+  }
+
+  private func list(_ shown: Int) -> some View {
     ScrollViewReader { scroller in
       ScrollView {
         VStack(spacing: 0) {
@@ -149,11 +170,19 @@ struct MessagesRecipientCard: View {
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .frame(height: CGFloat(min(choice.options.count, Self.visibleRows)) * Self.rowHeight)
+      .scrollIndicators(choice.options.count > shown ? .visible : .automatic)
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 6
+      } action: { _, more in hasMoreBelow = more }
+      .frame(height: CGFloat(shown) * Self.rowHeight)
       .focusable()
       .focused($isFocused)
       .focusEffectDisabled()
-      .onAppear { isFocused = takesFocus }
+      .onAppear {
+        restingPointer = NSEvent.mouseLocation
+        isFocused = takesFocus
+        announce()
+      }
       // Key handlers run inside a view update, so what they change waits a turn.
       .onKeyPress(.downArrow) { move(by: 1, scroller); return .handled }
       .onKeyPress(.upArrow) { move(by: -1, scroller); return .handled }
@@ -163,10 +192,18 @@ struct MessagesRecipientCard: View {
   }
 
   private func move(by step: Int, _ scroller: ScrollViewProxy) {
+    restingPointer = NSEvent.mouseLocation
     highlighted = min(max(highlighted + step, 0), choice.options.count - 1)
     scroller.scrollTo(highlighted)
+    announce()
+  }
+
+  /// The highlighted row, which Return picks.
+  private func announce() {
+    guard choice.options.indices.contains(highlighted) else { return }
     let option = choice.options[highlighted]
-    SpokenStatus.announce(SpokenStatus.row(option.name, detail: detail(option), index: highlighted + 1, count: choice.options.count))
+    SpokenStatus.announce(SpokenStatus.row(ToolPermissionRequest.oneLine(option.name), detail: detail(option), index: highlighted,
+                                           count: choice.options.count))
   }
 
   private func detail(_ option: MessagesRecipientChoice.Option) -> String {
@@ -180,22 +217,11 @@ struct MessagesRecipientCard: View {
     let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
     let edge = EnigmaEdge.control.color(in: palette, increasedContrast: contrast == .increased).color
     return Button { answer(option.id) } label: {
-      HStack(alignment: .firstTextBaseline, spacing: 7) {
-        Text(ToolPermissionRequest.oneLine(option.name))
-          .font(EnigmaTypography.ui(13, weight: .medium))
-          .foregroundStyle(palette.textPrimary.color)
-          .layoutPriority(1)
-        Text(ToolPermissionRequest.oneLine(option.detail))
-          .font(EnigmaTypography.mono(11))
-          .foregroundStyle(palette.textSecondary.color)
-          .truncationMode(.middle)
-        Spacer(minLength: 8)
-        if let date = option.lastContact {
-          Text(Self.lastContact(date))
-            .font(EnigmaTypography.ui(12))
-            .foregroundStyle(palette.textSecondary.color)
-            .fixedSize()
-        }
+      // What tells two people apart is the number, so where it's narrow the date goes, then the
+      // end of the name.
+      ViewThatFits(in: .horizontal) {
+        line(option, showsDate: true)
+        line(option, showsDate: false)
       }
       .lineLimit(1)
       .padding(.horizontal, 9)
@@ -204,10 +230,30 @@ struct MessagesRecipientCard: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .onHover { if $0 { highlighted = index } }
+    .onHover { if $0, NSEvent.mouseLocation != restingPointer { highlighted = index } }
     .accessibilityLabel(ToolPermissionRequest.oneLine(option.name))
     .accessibilityValue(detail(option))
     .enigmaTestMarker("Recipient \(option.name) \(option.detail)")
+  }
+
+  private func line(_ option: MessagesRecipientChoice.Option, showsDate: Bool) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 7) {
+      Text(ToolPermissionRequest.oneLine(option.name))
+        .font(EnigmaTypography.ui(13, weight: .medium))
+        .foregroundStyle(palette.textPrimary.color)
+        .frame(minWidth: showsDate ? nil : 60, alignment: .leading)
+      Text(ToolPermissionRequest.oneLine(option.detail))
+        .font(EnigmaTypography.mono(11))
+        .foregroundStyle(palette.textSecondary.color)
+        .truncationMode(.middle)
+        .layoutPriority(1)
+      Spacer(minLength: 8)
+      if showsDate, let date = option.lastContact {
+        Text(Self.lastContact(date))
+          .font(EnigmaTypography.ui(12))
+          .foregroundStyle(palette.textSecondary.color)
+      }
+    }
   }
 }
 
@@ -227,7 +273,7 @@ struct MessagesReceiptCard: View {
     case .failed(isUnreachable: true): ("Not sent.", " Messages couldn't reach \(receipt.name) over iMessage.")
     case .failed(isUnreachable: false): ("Not sent.", " Messages couldn't send it.")
     case .declined: ("", "You chose not to send this.")
-    case .duplicate: ("", "Already sent in this request, so it wasn't sent again.")
+    case .duplicate: ("", "Already tried in this request, so it wasn't sent again.")
     }
   }
 
