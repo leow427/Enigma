@@ -46,7 +46,7 @@ final class RequestTraceTests: XCTestCase {
     let errors: [(any Error, String)] = [
       (CloudProviderError.unsupportedModel(.openAI, modelID: marker), "unsupportedModel"),
       (CloudProviderError.requestFailed(statusCode: 500, message: marker), "requestFailed-500"),
-      (CloudProviderError.providerMessage(marker), "providerMessage"),
+      (CloudProviderError.providerMessage(marker), "providerMessage"), (CodexError.refused(marker), "codex-refused"),
       (CodexError.server(marker), "codex-server"),
       (CodexError.fileModePreparationFailed(3), "codex-fileModePreparationFailed-3"),
       (ClaudeCodeError.exited(2, marker), "claude-exited-2"),

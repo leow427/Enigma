@@ -113,16 +113,37 @@ See the [report](history/2026-10-29-native-search-evaluation.md).
 | **ChatGPT via Codex** | Your ChatGPT plan through the Codex CLI. See [ChatGPT-Setup.md](ChatGPT-Setup.md). | Codex's own model list, in Codex's order | The model Codex marks as its default, else the first listed, else `gpt-5.6-luna` |
 | **Claude via Claude Code** | Your Claude plan through Claude Code. See [Claude-Code-Setup.md](Claude-Code-Setup.md). | Sonnet, Opus, Fable and Haiku (latest), which Claude Code resolves to the newest model your plan offers | `sonnet` |
 | **Free models** | Gemini's free tier on your own Google key. See [Free-Models.md](Free-Models.md). | Gemini 3.6 Flash, then 3.5 Flash-Lite and 3.8 Flash (and Apple's cloud model once available); a spent or busy model moves aside | `gemini-3.6-flash` |
-| **OpenAI** | Your OpenAI API key | The account's models, filtered to the reviewed list below, in fallback order | First reviewed model in the account's list |
-| **Anthropic** | Your Anthropic API key | The account's models, in Anthropic's order | First model listed |
-| **Gemini** | Your Gemini API key | The account's models that support `generateContent`, in Google's order | First model listed |
+| **OpenAI** | Your OpenAI API key | The account's models, filtered to the reviewed list below, in fallback order | The newest version of the first reviewed model in the account's list |
+| **Anthropic** | Your Anthropic API key | The account's models, in Anthropic's order | The newest version of the first model listed |
+| **Gemini** | Your Gemini API key | The account's models that support `generateContent`, in Google's order | The newest version of the first model listed |
 
 ChatGPT via Codex is the preferred provider until you choose another. Signing in
 to ChatGPT or Claude makes that provider preferred and refreshes its models.
 
-While Enigma runs, it refreshes the ChatGPT and Claude model lists about two
-minutes after launch and then once a day, in the background; see
-[Daily refresh](#daily-refresh).
+While Enigma runs, it refreshes the ChatGPT and Claude model lists, and those of
+every provider with a saved API key, about two minutes after launch and then once
+a day, in the background; see [Daily refresh](#daily-refresh).
+
+### The newest version of your model
+
+A model picked from a list is a choice of its line: Luna, Opus, Flash-Lite. When
+a refresh finds a higher version of the same line, new requests use it, and the
+first reply on it says **Now using *new*, the newest version of *old*.** A reply
+already running keeps its model.
+
+- Enigma never moves between lines, such as Luna to Sol or Flash to Pro. Previews
+  and dated versions are never moved to.
+- A model ID typed into **Manual model ID**, and a dated version, stay exactly as
+  chosen. Pick the model from the list to follow its line again.
+- A newer version can cost more, and the providers' lists don't say. The line
+  above the reply is how you find out.
+- If the provider refuses the newer version before the reply starts, Enigma
+  answers with the one before it. Once that has worked, the choice goes back, and
+  the newer one is tried again after the next daily refresh. A limit, the
+  connection or the key isn't a refusal. A file task isn't sent again by itself:
+  it says the choice went back.
+- Claude Code's choices already mean the newest model of each kind. ChatGPT with
+  no model chosen follows Codex's default.
 
 ## Choosing a cloud model
 
@@ -242,9 +263,11 @@ For the subscription routes:
   permission as to the API providers, and only to models that take images.
 - The cached model lists (`cloud-models.json` in Application Support) hold model
   IDs, names, and for Codex each model's input types and default flag.
-- The daily refresh only checks sign-in and lists models; it never sends a
-  prompt or reads Enigma's Keychain items, and does nothing for a route whose
-  command-line tool isn't on this Mac.
+- The daily refresh checks sign-in and lists models. It contacts an API provider
+  only with a key saved in Enigma, and does nothing for a route whose
+  command-line tool isn't on this Mac. It never sends anything of yours. The one
+  prompt it can send is "hi", to a newer free Gemini model
+  ([Free models](Free-Models.md)).
 
 ## How it works
 
@@ -337,6 +360,16 @@ refresh, which doesn't count as a failure. Each run:
    Status output that isn't the expected JSON (an unexpected CLI) counts as
    nothing to refresh, not as a failure to retry hourly.
 
+3. Force-refreshes the list of each API provider with a saved key. A missing,
+   refused or unpaid key, or a provider that refuses the request, isn't retried hourly.
+4. Once Gemini's list has arrived, for people who use Free models, checks whether a newer free Gemini model is
+   quick enough to use (`CloudSettingsModel.checkFreeModels`).
+
+After each list arrives, `CloudPreferencesStore.followNewest` moves the choice to
+the newest version `CloudModelLine` finds in its line. `NewestModelProvider` wraps
+the provider until that version has answered once or called a tool, and goes back
+if it's refused. Only 400, 403 and 404 answers, and the matching Codex errors, count.
+
 Nothing is shown. A failed refresh keeps the cached list and the one on screen.
 The refresh updates the menu's list when that provider is preferred.
 
@@ -363,7 +396,9 @@ Haiku 4.5 and Opus 4.5 200,000, used as 262,144; reviewed Gemini models publish
 The OpenAI API needs an allowlist because its general
 [Models API](https://developers.openai.com/api/reference/resources/models)
 lists every model on the account, not just ones that accept Enigma's streaming
-text request. Only these exact IDs are compatible. The order is the fallback
+text request. Only these exact IDs are compatible,
+and any newer version of one of their lines, such as a later `gpt-<version>-luna`, which takes over
+the newest reviewed version's limits, images and tools (`CloudModelCapabilities.metadata`). The order is the fallback
 order for an empty preference: the lightweight Luna first, then smaller
 general-purpose models, then larger ones. Within a row the alias comes before
 its snapshots. This is a product choice, not a price comparison or a promise of

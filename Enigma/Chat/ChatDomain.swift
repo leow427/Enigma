@@ -20,6 +20,10 @@ struct Route: Codable, Sendable, Equatable {
   var isAuto = false
 
   private enum CodingKeys: String, CodingKey { case mode, providerID, modelID, usesNetwork }
+
+  func using(_ modelID: String) -> Route {
+    Route(mode: mode, providerID: providerID, modelID: modelID, usesNetwork: usesNetwork, isAuto: isAuto)
+  }
 }
 
 /// The approximate location a provider's search may use once the user allows it for that provider

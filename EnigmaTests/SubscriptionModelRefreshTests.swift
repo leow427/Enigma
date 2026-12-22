@@ -64,6 +64,32 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(log.events, ["local", "account", "maintain(true)", "refresh(chatgpt-codex)"])
   }
 
+  /// Before the lists are read, so a version refused yesterday is moved to again today.
+  func testEveryRunFirstForgetsWhichNewModelsWereRefused() async {
+    let log = EventLog()
+    var run = refresh(log, codexInstalled: false, claudeInstalled: true)
+    run.forgetRefusedModels = { log.record("forget") }
+    _ = await run.run()
+    XCTAssertEqual(log.events, ["forget", "refresh(claude-code)"])
+  }
+
+  func testProvidersWithAKeyRefreshAndThenFreeModelsAreChecked() async {
+    let log = EventLog()
+    var run = refresh(log, codexInstalled: false, claudeInstalled: false)
+    run.providersWithKeys = { [.openAI, .gemini] }
+    run.checkFreeModels = { log.record("free") }
+    _ = await run.run()
+    XCTAssertEqual(log.events, ["refresh(openai)", "refresh(gemini)", "free"], "Anthropic has no key, so it isn't contacted")
+
+    let offline = EventLog()
+    run = refresh(offline, codexInstalled: false, refreshSucceeds: false, claudeInstalled: false)
+    run.providersWithKeys = { [.gemini] }
+    run.checkFreeModels = { offline.record("free") }
+    let succeeded = await run.run()
+    XCTAssertFalse(succeeded)
+    XCTAssertEqual(offline.events, ["refresh(gemini)"], "The check waits for a list, so the retry still has it")
+  }
+
   func testCodexIsNotStartedWithoutALocalSignOfChatGPT() async {
     let log = EventLog()
     let succeeded = await refresh(log, codexInstalled: true, mayUseChatGPT: false, signedIn: true, claudeInstalled: false).run()
@@ -635,7 +661,10 @@ final class SubscriptionModelRefreshTests: XCTestCase {
       codexIsCurrent: { codexIsCurrent },
       claudeCodeIsInstalled: { claudeInstalled },
       mayUseClaudeCode: { mayUseClaudeCode },
-      refreshModels: { log.record("refresh(\($0.rawValue))"); return refreshSucceeds })
+      refreshModels: { log.record("refresh(\($0.rawValue))"); return refreshSucceeds },
+      providersWithKeys: { [] },
+      checkFreeModels: {},
+      forgetRefusedModels: {})
   }
 
   @MainActor

@@ -397,6 +397,275 @@ final class CloudModelSelectionTests: XCTestCase {
     }
   }
 
+  // MARK: Following the newest version (owner, 2026-12-21)
+
+  private func models(_ ids: [String], _ provider: CloudProviderID) -> [CloudModel] {
+    ids.map { CloudModel(id: $0, displayName: $0.uppercased(), provider: provider) }
+  }
+
+  private func store() -> CloudPreferencesStore {
+    let suite = "CloudModelSelectionTests.\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+    return CloudPreferencesStore(defaults: defaults)
+  }
+
+  func testTheNewestVersionStaysInItsLine() {
+    let cases: [(CloudProviderID, String, [String], String?)] = [
+      (.openAI, "gpt-5.6-luna", ["gpt-7-sol", "gpt-6-luna", "gpt-5.6-luna"], "gpt-6-luna"),
+      (.openAI, "gpt-5.9-luna", ["gpt-5.10-luna", "gpt-5.9-luna"], "gpt-5.10-luna"),
+      (.openAI, "gpt-6-luna", ["gpt-5.6-luna", "gpt-6-luna-preview", "gpt-7-luna-2027-01-02"], nil),
+      (.openAI, "gpt-5.4-mini-2026-03-17", ["gpt-6-mini"], nil),
+      (.openAI, "gpt-4o-mini", ["gpt-5.4-mini"], nil),
+      (.chatGPT, "gpt-6-sol", ["gpt-6.2-sol", "gpt-6.3-astra"], "gpt-6.2-sol"),
+      (.anthropic, "claude-opus-4-8", ["claude-sonnet-6", "claude-opus-5", "claude-opus-5-6"], "claude-opus-5-6"),
+      (.anthropic, "claude-haiku-4-5", ["claude-haiku-4-5-20251001"], nil),
+      (.gemini, "gemini-2.5-flash", ["gemini-3.8-flash", "gemini-4-flash-lite", "gemini-4-pro", "gemini-4-flash-preview"], "gemini-3.8-flash"),
+      (.gemini, "gemini-2.5-flash-lite", ["gemini-3.8-flash", "gemini-3.5-flash-lite"], "gemini-3.5-flash-lite"),
+      (.claudeCode, "opus", ["claude-opus-5-6"], nil),
+    ]
+    for (provider, id, listed, expected) in cases {
+      XCTAssertEqual(CloudModelLine.newest(of: id, provider: provider, in: listed), expected, id)
+    }
+  }
+
+  func testANewVersionInheritsItsLinesLimitsAndSupport() {
+    let newer = CloudModelCapabilities.metadata(provider: .openAI, modelID: "gpt-7-luna")
+    XCTAssertEqual(newer?.contextWindow, 1_050_000)
+    XCTAssertTrue(CloudModelCapabilities.takesImages(provider: .openAI, modelID: "gpt-7-luna"))
+    XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: .openAI, modelID: "gpt-7-luna"))
+    XCTAssertEqual(CloudModelCapabilities.metadata(provider: .anthropic, modelID: "claude-haiku-6")?.contextWindow, 1_000_000,
+                   "From Haiku 5.5, not 4.5")
+    XCTAssertEqual(CloudModelCapabilities.metadata(provider: .gemini, modelID: "gemini-4-flash")?.contextWindow, 1_048_576)
+    for id in ["gpt-7-nova", "gpt-5.5-luna", "gpt-7", "gpt-7-luna-preview"] {
+      XCTAssertNil(CloudModelCapabilities.metadata(provider: .openAI, modelID: id), id)
+    }
+    XCTAssertEqual(CloudModelCapabilities.chatModels(models(["gpt-7-nova", "gpt-7-luna", "gpt-5.6-luna", "gpt-8-luna", "gpt-6.4-sol"], .openAI),
+                                                     for: .openAI).map(\.id), ["gpt-8-luna", "gpt-7-luna", "gpt-5.6-luna", "gpt-6.4-sol"])
+  }
+
+  func testAChoiceFollowsItsLineAndATypedIDStays() async {
+    let (settings, preferences, _) = makeSettings(ids: ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.2-sol"], selected: "gpt-5.6-luna")
+    await settings.refreshModelsQuietly(for: .openAI)
+    XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
+    XCTAssertEqual(preferences.chosenModel(for: .openAI), "gpt-6-luna")
+
+    settings.typedModelID = "gpt-5.6-luna"
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.preferredModelID, "gpt-5.6-luna", "Typed by hand")
+    settings.chooseModel("gpt-5.6-luna")
+    await settings.testConnection(to: .openAI)
+    XCTAssertEqual(settings.preferredModelID, "gpt-6-luna", "Picked from the list")
+  }
+
+  func testTheDefaultIsTheNewestVersionAndOfflineKeepsTheChoice() async {
+    let (settings, _, _) = makeSettings(ids: ["gpt-5.6-luna", "gpt-6-luna"])
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
+    let (offline, preferences, _) = makeSettings(ids: [], selected: "gpt-5.6-luna", dataHandler: { _ in throw URLError(.notConnectedToInternet) })
+    let succeeded = await offline.refreshModelsQuietly(for: .openAI)
+    XCTAssertFalse(succeeded, "Tried again in an hour")
+    XCTAssertEqual(offline.preferredModelID, "gpt-5.6-luna")
+    XCTAssertNil(preferences.modelMove(for: .openAI))
+    let (refused, _, _) = makeSettings(ids: [], selected: "gpt-5.6-luna",
+                                       dataHandler: { _ in CloudDataResponse(data: Data(), statusCode: 401) })
+    let settled = await refused.refreshModelsQuietly(for: .openAI)
+    XCTAssertTrue(settled, "A bad key needs the person, not another try")
+  }
+
+  func testAMoveIsSaidOnce() {
+    let store = store()
+    store.setPreferredModel("claude-opus-5", for: .anthropic)
+    XCTAssertTrue(store.followNewest(for: .anthropic, in: models(["claude-opus-5", "claude-opus-5-6"], .anthropic)))
+    func route(_ id: String) -> Route { Route(mode: .cloud, providerID: "anthropic", modelID: id, usesNetwork: true) }
+    XCTAssertNil(store.takeMoveNotice(for: route("claude-opus-5")), "A request on the earlier model says nothing")
+    XCTAssertEqual(store.takeMoveNotice(for: route("claude-opus-5-6")),
+                   "Now using CLAUDE-OPUS-5-6, the newest version of CLAUDE-OPUS-5.")
+    XCTAssertNil(store.takeMoveNotice(for: route("claude-opus-5-6")))
+    XCTAssertNotNil(store.modelMove(for: .anthropic), "Kept until the model has answered")
+    store.confirmMove(for: .anthropic, to: "claude-opus-5-6")
+    XCTAssertNil(store.modelMove(for: .anthropic))
+  }
+
+  func testARefusedVersionGoesBackAndAnswersOnce() async throws {
+    let refusals: [Error] = [CloudProviderError.requestFailed(statusCode: 404, message: "not found"),
+                             CloudProviderError.requestFailed(statusCode: 403, message: "No access to this model"),
+                             CloudProviderError.requestFailed(statusCode: 400, message: "Your organization must be verified"),
+                             CloudProviderError.unsupportedModel(.openAI, modelID: "gpt-6-luna"), CodexError.refused("Not supported")]
+    for refusal in refusals {
+      let store = store()
+      store.setPreferredModel("gpt-5.6-luna", for: .openAI)
+      let listed = models(["gpt-5.6-luna", "gpt-6-luna"], .openAI)
+      store.followNewest(for: .openAI, in: listed)
+      let base = RefusingProvider(refused: "gpt-6-luna", error: refusal)
+      let provider = NewestModelProvider.wrapping(base, for: .openAI, preferences: store)
+      var events: [ChatEvent] = []
+      for try await event in provider.stream(request(modelID: "gpt-6-luna")) { events.append(event) }
+      XCTAssertEqual(base.models, ["gpt-6-luna", "gpt-5.6-luna"])
+      XCTAssertEqual(events, [.activity(.notice("Answered with GPT-5.6-LUNA, because GPT-6-LUNA didn't work.")),
+                              .activity(.answeredBy("GPT-5.6-LUNA")), .token("Hi"), .completed])
+      XCTAssertEqual(store.chosenModel(for: .openAI), "gpt-5.6-luna")
+      XCTAssertFalse(store.followNewest(for: .openAI, in: listed), "Not again today")
+
+      // What the same turn asks next still names the refused model.
+      events = []
+      for try await event in NewestModelProvider.wrapping(base, for: .openAI, preferences: store).stream(request(modelID: "gpt-6-luna")) {
+        events.append(event)
+      }
+      XCTAssertEqual(base.models, ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-luna"])
+      XCTAssertEqual(events, [.activity(.answeredBy("GPT-5.6-LUNA")), .token("Hi"), .completed])
+    }
+  }
+
+  func testRefusedVersionsAreTriedAgainAtTheNextDailyRefresh() {
+    let store = store(), now = Date()
+    let listed = models(["gpt-6-luna", "gpt-7-luna"], .openAI)
+    store.setPreferredModel("gpt-5.6-luna", for: .openAI)
+    store.forgetRefusedMoves(now: now)
+    for (id, next) in [("gpt-7-luna", "gpt-6-luna"), ("gpt-6-luna", "gpt-5.6-luna")] {
+      XCTAssertTrue(store.followNewest(for: .openAI, in: listed))
+      XCTAssertEqual(store.chosenModel(for: .openAI), id)
+      store.undoMove(for: .openAI, to: id)
+      XCTAssertEqual(store.chosenModel(for: .openAI), "gpt-5.6-luna", "Then \(next)")
+    }
+    store.forgetRefusedMoves(now: now.addingTimeInterval(3_600))
+    XCTAssertFalse(store.followNewest(for: .openAI, in: listed), "A failed refresh's retry isn't a new day")
+    store.forgetRefusedMoves(now: now.addingTimeInterval(24 * 3_600))
+    XCTAssertTrue(store.followNewest(for: .openAI, in: listed))
+
+    store.undoMove(for: .openAI, to: "gpt-7-luna")
+    store.setPreferredModel("gpt-7-luna", for: .openAI)
+    XCTAssertEqual(store.refusedMoves(for: .openAI), [], "Choosing it tries it again")
+  }
+
+  func testAnEarlierVersionThatFailsTooKeepsTheMove() async {
+    let store = store()
+    store.setPreferredModel("gpt-5.6-luna", for: .openAI)
+    store.followNewest(for: .openAI, in: models(["gpt-6-luna"], .openAI))
+    let base = RefusingProvider(refused: nil, error: CloudProviderError.requestFailed(statusCode: 400, message: "Bad image"))
+    do {
+      for try await _ in NewestModelProvider.wrapping(base, for: .openAI, preferences: store).stream(request(modelID: "gpt-6-luna")) {}
+      XCTFail("Expected the failure")
+    } catch {}
+    XCTAssertEqual(base.models, ["gpt-6-luna", "gpt-5.6-luna"])
+    XCTAssertEqual(store.chosenModel(for: .openAI), "gpt-6-luna", "It wasn't the model")
+  }
+
+  func testAToolThatRanIsNotRunAgain() async {
+    let store = store()
+    store.setPreferredModel("gpt-5.6-luna", for: .openAI)
+    store.followNewest(for: .openAI, in: models(["gpt-6-luna"], .openAI))
+    let base = RefusingProvider(refused: "gpt-6-luna", error: CloudProviderError.requestFailed(statusCode: 400, message: nil))
+    let toolbox = CountingToolbox()
+    guard let provider = NewestModelProvider.wrapping(base, for: .openAI, preferences: store) as? any ToolCallingChatProvider else {
+      return XCTFail("Tools are lost")
+    }
+    do {
+      for try await _ in provider.stream(request(modelID: "gpt-6-luna"), toolbox: toolbox) {}
+      XCTFail("Expected the failure")
+    } catch {}
+    XCTAssertEqual(base.models, ["gpt-6-luna"])
+    XCTAssertEqual(toolbox.calls, 1)
+    XCTAssertEqual(store.chosenModel(for: .openAI), "gpt-6-luna")
+  }
+
+  func testOnlyAnErrorAboutTheModelIsARefusal() {
+    let others: [Error] = [
+      CloudProviderError.providerMessage("Rate limit reached for gpt-6-luna"), CloudProviderError.rateLimited(.openAI),
+      CloudProviderError.offline, CloudProviderError.timedOut, CloudProviderError.outOfCredit(.openAI),
+      CloudProviderError.authenticationFailed(.openAI), CloudProviderError.requestFailed(statusCode: 500, message: "gpt-6-luna"),
+      URLError(.serverCertificateUntrusted, userInfo: [NSURLErrorFailingURLStringErrorKey: "https://x/gpt-6-luna"]),
+      CodexError.server("You've hit your usage limit for gpt-6-luna"),
+    ]
+    for error in others { XCTAssertFalse(NewestModelProvider.refuses(error), "\(error)") }
+
+    func codex(_ kind: CodexValue, _ message: String) -> Bool {
+      CodexSubscriptionClient.isRefusal(.object(["message": .string(message), "codexErrorInfo": kind]), modelID: "gpt-6-luna")
+    }
+    XCTAssertTrue(codex(.string("modelNotFound"), "Not found"), "Codex 0.165 and later")
+    XCTAssertTrue(codex(.string("badRequest"), "Not supported"))
+    XCTAssertTrue(codex(.object(["httpConnectionFailed": .object(["httpStatusCode": .number(404)])]), "Not found"))
+    XCTAssertTrue(codex(.string("other"), "gpt-6-luna isn't supported"))
+    XCTAssertTrue(codex(.null, "gpt-6-luna isn't supported"))
+    XCTAssertFalse(codex(.string("other"), "Something else"))
+    XCTAssertFalse(codex(.string("usageLimitExceeded"), "Usage limit for gpt-6-luna"))
+    XCTAssertFalse(codex(.object(["httpConnectionFailed": .object(["httpStatusCode": .number(503)])]), "gpt-6-luna is busy"))
+  }
+
+  /// The newest may be listed and still not be allowed for this account.
+  func testADefaultModelRemembersTheOneToGoBackTo() async {
+    let (settings, preferences, _) = makeSettings(ids: ["gpt-5.6-luna", "gpt-7-luna"])
+    await settings.discoverModels()
+    XCTAssertEqual(settings.preferredModelID, "gpt-7-luna")
+    XCTAssertEqual(preferences.chosenModel(for: .openAI), "gpt-7-luna")
+    let route = Route(mode: .cloud, providerID: CloudProviderID.openAI.rawValue, modelID: "gpt-7-luna", usesNetwork: true)
+    XCTAssertNil(preferences.takeMoveNotice(for: route), "Nobody chose the older one")
+    preferences.undoMove(for: .openAI, to: "gpt-7-luna")
+    XCTAssertEqual(preferences.chosenModel(for: .openAI), "gpt-5.6-luna")
+  }
+
+  func testAProviderThatRefusesTheListIsNotAskedAgainHourly() async {
+    for (status, settles) in [(403, true), (404, true), (408, false), (429, false), (500, false)] {
+      let (settings, _, _) = makeSettings(ids: [], selected: "gpt-5.6-luna", dataHandler: { _ in
+        CloudDataResponse(data: Data(#"{"error":{"message":"Disabled"}}"#.utf8), statusCode: status) })
+      let settled = await settings.refreshModelsQuietly(for: .openAI)
+      XCTAssertEqual(settled, settles, "\(status)")
+    }
+  }
+
+  func testNewerVersionsAreListedNewestFirstWithinTheirLine() {
+    XCTAssertEqual(CloudModelCapabilities.chatModels(models(["gpt-7-luna", "gpt-7-sol", "gpt-8-luna"], .openAI), for: .openAI).map(\.id),
+                   ["gpt-8-luna", "gpt-7-luna", "gpt-7-sol"])
+  }
+
+  func testANewerGeminiKeepsItsLinesSupport() {
+    for id in ["gemini-4-flash", "gemini-5-flash", "gemini-5.2-pro", "gemini-3.1-pro-preview"] {
+      XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: .gemini, modelID: id), id)
+      XCTAssertTrue(CloudModelCapabilities.takesImages(provider: .gemini, modelID: id), id)
+      XCTAssertEqual(GeminiContentClient.thinkingConfig(model: id, thinks: false) as NSDictionary?, ["thinkingLevel": "low"], id)
+    }
+    XCTAssertEqual(GeminiContentClient.thinkingConfig(model: "gemini-5-flash-lite", thinks: false) as NSDictionary?, ["thinkingLevel": "minimal"])
+    XCTAssertFalse(CloudModelCapabilities.supportsNativeTools(provider: .gemini, modelID: "gemini-5-flash-image"))
+    XCTAssertFalse(CloudModelCapabilities.supportsNativeTools(provider: .gemini, modelID: "gemini-2.0-flash"))
+  }
+
+  func testOtherFailuresAndAnsweredModelsDoNotGoBack() async {
+    let store = store()
+    store.setPreferredModel("gpt-5.6-luna", for: .openAI)
+    store.followNewest(for: .openAI, in: models(["gpt-6-luna"], .openAI))
+    let busy = RefusingProvider(refused: "gpt-6-luna", error: CloudProviderError.rateLimited(.openAI))
+    do {
+      for try await _ in NewestModelProvider.wrapping(busy, for: .openAI, preferences: store).stream(request(modelID: "gpt-6-luna")) {}
+      XCTFail("Expected the failure")
+    } catch { XCTAssertEqual(error as? CloudProviderError, .rateLimited(.openAI)) }
+    XCTAssertEqual(busy.models, ["gpt-6-luna"])
+    XCTAssertEqual(store.chosenModel(for: .openAI), "gpt-6-luna")
+
+    let late = RefusingProvider(refused: "gpt-6-luna", error: CloudProviderError.requestFailed(statusCode: 404, message: nil), saysFirst: true)
+    do {
+      for try await _ in NewestModelProvider.wrapping(late, for: .openAI, preferences: store).stream(request(modelID: "gpt-6-luna")) {}
+      XCTFail("Expected the failure")
+    } catch {}
+    XCTAssertEqual(late.models, ["gpt-6-luna"], "Text had arrived")
+    XCTAssertTrue(NewestModelProvider.wrapping(late, for: .openAI, preferences: store) is RefusingProvider, "It has answered")
+  }
+
+  func testARefusalShowsTheEarlierModelInSettings() async {
+    let center = NotificationCenter()
+    let store = store()
+    store.setPreferredProvider(.openAI)
+    store.setPreferredModel("gpt-5.6-luna", for: .openAI)
+    let settings = CloudSettingsModel(credentialStore: SelectionCredentials(), catalog: CloudModelCatalog(
+      credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: ["gpt-6-luna"]), cacheDirectory: temporaryDirectory()),
+      preferences: store, codexAvailable: { false }, notificationCenter: center)
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
+    store.undoMove(for: .openAI, to: "gpt-6-luna")
+    center.post(name: .newestModelRefused, object: CloudProviderID.openAI.rawValue)
+    XCTAssertEqual(settings.preferredModelID, "gpt-5.6-luna")
+    XCTAssertEqual(store.chosenModel(for: .openAI), "gpt-5.6-luna")
+  }
+
   private func request(modelID: String, prompt: String = "Hello") -> ChatRequest {
     ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: prompt)], route: Route(
       mode: .cloud, providerID: CloudProviderID.openAI.rawValue, modelID: modelID, usesNetwork: true
@@ -427,6 +696,52 @@ final class CloudModelSelectionTests: XCTestCase {
     let url = FileManager.default.temporaryDirectory.appending(path: "CloudModelSelection-\(UUID())")
     addTeardownBlock { try? FileManager.default.removeItem(at: url) }
     return url
+  }
+}
+
+private final class CountingToolbox: AgentToolbox, @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  var calls: Int { lock.withLock { count } }
+  let instructions = ""
+  let definitions: [AgentToolDefinition] = []
+  func execute(name: String, arguments: CodexValue) async -> AgentToolResult {
+    lock.withLock { count += 1 }
+    return AgentToolResult(text: "Sent", success: true)
+  }
+}
+
+/// Refuses one model, or every one, and answers "Hi" on any other. With tools, it calls one first.
+private final class RefusingProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
+  private let lock = NSLock()
+  private var asked: [String] = []
+  let refused: String?
+  let error: Error
+  let saysFirst: Bool
+  init(refused: String?, error: Error, saysFirst: Bool = false) {
+    self.refused = refused
+    self.error = error
+    self.saysFirst = saysFirst
+  }
+  var models: [String] { lock.withLock { asked } }
+  func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
+    lock.withLock { asked.append(request.route.modelID) }
+    return AsyncThrowingStream { continuation in
+      guard refused == nil || request.route.modelID == refused else {
+        continuation.yield(.token("Hi"))
+        continuation.yield(.completed)
+        return continuation.finish()
+      }
+      if saysFirst { continuation.yield(.token("Well")) }
+      continuation.finish(throwing: error)
+    }
+  }
+
+  func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> {
+    CloudToolLoop.stream { continuation in
+      _ = await toolbox.execute(name: "send_message", jsonArguments: "{}")
+      for try await event in self.stream(request) { continuation.yield(event) }
+    }
   }
 }
 

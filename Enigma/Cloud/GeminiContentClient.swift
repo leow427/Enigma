@@ -5,8 +5,8 @@ struct GeminiContentClient: ChatProvider {
   /// so it gets low (the lowest every 3.x Flash accepts) and high only for /think. 3.5 Flash-Lite
   /// gets minimal, Google's own default for it (owner, 2026-12-21).
   static func thinkingConfig(model: String, thinks: Bool) -> [String: Any]? {
-    if model.hasPrefix("gemini-3") {
-      return ["thinkingLevel": thinks ? "high" : model.hasPrefix("gemini-3.5-flash-lite") ? "minimal" : "low"]
+    if let version = CloudModelCapabilities.geminiVersion(model), version >= 3 {
+      return ["thinkingLevel": thinks ? "high" : version >= 3.5 && model.contains("-flash-lite") ? "minimal" : "low"]
     }
     return thinks ? ["thinkingBudget": 2_048] : nil
   }

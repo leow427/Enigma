@@ -853,7 +853,7 @@ struct AppShellView: View {
     ModeAndModelMenu.Actions(
       chooseMode: { shell.chooseMode($0) },
       selectLocalModel: { localChat.selectModel(id: $0) },
-      selectCloudModel: { cloudSettings.preferredModelID = $0 },
+      selectCloudModel: { cloudSettings.chooseModel($0) },
       findModel: { Task { await modelAdvisor.replayOnboarding() } },
       importModel: { isModelImporterPresented = true },
       // After the menu has closed and handed focus back, so Settings keeps it.
