@@ -181,7 +181,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
                        session: LocalModelRuntimeSession) async throws -> PreparedConversation {
     let budget = try Self.preparationBudget(messages: messages, image: image, model: model)
     let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-      api: .openAICompatible, transport: URLSessionCloudTransport(session: session.network), apiKey: session.key)
+      api: .openAICompatible, transport: session.transport, apiKey: session.key)
     let runtimeModel = ScreenModel(id: session.alias, provider: "llama.cpp", isLocal: true,
       capabilities: .textAndVision, visionProjectorPath: model.visionProjectorPath)
     if !tokenizerUnavailable {
@@ -238,7 +238,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let runtimeModel = ScreenModel(id: session.alias, provider: "llama.cpp", isLocal: true,
           capabilities: .textAndVision, visionProjectorPath: model.visionProjectorPath)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-          api: .openAICompatible, transport: URLSessionCloudTransport(session: session.network), apiKey: session.key)
+          api: .openAICompatible, transport: session.transport, apiKey: session.key)
         for try await text in client.stream(messages: prepared.messages, image: image, model: runtimeModel,
                                             maximumTokens: prepared.budget.outputTokens, temperature: temperature) {
           try Task.checkCancellation()
@@ -290,7 +290,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let runtimeModel = ScreenModel(id: session.alias, provider: "llama.cpp", isLocal: true,
           capabilities: .textAndVision, visionProjectorPath: model.visionProjectorPath)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-          api: .openAICompatible, transport: URLSessionCloudTransport(session: session.network), apiKey: session.key)
+          api: .openAICompatible, transport: session.transport, apiKey: session.key)
         let start = ProcessInfo.processInfo.systemUptime
         var firstTokenSeconds: Double?
         for try await fragment in client.stream(messages: [ChatMessage(role: .user, content: prompt)], image: nil,
@@ -466,7 +466,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           }
         }
         let request = try toolRequest(path: "v1/chat/completions", payload: payload, session: session)
-        for try await event in URLSessionCloudTransport(session: session.network).stream(for: request) {
+        for try await event in session.transport.stream(for: request) {
           try Task.checkCancellation()
           guard activeID == id else { throw CancellationError() }
           switch event {
@@ -587,7 +587,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private func toolJSON(path: String, payload: CodexValue, session: LocalModelRuntimeSession, method: String = "POST",
                         task: String = "file inference") async throws -> CodexValue {
     let request = try toolRequest(path: path, payload: payload, session: session, method: method)
-    let result = try await URLSessionCloudTransport(session: session.network).data(for: request)
+    let result = try await session.transport.data(for: request)
     guard result.statusCode == 200 else {
       throw FileModeError.operation(task == "file inference"
         ? "The local runtime returned HTTP \(result.statusCode) for \(path). It could not complete this file inference. Review keeps any earlier edits; ordinary model text is never executed."
@@ -637,7 +637,6 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     try session.process.run()
     runtime = session
     let deadline = ContinuousClock.now.advanced(by: .seconds(180))
-    let transport = URLSessionCloudTransport(session: session.network)
     while ContinuousClock.now < deadline {
       try Task.checkCancellation()
       guard activeID == requestID else { throw CancellationError() }
@@ -650,9 +649,9 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       if LocalOnlyNetworking.isListening(on: port) {
         var check = URLRequest(url: session.base.appendingPathComponent("health"), timeoutInterval: 1)
         check.setValue("Bearer \(session.key)", forHTTPHeaderField: "Authorization")
-        if let response = try? await transport.data(for: check), response.statusCode == 200 {
+        if let response = try? await session.transport.data(for: check), response.statusCode == 200 {
           check.url = session.base.appendingPathComponent("v1/models")
-          if let models = try? await transport.data(for: check), models.statusCode == 200,
+          if let models = try? await session.transport.data(for: check), models.statusCode == 200,
              let object = try? JSONSerialization.jsonObject(with: models.data) as? [String: Any],
              let entries = object["data"] as? [[String: Any]],
              entries.contains(where: { $0["id"] as? String == session.alias }) {
@@ -723,7 +722,7 @@ private final class LocalRuntimeBenchmarkProbe: @unchecked Sendable {
 private final class LocalModelRuntimeSession: @unchecked Sendable {
   let model: LocalModel
   let process = Process()
-  let network = LocalOnlyNetworking.makeSession()
+  let transport = URLSessionCloudTransport(session: LocalOnlyNetworking.makeSession(), ownsSession: true)
   let key = UUID().uuidString
   let alias = "local-" + UUID().uuidString
   let base: URL
@@ -732,15 +731,15 @@ private final class LocalModelRuntimeSession: @unchecked Sendable {
     self.model = model
     base = URL(string: "http://127.0.0.1:\(port)")!
     terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-      object: nil, queue: nil) { [process, network] _ in
+      object: nil, queue: nil) { [process, transport] _ in
         // Async actor cleanup is too late once AppKit is terminating. Kill only
         // this owned child so a large model cannot outlive the app.
-        network.invalidateAndCancel()
+        transport.close()
         if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
       }
   }
   func close() {
-    network.invalidateAndCancel()
+    transport.close()
     process.terminateThenKill()
   }
   deinit {
