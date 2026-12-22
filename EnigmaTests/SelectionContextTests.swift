@@ -1086,9 +1086,14 @@ final class SelectionContextTests: XCTestCase {
   /// centered on its screen, and fits a small screen.
   func testSelectionPanelOpensInTheWindowAtItsNormalSizeOnItsScreen() throws {
     let small = NSRect(x: -700, y: 40, width: 700, height: 500)
+    let name = "SelectionContextTests-\(UUID())"
+    let sizes = PanelSizeStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+    addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+    // Clear of the real menu bar on a small screen, where macOS would move the window.
+    sizes.save(NSSize(width: 900, height: 600))
     for screen in [EnigmaCompactPanelTests.testScreen, small] {
       let field = NSTextField(string: "Draft")
-      let controller = SpotlightPanelController(contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen },
+      let controller = SpotlightPanelController(sizeStore: sizes, contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen },
                                                 activeVisibleFrame: { screen })
       controller.show()
       defer { controller.hide() }
