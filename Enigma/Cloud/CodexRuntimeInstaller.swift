@@ -481,7 +481,7 @@ struct CodexRuntime: Sendable {
     let timedOut = TimeoutFlag()
     let timeout = Task {
       try await Task.sleep(for: .seconds(60))
-      if process.isRunning { timedOut.set(); process.terminate() }
+      if process.isRunning { timedOut.set(); process.terminateThenKill() }
     }
     defer { timeout.cancel() }
     try await withTaskCancellationHandler {
@@ -490,11 +490,11 @@ struct CodexRuntime: Sendable {
         process.terminationHandler = { _ in continuation.resume() }
         do {
           try process.run()
-          if Task.isCancelled && process.isRunning { process.terminate() }
+          if Task.isCancelled { process.terminateThenKill() }
         } catch { continuation.resume(throwing: error) }
       }
       try Task.checkCancellation()
-    } onCancel: { if process.isRunning { process.terminate() } }
+    } onCancel: { process.terminateThenKill() }
     if timedOut.isSet { throw CodexRuntimeError.timedOut }
     return (process.terminationStatus, String(decoding: try Data(contentsOf: output), as: UTF8.self))
   }

@@ -104,7 +104,7 @@ enum LocalInferenceError: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .noModelInstalled:
-      "Choose a GGUF model before using Local mode."
+      "Choose a model before using Local mode."
     case .invalidModelFile:
       "The selected file is not a readable GGUF model."
     case .unknownInstalledModel:

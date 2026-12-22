@@ -231,6 +231,23 @@ final class EnigmaCompactPanelTests: XCTestCase {
     }
   }
 
+  /// Return with no model used to do nothing: the details now say what's missing and offer it.
+  @MainActor
+  func testReturnWithNoModelOpensTheDetailsOnWhatIsMissing() async throws {
+    let fixture = try await Fixture(test: self, model: nil)
+    let host = try await CompactPanelHost(fixture, test: self)
+    host.present("Please send the report today.")
+    try await host.waitForComposer()
+    XCTAssertFalse(host.shows("Selection details panel"))
+    fixture.screen.draft = "What does it mean?"
+    try await waitForUI("the question typed", in: host.view) { composerEditor(in: host.view)?.string == "What does it mean?" }
+    composerEditor(in: host.view)?.submit?()
+    try await waitForUI("the details with a way", in: host.view) {
+      host.shows("Selection details panel") && host.shows("Choose a model…")
+    }
+    XCTAssertEqual(fixture.screen.draft, "What does it mean?", "The question stays")
+  }
+
   @MainActor
   func testEscapeClosesTheDetailsFirstAndThePanelStays() async throws {
     let fixture = try await Fixture(test: self)

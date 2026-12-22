@@ -42,7 +42,10 @@ character, and the conversation is saved to the sidebar's **Recents**.
   aren't saved either. See [Web Search](Web-Search.md#places-and-weather).
 - **Over the composer.** The route's status line, plus any notices and cards:
   a trimmed-context notice, attached selection, screenshot, files, a Messages
-  send approval, or errors.
+  send approval, or errors. With no model ready, in Local or Auto, the line
+  offers **Choose a model…**, which opens the sheet that recommends and downloads
+  one; while the first one downloads, it shows the progress, and if that fails,
+  why.
 
 ![The empty main page](design/ui-revamp/screenshots/phase-10/main-page-paper.png)
 
@@ -251,7 +254,8 @@ leaves the chat exactly as it was.
 Each reply has a monospace status line that opens into its activity. While a
 request runs it shows the current step, such as **Analyzing query…**,
 **Searching…**, **Reading sources (3)…**, **Thinking…** or **Generating
-response…**. When it ends it reads **Activity**, **Stopped** or **Request
+response…**, or **Reconnecting…** while ChatGPT or Claude Code tries a lost
+connection again. When it ends it reads **Activity**, **Stopped** or **Request
 failed**, with the source count if web search was used.
 
 On a model that chooses its own tools, the status line also shows each tool as

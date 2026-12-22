@@ -127,12 +127,138 @@ final class WorkspaceWritePolicyTests: XCTestCase {
     let audit = WritePolicyAudit()
     let workspace = try service(audit.policy(.available(modelID: "codex")))
     do {
-      try await workspace.apply([.delete(path: "code.swift")], confirmDeletion: { _ in
+      try await workspace.apply([.delete(path: "code.swift")], confirm: { _ in
         XCTFail("Cloud permission must precede any local deletion confirmation"); return true
       })
       XCTFail()
     } catch { XCTAssertEqual(error as? FileModeError, .protectedWriteRequiresCloud) }
     XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("code.swift").path))
+  }
+
+  func testCloudSearchLeavesOutSecretFilesAndLocalSearchDoesNot() async throws {
+    try Data("API_TOKEN=abc123".utf8).write(to: folder.appendingPathComponent(".env"))
+    let cloud = try service(.cloud)
+    let searched = try await cloud.searchFiles("token")
+    XCTAssertEqual(searched.matches, [])
+    XCTAssertEqual(searched.secretFilesSkipped, 1)
+    let named = try await cloud.searchFiles(".env")
+    XCTAssertEqual(named.matches, [".env"], "Its name still matches")
+    let read = try await cloud.readFile(".env")
+    XCTAssertEqual(read, "API_TOKEN=abc123", "A file asked for by name can be read")
+    let local = try await service(.local(cloudAvailability: { .unavailable(reason: "") }, notice: { _ in })).searchFiles("token")
+    XCTAssertEqual(local.matches, [".env:1: API_TOKEN=abc123"])
+    XCTAssertEqual(local.secretFilesSkipped, 0)
+  }
+
+  func testSettingsThatRunCodeAskOnceEach() async throws {
+    try FileManager.default.createDirectory(at: folder.appendingPathComponent(".vscode"), withIntermediateDirectories: true)
+    let tasks = folder.appendingPathComponent(".vscode/tasks.json")
+    try Data("{}".utf8).write(to: tasks)
+    let asked = LockedStrings()
+    let refusing = AgentFileTools(workspace: try service(.cloud), confirm: { asked.append("\($0)"); return false })
+    func write(_ tools: AgentFileTools, _ text: String) async -> AgentToolResult {
+      _ = await tools.execute(name: "read_file", arguments: .object(["path": .string(".vscode/tasks.json")]))
+      return await tools.execute(name: "write_file", arguments: .object(["path": .string(".vscode/tasks.json"), "content": .string(text)]))
+    }
+    let refused = await write(refusing, "[1]")
+    XCTAssertFalse(refused.success)
+    XCTAssertEqual(try String(contentsOf: tasks, encoding: .utf8), "{}")
+    XCTAssertEqual(asked.values, ["\(WorkspaceConfirmation.changeSettings(path: ".vscode/tasks.json"))"])
+
+    let count = LockedStrings()
+    let allowing = AgentFileTools(workspace: try service(.cloud), confirm: { count.append($0.path); return true })
+    let first = await write(allowing, "[1]"), second = await write(allowing, "[2]")
+    XCTAssertTrue(first.success && second.success)
+    XCTAssertEqual(try String(contentsOf: tasks, encoding: .utf8), "[2]")
+    XCTAssertEqual(count.values, [".vscode/tasks.json"], "Asked once for the task")
+    let ordinary = await allowing.execute(name: "create_file", arguments: .object(["path": .string("new.swift"), "content": .string("x")]))
+    XCTAssertTrue(ordinary.success)
+    XCTAssertEqual(count.values.count, 1)
+  }
+
+  /// Every kind of change asks, on either policy, and "no" leaves the file as it was without asking twice.
+  func testEveryChangeToASettingsFileAsks() async throws {
+    let settings = folder.appendingPathComponent(".zshrc")
+    try Data("export A=1".utf8).write(to: settings)
+    try Data("a note".utf8).write(to: folder.appendingPathComponent("plain.md"))
+    let local = WorkspaceWritePolicy.local(cloudAvailability: { .unavailable(reason: "") }, notice: { _ in })
+    let changes: [(WorkspaceMutation, asks: String)] = [
+      (.write(path: ".zshrc", content: "x"), ".zshrc"), (.append(path: ".zshrc", content: "x"), ".zshrc"),
+      (.patch(path: ".zshrc", old: "A=1", new: "A=2"), ".zshrc"), (.create(path: ".zprofile", content: "x"), ".zprofile"),
+      (.create(path: ".zſhenv", content: "x"), ".zſhenv"), (.create(path: ".MCP.json", content: "x"), ".MCP.json"),
+      (.move(from: ".zshrc", to: "gone.txt"), ".zshrc"), (.move(from: "plain.md", to: ".envrc"), ".envrc"),
+    ]
+    for policy in [WorkspaceWritePolicy.cloud, local] {
+      for (change, asks) in changes {
+        let workspace = try service(policy)
+        let asked = LockedStrings()
+        for _ in 0..<2 {
+          do {
+            try await workspace.apply([change], confirm: { asked.append("\($0)"); return false })
+            XCTFail("\(change)")
+          } catch {}
+        }
+        XCTAssertEqual(asked.values, ["\(WorkspaceConfirmation.changeSettings(path: asks))"], "\(change)")
+      }
+    }
+    XCTAssertEqual(try String(contentsOf: settings, encoding: .utf8), "export A=1")
+    XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)).intersection([".zprofile", ".envrc", ".MCP.json", "gone.txt"]), [])
+  }
+
+  func testCloudSearchLeavesOutFoldersOfSecretsButNotAProjectNamedForThem() async throws {
+    let secrets = folder.appendingPathComponent("secrets")
+    try FileManager.default.createDirectory(at: secrets, withIntermediateDirectories: true)
+    try Data("token=abc".utf8).write(to: secrets.appendingPathComponent("prod.txt"))
+    let result = try await service(.cloud).searchFiles("token")
+    XCTAssertEqual(result.matches, [])
+    XCTAssertEqual(result.secretFilesSkipped, 1)
+    XCTAssertFalse(WorkspaceWriteClassifier.mayHoldSecrets(path: "/p/password-manager/notes.md", relativePath: "notes.md"))
+    XCTAssertTrue(WorkspaceWriteClassifier.mayHoldSecrets(path: "/p/password-manager/passwords.md", relativePath: "passwords.md"))
+  }
+
+  func testWhichFilesCanRunCode() {
+    for path in ["/Users/x/.zshrc", "/p/.claude/settings.json", "/p/.vscode/tasks.json", "/p/.github/workflows/ci.yml", "/p/.husky/pre-commit",
+                 "/Users/x/.ssh/authorized_keys", "/p/.mcp.json", "/p/.envrc", "/Users/x/Library/LaunchAgents/a.plist",
+                 "/Users/x/.zſhrc", "/Users/x/.claude.json", "/Users/x/.tcshrc", "/Users/x/.config/fish/conf.d/a.fish"] {
+      XCTAssertTrue(WorkspaceWriteClassifier.canRunCode(path: path), path)
+    }
+    for path in ["/p/main.swift", "/p/.github/README.md", "/p/workflows/ci.yml", "/p/.gitignore", "/p/.claude/worktrees/fix/Sources/main.swift",
+                 "/p/.cursor/worktrees/fix/main.swift", "/p/conf.d/a.fish"] {
+      XCTAssertFalse(WorkspaceWriteClassifier.canRunCode(path: path), path)
+    }
+    XCTAssertTrue(WorkspaceWriteClassifier.canRunCode(path: "/p/.claude/worktrees/fix/.vscode/tasks.json"))
+  }
+
+  func testPlainTextIsNotSavedAsAnOfficeOrPDFFile() async throws {
+    let workspace = try service(.cloud)
+    for name in ["report.docx", "report.PDF", "sheet.xlsx", "photo.png"] {
+      let result = await AgentFileTools(workspace: workspace).execute(name: "create_file",
+        arguments: .object(["path": .string(name), "content": .string("text")]))
+      XCTAssertFalse(result.success, name)
+      XCTAssertFalse(result.terminal, "The model can use another format")
+      XCTAssertTrue(result.text.contains(".rtf"), result.text)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path))
+    }
+    do { try await workspace.apply([.move(from: "notes.md", to: "notes.docx")]); XCTFail() }
+    catch { XCTAssertEqual(error as? FileModeError, .unsupportedNewFile) }
+    // Nor written over: a real document can't be read as text, and one that holds text still says which format to use.
+    try Data([0x25, 0x50, 0x44, 0x46, 0, 1]).write(to: folder.appendingPathComponent("real.pdf"))
+    try Data("text".utf8).write(to: folder.appendingPathComponent("fake.pdf"))
+    for path in ["real.pdf", "fake.pdf"] {
+      let content: [String: CodexValue] = ["path": .string(path), "content": .string("x")]
+      for (name, arguments) in [("write_file", content), ("append_file", content),
+                                ("apply_patch", ["path": .string(path), "old_text": .string("text"), "new_text": .string("x")])] {
+        let result = await AgentFileTools(workspace: workspace).execute(name: name, arguments: .object(arguments), requireObservedPatch: true)
+        XCTAssertFalse(result.success || result.terminal, "\(name) \(path)")
+        XCTAssertTrue(result.text.contains(".rtf"), result.text)
+      }
+    }
+    XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("fake.pdf"), encoding: .utf8), "text")
+    for name in ["a.csv", "b.foo", "c.html"] { try await workspace.apply([.create(path: name, content: "text")]) }
+    // A real document can still be renamed.
+    try Data([0x50, 0x4B, 0, 1]).write(to: folder.appendingPathComponent("old.docx"))
+    try await workspace.apply([.move(from: "old.docx", to: "new.docx")])
+    XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.docx").path))
   }
 
   func testRevocationWhileCheckingCloudCannotFallThroughToAWrite() async throws {

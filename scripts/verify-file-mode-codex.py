@@ -73,7 +73,8 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
         config += ['features.code_mode=true', 'features.code_mode_only=true', 'features.code_mode_host=true']
     args=[codex_path,'app-server','--listen','stdio://']
     for value in config: args+=['-c',value]
-    process=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+    errors=open(os.path.join(directory,'stderr.txt'),'w+')
+    process=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,
       text=True,cwd=directory,env={'HOME':directory,'CODEX_HOME':directory,'PATH':'/usr/bin:/bin:/opt/homebrew/bin'})
     inbox=queue.Queue()
     def read():
@@ -81,11 +82,24 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
             try: inbox.put(json.loads(line))
             except ValueError: pass
     threading.Thread(target=read,daemon=True).start()
-    def send(value): process.stdin.write(json.dumps(value)+'\n'); process.stdin.flush()
+    def fail(reason):
+        code=process.poll()
+        errors.flush(); errors.seek(0)
+        state='still running' if code is None else f'exited with code {code}'
+        raise SystemExit(f'{reason}. Codex ({codex_path}) {state}. Its last output:\n{errors.read()[-2000:] or "(none)"}')
+    def send(value):
+        try: process.stdin.write(json.dumps(value)+'\n'); process.stdin.flush()
+        except OSError: process.wait(timeout=5); fail('Codex stopped reading requests')
+    def next_message(deadline,waiting_for):
+        while time.monotonic()<deadline:
+            try: return inbox.get(timeout=0.2)
+            except queue.Empty:
+                if process.poll() is not None: fail(f'No {waiting_for}')
+        fail(f'No {waiting_for} in time')
     def receive(expected):
         deadline=time.monotonic()+35
-        while time.monotonic()<deadline:
-            message=inbox.get(timeout=max(0.1,deadline-time.monotonic()))
+        while True:
+            message=next_message(deadline,f'answer to request {expected}')
             if message.get('id')==expected:
                 if 'error' in message: raise RuntimeError(message['error'])
                 return message.get('result')
@@ -103,8 +117,8 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
             'excludeSlashTmp':True,'excludeTmpdirEnvVar':True}}})
         receive(3)
         deadline=time.monotonic()+45; calls=0
-        while time.monotonic()<deadline:
-            message=inbox.get(timeout=max(0.1,deadline-time.monotonic()))
+        while True:
+            message=next_message(deadline,'completed turn')
             if message.get('method')=='item/tool/call':
                 calls+=1
                 assert message['params']['tool']=='read_file'
@@ -112,7 +126,6 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
             if message.get('method')=='turn/completed':
                 assert message['params']['turn']['status']=='completed',message
                 break
-        else: raise RuntimeError('No completed turn')
         offered=[(tool.get('type'),tool.get('name')) for tool in captures[0]['tools']]
         print(json.dumps({'native_tool_calls':calls,'provider_requests':len(captures),'offered_tools':offered},indent=2))
         unsafe={'exec_command','shell','shell_command','write_stdin','view_image','read_file','apply_patch',
@@ -128,4 +141,5 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
         process.terminate()
         try: process.wait(timeout=5)
         except subprocess.TimeoutExpired: process.kill(); process.wait()
+        errors.close()
         server.shutdown()

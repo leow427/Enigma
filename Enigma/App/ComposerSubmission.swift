@@ -18,6 +18,8 @@ enum ComposerSubmission: Equatable {
   case chat(prompt: String, searchEnabled: Bool)
   /// /maps with nothing after it (spec §6.3): the draft stays.
   case nothingToFind
+  /// Only commands were typed, such as `/search`, with nothing to ask: the draft stays.
+  case needsPrompt
   /// /maps can't be combined with a screenshot (spec §6.3).
   case mapsConflict
   /// `/compact` on its own: summarize the chat's earlier messages, sending nothing (F35).
@@ -27,6 +29,8 @@ enum ComposerSubmission: Equatable {
   static let messagesConflictMessage =
     "/messages can't be combined with Screen or Web Search. Remove /screen, /snapshot, /search, or the screenshot, then send again."
   static let nothingToFindMessage = "There's nothing to look for."
+  static let needsPromptMessage = "Type your question after the command."
+  static let attachWhileBusyMessage = "Wait for Enigma to finish before attaching."
   static let mapsConflictMessage =
     "/maps can't be combined with a screenshot. Remove /screen, /snapshot, or the screenshot, then send again."
   static let queuedMessagesDisclosureMessage =
@@ -55,22 +59,25 @@ enum ComposerSubmission: Equatable {
                    canSubmit: @autoclosure () -> Bool) -> ComposerSubmission {
     let typed = intent.typed
     if typed.compact { return canSubmit() ? .compact : .none }
+    let isOnlyCommands = !intent.hasPrompt && !intent.draftWithInferredCommands.allSatisfy(\.isWhitespace)
     if hasFileSelection {
       if hasScreenshot || typed.screen || typed.search || typed.maps || typed.messages { return .fileConflict }
-      return .files(prompt: intent.draftWithInferredCommands)
+      return isOnlyCommands ? .needsPrompt : .files(prompt: intent.draftWithInferredCommands)
     }
     if intent.messages {
       // Message contents must never become a web search query or share a request with a capture.
       if typed.screen || typed.search || typed.maps || hasScreenshot { return .messagesConflict }
-      return intent.hasPrompt ? .messages(prompt: intent.submissionPrompt) : .none
+      if intent.hasPrompt { return .messages(prompt: intent.submissionPrompt) }
+      return canSubmit() ? .needsPrompt : .none
     }
     if typed.maps {
       if typed.screen || hasScreenshot { return .mapsConflict }
       if typed.prompt.isEmpty { return .nothingToFind }
     }
     if typed.screen { return .captureScreen }
-    if hasScreenshot { return .screenAttachment }
-    guard canSubmit(), intent.hasPrompt else { return .none }
+    if hasScreenshot { return isOnlyCommands ? .needsPrompt : .screenAttachment }
+    guard canSubmit() else { return .none }
+    guard intent.hasPrompt else { return isOnlyCommands ? .needsPrompt : .none }
     return .chat(prompt: intent.submissionPrompt, searchEnabled: intent.search)
   }
 

@@ -201,7 +201,9 @@ actor CodexAppServer: CodexRPCTransport {
   private var buffer = Data()
   private var nextID = 0
   private var fileHandlers: [String: CodexServerRequestHandler] = [:]
+  /// Every call of the running turns, kept so a replay can't run one again.
   private var fileCalls: [String: Task<CodexValue, Never>] = [:]
+  private var unfinishedFileCalls: Set<String> = []
   /// The binary whose schema File Mode last checked; another binary is checked again.
   private var fileModeVerifiedExecutable: URL?
   private var restartsWhenIdle = false
@@ -275,7 +277,7 @@ actor CodexAppServer: CodexRPCTransport {
       try CodexFileModeSupport.validateSchema(at: directory)
       fileModeVerifiedExecutable = executableURL
     } catch {
-      if process.isRunning { process.terminate() }
+      process.terminateThenKill()
       throw error
     }
   }
@@ -285,6 +287,7 @@ actor CodexAppServer: CodexRPCTransport {
     if handler == nil {
       for key in fileCalls.keys.filter({ $0.hasPrefix(threadID + ":") }) {
         fileCalls.removeValue(forKey: key)?.cancel()
+        unfinishedFileCalls.remove(key)
       }
     }
   }
@@ -303,12 +306,14 @@ actor CodexAppServer: CodexRPCTransport {
     let task: Task<CodexValue, Never>
     if let existing = fileCalls[key] { task = existing }
     else {
-      guard fileCalls.count < 256 else { close(with: FileModeError.tooLarge); return }
+      guard unfinishedFileCalls.count < 256 else { close(with: FileModeError.tooLarge); return }
+      unfinishedFileCalls.insert(key)
       task = Task { await handler(method, params) }
       fileCalls[key] = task
     }
     Task {
       let result = await task.value
+      if generation == self.generation { unfinishedFileCalls.remove(key) }
       // A call whose handler was removed (Stop, or a held-back provider-search result) isn't
       // answered: its turn is being interrupted.
       guard generation == self.generation, fileHandlers[threadID] != nil else { return }
@@ -520,7 +525,7 @@ actor CodexAppServer: CodexRPCTransport {
     readerTask = nil
     input?.close()
     input = nil
-    if process?.isRunning == true { process?.terminate() }
+    process?.terminateThenKill()
     process = nil
     startupTask = nil
     startupID = nil
@@ -533,6 +538,7 @@ actor CodexAppServer: CodexRPCTransport {
     fileHandlers.removeAll()
     for task in fileCalls.values { task.cancel() }
     fileCalls.removeAll()
+    unfinishedFileCalls.removeAll()
   }
 }
 

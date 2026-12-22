@@ -177,6 +177,47 @@ final class CodexSubscriptionTests: XCTestCase {
     await notifications.cancel()
   }
 
+  /// A long file task used to end mid-edit at its 257th call: finished calls counted too.
+  func testAppServerAnswersMoreThan256CallsInATurnAndRunsAReplayOnce() async throws {
+    let root = try temporaryDirectory()
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    // Each answer starts the next call; the last one repeats the first call's ID.
+    let executable = try makeExecutable(in: root, script: """
+      #!/bin/sh
+      n=0
+      call() { echo '{"id":"srv-'$n'","method":"item/tool/call","params":{"threadId":"t1","turnId":"u1","callId":"'$1'","tool":"x","arguments":{}}}'; }
+      while IFS= read -r line; do
+        case "$line" in
+          *'"srv-'*) n=$((n + 1))
+            if [ $n -lt 300 ]; then call c$n; elif [ $n -eq 300 ]; then call c0; else echo '{"method":"fixture/done","params":{}}'; fi ;;
+          *'"method":"initialize"'*) id=${line#*'"id":'}; id=${id%%[!0-9]*}; echo '{"id":'$id',"result":{}}' ;;
+          *'"method":"go"'*) id=${line#*'"id":'}; id=${id%%[!0-9]*}; echo '{"id":'$id',"result":{}}'; call c0 ;;
+        esac
+      done
+      """)
+    let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
+      executable: { executable }, requestTimeout: .seconds(5))
+    addTeardownBlock { await server.disconnect() }
+    let notifications = try await initializeTestServer(server)
+    let done = expectation(description: "Every call answered")
+    let observer = Task {
+      for try await notification in notifications.stream where notification.method == "fixture/done" { done.fulfill() }
+    }
+    defer { observer.cancel() }
+    let calls = AnsweredCalls()
+    // Through the protocol, as the clients call it.
+    let transport: any CodexRPCTransport = server
+    try await transport.setFileHandler(threadID: "t1") { _, params in
+      await calls.add(params["callId"].string ?? "")
+      return .object(["success": .bool(true)])
+    }
+    _ = try await server.request("go", params: .object([:]))
+    await fulfillment(of: [done], timeout: 20)
+    let ids = await calls.ids
+    XCTAssertEqual(ids, (0..<300).map { "c\($0)" }, "The replayed call ran once")
+    await notifications.cancel()
+  }
+
   /// A call still running when its thread's handler is removed (Stop, or a provider-search restart
   /// in F30) is never answered; a call that finishes while the handler is set is.
   func testAppServerDropsTheAnswerOfACallWhoseHandlerWasRemoved() async throws {
@@ -604,6 +645,41 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertFalse(requests.contains { $0.method == "turn/interrupt" })
   }
 
+  func testEachMessageOfATurnIsItsOwnParagraphAndARetryShows() async throws {
+    let retry = CodexNotification(method: "error", params: .object([
+      "threadId": .string("thread-one"), "turnId": .string("turn-one"), "willRetry": .bool(true),
+      "error": .object(["message": .string("Reconnecting… 1/5")])]))
+    let transport = MockCodexTransport(turnNotifications: [
+      delta("Let me "), delta("check."), retry, delta("The weather", item: "message-two"),
+      delta(" is fine.", item: "message-two"), completion("completed"),
+    ])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(request()))
+    XCTAssertEqual(events, [.token("Let me"), .token(" check."), .activity(.phase(.reconnecting)),
+                            .activity(.phase(.generating)), .token("\n\nThe weather"), .token(" is fine."), .completed])
+  }
+
+  /// "Reconnecting…" ends as Codex starts its next item, though the model may think for a while first.
+  func testReconnectingEndsBeforeCodexsNextThinking() async throws {
+    let ids: [String: CodexValue] = ["threadId": .string("thread-one"), "turnId": .string("turn-one")]
+    let retry = CodexNotification(method: "error", params: .object(ids.merging(["willRetry": .bool(true)]) { $1 }))
+    let thinking = CodexNotification(method: "item/started", params: .object(ids.merging([
+      "item": .object(["type": .string("reasoning"), "id": .string("r1")])]) { $1 }))
+    let transport = MockCodexTransport(turnNotifications: [thinking, retry, thinking, thinking, delta("Fine."), completion("completed")])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(request()))
+    XCTAssertEqual(events, [.activity(.phase(.reconnecting)), .activity(.phase(.thinking)), .token("Fine."), .completed])
+  }
+
+  /// A link that ends one message doesn't run into the next message's first word.
+  func testALinkEndingAMessageStaysASource() async throws {
+    let transport = SearchCodexTransport(script: [
+      webSearchStarted(), webSearchCompleted(results: [result("https://www.swift.org/blog/", title: "Swift.org Blog")]),
+      delta("See https://www.swift.org/blog/"), delta("More follows.", item: "message-two"), completion("completed"),
+    ])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(searchRequest(), toolbox: SearchNoteToolbox()))
+    XCTAssertTrue(events.contains(.activity(.sourcesSelected([WebSearchSource(title: "Swift.org Blog",
+                                                                              url: URL(string: "https://www.swift.org/blog/")!)]))), "\(events)")
+  }
+
   func testPartialTextIsPreservedWhenCodexReportsFailure() async {
     let client = CodexSubscriptionClient(transport: MockCodexTransport(turnNotifications: [
       delta("Partial"), completion("failed", message: "Usage limit reached"),
@@ -959,9 +1035,9 @@ final class CodexSubscriptionTests: XCTestCase {
     return .object(entry)
   }
 
-  private func delta(_ text: String, thread: String = "thread-one") -> CodexNotification {
+  private func delta(_ text: String, thread: String = "thread-one", item: String = "message-one") -> CodexNotification {
     CodexNotification(method: "item/agentMessage/delta", params: .object([
-      "threadId": .string(thread), "turnId": .string("turn-one"), "itemId": .string("message-one"), "delta": .string(text),
+      "threadId": .string(thread), "turnId": .string("turn-one"), "itemId": .string(item), "delta": .string(text),
     ]))
   }
 
