@@ -124,6 +124,7 @@ final class FileAgentTests: XCTestCase {
   }
 
   func testCloudNativeToolCallWritesAndRetainsAuthenticationAndStreaming() async throws {
+    _ = try await workspace.readExcerpt("file.txt")
     let transport = FileCodexTransport()
     let client = CodexSubscriptionClient(transport: transport)
     let request = ChatRequest(sessionID: UUID(), messages: [.init(role: .user, content: "Update file.txt")],
@@ -249,6 +250,7 @@ final class FileAgentTests: XCTestCase {
   }
 
   func testRuntimeFailureAfterSuccessfulOperationKeepsExactUndo() async throws {
+    _ = try await workspace.readExcerpt("file.txt")
     let inference = FailingFileInference(first: call("1", "write_file", #"{"path":"file.txt","content":"After"}"#))
     do {
       try await LocalFileAgent(inference: inference).run(messages: [], model: model,
@@ -296,6 +298,7 @@ final class FileAgentTests: XCTestCase {
   }
 
   func testCancellationKeepsEarlierSuccessfulEditAndRejectsLaterMutation() async throws {
+    _ = try await workspace.readExcerpt("file.txt")
     let inference = RecoveringFileInference(responses: [
       .success(call("1", "write_file", #"{"path":"file.txt","content":"After"}"#)),
       .success(call("2", "append_file", #"{"path":"file.txt","content":" must not appear"}"#))],
@@ -440,13 +443,85 @@ final class FileAgentTests: XCTestCase {
       withDestinationURL: root.appendingPathComponent("Project/file.txt"))
     let link = await tools.execute(name: "read_file", arguments: .object(["path": .string("link.txt")]))
     XCTAssertFalse(link.success)
-    XCTAssertTrue(link.terminal)
+    XCTAssertFalse(link.terminal, "Refused, and the task goes on without it")
     XCTAssertTrue(link.text.contains("links"))
     let original = try await workspace.readFile("file.txt")
     XCTAssertEqual(original, "Before")
   }
 
+  /// The user opening or editing a file the task changed earlier says nothing about this edit.
+  func testAnEditSucceedsWhenAnEarlierFileChangedOutside() async throws {
+    let project = root.appendingPathComponent("Project")
+    try Data("bee".utf8).write(to: project.appendingPathComponent("b.md"))
+    let tools = AgentFileTools(workspace: workspace)
+    func append(_ path: String, _ content: String) async -> AgentToolResult {
+      await tools.execute(name: "append_file", arguments: .object(["path": .string(path), "content": .string(content)]))
+    }
+    let first = await append("file.txt", " edited")
+    XCTAssertTrue(first.success)
+    try Data("the user's own".utf8).write(to: project.appendingPathComponent("file.txt"))
+    let second = await append("b.md", "\nX")
+    XCTAssertTrue(second.success, second.text)
+    XCTAssertEqual(try String(contentsOf: project.appendingPathComponent("b.md"), encoding: .utf8), "bee\nX")
+  }
+
+  /// The refusal names the file; using that name, or creating the file where a folder exists, settles it.
+  func testACorrectedNameOrFolderEndsTheTaskNormally() async throws {
+    for (steps, saved) in [
+      ([call("1", "read_file", #"{"path":"file.txt"}"#),
+        call("2", "apply_patch", #"{"path":"FILE.txt","old_text":"Before","new_text":"After"}"#),
+        call("3", "apply_patch", #"{"path":"file.txt","old_text":"Before","new_text":"After"}"#)], "file.txt"),
+      ([call("1", "create_file", #"{"path":"Missing/a.md","content":"A"}"#),
+        call("2", "create_file", #"{"path":"a.md","content":"A"}"#)], "a.md"),
+    ] {
+      var answer = ""
+      let inference = ScriptedFileInference(steps + [.init(role: "assistant", content: "All done.")])
+      try await LocalFileAgent(inference: inference).run(messages: [], model: model, tools: AgentFileTools(workspace: workspace)) { text in
+        await MainActor.run { answer += text }
+      }
+      XCTAssertTrue(answer.contains("All done."), saved)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Project/\(saved)").path))
+    }
+  }
+
+  /// Text that can't be read back, here a "PDF" of plain text, was still saved.
+  func testAnEditWithoutAReadBackStillReportsSuccess() async throws {
+    let result = await AgentFileTools(workspace: workspace).execute(name: "create_file",
+      arguments: .object(["path": .string("x.pdf"), "content": .string("Plain text")]))
+    XCTAssertTrue(result.success, result.text)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Project/x.pdf").path))
+  }
+
+  func testAnUnreadShortFileIsRefusedOnceWithItsTextThenReplaced() async throws {
+    let tools = AgentFileTools(workspace: workspace)
+    let arguments: CodexValue = .object(["path": .string("file.txt"), "content": .string("After")])
+    let refused = await tools.execute(name: "write_file", arguments: arguments)
+    XCTAssertFalse(refused.success)
+    XCTAssertFalse(refused.terminal)
+    XCTAssertTrue(refused.text.contains("Before"), "Its text comes with the refusal")
+    let accepted = await tools.execute(name: "write_file", arguments: arguments)
+    XCTAssertTrue(accepted.success, accepted.text)
+  }
+
+  func testUnreadableFilesAndMistypedFoldersDoNotEndATask() async throws {
+    let project = root.appendingPathComponent("Project")
+    try Data([0xFF, 0xD8, 0x00, 0x01]).write(to: project.appendingPathComponent("image.png"))
+    try Data(count: 3 * 1_024 * 1_024).write(to: project.appendingPathComponent("huge.txt"))
+    var answer = ""
+    let inference = ScriptedFileInference([
+      call("1", "read_file", #"{"path":"image.png"}"#), call("2", "read_file", #"{"path":"huge.txt"}"#),
+      call("3", "list_files", #"{"path":"Missing"}"#), call("4", "read_file", #"{"path":"../outside.txt"}"#),
+      call("5", "read_file", #"{"path":"file.txt"}"#), .init(role: "assistant", content: "It says Before.")])
+    try await LocalFileAgent(inference: inference).run(messages: [], model: model, tools: AgentFileTools(workspace: workspace)) { text in
+      await MainActor.run { answer += text }
+    }
+    XCTAssertTrue(answer.contains("It says Before."))
+    let missing = await AgentFileTools(workspace: workspace).execute(name: "read_file", arguments: .object(["path": .string("Missing/a.txt")]))
+    XCTAssertTrue(missing.text.contains(FileModeError.fileNotFound.localizedDescription), missing.text)
+  }
+
   func testMutationReceiptReadsBackActualContents() async throws {
+    _ = try await workspace.readExcerpt("file.txt")
     let result = await AgentFileTools(workspace: workspace).execute(name: "write_file",
       arguments: .object(["path": .string("file.txt"), "content": .string("After")]))
     XCTAssertTrue(result.success)
@@ -463,6 +538,7 @@ final class FileAgentTests: XCTestCase {
     let racing = try WorkspaceService(selection: workspace.selection, accessLevel: .readWrite,
       journalDirectory: root.appendingPathComponent("RacingRecovery"),
       failureAfterWrite: { _ in try Data("newer user text".utf8).write(to: file) })
+    _ = try await racing.readExcerpt("file.txt")
     let result = await AgentFileTools(workspace: racing).execute(name: "write_file",
       arguments: .object(["path": .string("file.txt"), "content": .string("After")]))
     XCTAssertFalse(result.success)
@@ -475,6 +551,7 @@ final class FileAgentTests: XCTestCase {
   }
 
   func testLaterRuntimeFailureKeepsUndoForModifiedCreatedDeletedAndMovedFiles() async throws {
+    _ = try await workspace.readExcerpt("file.txt")
     let deleted = root.appendingPathComponent("Project/deleted.txt")
     try Data("Restore me".utf8).write(to: deleted)
     let inference = RecoveringFileInference(responses: [

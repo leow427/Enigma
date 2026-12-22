@@ -3,19 +3,46 @@ import CryptoKit
 import PDFKit
 
 struct WorkspaceFileState: Codable, Equatable, Sendable {
-  let data: Data?
+  var data: Data?
   let mode: UInt16
   var attributes: [String: Data] = [:]
   var permissions: WorkspaceFilePermissions? = nil
   var createdBySpotlight: Bool? = nil
+  /// Creation date (seconds, nanoseconds) and Finder's hidden flag. Nil in records from before 0.13.4.
+  var created: [Int]? = nil
+  var hidden: Bool? = nil
+
+  /// The same file holding other bytes.
+  func with(_ data: Data) -> Self {
+    var value = self
+    value.data = data
+    return value
+  }
+
+  /// This state's bytes, keeping any metadata changed since `after` was written (tags, dates, permissions).
+  func keepingMetadata(_ current: Self, changedSince after: Self) -> Self {
+    var attributes = self.attributes
+    for key in Set(current.attributes.keys).union(after.attributes.keys) where current.attributes[key] != after.attributes[key] {
+      attributes[key] = current.attributes[key]
+    }
+    return Self(data: data, mode: current.mode == after.mode ? mode : current.mode, attributes: attributes,
+      permissions: current.permissions == after.permissions ? permissions : current.permissions,
+      createdBySpotlight: createdBySpotlight, created: created ?? current.created,
+      hidden: current.hidden == after.hidden ? hidden : current.hidden)
+  }
 }
 
 struct WorkspaceChange: Codable, Equatable, Sendable, Identifiable {
   var id: String { path }
   let path: String
-  let before: WorkspaceFileState
+  var before: WorkspaceFileState
   var after: WorkspaceFileState
   var absolutePath: String? = nil
+  /// What the file held before the last edit of this task; a crash mid-edit can leave it on disk.
+  var previousHash: Data? = nil
+  /// Where this task moved the file that was here.
+  var movedTo: String? = nil
+  static func hash(_ data: Data?) -> Data { data.map { Data(SHA256.hash(data: $0)) } ?? Data() }
   var kind: String { before.data == nil ? "Created" : after.data == nil ? "Deleted" : "Edited" }
 }
 
@@ -25,7 +52,14 @@ struct WorkspaceChangeSet: Codable, Equatable, Sendable, Identifiable {
   var changes: [WorkspaceChange]
   var conversationID: UUID? = nil
   var isUndone = false
+  var createdAt: Date? = nil
   var count: Int { changes.filter { $0.before != $0.after }.count }
+
+  /// Names the task in a menu of several, with its date below so a long folder name can't cut it off.
+  var menuTitle: String { "\(selection.displayName) · \(count) \(count == 1 ? "file" : "files")" }
+  var menuDetail: String? {
+    createdAt?.formatted(date: .abbreviated, time: .shortened)
+  }
 }
 
 enum WorkspaceMutation: Sendable {
@@ -50,6 +84,7 @@ actor WorkspaceService {
   private var mutationInProgress = false
   private var observedHashes: [String: Data] = [:]
   private var observedExcerpts: [String: [String]] = [:]
+  private var observedRanges: [String: IndexSet] = [:]
   private var canonicalReadPaths: [String: String] = [:]
   private let writePolicy: WorkspaceWritePolicy
   private let knownOrigins: [String: Set<Data>]
@@ -64,7 +99,7 @@ actor WorkspaceService {
     self.accessLevel = accessLevel
     access = try WorkspaceAccess(selection: selection)
     self.journalDirectory = journalDirectory
-    journal = WorkspaceChangeSet(id: UUID(), selection: selection, changes: [], conversationID: conversationID)
+    journal = WorkspaceChangeSet(id: UUID(), selection: selection, changes: [], conversationID: conversationID, createdAt: Date())
     self.failureAfterWrite = failureAfterWrite
     self.writePolicy = writePolicy
     var origins: [String: Set<Data>] = [:]
@@ -114,7 +149,7 @@ actor WorkspaceService {
       guard query.count <= 512 else { throw FileModeError.invalidArguments }
       // A query locates text anywhere in this file. Offset is for ordinary excerpt pagination;
       // combining a previous next_offset with a query must not hide an earlier matching target.
-      guard let match = text.range(of: query, options: .literal) else {
+      guard let match = text.range(of: WorkspaceDocument.matchingLineBreaks(query, in: text), options: .literal) else {
         throw FileModeError.patchNotFound
       }
       start = max(0, text.distance(from: text.startIndex, to: match.lowerBound) - min(200, limit / 4))
@@ -124,16 +159,17 @@ actor WorkspaceService {
     observedExcerpts[key, default: []].append(excerpt)
     observedExcerpts[key] = Array(observedExcerpts[key, default: []].suffix(8))
     let end = start + excerpt.count
+    if start < end { observedRanges[key, default: []].insert(integersIn: start..<end) }
     return .object(["path": .string(path), "text": .string(excerpt), "offset": .number(Double(start)),
       "next_offset": .number(Double(end)), "total_characters": .number(Double(text.count)), "has_more": .bool(end < text.count)])
   }
 
   /// Check actual bytes and metadata through the same authorized descriptors before reporting success
   /// or acknowledging an already completed operation. This does not certify the model's interpretation.
-  func verifyChanges() throws {
+  func verifyChanges(paths: [String]? = nil) throws {
     try checkActive()
-    for change in journal.changes {
-      guard try state(change.path) == change.after else { throw FileModeError.conflict }
+    for change in journal.changes where paths?.contains(change.path) ?? true {
+      guard try state(change.path).data == change.after.data else { throw FileModeError.conflict }
     }
   }
 
@@ -149,7 +185,7 @@ actor WorkspaceService {
       text = try WorkspaceDocument.text(path: path, data: data)
     }
     let hash = Data(SHA256.hash(data: data))
-    if let previous = observedHashes[observed.path], previous != hash { observedExcerpts[observed.path] = nil }
+    if let previous = observedHashes[observed.path], previous != hash { observedExcerpts[observed.path] = nil; observedRanges[observed.path] = nil }
     observedHashes[observed.path] = hash
     canonicalReadPaths[path] = observed.path
     return text
@@ -223,8 +259,15 @@ actor WorkspaceService {
     return matches
   }
 
+  private func isFullyRead(_ path: String, _ data: Data) throws -> Bool {
+    let count = try WorkspaceDocument.text(path: path, data: data).count
+    let key = access.absolutePath(try access.location(path, writing: true))
+    return count == 0 || observedRanges[key]?.contains(integersIn: 0..<count) == true
+  }
+
   func apply(_ mutations: [WorkspaceMutation],
              requireObservedPatch: Bool = false,
+             requireFullRead: Bool = false,
              confirmDeletion: (@Sendable (String) async -> Bool)? = nil) async throws {
     try checkActive()
     guard !mutationInProgress else { throw FileModeError.conflict }
@@ -242,45 +285,52 @@ actor WorkspaceService {
       if let observed = observedHashes[absolutePath], value.data.map({ Data(SHA256.hash(data: $0)) }) != observed {
         throw FileModeError.conflict
       }
-      if let previous = journal.changes.first(where: { $0.path == path }), value != previous.after {
+      if let previous = journal.changes.first(where: { $0.path == path }), value.data != previous.after.data {
         throw FileModeError.conflict
       }
       before[path] = value
       return value
     }
+    var fullyRead: Set<String> = []
     for mutation in mutations {
       switch mutation {
       case .create(let path, let content):
         let value = try current(path)
         guard value.data == nil else { throw FileModeError.alreadyExists }
-        after[path] = WorkspaceFileState(data: try WorkspaceDocument.create(path: path, content: content), mode: 0o600, permissions: .newFile, createdBySpotlight: true)
+        after[path] = WorkspaceFileState(data: try WorkspaceDocument.create(path: path, content: content), mode: 0o600, permissions: .newFile, createdBySpotlight: true, hidden: false)
+        fullyRead.insert(path)
       case .write(let path, let content):
         let value = try current(path)
         guard let existing = value.data else { throw FileModeError.invalidArguments }
-        after[path] = WorkspaceFileState(data: try WorkspaceDocument.edit(path: path, data: existing, content: content),
-          mode: value.mode, attributes: value.attributes, permissions: value.permissions, createdBySpotlight: value.createdBySpotlight)
+        if try requireFullRead && !fullyRead.contains(path) && !isFullyRead(path, existing) { throw FileModeError.partlyRead }
+        fullyRead.insert(path)
+        after[path] = value.with(try WorkspaceDocument.edit(path: path, data: existing, content: content))
       case .append(let path, let content):
         let value = try current(path)
         guard let existing = value.data else { throw FileModeError.invalidArguments }
         let original = try WorkspaceDocument.text(path: path, data: existing)
-        after[path] = WorkspaceFileState(data: try WorkspaceDocument.edit(path: path, data: existing, content: original + content),
-          mode: value.mode, attributes: value.attributes, permissions: value.permissions, createdBySpotlight: value.createdBySpotlight)
+        if try isFullyRead(path, existing) { fullyRead.insert(path) }
+        let content = WorkspaceDocument.matchingLineBreaks(content, in: original)
+        after[path] = value.with(try WorkspaceDocument.edit(path: path, data: existing, content: original + content))
       case .patch(let path, let old, let new):
         guard !old.isEmpty else { throw FileModeError.invalidArguments }
         let value = try current(path)
         guard let data = value.data else { throw FileModeError.invalidArguments }
+        let original = try WorkspaceDocument.text(path: path, data: data)
+        let old = WorkspaceDocument.matchingLineBreaks(old, in: original), new = WorkspaceDocument.matchingLineBreaks(new, in: original)
+        if try isFullyRead(path, data) { fullyRead.insert(path) }
         if requireObservedPatch {
           let key = access.absolutePath(try access.location(path, writing: true))
-          guard observedExcerpts[key, default: []].contains(where: { $0.range(of: old, options: .literal) != nil }) else {
+          guard observedExcerpts[key, default: []].contains(where: { $0.range(of: old, options: .literal) != nil || $0.range(of: old) != nil }) else {
             throw FileModeError.patchUnobserved
           }
         }
-        after[path] = WorkspaceFileState(data: try WorkspaceDocument.edit(path: path, data: data, oldText: old, content: new, strictPatch: requireObservedPatch),
-          mode: value.mode, attributes: value.attributes, permissions: value.permissions, createdBySpotlight: value.createdBySpotlight)
+        after[path] = value.with(try WorkspaceDocument.edit(path: path, data: data, oldText: old, content: new, strictPatch: requireObservedPatch))
       case .move(let from, let to):
         guard from != to else { throw FileModeError.invalidArguments }
         let source = try current(from)
-        guard source.data != nil else { throw FileModeError.invalidArguments }
+        guard let bytes = source.data else { throw FileModeError.invalidArguments }
+        if (try? isFullyRead(from, bytes)) == true { fullyRead.insert(to) }
         guard try current(to).data == nil else { throw FileModeError.alreadyExists }
         after[to] = source
         after[from] = WorkspaceFileState(data: nil, mode: 0o600)
@@ -316,10 +366,30 @@ actor WorkspaceService {
     let oldJournal = journal
     for path in after.keys.sorted() {
       if let index = journal.changes.firstIndex(where: { $0.path == path }) {
+        // Tags and permissions the user changed between two edits are theirs: Undo keeps them, on
+        // the file's original when this task moved it here.
+        if before[path]!.data != nil, let original = journal.changes[index].before.data != nil ? index
+          : journal.changes.firstIndex(where: { $0.movedTo == path }) {
+          journal.changes[original].before = journal.changes[original].before
+            .keepingMetadata(before[path]!, changedSince: journal.changes[index].after)
+        }
+        journal.changes[index].previousHash = WorkspaceChange.hash(journal.changes[index].after.data)
         journal.changes[index].after = after[path]!
       } else {
         journal.changes.append(WorkspaceChange(path: path, before: before[path]!, after: after[path]!,
           absolutePath: access.absolutePath(try access.location(path, writing: true))))
+      }
+    }
+    for mutation in mutations {
+      switch mutation {
+      case .move(let from, let to):
+        for index in journal.changes.indices where journal.changes[index].movedTo == from
+          || (journal.changes[index].path == from && journal.changes[index].before.data != nil && journal.changes[index].movedTo == nil) {
+          journal.changes[index].movedTo = journal.changes[index].path == to ? nil : to
+        }
+      case .delete(let path):
+        for index in journal.changes.indices where journal.changes[index].movedTo == path { journal.changes[index].movedTo = nil }
+      case .create, .write, .append, .patch: break
       }
     }
     guard journal.changes.reduce(0, { $0 + ($1.before.data?.count ?? 0) + ($1.after.data?.count ?? 0)
@@ -330,10 +400,12 @@ actor WorkspaceService {
     do { try persist() } catch { journal = oldJournal; throw error }
     var written: [String] = []
     do {
-      for path in after.keys.sorted() {
+      // New contents first, deletions last, so a move never leaves only the journal's copy.
+      for path in after.keys.sorted(by: { (after[$0]!.data == nil ? 1 : 0, $0) < (after[$1]!.data == nil ? 1 : 0, $1) }) {
         try checkActive()
-        guard try state(path) == before[path] else { throw FileModeError.conflict }
-        try restore(after[path]!, at: path)
+        let found = try stateAndInfo(path)
+        guard found.state.data == before[path]!.data else { throw FileModeError.conflict }
+        try restore(after[path]!, at: path, replacing: found.info)
         written.append(path)
         try failureAfterWrite?(written.count)
       }
@@ -341,8 +413,9 @@ actor WorkspaceService {
       var rollbackFailed = false
       for path in written.reversed() {
         do {
-          guard try state(path) == after[path] else { throw FileModeError.conflict }
-          try restore(before[path]!, at: path)
+          let found = try stateAndInfo(path)
+          guard found.state.data == after[path]!.data else { throw FileModeError.conflict }
+          try restore(before[path]!, at: path, replacing: found.info)
         } catch { rollbackFailed = true }
       }
       if !rollbackFailed { journal = oldJournal; try persist() }
@@ -354,6 +427,9 @@ actor WorkspaceService {
     }
     for (path, value) in after {
       observedHashes[access.absolutePath(try access.location(path))] = value.data.map { Data(SHA256.hash(data: $0)) }
+      let key = access.absolutePath(try access.location(path))
+      let count = value.data.flatMap { try? WorkspaceDocument.text(path: path, data: $0).count } ?? 0
+      observedRanges[key] = fullyRead.contains(path) && count > 0 ? IndexSet(integersIn: 0..<count) : nil
     }
   }
 
@@ -365,15 +441,23 @@ actor WorkspaceService {
     var current: [String: WorkspaceFileState] = [:]
     for change in saved.changes {
       let value = try state(change.path)
-      guard value == change.before || value == change.after else { throw FileModeError.conflict }
+      guard value.data == change.before.data || value.data == change.after.data
+        || WorkspaceChange.hash(value.data) == change.previousHash else { throw FileModeError.conflict }
       current[change.path] = value
     }
     var restored: [WorkspaceChange] = []
     do {
-      for change in saved.changes.reversed() {
-        guard try state(change.path) == current[change.path] else { throw FileModeError.conflict }
-        if current[change.path] != change.before {
-          try restore(change.before, at: change.path)
+      // As when writing: contents come back before anything is deleted.
+      let changes = saved.changes.reversed()
+      for change in changes.filter({ $0.before.data != nil }) + changes.filter({ $0.before.data == nil }) {
+        let found = try stateAndInfo(change.path)
+        guard found.state.data == current[change.path]!.data else { throw FileModeError.conflict }
+        if current[change.path]!.data != change.before.data {
+          // What the user changed on a moved file is on the copy at its new place.
+          let holder = change.movedTo.flatMap { moved in saved.changes.first { $0.path == moved } } ?? change
+          let original = current[holder.path]!.data == nil ? change.before
+            : change.before.keepingMetadata(current[holder.path]!, changedSince: holder.after)
+          try restore(original, at: change.path, replacing: found.info)
           restored.append(change)
         }
       }
@@ -385,8 +469,9 @@ actor WorkspaceService {
       var rollbackFailed = false
       for change in restored.reversed() {
         do {
-          guard try state(change.path) == change.before else { throw FileModeError.conflict }
-          try restore(current[change.path]!, at: change.path)
+          let found = try stateAndInfo(change.path)
+          guard found.state.data == change.before.data else { throw FileModeError.conflict }
+          try restore(current[change.path]!, at: change.path, replacing: found.info)
         } catch { rollbackFailed = true }
       }
       if rollbackFailed { throw FileModeError.operation("Undo could not finish. Recovery copies were kept; review the affected files.") }
@@ -394,21 +479,27 @@ actor WorkspaceService {
     }
   }
 
-  private func state(_ path: String) throws -> WorkspaceFileState {
+  private func state(_ path: String) throws -> WorkspaceFileState { try stateAndInfo(path).state }
+
+  /// The file, and what identified it before it was read: a save after that shows as a difference.
+  private func stateAndInfo(_ path: String) throws -> (state: WorkspaceFileState, info: stat?) {
     let location = try access.location(path, writing: true)
-    guard let info = try access.info(location) else { return WorkspaceFileState(data: nil, mode: 0o600) }
+    guard let info = try access.info(location) else { return (WorkspaceFileState(data: nil, mode: 0o600), nil) }
     let data = try access.read(location)
     let known = knownOrigins[access.absolutePath(location)]?.contains(Data(SHA256.hash(data: data))) == true
       || journal.changes.contains { change in
         change.path == path && [change.before, change.after].contains { $0.createdBySpotlight == true && $0.data == data }
       }
-    return WorkspaceFileState(data: data, mode: UInt16(info.st_mode & 0o777),
+    let state = WorkspaceFileState(data: data, mode: UInt16(info.st_mode & 0o777),
       attributes: try access.attributes(location), permissions: try access.permissions(location),
-      createdBySpotlight: known ? true : nil)
+      createdBySpotlight: known ? true : nil, created: [info.st_birthtimespec.tv_sec, info.st_birthtimespec.tv_nsec],
+      hidden: info.st_flags & UInt32(UF_HIDDEN) != 0)
+    return (state, info)
   }
 
-  private func restore(_ value: WorkspaceFileState, at path: String) throws {
-    try access.replace(access.location(path, writing: true), data: value.data, mode: value.mode, attributes: value.attributes, permissions: value.permissions)
+  private func restore(_ value: WorkspaceFileState, at path: String, replacing old: stat?) throws {
+    try access.replace(access.location(path, writing: true), replacing: old, data: value.data, mode: value.mode, attributes: value.attributes, permissions: value.permissions,
+      created: value.created, hidden: value.hidden == true)
   }
 
   private func persist(_ value: WorkspaceChangeSet? = nil) throws {
@@ -425,9 +516,11 @@ actor WorkspaceService {
 
   static func savedChanges(in directory: URL = defaultJournalDirectory) -> [WorkspaceChangeSet] {
     guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
-    return urls.filter { $0.pathExtension == "json" }.compactMap {
-      guard let data = try? Data(contentsOf: $0), data.count <= 100 * 1_024 * 1_024 else { return nil }
-      return try? JSONDecoder().decode(WorkspaceChangeSet.self, from: data)
-    }.filter { !$0.isUndone && $0.count > 0 }
+    return urls.filter { $0.pathExtension == "json" }.compactMap { url -> WorkspaceChangeSet? in
+      guard let data = try? Data(contentsOf: url), data.count <= 100 * 1_024 * 1_024 else { return nil }
+      var set = try? JSONDecoder().decode(WorkspaceChangeSet.self, from: data)
+      if set?.createdAt == nil { set?.createdAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+      return set
+    }.filter { !$0.isUndone && $0.count > 0 }.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
   }
 }

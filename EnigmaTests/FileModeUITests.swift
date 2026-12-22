@@ -564,10 +564,17 @@ private final class FileTestPicker: WorkspacePicking {
 private actor FileUITestInference: LocalToolInference {
   private(set) var count = 0
   let path: String
+  private var hasRead = false
   init(path: String = "hello.txt") { self.path = path }
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
-    count += 1
     XCTAssertTrue(tools.contains { $0.name == "write_file" })
+    // A whole-file edit needs the file read first; `count` counts the edit and the answer.
+    if !hasRead {
+      hasRead = true
+      return AgentInferenceMessage(role: "assistant", content: nil, toolCalls: [AgentToolCall(id: "read",
+        function: .init(name: "read_file", arguments: String(decoding: try JSONEncoder().encode(["path": path]), as: UTF8.self)))])
+    }
+    count += 1
     if count == 1 {
       return AgentInferenceMessage(role: "assistant", content: nil, toolCalls: [AgentToolCall(id: "edit",
         function: .init(name: "write_file", arguments: String(decoding: try JSONEncoder().encode(

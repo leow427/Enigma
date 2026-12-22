@@ -10,7 +10,7 @@ enum WorkspaceDocument {
   static func text(path: String, data: Data) throws -> String {
     if isRTF(path: path, data: data) { return try richText(data, editing: false).0.string }
     guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
-      throw FileModeError.operation("This file is not supported text. Choose a text export to work with it.")
+      throw FileModeError.unsupportedText
     }
     return text
   }
@@ -51,12 +51,22 @@ enum WorkspaceDocument {
       return try encode(document, attributes: attributes)
     }
     let original = try text(path: path, data: data)
+    let mark = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data([0xEF, 0xBB, 0xBF]) : Data()
+    let content = matchingLineBreaks(content, in: original)
     if let oldText {
       let range = try uniqueRange(oldText, in: original)
       if strictPatch { try validatePatchBoundary(oldText, replacement: content, range: range, in: original) }
-      return Data((original as NSString).replacingCharacters(in: range, with: content).utf8)
+      return mark + Data((original as NSString).replacingCharacters(in: range, with: content).utf8)
     }
-    return Data(content.utf8)
+    return (content.hasPrefix("\u{feff}") ? Data() : mark) + Data(content.utf8)
+  }
+
+  /// Models send LF; a file whose breaks are all CRLF keeps them.
+  static func matchingLineBreaks(_ value: String, in original: String) -> String {
+    let file = Array(original.utf8)
+    guard !value.utf8.contains(13), file.contains(13),
+          !file.indices.contains(where: { file[$0] == 10 ? ($0 == 0 || file[$0 - 1] != 13) : file[$0] == 13 && ($0 + 1 == file.count || file[$0 + 1] != 10) }) else { return value }
+    return value.replacingOccurrences(of: "\n", with: "\r\n")
   }
 
   private static func validateContent(_ content: String) throws {
@@ -87,11 +97,17 @@ enum WorkspaceDocument {
 
   private static func uniqueRange(_ old: String, in text: String) throws -> NSRange {
     let value = text as NSString
-    let first = value.range(of: old, options: .literal)
+    var options: NSString.CompareOptions = .literal
+    var first = value.range(of: old, options: options)
+    if first.location == NSNotFound, !old.isEmpty {
+      // The same letters stored as different Unicode sequences.
+      let loose = value.range(of: old)
+      if loose.location != NSNotFound, value.substring(with: loose) == old { first = loose; options = [] }
+    }
     guard !old.isEmpty else { throw FileModeError.invalidArguments }
     guard first.location != NSNotFound else { throw FileModeError.patchNotFound }
     let rest = NSRange(location: first.location + 1, length: value.length - first.location - 1)
-    guard value.range(of: old, options: .literal, range: rest).location == NSNotFound else {
+    guard value.range(of: old, options: options, range: rest).location == NSNotFound else {
       throw FileModeError.patchAmbiguous
     }
     return first

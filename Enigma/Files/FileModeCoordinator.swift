@@ -192,6 +192,8 @@ final class FileModeCoordinator: ObservableObject {
       changes.removeAll { $0.id == changeSet.id }
       review = nil
       error = nil
+    } catch FileModeError.fileNotFound {
+      self.error = "Undo needs the folder these files were in. Put it back, then try again."
     } catch { self.error = error.localizedDescription }
   }
 
