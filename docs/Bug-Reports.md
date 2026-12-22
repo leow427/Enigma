@@ -102,12 +102,29 @@ The email address is the `EnigmaBugReportEmail` key in `Enigma/Resources/Info.pl
 anyone wrote: launches with the version, each request's route and model
 (`Request started: Cloud · OpenAI · …`, and `Request moved to: Local · …` when
 a request changes route, such as an offline screen request answered on this
-Mac), that a request failed (not why: a
-failure's text can quote a provider), model install, delete or switch
-failures, and the errors that used to go to `NSLog` (shortcut registration,
-moving into Applications, the memory bandwidth test), as their error domain
-and code only. Never chat text, model output, prompts, queries, URLs, file
-paths or an error's description.
+Mac), how each request ended, most requests refused before they started, how
+long a local model took to load or how its server ended instead, model install,
+delete or switch failures, that Enigma quit, and the errors that used to go to
+`NSLog` (shortcut registration, moving into Applications, the memory bandwidth
+test). Never chat text, model output, prompts, queries, URLs, file paths or an
+error's description. A model you imported is "imported model", because its name
+is its file's.
+
+A request's end is one line:
+
+```
+Request finished: route=cloud-openai end=failed error=requestFailed-500 prepared=38 firstText=2210 total=9120 messages=12
+```
+
+`end` is `ok`, `failed`, `stopped` (by the user) or `interrupted` (cancelled any
+other way, such as by the provider). `/compact` has `kind=compact`. The times are milliseconds since the
+request started, and a step it skipped is left out: `waited` for other work on
+the chat, `prepared` (measured, and compacted if needed), `searched` (the first
+search had its sources) and `firstText`. `RequestTrace`
+(`Enigma/App/RequestTrace.swift`) keeps them and also sends them to Instruments
+as signposts, category `latency`. `EnigmaLog.category(for:)` gives an error's
+kind: a name for Enigma's own errors, with the HTTP or exit status where there
+is one, and otherwise the domain and code.
 
 Each event goes to the unified log (subsystem Enigma's bundle id, category
 `events`) and to `~/Library/Logs/Enigma/Enigma.log`. `OSLogStore` reads only
@@ -129,7 +146,9 @@ failure text;
 settles its model on the way; `testScreenshots` renders the form when
 `ENIGMA_SNAPSHOT_DIR` is set. `EnigmaLogTests` covers the file's lines,
 rolling over, the no-file mode, and the newest-whole-lines text a sent report
-carries. `EnigmaTextFieldMultilineTests` checks that
+carries. `RequestTraceTests` checks the request line, that no error's text
+gets into its kind, that a stopped request is logged once, and refusals.
+`EnigmaTextFieldMultilineTests` checks that
 Return inserts a new line in a multi-line field. `AppCommandTests` checks the menu-bar
 command list. `EnigmaMainWindowTests.testReportABugSitsInTheCornerClearOfTheChat`
 checks the ladybug's corner, floating clear of the chat in a wide window and in
