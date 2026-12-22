@@ -5,6 +5,8 @@ import SwiftUI
 struct KeyboardShortcutsHelpView: View {
   /// Off while the tour would take something with it: a draft, a running reply or a temporary chat.
   var canShowStops = true
+  /// Called before the sheet closes; the stop starts once it has.
+  var show: (GuidedTour.Stop) -> Void = { _ in }
   @Environment(\.dismiss) private var dismiss
   @Environment(\.enigmaPalette) private var palette
 
@@ -68,13 +70,12 @@ struct KeyboardShortcutsHelpView: View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaSectionHeader("Show me")
       EnigmaNote(canShowStops ? "A short example in the window. Nothing real is sent."
-                 : "These need an empty message box and no reply running or temporary chat open.")
+                 : "These need an empty message box, and no reply running, change waiting or temporary chat open.")
       ForEach(GuidedTour.main.filter { $0 != .done && $0 != .permissions } + GuidedTour.more, id: \.self) { stop in
         EnigmaRow(stop.title) {
           Button("Show me") {
+            show(stop)
             dismiss()
-            // The sheet has to be gone before the tour moves the window.
-            Task { GuidedTour.shared.show(stop) }
           }
           .enigmaButtonStyle(.text)
           .disabled(!canShowStops)

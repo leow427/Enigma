@@ -695,6 +695,26 @@ final class EnigmaCompactPanelTests: XCTestCase {
     fixture.chat.stopStreaming()
   }
 
+  /// Choosing the window in Settings counts for a question already in the panel, which comes along.
+  @MainActor
+  func testTheWindowSettingAppliesToAQuestionLeftInThePanel() async throws {
+    let fixture = try await Fixture(test: self)
+    var opensPanel = true
+    let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen, opensPanel: opensPanel)
+    host.controller.hide()
+    host.controller.summon()
+    try await host.waitForComposer()
+    XCTAssertTrue(host.controller.isQuestionPanel)
+    fixture.screen.draft = "Half a question"
+    host.controller.hide()
+    opensPanel = false
+    host.controller.summon()
+    try await waitForUI("the window", in: host.view) { !host.shows("Compact panel") && host.shows("Send message") }
+    XCTAssertFalse(host.controller.isQuestionPanel)
+    XCTAssertEqual(host.window.frame.size, host.normalFrame.size)
+    XCTAssertEqual(fixture.screen.draft, "Half a question")
+  }
+
   /// Anything to come back to opens the window as before; so does the setting.
   @MainActor
   func testSummoningOpensTheWindowWithSomethingToComeBackTo() async throws {
@@ -1606,14 +1626,14 @@ final class CompactPanelHost {
   /// `visible` sets the screen the panel is on, instead of the Mac's own.
   /// `now` is the controller's clock, for the 5-minute return.
   init(_ fixture: EnigmaMainWindowTests.Fixture, test: XCTestCase, reduceMotion: Bool = true,
-       visible screen: NSRect? = nil, now: @escaping @MainActor () -> Date = { .now }, opensPanel: Bool = false) async throws {
+       visible screen: NSRect? = nil, now: @escaping @MainActor () -> Date = { .now }, opensPanel: @escaping @autoclosure @MainActor () -> Bool = false) async throws {
     let view = NSHostingView(rootView: fixture.shell())
     let sizes = PanelSizeStore(defaults: fixture.defaults)
     sizes.save(NSSize(width: 900, height: 600))
     let controller = SpotlightPanelController(sizeStore: sizes, contentView: view, reduceMotion: { reduceMotion },
       visibleFrame: { window in screen ?? window.screen?.visibleFrame }, now: now,
       chatState: { ChatReturnState(chat: fixture.chat, screen: fixture.screen) },
-      opensPanel: { opensPanel }, activeVisibleFrame: { screen ?? NSScreen.main?.visibleFrame })
+      opensPanel: opensPanel, activeVisibleFrame: { screen ?? NSScreen.main?.visibleFrame })
     controller.show()
     test.addTeardownBlock { @MainActor in
       controller.hide()

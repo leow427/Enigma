@@ -151,8 +151,7 @@ struct LocalModelOperationView: View {
       }
       if let benchmark = advisor.latestBenchmark(for: chat.installedModel), chat.modelOperation == nil {
         if showsMetrics { LocalModelMetricsView(metrics: benchmark.metrics) }
-        if benchmark.underperformed,
-           let faster = advisor.recommendations(installedModels: chat.installedModels).fasterAlternative(to: benchmark.modelID) {
+        if let faster = LocalModelSettingsLogic.fasterModel(chat: chat, advisor: advisor) {
           EnigmaStatusLine(.attention, "This model ran slower than expected. For quicker replies, try \(faster.model.displayName) in the model manager.")
         }
       }

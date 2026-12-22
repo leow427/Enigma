@@ -160,7 +160,8 @@ final class GuidedTour: ObservableObject {
     // Picked up after a restart, the route is the one the stop is on.
     if !route.contains(stop) { route = Self.main.contains(stop) ? Self.main : Self.more + [.done] }
     self.stop = stop
-    if persists { defaults.set(stop.rawValue, forKey: Self.progressKey) }
+    // One stop from Help isn't progress through the tour, so a restart doesn't pick it up.
+    if persists, route.count > 2 { defaults.set(stop.rawValue, forKey: Self.progressKey) }
     resumed = false
     characterOnCard = true
     scene = TourScene()
@@ -623,7 +624,7 @@ extension GuidedTour.Stop {
   /// A short line under the detail: what the stop's feature needs, or where to change it.
   var footnote: String? {
     switch self {
-    case .selection: "In other apps this needs Accessibility. You choose at the end."
+    case .selection: "In other apps this needs Accessibility, in Settings → Permissions."
     case .messages: "Needs Full Disk Access, in Settings → Permissions."
     case .modes: "Change the default in Settings → General → Start mode."
     case .done: "Replay this tour any time from Settings → General."

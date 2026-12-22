@@ -61,7 +61,8 @@ The page is the one place to choose and manage local models. From the top:
    stays usable here while For this Mac or All models offers **Update**.
 2. **For this Mac**: the choices tagged **recommended**, **faster** and
    **smarter, slower replies** that aren't installed yet, with **Install** or
-   **Update**. With all of them installed there is nothing to list.
+   **Update**. With all of them installed there is nothing to list. A note says
+   each one can also see images, as it does under All models.
 3. **All models** (collapsed): one row per catalogue family. A package over
    the memory budget keeps its memory warning and can still be installed.
 4. **Files** holds **Local file tools** and **Saved file changes** for File Mode

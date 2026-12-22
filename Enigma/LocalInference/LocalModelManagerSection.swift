@@ -33,7 +33,7 @@ struct LocalModelManagerSection: View {
 
       if !suggested.isEmpty || suggestsCloud || recommendations.needsDiskNote != nil || recommendations.roles.isEmpty {
         EnigmaSectionHeader("For this Mac")
-        if !suggested.isEmpty { EnigmaNote("Picked for this Mac's memory and speed.") }
+        if !suggested.isEmpty { EnigmaNote("Picked for this Mac's memory and speed. Each one can also see images.") }
         if suggestsCloud {
           EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
         }
@@ -55,6 +55,7 @@ struct LocalModelManagerSection: View {
       if !recommendations.allFamilies.isEmpty {
         EnigmaDisclosure("All models") {
           VStack(alignment: .leading, spacing: 0) {
+            EnigmaNote("Each one can also see images.")
             ForEach(recommendations.allFamilies) { assessment in modelRow(assessment) }
             EnigmaHairline()
           }

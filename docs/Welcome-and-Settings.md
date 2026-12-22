@@ -133,7 +133,8 @@ replays the tour. **Show me more** there goes on to five more stops:
 
 Help, at the bottom of the sidebar, opens any of these on its own under **Show
 me**, except the permissions, which are in Settings. It waits until there's no
-draft, running reply or open temporary chat that the example would replace.
+draft, running reply, change to a selection or open temporary chat that the
+example would replace. Leaving the stop returns to the chat and mode you were in.
 
 **End tour**, Esc, or ⌘N outside the new-chat stop leaves the tour: the
 window returns to its normal size and the pretend document closes. At the

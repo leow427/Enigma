@@ -385,8 +385,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// Settings says so; otherwise the window.
   private func openForSummon() {
     guard !isCapturingScreen else { return }
-    // Back as it was left, with whatever was typed.
-    if isQuestionPanel { presentQuestionPanel(startsNewChat: nil); return }
+    // Back as it was left, with whatever was typed: in the window, if Settings says so now.
+    if isQuestionPanel { opensPanel() ? presentQuestionPanel(startsNewChat: nil) : show(); return }
     let leavesChat = returnsToANewChat
     guard opensPanel(), !panel.isVisible, selectionNormalFrame == nil || leavesChat, normalSize == nil,
           panel.attachedSheet == nil, !GuidedTour.shared.isActive else { show(); return }
@@ -694,7 +694,11 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   func show() {
     guard !isCapturingScreen else { return }
     // A question left in the compact panel comes along.
-    if isQuestionPanel { openSelectionChatInWindow() }
+    if isQuestionPanel {
+      openSelectionChatInWindow()
+      // The window is centered on the pointer's display below, so it doesn't glide there first.
+      finishMove()
+    }
     // Back after more than five minutes away: a new chat, through the same
     // path as ⌘N, so a compact panel returns to the window too. Applied and
     // laid out before the panel is ordered front, so it opens on the new chat.

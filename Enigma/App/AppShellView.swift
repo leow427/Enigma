@@ -41,6 +41,10 @@ struct AppShellView: View {
   @State private var copiedReply: CopiedReply?
   /// A sent message is open in its editor.
   @State private var isEditingMessage = false
+  /// A tour stop chosen in Help, until the sheet has closed.
+  @State private var requestedStop: GuidedTour.Stop?
+  /// The chat and mode a stop from Help was opened in.
+  @State private var beforeStop: (session: UUID?, mode: ChatMode)?
   @State private var editedRevisions: Set<UUID> = []
   @Environment(\.enigmaPasteboard) private var pasteboard
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
@@ -419,6 +423,8 @@ struct AppShellView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .newChatRequested)) { _ in
       guard !welcomeSetup.isPresented else { return }
+      // ⌘N asks for a new chat, except where it's the stop's own step.
+      if guidedTour.stop != .newChat { beforeStop = nil }
       setDraftAside()
       shell.startNewChat(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.newChat()
@@ -620,10 +626,9 @@ struct AppShellView: View {
         localChat.stopStreaming()
       }
     }
-    .sheet(isPresented: $shell.isHelpPresented) {
-      KeyboardShortcutsHelpView(canShowStops: draft.isEmpty && screen.attachment == nil && localChat.files.selection == nil
-        && !localChat.isChatActive && localChat.messageQueue.isEmpty
-        && (!localChat.isTemporaryChat || localChat.messages.isEmpty))
+    // The sheet has to be gone before the tour moves the window.
+    .sheet(isPresented: $shell.isHelpPresented, onDismiss: showRequestedStop) {
+      KeyboardShortcutsHelpView(canShowStops: canShowStops, show: { requestedStop = $0 })
         .enigmaTheme(appearance.appearance)
     }
     .sheet(isPresented: $shell.isWhatsNewPresented) {
@@ -1174,12 +1179,33 @@ struct AppShellView: View {
     }
   }
 
-  /// Leaves the tour for a fresh chat.
+  /// Whether one stop, from Help, would take nothing with it: it uses the message field, and leaves
+  /// the open chat, which a saved one survives.
+  private var canShowStops: Bool {
+    let state = ChatReturnState(chat: localChat, screen: screen)
+    return !state.hasUnsentWork && !state.isBusy && !state.hasSelection && !isEditingMessage && !localChat.isChatActive
+      && (!localChat.isTemporaryChat || localChat.messages.isEmpty)
+  }
+
+  /// The stop chosen in Help, now that its sheet is gone.
+  private func showRequestedStop() {
+    guard let stop = requestedStop else { return }
+    requestedStop = nil
+    beforeStop = (localChat.isTemporaryChat ? nil : localChat.selectedSessionID, shell.selectedMode)
+    guidedTour.show(stop)
+  }
+
+  /// Leaves the tour for a fresh chat, or, after a stop from Help, for the chat and mode it was opened in.
   private func finishGuidedTour() {
     guard guidedTour.isActive else { return }
     guidedTour.end()
     localChat.newChat()
     draft = ""
+    if let (session, mode) = beforeStop {
+      beforeStop = nil
+      shell.selectedMode = mode
+      if let session { localChat.selectSession(id: session) }
+    }
     shell.isComposerFocused = true
   }
 

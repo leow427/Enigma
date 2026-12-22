@@ -90,7 +90,7 @@ enum LocalModelSettingsLogic {
       if !assessment.model.requiresUpdate(existing) {
         let selected = activeID == assessment.id
         return LocalModelActionState(action: .use(isSelected: selected),
-                                     isEnabled: !isBusy && assessment.canInstall && !selected)
+                                     isEnabled: !isBusy && !selected)
       }
       return LocalModelActionState(action: .update, isEnabled: !isBusy && assessment.canInstall)
     }
@@ -101,10 +101,16 @@ enum LocalModelSettingsLogic {
   static func canDismissModelSheet(chat: LocalChatViewModel) -> Bool { !chat.isBusy }
 
   /// Whether Local models shows the runtime's progress and notices. A check's numbers are under the
-  /// model's details, unless it ran slower than it should have.
+  /// model's details, unless it ran slower than it should have and a faster one fits.
   static func showsOperation(chat: LocalChatViewModel, advisor: LocalModelAdvisor) -> Bool {
     chat.modelOperation != nil || chat.modelFailure != nil || chat.benchmarkNotice != nil
-      || advisor.latestBenchmark(for: chat.installedModel)?.underperformed == true || advisor.notice != nil
+      || fasterModel(chat: chat, advisor: advisor) != nil || advisor.notice != nil
+  }
+
+  /// What to try instead of the chosen model, once it was measured slower than it should be.
+  static func fasterModel(chat: LocalChatViewModel, advisor: LocalModelAdvisor) -> LocalModelAssessment? {
+    guard let benchmark = advisor.latestBenchmark(for: chat.installedModel), benchmark.underperformed else { return nil }
+    return advisor.recommendations(installedModels: chat.installedModels).fasterAlternative(to: benchmark.modelID)
   }
 
   /// Loads what the model pages show: installed models, then the Mac and the catalog. The free
