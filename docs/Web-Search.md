@@ -548,7 +548,7 @@ A web search on this Mac goes through these steps:
    DuckDuckGo search runs with the missing words (at most 6), and its new pages
    are read within 1.5 seconds. Any failure or timeout means no retry.
 7. **Fitting.** The facts come first, then the headlines, then the page
-   passages: up to 8 sources, 2,048 tokens each and 8,192 in all, then fitted to
+   passages: up to 8 sources, about 2,048 tokens each and 8,192 in all, then fitted to
    the selected model's context.
 
 The files:

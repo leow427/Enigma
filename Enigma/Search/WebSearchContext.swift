@@ -158,72 +158,123 @@ enum WebSearchContext {
     let sourceCap = min(WebSearchLimits.tokensPerSource, payloadBudget / min(3, candidates.count))
     guard sourceCap > 0 else { throw WebSearchError.contextTooSmall }
 
-    var excerpts: [Excerpt] = []
-    var retained: [WebSearchSource] = []
-    var fullTexts: [[Character]] = []
-    var costs: [Int] = []
-    var count = empty.inputTokenCount
-
-    func measure(_ excerpts: [Excerpt]) async throws -> Int {
+    // Sizing goes by a byte estimate, corrected by exact counts, which render and tokenize the whole
+    // prompt. The envelope shows how far the estimate is off for this tokenizer.
+    let envelopeEstimate = ContextEstimate.tokens(try message([]).content) - ContextEstimate.tokens(current.content)
+    var perToken = min(4, max(0.25, Double(envelopeEstimate) / Double(max(1, envelopeTokens))))
+    var best: (fitted: Fitted, count: Int)?
+    var tries = 0
+    // More only while nothing has fitted: excerpts that open with figures cost more per byte when cut shorter.
+    while tries < maximumExactCounts || (best == nil && tries < 8) {
+      tries += 1
+      let fitted = try fit(all, budget: Int(Double(payloadBudget) * perToken), cap: Int(Double(sourceCap) * perToken))
+      guard !fitted.excerpts.isEmpty else { break }
       try Task.checkCancellation()
-      do { return try await prepare([message(excerpts)]).inputTokenCount }
-      catch ChatContextError.oversizedPrompt { return Int.max }
+      let count: Int
+      do { count = try await prepare([message(fitted.excerpts)]).inputTokenCount }
+      catch ChatContextError.oversizedPrompt {
+        perToken /= 2
+        continue
+      }
+      let used = Double(max(1, count - empty.inputTokenCount)) / Double(fitted.cost)
+      if count <= target {
+        if best.map({ $0.count < count }) ?? true { best = (fitted, count) }
+        if fitted.isWhole || used * perToken >= 0.9 { break }
+      }
+      // A little under, so the next one fits.
+      perToken = (tries == 1 ? 0.97 : 0.9) / used
     }
+    // Little room, as after a long question: one source is better than no answer.
+    alone: for index in all.indices.prefix(3) where best == nil {
+      var budget = payloadBudget * 2
+      for _ in 0..<6 {
+        var fitted = try fit([all[index]], budget: budget, cap: budget)
+        guard !fitted.excerpts.isEmpty else { continue alone }
+        fitted.indices = [index]
+        try Task.checkCancellation()
+        do {
+          let count = try await prepare([message(fitted.excerpts)]).inputTokenCount
+          if count <= target { best = (fitted, count); break alone }
+          budget = min(budget / 2, Int(0.9 * Double(fitted.cost * payloadBudget) / Double(max(1, count - empty.inputTokenCount))))
+        } catch ChatContextError.oversizedPrompt { budget /= 2 }
+      }
+    }
+    guard let fitted = best?.fitted else { throw WebSearchError.contextTooSmall }
+    try Task.checkCancellation()
+    let grounded = try message(fitted.excerpts)
+    let prepared = try await prepare(Array(messages.dropLast()) + [grounded])
+    return GroundedConversation(prepared: prepared, sources: fitted.indices.map { candidates[candidates.startIndex + $0].source })
+  }
+
+  static let maximumExactCounts = 3
+
+  private struct Fitted {
+    var excerpts: [Excerpt] = []
+    /// Where each came from in the results.
+    var indices: [Int] = []
+    var cost = 0
+    /// Nothing was left out or cut.
+    var isWhole = false
+  }
+
+  /// As many ranked excerpts as fit `budget` estimated tokens, none over `cap`.
+  private static func fit(_ all: [Excerpt], budget: Int, cap: Int) throws -> Fitted {
+    var fitted = Fitted()
+    var texts: [(characters: [Character], bytes: [Int], base: Int)] = []
+    var lengths: [Int] = [], costs: [Int] = []
+    func cost(_ index: Int, _ length: Int) -> Int { (texts[index].base + texts[index].bytes[length] + 3) / 3 }
 
     // Seed as many ranked sources as fit before expanding any single excerpt.
     // Keep Unicode graphemes intact; short excerpts are retained in full.
-    for (result, full) in zip(candidates, all) {
-      let text = Array(full.text)
+    for (index, full) in all.enumerated() {
       var excerpt = full
-      excerpt.id = excerpts.count + 1  // 1, 2, 3… over the excerpts that fit
-      excerpt.text = String(text.prefix(32))
-      let candidateCount = try await measure(excerpts + [excerpt])
-      guard candidateCount <= target else { continue }
-      let cost = max(0, candidateCount - count)
-      guard cost <= sourceCap else { continue }
-      excerpts.append(excerpt)
-      retained.append(result.source)
-      fullTexts.append(text)
-      costs.append(cost)
-      count = candidateCount
+      excerpt.id = fitted.excerpts.count + 1  // 1, 2, 3… over the excerpts that fit
+      excerpt.text = ""
+      let characters = Array(full.text)
+      var bytes = [0]
+      bytes.reserveCapacity(characters.count + 1)
+      for character in characters { bytes.append(bytes[bytes.count - 1] + encodedBytes(character)) }
+      texts.append((characters, bytes, try WebSearchExcerpts.encode([excerpt]).utf8.count))
+      let length = min(32, characters.count), seed = cost(texts.count - 1, length)
+      guard seed <= cap, fitted.cost + seed <= budget else {
+        texts.removeLast()
+        continue
+      }
+      fitted.excerpts.append(excerpt)
+      fitted.indices.append(index)
+      fitted.cost += seed
+      lengths.append(length)
+      costs.append(seed)
     }
-    guard !excerpts.isEmpty else { throw WebSearchError.contextTooSmall }
 
-    // Fair-share growth, redistributing unused shares from short sources. Every
-    // candidate is measured with the actual prompt wrapper and model tokenizer.
-    for _ in 0..<excerpts.count + 1 {
-      let expandable = excerpts.indices.filter { excerpts[$0].text.count < fullTexts[$0].count && costs[$0] < sourceCap }
-      guard !expandable.isEmpty, count < target else { break }
-      let share = max(1, (target - count) / expandable.count)
+    // Fair-share growth, redistributing unused shares from short sources.
+    for _ in 0..<lengths.count + 1 {
+      let expandable = lengths.indices.filter { lengths[$0] < texts[$0].characters.count && costs[$0] < cap }
+      guard !expandable.isEmpty, fitted.cost < budget else { break }
+      let share = max(1, (budget - fitted.cost) / expandable.count)
       var progressed = false
       for index in expandable {
-        let allowance = min(share, sourceCap - costs[index], target - count)
-        guard allowance > 0 else { continue }
-        var low = excerpts[index].text.count
-        var high = fullTexts[index].count
-        var bestCount = count
+        let limit = costs[index] + min(share, cap - costs[index], budget - fitted.cost)
+        var low = lengths[index], high = texts[index].characters.count
         while low < high {
           let middle = low + (high - low + 1) / 2
-          var candidate = excerpts
-          candidate[index].text = String(fullTexts[index].prefix(middle))
-          let candidateCount = try await measure(candidate)
-          if candidateCount <= count + allowance {
-            low = middle
-            bestCount = candidateCount
-          } else { high = middle - 1 }
+          if cost(index, middle) <= limit { low = middle } else { high = middle - 1 }
         }
-        if low > excerpts[index].text.count {
-          excerpts[index].text = String(fullTexts[index].prefix(low))
-          costs[index] += max(0, bestCount - count)
-          count = bestCount
-          progressed = true
-        }
+        guard low > lengths[index] else { continue }
+        fitted.cost += cost(index, low) - costs[index]
+        costs[index] = cost(index, low)
+        lengths[index] = low
+        progressed = true
       }
       if !progressed { break }
     }
-    try Task.checkCancellation()
-    let grounded = try message(excerpts)
-    let prepared = try await prepare(Array(messages.dropLast()) + [grounded])
-    return GroundedConversation(prepared: prepared, sources: retained)
+    for index in lengths.indices { fitted.excerpts[index].text = String(texts[index].characters.prefix(lengths[index])) }
+    fitted.isWhole = lengths.count == all.count && zip(lengths, texts).allSatisfy { $0 == $1.characters.count }
+    return fitted
+  }
+
+  /// What a character takes in `WebSearchExcerpts.encode`'s JSON.
+  private static func encodedBytes(_ character: Character) -> Int {
+    character.utf8.reduce(0) { $0 + ($1 == 0x22 || $1 == 0x5C ? 2 : $1 < 0x20 ? ($1 == 0x0A || $1 == 0x0D || $1 == 0x09 ? 2 : 6) : 1) }
   }
 }

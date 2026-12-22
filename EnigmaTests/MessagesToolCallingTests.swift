@@ -1184,7 +1184,7 @@ extension CloudToolLoopTests {
 /// Streams scripted steps: each step's deltas, then its message. With `holdAfterFirstDelta`,
 /// the first step waits after its first delta until `release` is called.
 private actor StreamingStepsInference: LocalToolInference {
-  struct Step { var deltas: [String]; var message: AgentInferenceMessage? }
+  struct Step { var deltas: [String]; var isCutOff = false; var message: AgentInferenceMessage? }
   private var steps: [Step]
   private(set) var requiredTools: [String?] = []
   private var held: CheckedContinuation<Void, Never>?
@@ -1210,6 +1210,7 @@ private actor StreamingStepsInference: LocalToolInference {
           continuation.yield(.text(delta))
           if first && index == 0 && self.holdAfterFirstDelta { await self.waitForRelease() }
         }
+        if step.isCutOff { continuation.yield(.cutOff) }
         if let message = step.message { continuation.yield(.message(message)) }
         continuation.finish()
       }
@@ -1259,6 +1260,18 @@ extension MessagesRequestTests {
     try await run.value
     XCTAssertEqual(shown.value, "Hello world")
     XCTAssertTrue(toolbox.calls.isEmpty)
+  }
+
+  func testAStreamedAnswerAtItsLimitSaysSoOnlyWithText() async throws {
+    for (text, notices) in [("Half an ans", ["This reply reached its length limit."]), ("", [])] {
+      let inference = StreamingStepsInference([.init(deltas: text.isEmpty ? [] : [text], isCutOff: true,
+        message: AgentInferenceMessage(role: "assistant", content: text))])
+      let shown = LockedText()
+      try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Hi")],
+        model: streamingModel, toolbox: RecordingToolbox(),
+        onActivity: { if case .cutOff(let notice) = $0 { shown.append(notice) } }) { _ in }
+      XCTAssertEqual(shown.value, notices.joined())
+    }
   }
 
   func testRunStreamingKeepsOneCallPerStep() async throws {

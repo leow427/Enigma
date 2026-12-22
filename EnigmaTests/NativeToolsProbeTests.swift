@@ -250,6 +250,7 @@ final class NativeToolsProbeTests: XCTestCase {
           AgentInferenceMessage(role: "user", content: question)], tools: tools, model: model, requiredTool: nil) {
           switch event {
           case .text: if firstText == nil { firstText = start.duration(to: .now).seconds }
+          case .cutOff: break
           case .message(let message): called = message.toolCalls?.first?.function.name
           }
         }
@@ -391,8 +392,8 @@ private final class LlamaServerProbe: @unchecked Sendable {
     base = URL(string: "http://127.0.0.1:\(port)")!
     guard let executable = LocalFileRuntime.executable(for: model) else { throw ProbeError("No llama-server for \(model.id).") }
     process.executableURL = executable
-    process.arguments = try LlamaServerVisionEngine.arguments(model: model, port: port, key: key, alias: alias)
-    process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"]
+    process.arguments = try LlamaServerVisionEngine.arguments(model: model, port: port, alias: alias)
+    process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8", "LLAMA_API_KEY": key]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     let start = ContinuousClock.now

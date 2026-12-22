@@ -13,6 +13,10 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case answeredBy(String)
 }
 
+extension AssistantActivityEvent {
+  static let lengthLimit = Self.cutOff("This reply reached its length limit.")
+}
+
 struct AssistantActivity: Sendable, Equatable, Identifiable {
   enum Phase: String, Sendable, Equatable {
     case analyzing, refiningSearch, searching, readingSources, thinking, generating

@@ -1,11 +1,15 @@
 import AppKit
 import Darwin
 import Foundation
+import Synchronization
 
 protocol LocalVisionServing: Sendable {
   func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error>
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float) -> AsyncThrowingStream<String, Error>
+  /// `onCutOff` runs before the stream ends when the reply reached its length limit.
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float,
+              onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error>
   func unload() async
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics?
 }
@@ -18,6 +22,10 @@ extension LocalVisionServing {
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { nil }
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float) -> AsyncThrowingStream<String, Error> {
     stream(messages: messages, image: image, model: model)
+  }
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float,
+              onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
+    stream(messages: messages, image: image, model: model, temperature: temperature)
   }
 }
 
@@ -70,10 +78,16 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private let fileMaximumTokens: Int
   private let fileContextOverride: Int?
   private let fileDiagnostics: (@Sendable (CodexValue) async -> Void)?
-  init(idleDelay: Duration = LocalModelIdlePolicy.unloadDelay, fileMaximumTokens: Int = 1_024,
-       fileContextOverride: Int? = nil, fileDiagnostics: (@Sendable (CodexValue) async -> Void)? = nil,
+  private let benchmarkLimit: Duration
+  private let silenceLimit: TimeInterval
+  /// The performance check that was stopped for taking too long, not by the person.
+  private var timedOutID: UUID?
+  init(idleDelay: Duration = LocalModelIdlePolicy.unloadDelay, benchmarkLimit: Duration = .seconds(60),
+       silenceLimit: TimeInterval = 180, fileMaximumTokens: Int = 1_024, fileContextOverride: Int? = nil, fileDiagnostics: (@Sendable (CodexValue) async -> Void)? = nil,
        idleSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
     self.idleDelay = idleDelay
+    self.benchmarkLimit = benchmarkLimit
+    self.silenceLimit = silenceLimit
     self.idleSleep = idleSleep
     self.fileMaximumTokens = fileMaximumTokens
     self.fileContextOverride = fileContextOverride
@@ -106,19 +120,60 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     await unload()
   }
 
-  static func arguments(model: LocalModel, port: UInt16, key: String, alias: String) throws -> [String] {
-    if !model.supportsVision { return try LocalFileRuntime.textArguments(model: model, port: port, key: key, alias: alias) }
+  private func timeOut(id: UUID) async {
+    guard activeID == id else { return }
+    timedOutID = id
+    await unload()
+  }
+
+  /// What a request's failure is called. The server is on this Mac, so a broken or silent connection
+  /// says nothing about the internet or a provider. Asked before `cancel` lets the server go.
+  private func localError(_ error: Error, id: UUID) async -> Error {
+    let error = normalizedCloudError(error)
+    let isConnection = error is URLError
+      || [.offline, .timedOut, .streamEndedUnexpectedly, .invalidResponse].contains(error as? CloudProviderError)
+    guard isConnection, activeID == id, let process = runtime?.process else { return error }
+    if error as? CloudProviderError == .timedOut {
+      EnigmaLog.event("The local model's server took too long to answer")
+      return LocalInferenceError.bridgeFailure("The local model took too long to answer. Try again, or choose a smaller model in Settings → On this Mac.")
+    }
+    // The connection breaks a moment before the exit is reported.
+    for _ in 0..<10 where process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
+    // Stopped meanwhile: the exit is Enigma's own doing.
+    guard !Task.isCancelled, activeID == id else { return CancellationError() }
+    guard !process.isRunning else {
+      EnigmaLog.event("The local model's server broke off a reply")
+      return LocalInferenceError.bridgeFailure("The local model stopped before finishing its reply. Try again.")
+    }
+    EnigmaLog.event("The local model's server ended during a request (\(Self.ending(process)))")
+    return LocalInferenceError.bridgeFailure("The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → On this Mac.")
+  }
+
+  private static func ending(_ process: Process) -> String {
+    "\(process.terminationReason == .exit ? "status" : "signal") \(process.terminationStatus)"
+  }
+
+  static func arguments(model: LocalModel, port: UInt16, alias: String) throws -> [String] {
+    if !model.supportsVision { return try LocalFileRuntime.textArguments(model: model, port: port, alias: alias) }
     try LocalVisionModelValidation.validate(model)
     let config = model.visionConfiguration!
     return ["-m", model.fileURL.path, "--mmproj", config.projectorURL.path,
-            "--host", "127.0.0.1", "--port", String(port), "--api-key", key, "--alias", alias,
+            "--host", "127.0.0.1", "--port", String(port), "--alias", alias,
             "--ctx-size", String(model.contextWindow), "--parallel", "1", "--offline", "--no-webui",
             "--jinja", "--no-context-shift", "--cache-ram", "0",
             "--ctx-checkpoints", String(LocalFileRuntime.contextCheckpoints), "--reasoning-budget", "-1",
-            "--fit", "off"] + imageArguments(for: model.catalogDescriptor.flatMap {
-              // Installs still on a runtime before the image-batch cap keep its defaults.
-              ($0.runtimeBuild ?? 0) >= imageBatchCapBuild ? $0.resolvedProfile : nil
-            })
+            "--fit", "off"] + imageArguments(for: imageProfile(model))
+  }
+
+  /// Installs still on a runtime before the image-batch cap keep its defaults.
+  private static func imageProfile(_ model: LocalModel) -> LocalMultimodalProfile? {
+    model.catalogDescriptor.flatMap { ($0.runtimeBuild ?? 0) >= imageBatchCapBuild ? $0.resolvedProfile : nil }
+  }
+
+  /// The most tokens an image can take, as `imageArguments` caps it.
+  static func imageTokens(for model: LocalModel) -> Int {
+    guard let profile = imageProfile(model), profile.usesNonCausalImageAttention else { return 4_096 }
+    return profile.imageMaxTokens
   }
 
   /// llama.cpp caps non-causal image tokens at the physical batch from this build.
@@ -141,10 +196,11 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     return ContextBudget(contextWindow: model.contextWindow, outputTokens: ThinkCommand.localOutputTokens(messages), overheadTokens: 256)
   }
 
-  static func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) throws -> PreparedConversation {
+  static func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
+                      countText: (String) -> Int = { $0.utf8.count }) throws -> PreparedConversation {
     try ChatContextPreparer.prepare(messages,
       budget: preparationBudget(messages: messages, image: image, model: model),
-      countTokens: { $0.reduce(image == nil ? 0 : 4096) { $0 + $1.content.utf8.count + 32 } })
+      countTokens: { $0.reduce(image == nil ? 0 : imageTokens(for: model)) { $0 + countText($1.content) + 32 } })
   }
 
   func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
@@ -168,6 +224,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         scheduleIdleUnload(id: id)
         return prepared
       } catch {
+        let error = await localError(error, id: id)
         await cancel(id: id)
         throw error
       }
@@ -184,13 +241,17 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     if !tokenizerUnavailable {
       do {
         return try await ChatContextPreparer.prepareAsync(messages, budget: budget) {
-          try await client.countChatTokens(messages: $0, model: runtimeModel) + (image == nil ? 0 : 4096)
+          try await client.countChatTokens(messages: $0, model: runtimeModel) + (image == nil ? 0 : Self.imageTokens(for: model))
         }
       } catch {
         try Task.checkCancellation()
         if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
         if error is ChatContextError { throw error }
         guard runtime === session else { throw CancellationError() }
+        // One that was slow or failed this time is asked again next time; this once, an estimate will do.
+        var isPassing = error is URLError
+        if case CloudProviderError.requestFailed(let status, _) = error { isPassing = status != 404 && status != 501 }
+        if isPassing { return try Self.prepare(messages: messages, image: image, model: model, countText: ContextEstimate.tokens) }
         // Older servers may lack these endpoints. Keep one counting policy per preparation
         // and avoid retrying an unavailable tokenizer for every evidence candidate.
         tokenizerUnavailable = true
@@ -205,15 +266,21 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
 
   nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
                           temperature: Float) -> AsyncThrowingStream<String, Error> {
+    stream(messages: messages, image: image, model: model, temperature: temperature, onCutOff: {})
+  }
+
+  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float,
+                          onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in
-      let task = Task { await self.generate(messages: messages, image: image, model: model,
-                                            temperature: temperature, continuation: continuation) }
+      let task = Task { await self.generate(messages: messages, image: image, model: model, temperature: temperature,
+                                            onCutOff: onCutOff, continuation: continuation) }
       continuation.onTermination = { @Sendable _ in task.cancel() }
     }
   }
 
   private func generate(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
-                        temperature: Float, continuation: AsyncThrowingStream<String, Error>.Continuation) async {
+                        temperature: Float, onCutOff: @Sendable () async -> Void,
+                        continuation: AsyncThrowingStream<String, Error>.Continuation) async {
     let id = UUID()
     await finishWarmUp()
     // A request stopped meanwhile must not take the server from the one after it.
@@ -236,8 +303,10 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           capabilities: .textAndVision, visionProjectorPath: model.visionProjectorPath)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
           api: .openAICompatible, transport: session.transport, apiKey: session.key)
+        let wasCutOff = Mutex(false)
         for try await text in client.stream(messages: prepared.messages, image: image, model: runtimeModel,
-                                            maximumTokens: prepared.budget.outputTokens, temperature: temperature) {
+                                            maximumTokens: prepared.budget.outputTokens, temperature: temperature,
+                                            onCutOff: { wasCutOff.withLock { $0 = true } }) {
           try Task.checkCancellation()
           guard activeID == id else { throw CancellationError() }
           continuation.yield(text)
@@ -246,8 +315,10 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         guard activeID == id else { throw CancellationError() }
         activeID = nil
         scheduleIdleUnload(id: id)
+        if wasCutOff.withLock({ $0 }) { await onCutOff() }
         continuation.finish()
       } catch {
+        let error = await localError(error, id: id)
         await cancel(id: id)
         continuation.finish(throwing: error)
       }
@@ -275,11 +346,11 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
             do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
           }
         }
+        let limit = benchmarkLimit
         let deadline = Task { [weak self] in
           do {
-            try await Task.sleep(for: .seconds(60))
-            try Task.checkCancellation()
-            await self?.cancel(id: id)
+            try await Task.sleep(for: limit)
+            await self?.timeOut(id: id)
           } catch { }
         }
         defer { sampler.cancel(); deadline.cancel() }
@@ -304,6 +375,11 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         scheduleIdleUnload(id: id)
         return metrics
       } catch {
+        if timedOutID == id {
+          timedOutID = nil
+          throw LocalInferenceError.bridgeFailure("The performance check took too long, so it was stopped. This model may be too large for this Mac.")
+        }
+        let error = await localError(error, id: id)
         await cancel(id: id)
         throw error
       }
@@ -357,7 +433,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           contextWindow: fileContextOverride ?? LocalFileRuntime.contextWindow(for: model))
         try Task.checkCancellation()
         guard activeID == id else { throw CancellationError() }
-        let response = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session)
+        // Not streamed, so nothing arrives until the whole step is written.
+        let response = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session, timeout: 600)
         diagnostic["usage"] = response["usage"]
         diagnostic["timings"] = response["timings"]
         diagnostic["finish_reason"] = response["choices"].array?.first?["finish_reason"] ?? .null
@@ -374,6 +451,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         await fileDiagnostics?(.object(diagnostic))
         return message
       } catch {
+        let error = await localError(error, id: id)
         diagnostic["error"] = .string(error.localizedDescription)
         diagnostic["seconds"] = .number(ProcessInfo.processInfo.systemUptime - started)
         await fileDiagnostics?(.object(diagnostic))
@@ -470,7 +548,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           case .response(let code, _, _): status = code
           case .data(let data):
             guard status == 200 else {
-              throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.")
+              throw LocalInferenceError.serverError()
             }
             try consume(parser.append(data))
           }
@@ -478,7 +556,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         try Task.checkCancellation()
         guard activeID == id else { throw CancellationError() }
         guard status == 200 else {
-          throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.")
+          throw LocalInferenceError.serverError()
         }
         try consume(parser.finish())
         // A server that finished its reply is healthy even when the reply is unusable,
@@ -489,11 +567,13 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           scheduleIdleUnload(id: id)
         }
         let message = try assembler.finish()
+        if assembler.wasCutOff { continuation.yield(.cutOff) }
         continuation.yield(.message(message))
         continuation.finish()
       } catch {
+        let failure = Task.isCancelled ? normalizedCloudError(error) : await localError(error, id: id)
         if Task.isCancelled { await stopTools(id: id) } else { await cancel(id: id) }
-        continuation.finish(throwing: normalizedCloudError(error))
+        continuation.finish(throwing: failure)
       }
     } onCancel: { Task { await self.stopTools(id: id) } }
   }
@@ -568,8 +648,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   }
 
   private func toolRequest(path: String, payload: CodexValue, session: LocalModelRuntimeSession,
-                           method: String = "POST") throws -> URLRequest {
-    var request = URLRequest(url: session.base.appendingPathComponent(path), timeoutInterval: 180)
+                           method: String = "POST", timeout: TimeInterval = 180) throws -> URLRequest {
+    var request = URLRequest(url: session.base.appendingPathComponent(path), timeoutInterval: timeout)
     request.httpMethod = method
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("Bearer \(session.key)", forHTTPHeaderField: "Authorization")
@@ -582,8 +662,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   }
 
   private func toolJSON(path: String, payload: CodexValue, session: LocalModelRuntimeSession, method: String = "POST",
-                        task: String = "file inference") async throws -> CodexValue {
-    let request = try toolRequest(path: path, payload: payload, session: session, method: method)
+                        task: String = "file inference", timeout: TimeInterval = 180) async throws -> CodexValue {
+    let request = try toolRequest(path: path, payload: payload, session: session, method: method, timeout: timeout)
     let result = try await session.transport.data(for: request)
     guard result.statusCode == 200 else {
       throw FileModeError.operation(task == "file inference"
@@ -610,6 +690,17 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     // must not start a server nothing owns.
     guard activeID == requestID else { throw CancellationError() }
     if let runtime, runtime.model == model, runtime.process.isRunning { return runtime }
+    do { return try await start(model, requestID: requestID) } catch is ExitedWhileLoading {}
+    // Once more on another port: something else may have taken the first one.
+    do { return try await start(model, requestID: requestID) } catch is ExitedWhileLoading {
+      throw LocalInferenceError.bridgeFailure("The local model could not load. Try again, or choose a model that fits this Mac. If it keeps failing, reinstall its package in Settings → On this Mac.")
+    }
+  }
+
+  private struct ExitedWhileLoading: Error {}
+
+  private func start(_ model: LocalModel, requestID: UUID) async throws -> LocalModelRuntimeSession {
+    guard activeID == requestID else { throw CancellationError() }
     runtime?.close()
     runtime = nil
     cachedToolPrefix = nil
@@ -620,13 +711,14 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       guard assessment.canInstall else { throw LocalInferenceError.bridgeFailure(assessment.reason) }
     }
     let port = try Self.availablePort()
-    let session = LocalModelRuntimeSession(model: model, port: port)
+    let session = LocalModelRuntimeSession(model: model, port: port, silenceLimit: silenceLimit)
     session.process.executableURL = LocalFileRuntime.executable(for: model)
-    session.process.arguments = try Self.arguments(model: model, port: port, key: session.key, alias: session.alias)
+    session.process.arguments = try Self.arguments(model: model, port: port, alias: session.alias)
     if let fileContextOverride, let index = session.process.arguments?.firstIndex(of: "--ctx-size") {
       session.process.arguments?[index + 1] = String(fileContextOverride)
     }
-    session.process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"]
+    // Out of the arguments, which ordinary process listings show. A program of the same account can still read it.
+    session.process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8", "LLAMA_API_KEY": session.key]
     session.process.standardOutput = FileHandle.nullDevice
     session.process.standardError = FileHandle.nullDevice
     try Task.checkCancellation()
@@ -639,9 +731,9 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       guard activeID == requestID else { throw CancellationError() }
       guard session.process.isRunning else {
         let process = session.process
-        EnigmaLog.event("The local model's server ended while loading "
-          + "(\(process.terminationReason == .exit ? "status" : "signal") \(process.terminationStatus))")
-        throw LocalInferenceError.bridgeFailure("The local model could not load. Reinstall its package in Settings → On this Mac or choose a model that fits this Mac.")
+        EnigmaLog.event("The local model's server ended while loading (\(Self.ending(process)))")
+        guard process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGKILL else { throw ExitedWhileLoading() }
+        throw LocalInferenceError.bridgeFailure("macOS stopped the local model while it was loading, usually because memory ran out. Close some apps, or choose a smaller model in Settings → On this Mac. If it keeps happening, reinstall the model.")
       }
       if LocalOnlyNetworking.isListening(on: port) {
         var check = URLRequest(url: session.base.appendingPathComponent("health"), timeoutInterval: 1)
@@ -719,13 +811,14 @@ private final class LocalRuntimeBenchmarkProbe: @unchecked Sendable {
 private final class LocalModelRuntimeSession: @unchecked Sendable {
   let model: LocalModel
   let process = Process()
-  let transport = URLSessionCloudTransport(session: LocalOnlyNetworking.makeSession(), ownsSession: true)
+  let transport: URLSessionCloudTransport
   let key = UUID().uuidString
   let alias = "local-" + UUID().uuidString
   let base: URL
   private var terminationObserver: NSObjectProtocol?
-  init(model: LocalModel, port: UInt16) {
+  init(model: LocalModel, port: UInt16, silenceLimit: TimeInterval) {
     self.model = model
+    transport = URLSessionCloudTransport(session: LocalOnlyNetworking.makeSession(silenceLimit: silenceLimit), ownsSession: true)
     base = URL(string: "http://127.0.0.1:\(port)")!
     terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
       object: nil, queue: nil) { [process, transport] _ in
@@ -779,13 +872,13 @@ enum LocalOnlyNetworking {
     return getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &socketError, &size) == 0 && socketError == 0
   }
 
-  static func makeSession() -> URLSession {
+  static func makeSession(silenceLimit: TimeInterval = 180) -> URLSession {
     let config = URLSessionConfiguration.ephemeral
     config.connectionProxyDictionary = [:]
     config.urlCache = nil
     config.httpCookieStorage = nil
-    config.timeoutIntervalForRequest = 180
-    config.timeoutIntervalForResource = 300
+    // Between bytes: the server pings every 30 s while it works. The whole reply has no limit.
+    config.timeoutIntervalForRequest = silenceLimit
     return URLSession(configuration: config, delegate: LocalOnlyRedirectDelegate(), delegateQueue: nil)
   }
 }
