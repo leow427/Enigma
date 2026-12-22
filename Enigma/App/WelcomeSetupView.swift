@@ -265,7 +265,7 @@ struct WelcomeSetupView: View {
       case nil: return "choose a model, or skip local models"
       }
     case .connections: return "next: a hands-on tour"
-    case .walkthrough: return "\(GuidedTour.Stop.allCases.count) stops, leave anytime"
+    case .walkthrough: return "four stops, leave any time"
     }
   }
 
@@ -402,14 +402,14 @@ struct WelcomeSetupView: View {
 
   private var walkthrough: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("I’ll show you around the real app. You send a question, try a command, and turn on what you want to use. Every reply in the tour is an example.")
+      Text("I’ll show you around the real app. You send a question, ask about selected text, and turn on what you want to use. Every reply in the tour is an example.")
         .font(EnigmaTypography.ui(13.5))
         .foregroundStyle(palette.textSecondary.color)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.top, 10)
       VStack(alignment: .leading, spacing: 0) {
-        ForEach(GuidedTour.Stop.allCases, id: \.self) { stop in
-          EnigmaCommandLine(command: "\(stop.rawValue + 1)", description: stop.title, commandWidth: 30)
+        ForEach(Array(GuidedTour.main.filter { $0 != .done }.enumerated()), id: \.element) { index, stop in
+          EnigmaCommandLine(command: "\(index + 1)", description: stop.title, commandWidth: 30)
         }
       }
       .padding(.top, 14)

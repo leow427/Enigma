@@ -17,6 +17,11 @@ final class GuidedTour: ObservableObject {
     case ask, code, keys, selection, files, messages, newChat, modes, permissions, done
   }
 
+  /// The four stops for day one, then the end. The numbers above are saved, so they don't follow this order.
+  nonisolated static let main: [Stop] = [.ask, .keys, .selection, .permissions, .done]
+  /// What "Show me more" goes on to, and Help opens one at a time.
+  nonisolated static let more: [Stop] = [.code, .files, .messages, .newChat, .modes]
+
   /// Where the current step is: typing, ready for Return, playing, or the stop is done.
   enum Beat { case typing, ready, playing, finished }
 
@@ -30,6 +35,8 @@ final class GuidedTour: ObservableObject {
   }
 
   @Published private(set) var stop: Stop?
+  /// The stops this tour goes through, in order.
+  @Published private(set) var route = GuidedTour.main
   @Published private(set) var stepIndex = 0
   @Published private(set) var beat: Beat = .finished
   /// What the composer shows while a demo types itself.
@@ -99,8 +106,33 @@ final class GuidedTour: ObservableObject {
     // Taking the tour, from Replay too, retires the invite.
     if persists { defaults.set(true, forKey: Self.inviteKey) }
     inviteDismissed = true
-    go(.ask)
+    route = Self.main
+    go(route[0])
   }
+
+  /// The done card's "Show me more".
+  func showMore() {
+    route = Self.more + [.done]
+    go(route[0])
+  }
+
+  /// One stop on its own, from Help.
+  func show(_ stop: Stop) {
+    route = [stop, .done]
+    go(stop)
+  }
+
+  /// The done card offers the other stops only after the main ones.
+  var offersMore: Bool { stop == .done && route == Self.main }
+
+  /// Where `stop` is among the stops that show something, e.g. (2, 4). Nil at the end, and for a stop on its own.
+  func position(of stop: Stop) -> (number: Int, count: Int)? {
+    let stops = route.filter { $0 != .done }
+    guard stops.count > 1, let index = stops.firstIndex(of: stop) else { return nil }
+    return (index + 1, stops.count)
+  }
+
+  func canGoBack(from stop: Stop) -> Bool { route.first != stop }
 
   /// Existing users, set up before this launch, are invited to the tour once.
   nonisolated static func showsInvite(defaults: UserDefaults, setupCompleted: Bool, isFreshSetup: Bool) -> Bool {
@@ -125,6 +157,8 @@ final class GuidedTour: ObservableObject {
     typing?.cancel()
     playing?.cancel()
     let leaving = self.stop
+    // Picked up after a restart, the route is the one the stop is on.
+    if !route.contains(stop) { route = Self.main.contains(stop) ? Self.main : Self.more + [.done] }
     self.stop = stop
     if persists { defaults.set(stop.rawValue, forKey: Self.progressKey) }
     resumed = false
@@ -207,12 +241,12 @@ final class GuidedTour: ObservableObject {
 
   func next() {
     guard let stop else { return }
-    if let next = Stop(rawValue: stop.rawValue + 1) { go(next) } else { end() }
+    if let index = route.firstIndex(of: stop), index + 1 < route.count { go(route[index + 1]) } else { end() }
   }
 
   func back() {
-    guard let stop, let previous = Stop(rawValue: stop.rawValue - 1) else { return }
-    go(previous)
+    guard let stop, let index = route.firstIndex(of: stop), index > 0 else { return }
+    go(route[index - 1])
   }
 
   func end() {
@@ -221,6 +255,7 @@ final class GuidedTour: ObservableObject {
     if persists { defaults.removeObject(forKey: Self.progressKey) }
     let leaving = stop
     stop = nil
+    route = Self.main
     beat = .finished
     draft = ""
     scene = TourScene()
@@ -549,9 +584,6 @@ enum TourRelaunch {
 }
 
 extension GuidedTour.Stop {
-  /// The card's `1/10`, as VoiceOver reads it.
-  var counterLabel: String { "Stop \(rawValue + 1) of \(Self.allCases.count)" }
-
   /// A checklist step's state, as VoiceOver reads it.
   static func stepState(isDone: Bool, isCurrent: Bool) -> String {
     isDone ? "done" : isCurrent ? "current" : "to do"
@@ -592,7 +624,7 @@ extension GuidedTour.Stop {
   var footnote: String? {
     switch self {
     case .selection: "In other apps this needs Accessibility. You choose at the end."
-    case .messages: "Needs Full Disk Access. You choose at the end."
+    case .messages: "Needs Full Disk Access, in Settings → Permissions."
     case .modes: "Change the default in Settings → General → Start mode."
     case .done: "Replay this tour any time from Settings → General."
     default: nil
@@ -794,10 +826,12 @@ struct GuidedTourCard: View {
       // Room for the character, who perches on the card's corner.
       HStack {
         Spacer()
-        Text("\(stop.rawValue + 1)/\(GuidedTour.Stop.allCases.count)")
-          .font(EnigmaTypography.mono(11.5))
-          .foregroundStyle(palette.textTertiary.color)
-          .accessibilityLabel(stop.counterLabel)
+        if let position = tour.position(of: stop) {
+          Text("\(position.number)/\(position.count)")
+            .font(EnigmaTypography.mono(11.5))
+            .foregroundStyle(palette.textTertiary.color)
+            .accessibilityLabel("Stop \(position.number) of \(position.count)")
+        }
       }
       if tour.resumed {
         Text("Welcome back. Picking up where we left off.")
@@ -880,6 +914,13 @@ struct GuidedTourCard: View {
   private var buttons: some View {
     HStack(spacing: 12) {
       if stop == .done {
+        if tour.offersMore {
+          Button("Show me more") { tour.showMore() }
+            .enigmaButtonStyle(.text)
+            .padding(.leading, -8)
+            .accessibilityHint("Code, files, Messages, chats and models")
+            .enigmaTestMarker("Show me more")
+        }
         Spacer(minLength: 0)
         Button { onFinish() } label: { HStack(spacing: 10) { Text(Self.advanceLabel(at: .done)); EnigmaKeycap("↵") } }
           .enigmaButtonStyle(.primary)
@@ -889,7 +930,7 @@ struct GuidedTourCard: View {
           .enigmaButtonStyle(.text)
           .padding(.leading, -8)
         Spacer(minLength: 0)
-        if stop != .ask {
+        if tour.canGoBack(from: stop) {
           Button("Back") { tour.back() }.enigmaButtonStyle(.text)
             .disabled(tour.beat == .playing)
         }

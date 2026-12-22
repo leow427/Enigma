@@ -74,7 +74,7 @@ whatever you click. Each step has one primary button, which Return presses.
 
 Leaving setup selects **Auto** for the current chat and sets **Start mode** to
 Auto, whether or not a model or cloud account is ready. Setup doesn't grant any
-permissions; the tour's last stops offer them.
+permissions; the tour's last stop offers them.
 
 ### The tour
 
@@ -93,30 +93,36 @@ still leave the tour.
 
 ![A tour stop](design/ui-revamp/screenshots/f14/guided-ask-paper.png)
 
-Ten stops, some with a checklist of steps:
+Four stops, some with a checklist of steps:
 
 1. **Just ask**: search the web, find places, check the weather, in plain words.
-2. **Code, and thinking it through**: a coding question, then `/think`.
-3. **Always one keystroke away**: ⌥⌃ in any app, ⌥⌥ for a selection, Esc to
+2. **Always one keystroke away**: ⌥⌃ in any app, ⌥⌥ for a selection, Esc to
    hide, menu bar only, and kept out of screenshots.
-4. **Ask about anything you select**: a pretend "Shmoogle Docs" window opens
+3. **Ask about anything you select**: a pretend "Shmoogle Docs" window opens
    and Enigma's window steps aside. ⌥⌥ (or Return) opens the real selection
    panel under the selected line, a question gets a revised-text card, and
    **Replace text** puts it back into the pretend document.
-5. **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
-6. **Your Messages, in your own words**: read and search a chat, ask for a
-   text, and approve it on the real approval card. Nothing is sent.
-7. **Start fresh anytime**: ⌘N or **New chat**.
-8. **Auto is on by default**: the mode menu (⌘K), and what to expect.
-9. **Choose what I can do**: Accessibility, Full Disk Access, Screen
+4. **Choose what I can do**: Accessibility, Full Disk Access, Screen
    Recording and Location, each with **Turn on…**, all optional. Only Screen Recording
    needs Enigma to restart: it works the next time Enigma opens, or right away
    with **Restart now**, and a restart mid-tour picks up at the same stop.
    Here the window shrinks to the tour's card at the screen's right edge, so
    System Settings has the rest of the screen, and it opens that way after a
    restart too; the next stop grows it back.
-10. **You're all set**: Help lists every shortcut, and Settings → General
-    replays the tour.
+
+Then **You're all set**: Help lists every shortcut, and Settings → General
+replays the tour. **Show me more** there goes on to five more stops:
+
+- **Code, and thinking it through**: a coding question, then `/think`.
+- **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
+- **Your Messages, in your own words**: read and search a chat, ask for a
+  text, and approve it on the real approval card. Nothing is sent.
+- **Start fresh anytime**: ⌘N or **New chat**.
+- **Auto is on by default**: the mode menu (⌘K), and what to expect.
+
+Help, at the bottom of the sidebar, opens any of these on its own under **Show
+me**, except the permissions, which are in Settings. It waits until there's no
+draft, running reply or open temporary chat that the example would replace.
 
 **End tour**, Esc, or ⌘N outside the new-chat stop leaves the tour: the
 window returns to its normal size and the pretend document closes. At the

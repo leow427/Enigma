@@ -1601,7 +1601,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     try await Task.sleep(for: .milliseconds(300))
     tour.press()
-    try await waitForUI("the next stop back in the window", in: view) { tour.stop == .files && window.isVisible }
+    try await waitForUI("the next stop back in the window", in: view) { tour.stop == .permissions && window.isVisible }
   }
 
   /// The tour's text to Sam waits on the real approval card,

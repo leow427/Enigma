@@ -617,7 +617,9 @@ struct AppShellView: View {
       }
     }
     .sheet(isPresented: $shell.isHelpPresented) {
-      KeyboardShortcutsHelpView()
+      KeyboardShortcutsHelpView(canShowStops: draft.isEmpty && screen.attachment == nil && localChat.files.selection == nil
+        && !localChat.isChatActive && localChat.messageQueue.isEmpty
+        && (!localChat.isTemporaryChat || localChat.messages.isEmpty))
         .enigmaTheme(appearance.appearance)
     }
     .sheet(isPresented: $shell.isWhatsNewPresented) {
