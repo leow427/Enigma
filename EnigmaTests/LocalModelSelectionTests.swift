@@ -106,7 +106,7 @@ final class LocalModelSelectionTests: XCTestCase {
   func testQuantizationQualityFactors() {
     let factors: [(String, Double)] = [
       ("Q8_0", 1), ("Q5_K_M", 0.99), ("Q4_K_M", 0.97), ("Q4_0", 0.97), ("IQ4_XS", 0.96),
-      ("Q3_K_M", 0.85), ("IQ3_S", 0.85), ("IQ3_XXS", 0.85), ("Q2_0", 1), ("IQ1_S", 1), ("", 1),
+      ("Q3_K_M", 0.85), ("IQ3_S", 0.85), ("IQ3_XXS", 0.85), ("Q2_0", 1), ("PTQ1_0", 1), ("IQ1_S", 1), ("", 1),
     ]
     for (quantization, factor) in factors {
       XCTAssertEqual(LocalQuantization.qualityFactor(quantization), factor, quantization)
@@ -119,10 +119,10 @@ final class LocalModelSelectionTests: XCTestCase {
 
   func testPrecisionOrderKnowsEveryShippedQuantization() {
     XCTAssertEqual(LocalQuantization.precisionOrder,
-                   ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0", "IQ4_XS", "Q3_K_M", "IQ3_S", "IQ3_XXS", "Q2_0"])
+                   ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0", "IQ4_XS", "Q3_K_M", "IQ3_S", "IQ3_XXS", "Q2_0", "PTQ1_0"])
     let ranks = LocalQuantization.precisionOrder.map(LocalQuantization.precision)
     XCTAssertEqual(ranks, ranks.sorted(by: >))
-    XCTAssertLessThan(LocalQuantization.precision("IQ1_S"), LocalQuantization.precision("Q2_0"))
+    XCTAssertLessThan(LocalQuantization.precision("IQ1_S"), LocalQuantization.precision("PTQ1_0"))
   }
 
   func testFamilyChoiceRanksByPrecisionNotFileSize() throws {

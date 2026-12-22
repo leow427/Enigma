@@ -62,10 +62,12 @@ struct LocalModelFamily: Sendable {
 enum BundledLocalModels {
   static let families: [LocalModelFamily] = [
     // PrismML's ternary Bonsai packs, the only models offered (owner, 2026-12-22): the best one that
-    // fits leaves the most memory for other apps. Each score is its base model's Artificial Analysis
+    // leaves comfortable room for other apps is Recommended. Each score is its base model's Artificial Analysis
     // score (Qwen3.5 4B 13, Qwen3.5 9B 13.5, Qwen3.8 27B 28) times PrismML's measured vision
     // retention against that base in BF16, because images are what local models mostly answer.
-    // Vendor figures, not an Artificial Analysis listing. Q2_0 is the only packing stock llama.cpp runs.
+    // Vendor figures, not an Artificial Analysis listing. PTQ1_0 is PrismML's smallest packing of the
+    // same weights. The IDs keep the q2_0 of the larger packing on purpose: whoever has that one is
+    // offered this as its update, which takes its place.
     LocalModelFamily(name: "Bonsai 2 4B", publisher: "PrismML", license: "Apache-2.0", profile: .bonsai2_4B,
       // PrismML "Ternary Bonsai 2 2B/4B/9B" whitepaper, October 2026, Tables 6–7: vision
       // retention 91.3% (overall 94.6%; MMMU-Pro 64.86 against 68.09). 13 × 0.913.
@@ -77,9 +79,9 @@ enum BundledLocalModels {
       projectorSHA256: "db939d5f9b7014137810205e91d05e5f54afd72b0b3af9d33bd7d82f7906a55d", supportsAudio: false,
       trainedContextLength: 262144,
       packages: [
-        .init(id: "bonsai-2-4b-q2_0", quantization: "Q2_0", file: "Ternary-Bonsai-2-4B-Q2_0.gguf",
-              byteCount: 1212103520, sha256: "64a5183b44921bdb5ac4a6f5f92007821d6ebe5c66997d3c147fd214ab9433d4",
-              largestTensorBytes: 178790400),
+        .init(id: "bonsai-2-4b-q2_0", quantization: "PTQ1_0", file: "Ternary-Bonsai-2-4B-PTQ1_0.gguf",
+              byteCount: 949549920, sha256: "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60",
+              largestTensorBytes: 139059200),
       ]),
     LocalModelFamily(name: "Bonsai 2 9B", publisher: "PrismML", license: "Apache-2.0", profile: .bonsai2_9B,
       // PrismML "Ternary Bonsai 2 2B/4B/9B" whitepaper, October 2026, Tables 6–7: vision
@@ -92,9 +94,9 @@ enum BundledLocalModels {
       projectorSHA256: "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db", supportsAudio: false,
       trainedContextLength: 262144,
       packages: [
-        .init(id: "bonsai-2-9b-q2_0", quantization: "Q2_0", file: "Ternary-Bonsai-2-9B-Q2_0.gguf",
-              byteCount: 2556640128, sha256: "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d",
-              largestTensorBytes: 286064640),
+        .init(id: "bonsai-2-9b-q2_0", quantization: "PTQ1_0", file: "Ternary-Bonsai-2-9B-PTQ1_0.gguf",
+              byteCount: 1997486976, sha256: "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+              largestTensorBytes: 222494720),
       ]),
     LocalModelFamily(name: "Bonsai 2.5 27B", publisher: "PrismML", license: "Apache-2.0", profile: .bonsai2_27B,
       // Ternary-Bonsai-2.5-27B-GGUF model card, November 2026: vision retention 97.2% (83.66
@@ -108,11 +110,10 @@ enum BundledLocalModels {
       projectorSHA256: "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903", supportsAudio: false,
       trainedContextLength: 262144,
       packages: [
-        // Bonsai 2 27B's ID on purpose: whoever has that one is offered this as its update, which
-        // takes its place and downloads only the weights.
-        .init(id: "bonsai-2-27b-q2_0", quantization: "Q2_0", file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf",
-              byteCount: 7673194848, sha256: "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa",
-              largestTensorBytes: 357580800),
+        // Bonsai 2 27B's ID: this is its update too, with the same projector.
+        .init(id: "bonsai-2-27b-q2_0", quantization: "PTQ1_0", file: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+              byteCount: 5993834848, sha256: "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+              largestTensorBytes: 278118400),
       ]),
   ]
 

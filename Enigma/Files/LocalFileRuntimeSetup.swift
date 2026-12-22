@@ -35,7 +35,7 @@ enum LocalFileRuntimeSetup {
     files.removeItemIfPresent(at: destination)
     try files.moveItem(at: build, to: destination)
     for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
-    where name != build.lastPathComponent && name.wholeMatch(of: /llama-b[0-9]+/) != nil {
+    where name != build.lastPathComponent && name.wholeMatch(of: /llama-(prism-)?b[0-9]+(-[0-9a-f]+)?/) != nil {
       files.removeItemIfPresent(at: directory.appending(path: name))
     }
   }

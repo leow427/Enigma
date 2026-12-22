@@ -961,25 +961,27 @@ enum LocalOnlyNetworking {
   }
 }
 
-/// A pinned official runtime is installed beside the model library, including
-/// its dynamic libraries. Nothing depends on a temporary folder or shell PATH.
+/// A pinned runtime is installed beside the model library, including its dynamic libraries.
+/// Nothing depends on a temporary folder or shell PATH. It is PrismML's build of llama.cpp, because
+/// llama.cpp's own can't open the smallest Bonsai files (`PTQ1_0`) on a Mac's GPU.
 struct LocalVisionRuntime: Sendable {
   let archive: VerifiedModelArtifact
-  static let build = 11734
-  static let directoryName = "llama-b11734"
+  static let build = 12387
+  static let release = "prism-b12387-38ae4ab"
+  static let directoryName = "llama-" + release
 
   static var bundled: LocalVisionRuntime {
     #if arch(arm64)
     let architecture = "arm64"
-    let size: Int64 = 12292927
-    let checksum = "c823aad1d1c40728e8f1565663078fa2b3b7fd06bf484fa43e9e48b8b1b2509c"
+    let size: Int64 = 13240331
+    let checksum = "e1673fe2afdef071361bbd7315e066b500b4e654dcf0c6493ab57eef0486ad52"
     #else
     let architecture = "x64"
-    let size: Int64 = 11781759
-    let checksum = "696521c81f21816e5b7686aa308425004ee1ec1fc2d2679414e9e6fa0aa8fbfc"
+    let size: Int64 = 12648350
+    let checksum = "c6edd4b2ff0265806c4a7944e051e7c2dd311f4080ea407c986a0aa86b3d5dd2"
     #endif
     return LocalVisionRuntime(archive: VerifiedModelArtifact(
-      url: URL(string: "https://github.com/ggml-org/llama.cpp/releases/download/b11734/llama-b11734-bin-macos-\(architecture).tar.gz")!,
+      url: URL(string: "https://github.com/PrismML-Eng/llama.cpp/releases/download/\(release)/\(directoryName)-bin-macos-\(architecture).tar.gz")!,
       expectedByteCount: size, checksumSHA256: checksum))
   }
 
@@ -994,7 +996,8 @@ struct LocalVisionRuntime: Sendable {
     let unpacked = staging.appending(path: "unpacked", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
     let listing = try await Self.run(URL(fileURLWithPath: "/usr/bin/tar"), ["-tzf", archive.path], in: staging)
-    let paths = listing.split(whereSeparator: \.isNewline).map(String.init)
+    // PrismML's archive also lists the folder it was made in, as "./".
+    let paths = listing.split(whereSeparator: \.isNewline).map(String.init).filter { $0 != "./" }
     guard !paths.isEmpty, paths.allSatisfy({ path in
       (path == Self.directoryName || path.hasPrefix(Self.directoryName + "/"))
         && !path.split(separator: "/").contains("..")

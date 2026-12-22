@@ -249,6 +249,40 @@ enum WiderCatalogue {
       ]),
   ]
 
+  /// Bonsai 2 4B and 9B in the larger packing that stock llama.cpp ran.
+  static let bonsai2Small: [LocalModelFamily] = [
+    LocalModelFamily(name: "Bonsai 2 4B", publisher: "PrismML", license: "Apache-2.0", profile: .bonsai2_4B,
+      // PrismML "Ternary Bonsai 2 2B/4B/9B" whitepaper, October 2026, Tables 6–7: vision
+      // retention 91.3% (overall 94.6%; MMMU-Pro 64.86 against 68.09). 13 × 0.913.
+      qualityScore: 11.9,
+      allowsSensitiveTools: true,
+      summary: "A ternary build of Qwen3.5 4B, small and fast for quick questions and screenshots.",
+      repository: "prism-ml/Ternary-Bonsai-2-4B-gguf", revision: "8d6557168168f91ea6697a4a49ed2ef622b53adb",
+      projectorFile: "Ternary-Bonsai-2-4B-mmproj-Q8_0.gguf", projectorByteCount: 366894624,
+      projectorSHA256: "db939d5f9b7014137810205e91d05e5f54afd72b0b3af9d33bd7d82f7906a55d", supportsAudio: false,
+      trainedContextLength: 262144,
+      packages: [
+        .init(id: "bonsai-2-4b-q2_0", quantization: "Q2_0", file: "Ternary-Bonsai-2-4B-Q2_0.gguf",
+              byteCount: 1212103520, sha256: "64a5183b44921bdb5ac4a6f5f92007821d6ebe5c66997d3c147fd214ab9433d4",
+              largestTensorBytes: 178790400),
+      ]),
+    LocalModelFamily(name: "Bonsai 2 9B", publisher: "PrismML", license: "Apache-2.0", profile: .bonsai2_9B,
+      // PrismML "Ternary Bonsai 2 2B/4B/9B" whitepaper, October 2026, Tables 6–7: vision
+      // retention 92.5% (overall 95.1%; MMMU-Pro 68.73 against 72.43). 13.5 × 0.925.
+      qualityScore: 12.5,
+      allowsSensitiveTools: true,
+      summary: "A ternary build of Qwen3.5 9B, for detailed reasoning and documents in a small download.",
+      repository: "prism-ml/Ternary-Bonsai-2-9B-gguf", revision: "5b2abb02362efbed46bbe204014b02837778b2c2",
+      projectorFile: "Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf", projectorByteCount: 624229664,
+      projectorSHA256: "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db", supportsAudio: false,
+      trainedContextLength: 262144,
+      packages: [
+        .init(id: "bonsai-2-9b-q2_0", quantization: "Q2_0", file: "Ternary-Bonsai-2-9B-Q2_0.gguf",
+              byteCount: 2556640128, sha256: "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d",
+              largestTensorBytes: 286064640),
+      ]),
+  ]
+
   /// The model Bonsai 2.5 27B replaced.
   static let bonsai2_27B =
     LocalModelFamily(name: "Bonsai 2 27B", publisher: "PrismML", license: "Apache-2.0", profile: .bonsai2_27B,
@@ -268,7 +302,7 @@ enum WiderCatalogue {
               largestTensorBytes: 357580800),
       ])
 
-  static let families = retired + BundledLocalModels.families.filter { $0.profile != .bonsai2_27B } + [bonsai2_27B]
+  static let families = retired + bonsai2Small + [bonsai2_27B]
   static let models: [LocalModelDescriptor] = families.flatMap(\.descriptors)
   static let manifest = LocalModelManifest(version: LocalModelManifest.bundled.version, models: models)
 }

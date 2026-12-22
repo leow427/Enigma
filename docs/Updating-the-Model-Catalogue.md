@@ -27,8 +27,10 @@ from the catalogue.
   decides this in `mtmd_decode_use_non_causal` (`tools/mtmd/mtmd.cpp`) from
   the projector type, which the add-model script prints: in b11734 every
   Gemma 4 projector is non-causal except E2B's and E4B's.
-- A family that needs a newer llama.cpp bumps `LocalVisionRuntime` (build,
-  directory name, archive URLs, sizes and SHA-256) in the same release. Check
+- That build is PrismML's fork of llama.cpp, because llama.cpp's own has no
+  Metal kernels for the `PTQ1_0` files. A family that needs a newer one bumps
+  `LocalVisionRuntime` (build, release name, archive sizes and SHA-256, from the
+  fork's [releases](https://github.com/PrismML-Eng/llama.cpp/releases)) in the same release. Check
   that every launch argument still exists in the new build's
   `common/arg.cpp`.
 

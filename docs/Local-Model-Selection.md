@@ -8,17 +8,20 @@ this Mac runs, and installs, checks and manages it for you.
 
 Every picker shows the same three choices for this Mac, in this order:
 
-- **recommended**: the largest Bonsai that fits this Mac's memory and reaches 8
-  tokens per second, even when it misses the speed bar: Bonsai 2.5 27B on Macs
-  with 18 GB or more, Bonsai 2 9B on 16 GB Macs (and on larger ones whose memory
-  is too slow for the 27B, like a base M1's), Bonsai 2 4B on 8 GB Macs.
+- **recommended**: the largest Bonsai that leaves other apps comfortable room (it
+  needs at most 80% of the [memory budget](#memory-estimate)) and reaches 8 tokens per
+  second, even when it misses the speed bar: Bonsai 2.5 27B on Macs with 24 GB or
+  more, Bonsai 2 9B on 16 GB Macs (and on larger ones whose memory is too slow for
+  the 27B, like a base M1's), Bonsai 2 4B on 8 GB Macs. An 18 GB Mac gets the 27B or
+  the 9B, depending on how much memory macOS lets the GPU use. If none leaves that
+  room, it is the largest that fits.
 - **faster**: a smaller Bonsai that is fast (an estimated 20 tokens per second or
   more, and a first token within 2 seconds on a 256-token prompt) and at least
   1.5 times as fast as Recommended. It's offered only while Recommended is under
   40 tokens per second; above that Recommended already feels instant.
 - **smarter, slower replies**: a model that ranks above Recommended but is slower.
-  With today's three models it never appears. The rules stay for a later
-  catalogue; see [Ranked quality](#ranked-quality).
+  Today that is only Bonsai 2.5 27B on 16 GB Macs, and some with 18 GB, where it
+  fits but leaves other apps little room. See [Ranked quality](#ranked-quality).
 
 Empty roles are left out, and a best-available Recommended is offered alone. A
 Bonsai Recommended is tagged **recommended** even when it misses the speed
@@ -82,7 +85,7 @@ selected model selects another installed one, if any.
 
 ### Installing and updating
 
-One download contains three parts: the pinned llama.cpp runtime (about 12 MB),
+One download contains three parts: the pinned runtime (about 13 MB),
 which comes first because it has to start on this Mac, the model weights, and
 the matching image projector. Progress counts all three together, says
 **verifying…** while a part's size and checksum are checked, and ends with
@@ -92,7 +95,7 @@ switches Cloud to Local. **Cancel** works throughout. A failed or
 cancelled install leaves your previous model and selection untouched.
 
 A dropped connection doesn't restart the package. Each part resumes from the
-bytes already on disk, so a brief Wi-Fi drop late in an 8 GB download costs
+bytes already on disk, so a brief Wi-Fi drop late in a 6 GB download costs
 seconds, not the whole transfer. Without a network Enigma shows **waiting to
 try again…** and keeps trying for about 27 minutes. If it gives up, or if you
 quit Enigma, what has been downloaded stays for 7 days and installing the same
@@ -100,7 +103,7 @@ model again goes on from there. **Cancel** deletes it.
 
 An update downloads only what changed. A model or projector file that is already
 installed, in the same package or another one, is copied and checked instead, so
-after a runtime update **Update** fetches about 12 MB. Updating a model you aren't
+after a runtime update **Update** fetches about 13 MB. Updating a model you aren't
 using leaves the selected one selected and skips the performance check.
 
 On a phone's hotspot or in Low Data Mode, Enigma asks once before a download of
@@ -203,9 +206,10 @@ every Mac, all of them able to see images). Every package is built for an
 size](#context-size)), and is Apache-2.0 licensed.
 
 They are PrismML's ternary builds of Qwen3.5 4B, Qwen3.5 9B and Qwen3.8 27B, with
-the same architecture as their bases. Each ships one package, `Q2_0`, the only
-ternary packing stock llama.cpp runs (PrismML's `PQ2_0` and `PTQ1_0` need its
-fork). They have no listing on the Artificial Analysis Intelligence Index
+the same architecture as their bases. Each ships one package, `PTQ1_0`, the
+smallest of PrismML's three packings at about 1.8 bits per weight. `PQ2_0` and
+`Q2_0` hold the same weights in files 21% to 28% larger, so they need more memory
+and don't answer better. They have no listing on the Artificial Analysis Intelligence Index
 (v4.3.2), so each score is its base's score there times PrismML's measured
 vision retention against the base in BF16, because images are what local models
 mostly answer. These are vendor figures:
@@ -218,14 +222,15 @@ mostly answer. These are vendor figures:
 
 | Model | Parameters | Download | Memory it needs | Mainly for |
 |---|---|---|---|---|
-| Bonsai 2 4B | 4.66B | 1.6 GB | 3.5 GB | Recommended on 8 GB Macs; Faster at about 100–150 GB/s |
-| Bonsai 2 9B | 9.65B | 3.2 GB | 5.1 GB | Recommended on 16 GB Macs; Faster beside the 27B from about 200 GB/s |
-| Bonsai 2.5 27B | 27.8B | 8.3 GB | 10.4 GB | Recommended on Macs with 18 GB or more |
+| Bonsai 2 4B | 4.66B | 1.3 GB | 3.2 GB | Recommended on 8 GB Macs; Faster at about 100–150 GB/s |
+| Bonsai 2 9B | 9.65B | 2.6 GB | 4.5 GB | Recommended on 16 GB Macs; Faster beside the 27B from about 200 GB/s |
+| Bonsai 2.5 27B | 27.8B | 6.6 GB | 8.8 GB | Recommended on Macs with 24 GB or more |
 
-**Bonsai 2.5 27B replaces Bonsai 2 27B** and keeps its package ID
-(`bonsai-2-27b-q2_0`), so Settings offers a Mac that has Bonsai 2 27B an
-**Update**. It downloads only the new weights, since both use the same projector,
-and the old copy stays usable until then.
+**Bonsai 2.5 27B replaces Bonsai 2 27B**, and the smaller files replace the `Q2_0`
+ones. All three keep their package IDs (`bonsai-2-4b-q2_0` and so on), so Settings
+offers a Mac that has the older package an **Update**. It downloads the new weights
+and engine but not the projector, which is the same file, and then removes the older
+package's own files. The old copy stays usable until then.
 
 **Left the catalogue on 2026-12-22**: Qwen3.5 2B, 4B and 9B, Gemma 4 E4B, 12B,
 26B-A4B and 31B, Ministral 3 8B and 14B, Qwen3.6 35B-A3B and Qwen3.8 27B.
@@ -334,7 +339,8 @@ update may bring back; its examples are from the catalogue before 2026-12-22.
    what passes; it can never outweigh a gate.
 2. **One package per family** (`LocalModelSelector.choice`), the first of:
    - its highest-precision fast package. Precision runs Q8_0, Q5_K_M, Q4_K_M,
-     Q4_0, IQ4_XS, Q3_K_M, IQ3_S, IQ3_XXS, Q2_0 (`LocalQuantization.precisionOrder`);
+     Q4_0, IQ4_XS, Q3_K_M, IQ3_S, IQ3_XXS, Q2_0, PTQ1_0
+     (`LocalQuantization.precisionOrder`);
    - when none is fast, its smallest usable package (it fits and reaches 8
      tokens per second) with a quality factor of 0.96 or more, that is IQ4_XS
      or better;
@@ -358,10 +364,10 @@ factor (`LocalQuantization.qualityFactor`, `rankedQualityScore`):
 | Q4_K_M, Q4_0 | 0.97 |
 | IQ4_XS | 0.96 |
 | Q3_K_M, IQ3_S, IQ3_XXS | 0.85 |
-| Q2_0 | 1.00 |
+| Q2_0, PTQ1_0 | 1.00 |
 
-The only Q2_0 packages are the ternary Bonsai packs, whose family score
-already includes the ternary loss, so Q2_0 takes no further cut.
+Q2_0 and PTQ1_0 are packings of the ternary Bonsai weights, whose family score
+already includes the ternary loss, so they take no further cut.
 
 Outside the Bonsai preference, Recommended and Faster are the first fast
 candidates in this order, and Smarter must rank above Recommended. A 3-bit package therefore loses to a
@@ -577,8 +583,8 @@ name is kept so existing installs carry over.
 
 ### Runtimes
 
-Catalogue packages run in `llama-server` from llama.cpp build b11734
-(`LocalVisionRuntime`), launched on loopback with a random key, passed in its
+Catalogue packages run in `llama-server` from PrismML's build of llama.cpp,
+`prism-b12387-38ae4ab` (`LocalVisionRuntime`), launched on loopback with a random key, passed in its
 environment so ordinary process listings don't show it, and with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
 `--no-context-shift`, `--cache-ram 0`, `--ctx-checkpoints 2`, `--reasoning-budget -1` and `--fit off`.
@@ -590,12 +596,10 @@ Gemma 4 12B, 26B-A4B and 31B add `--ubatch-size 1024 --image-max-tokens 1024`; e
 other model gets `--image-max-tokens 4096`. One process serves text, OCR, image
 and answer requests; every request carries its full prepared conversation, and
 the server keeps no conversation state between requests beyond its prompt cache.
-b11734 runs the Bonsai 2 `Q2_0` files as they are: it has the `Q2_0` type with
-Metal kernels and applies their Hadamard-folded weights (`prism.hadamard.*`
-header keys it reads itself: version 2 for the 4B, version 1 for the 9B and
-27B); their `qwen3vl_merger` projectors are causal, like Qwen's. The 4B and 27B
-have been run on it with text and screenshot questions; the 27B decoded at about
-25 tokens per second on a 24 GB M5 Pro, inside 9.69 GiB.
+PrismML's build is llama.cpp b12387 plus kernels for its own files. It is used
+because llama.cpp itself has no Metal kernel for `PTQ1_0`. It runs every other GGUF
+as llama.cpp does, so imported models use it for File Mode. The Bonsai projectors
+(`qwen3vl_merger`) are causal, like Qwen's.
 Switching models, a request that breaks off, quitting, and deleting all stop
 it, and so does Stop while the model loads or the message is measured. Stop
 while a reply streams keeps it loaded, as do a message that is too long and a
@@ -655,9 +659,9 @@ the first reply after an unload takes longer while the model loads.
 
 The runtimes are pinned:
 
-- `llama-server`: [llama.cpp release b11734](https://github.com/ggml-org/llama.cpp/releases/tag/b11734),
-  `llama-b11734-bin-macos-arm64.tar.gz` or `-x64.tar.gz`, with size and SHA-256
-  in `LocalVisionRuntime.bundled`.
+- `llama-server`: [PrismML release prism-b12387-38ae4ab](https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12387-38ae4ab),
+  `llama-prism-b12387-38ae4ab-bin-macos-arm64.tar.gz` or `-x64.tar.gz`, with size
+  and SHA-256 in `LocalVisionRuntime.bundled`.
 - Embedded text engine: [llama.cpp release b5046](https://github.com/ggml-org/llama.cpp/releases/tag/b5046),
   `llama-b5046-xcframework.zip`, with its checksum in `Packages/LlamaBridge/Package.swift`.
 
@@ -711,8 +715,8 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
 
 - Local inference runs entirely on the Mac. The runtime listens only on
   `127.0.0.1`, requires a per-session key, and runs with `--offline`.
-- Enigma contacts `huggingface.co` (model and projector) and GitHub's llama.cpp
-  releases (runtime) only to install a catalogue package you chose. No chat
+- Enigma contacts `huggingface.co` (model and projector) and PrismML's llama.cpp
+  releases on GitHub (runtime) only to install a catalogue package you chose. No chat
   content and no credentials are sent.
 - The bandwidth test runs on the Mac's GPU and sends nothing. Hardware detection
   reads memory, chip, Mac model, CPU counts, Metal limits, free disk and Low

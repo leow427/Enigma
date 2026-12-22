@@ -41,16 +41,18 @@ final class LocalModelCatalogueTests: XCTestCase {
     try LocalModelManifest.bundled.validate()
     let expected: [(String, String, String, Int64, String, Double, LocalMultimodalProfile)] = [
       ("bonsai-2-4b-q2_0", "prism-ml/Ternary-Bonsai-2-4B-gguf/resolve/8d6557168168f91ea6697a4a49ed2ef622b53adb", "Ternary-Bonsai-2-4B",
-       1_212_103_520, "64a5183b44921bdb5ac4a6f5f92007821d6ebe5c66997d3c147fd214ab9433d4", 11.9, .bonsai2_4B),
+       949_549_920, "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60", 11.9, .bonsai2_4B),
       ("bonsai-2-9b-q2_0", "prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/5b2abb02362efbed46bbe204014b02837778b2c2", "Ternary-Bonsai-2-9B",
-       2_556_640_128, "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d", 12.5, .bonsai2_9B),
+       1_997_486_976, "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b", 12.5, .bonsai2_9B),
       ("bonsai-2-27b-q2_0", "prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf", "Ternary-Bonsai-2.5-27B",
-       7_673_194_848, "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa", 27.2, .bonsai2_27B),
+       5_993_834_848, "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe", 27.2, .bonsai2_27B),
     ]
     let bundled = LocalModelManifest.bundled.models
     XCTAssertEqual(bundled.map(\.id), expected.map(\.0))
+    // PrismML's smallest packing; the IDs keep the name of the larger one they update.
+    XCTAssertEqual(Set(bundled.map(\.quantization)), ["PTQ1_0"])
     for (model, (id, place, file, bytes, checksum, quality, profile)) in zip(bundled, expected) {
-      XCTAssertEqual(model.downloadURL.absoluteString, "https://huggingface.co/\(place)/\(file)-Q2_0.gguf", id)
+      XCTAssertEqual(model.downloadURL.absoluteString, "https://huggingface.co/\(place)/\(file)-PTQ1_0.gguf", id)
       XCTAssertEqual(model.projector?.url.absoluteString, "https://huggingface.co/\(place)/\(file)-mmproj-Q8_0.gguf", id)
       XCTAssertEqual(model.expectedByteCount, bytes, id)
       XCTAssertEqual(model.checksumSHA256, checksum, id)
@@ -63,39 +65,59 @@ final class LocalModelCatalogueTests: XCTestCase {
     }
   }
 
-  /// Bonsai 2.5 27B keeps the ID of the model it replaces, so Settings offers it as that one's update.
+  /// The smaller files keep the IDs of the ones they replace, and Bonsai 2.5 27B that of Bonsai 2 27B,
+  /// so Settings offers each as the installed one's update.
   @MainActor
-  func testBonsai2_27BUpdatesToTheNewerModel() throws {
-    let old = try XCTUnwrap(WiderCatalogue.bonsai2_27B.descriptors.first)
-    let new = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == old.id })
-    XCTAssertEqual(new.displayName, "Bonsai 2.5 27B")
-    XCTAssertEqual(new.projector?.checksumSHA256, old.projector?.checksumSHA256, "Only the weights are downloaded")
-    let file = URL(fileURLWithPath: "/tmp/enigma-bonsai-fixture.gguf")
-    let installed = LocalModel(id: old.id, displayName: old.displayName, fileURL: file, catalogDescriptor: old,
-      visionConfiguration: LocalVisionConfiguration(projectorURL: file, serverExecutableURL: URL(fileURLWithPath: "/bin/echo"),
-        contextWindow: old.recommendedContextSize, packageRevision: old.packageRevision))
-    XCTAssertTrue(new.requiresUpdate(installed))
-    let assessment = LocalModelSelector.assess(new, hardware: ownersMac, installed: true)
-    XCTAssertEqual(LocalModelSettingsLogic.managerAction(for: assessment, installed: [installed], activeID: old.id,
-                                                         isBusy: false).action, .update)
+  func testInstalledBonsaisUpdateToTheSmallerFiles() throws {
+    for (family, name) in zip(WiderCatalogue.bonsai2Small + [WiderCatalogue.bonsai2_27B],
+                              ["Bonsai 2 4B", "Bonsai 2 9B", "Bonsai 2.5 27B"]) {
+      let old = try XCTUnwrap(family.descriptors.first)
+      let new = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == old.id })
+      XCTAssertEqual(new.displayName, name)
+      XCTAssertLessThan(new.expectedByteCount, old.expectedByteCount * 4 / 5, name)
+      XCTAssertEqual(new.projector?.checksumSHA256, old.projector?.checksumSHA256, "The projector isn't downloaded again")
+      let file = URL(fileURLWithPath: "/tmp/enigma-bonsai-fixture.gguf")
+      let installed = LocalModel(id: old.id, displayName: old.displayName, fileURL: file, catalogDescriptor: old,
+        visionConfiguration: LocalVisionConfiguration(projectorURL: file, serverExecutableURL: URL(fileURLWithPath: "/bin/echo"),
+          contextWindow: old.recommendedContextSize, packageRevision: old.packageRevision))
+      XCTAssertTrue(new.requiresUpdate(installed))
+      let assessment = LocalModelSelector.assess(new, hardware: ownersMac, installed: true)
+      XCTAssertEqual(LocalModelSettingsLogic.managerAction(for: assessment, installed: [installed], activeID: old.id,
+                                                           isBusy: false).action, .update)
+    }
   }
 
   func testPicksForEveryMemorySize() {
-    let expected: [(Int, Double, String?, String?)] = [
-      (8, 68, "Bonsai 2 4B", nil), (8, 100, "Bonsai 2 4B", nil),
-      (16, 120, "Bonsai 2 9B", "Bonsai 2 4B"),
-      (24, 68, "Bonsai 2 9B", nil), (24, 100, "Bonsai 2.5 27B", "Bonsai 2 4B"), (24, 307, "Bonsai 2.5 27B", "Bonsai 2 9B"),
-      (36, 150, "Bonsai 2.5 27B", "Bonsai 2 4B"), (64, 460, "Bonsai 2.5 27B", "Bonsai 2 9B"),
-      (128, 614, "Bonsai 2.5 27B", nil),
+    let expected: [(Int, Double, String?, String?, String?)] = [
+      (8, 68, "Bonsai 2 4B", nil, nil), (8, 100, "Bonsai 2 4B", nil, nil),
+      (16, 68, "Bonsai 2 9B", nil, nil), (16, 120, "Bonsai 2 9B", "Bonsai 2 4B", "Bonsai 2.5 27B"),
+      (24, 68, "Bonsai 2 9B", nil, nil), (24, 100, "Bonsai 2.5 27B", "Bonsai 2 4B", nil),
+      (24, 307, "Bonsai 2.5 27B", "Bonsai 2 9B", nil), (36, 150, "Bonsai 2.5 27B", "Bonsai 2 4B", nil),
+      (64, 460, "Bonsai 2.5 27B", nil, nil), (128, 614, "Bonsai 2.5 27B", nil, nil),
     ]
-    for (memory, bandwidth, recommended, faster) in expected {
+    for (memory, bandwidth, recommended, faster, smarter) in expected {
       let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac(memoryGiB: memory, publishedBandwidth: bandwidth))
       let label = "\(memory) GB at \(bandwidth) GB/s"
       XCTAssertEqual(recs.recommended?.model.displayName, recommended, label)
       XCTAssertEqual(recs.faster?.model.displayName, faster, label)
-      XCTAssertNil(recs.smarter, label)
+      XCTAssertEqual(recs.smarter?.model.displayName, smarter, label)
       XCTAssertEqual(recs.allFamilies.count, 3, label)
     }
+  }
+
+  /// Bonsai 2.5 27B fits a 16 GB Mac, but would leave other apps little of it. It stays a choice there,
+  /// and is Recommended when nothing smaller is offered.
+  func testRecommendedLeavesOtherAppsRoom() throws {
+    let mac = mac(memoryGiB: 16, publishedBandwidth: 273)
+    let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac)
+    let large = try XCTUnwrap(recs.assessments.first { $0.model.displayName == "Bonsai 2.5 27B" })
+    XCTAssertTrue(large.isUsable)
+    XCTAssertFalse(large.leavesRoom)
+    XCTAssertEqual(recs.recommended?.model.displayName, "Bonsai 2 9B")
+    XCTAssertEqual(recs.recommended?.leavesRoom, true)
+    XCTAssertEqual(recs.smarter?.id, large.id)
+    let onlyLarge = LocalModelManifest(version: 1, models: LocalModelManifest.bundled.models.filter { $0.id == large.id })
+    XCTAssertEqual(LocalModelSelector.select(manifest: onlyLarge, hardware: mac).recommended?.id, large.id)
   }
 
   /// Installs of the families that left, saved before the record held these facts, keep them. Anything

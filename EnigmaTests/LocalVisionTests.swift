@@ -10,7 +10,7 @@ import XCTest
 final class LocalVisionTests: XCTestCase {
   func testOnlyAdoptedServersInEnigmasFolderAreOrphans() {
     let root = "/Users/a/Library/Application Support/AI Spotlight"
-    let server = root + "/Models/vision-runtime-1/llama-b11734/llama-server"
+    let server = root + "/Models/vision-runtime-1/llama-prism-b12387-38ae4ab/llama-server"
     XCTAssertTrue(OrphanedServers.isOrphan(path: server, parent: 1, root: root))
     // A live Enigma's server, the user's own Homebrew server, a look-alike folder, another binary.
     XCTAssertFalse(OrphanedServers.isOrphan(path: server, parent: 4242, root: root))
@@ -277,8 +277,9 @@ final class LocalVisionTests: XCTestCase {
       XCTAssertGreaterThan(model.downloadByteCount, model.model.expectedByteCount + model.projector.expectedByteCount)
     }
     try LocalVisionRuntime.bundled.validate()
-    XCTAssertTrue(LocalVisionRuntime.bundled.archive.url.path.contains("b11734"))
-    XCTAssertEqual(LocalVisionRuntime.directoryName, "llama-b11734")
+    XCTAssertTrue(LocalVisionRuntime.bundled.archive.url.absoluteString.hasPrefix(
+      "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-macos-"))
+    XCTAssertEqual(LocalVisionRuntime.directoryName, "llama-prism-b12387-38ae4ab")
     let input = LocalVisionModelDescriptor.bundled[0]
     let mismatched = LocalVisionModelDescriptor(id: input.id, displayName: input.displayName, summary: input.summary,
       model: input.model, projector: try XCTUnwrap(LocalVisionModelDescriptor.bundled.first { $0.projector != input.projector }).projector,
@@ -1500,7 +1501,9 @@ final class LocalVisionTests: XCTestCase {
     let archive = directory.appending(path: "runtime.tar.gz")
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-    process.arguments = ["-czf", archive.path, "-C", directory.path, LocalVisionRuntime.directoryName]
+    // PrismML's archives list the folder they were made in as "./", so this one does too.
+    process.arguments = ["-czf", archive.path, "-C", directory.path, "--no-recursion", "./",
+                         LocalVisionRuntime.directoryName, LocalVisionRuntime.directoryName + "/llama-server"]
     try process.run()
     process.waitUntilExit()
     XCTAssertEqual(process.terminationStatus, 0)

@@ -119,7 +119,7 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
     switch self {
     case _ where architecture == "gemma4": ["Q4_0", "Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "Q3_K_M", "IQ3_XXS"]
     case .qwen35_2B: ["Q4_K_M", "Q8_0"]
-    case .bonsai2_4B, .bonsai2_9B, .bonsai2_27B: ["Q2_0"]
+    case .bonsai2_4B, .bonsai2_9B, .bonsai2_27B: ["Q2_0", "PTQ1_0"]
     case .qwen38_27B: ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "IQ3_S", "IQ3_XXS"]
     case .qwen35_9B, .qwen36_35BA3B: ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "Q3_K_M", "IQ3_XXS"]
     default: ["Q4_K_M", "Q5_K_M", "Q8_0"]

@@ -116,7 +116,7 @@ final class LocalModelEstimateTests: XCTestCase {
       } else if profile == .qwen38_27B {
         XCTAssertEqual(profile.quantizations, ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "IQ3_S", "IQ3_XXS"])
       } else if profile.rawValue.hasPrefix("bonsai2") {
-        XCTAssertEqual(profile.quantizations, ["Q2_0"], profile.rawValue)
+        XCTAssertEqual(profile.quantizations, ["Q2_0", "PTQ1_0"], profile.rawValue)
       } else if profile == .qwen35_9B || profile == .qwen36_35BA3B {
         XCTAssertEqual(profile.quantizations, ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "Q3_K_M", "IQ3_XXS"],
                        profile.rawValue)

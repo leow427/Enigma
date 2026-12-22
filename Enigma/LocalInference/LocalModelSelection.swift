@@ -26,7 +26,7 @@ enum LocalModelCompatibility {
 /// family's quality score each keeps.
 enum LocalQuantization {
   /// Highest precision first.
-  static let precisionOrder = ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0", "IQ4_XS", "Q3_K_M", "IQ3_S", "IQ3_XXS", "Q2_0"]
+  static let precisionOrder = ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0", "IQ4_XS", "Q3_K_M", "IQ3_S", "IQ3_XXS", "Q2_0", "PTQ1_0"]
 
   /// Higher is more precise; a label outside `precisionOrder` ranks below every known one.
   static func precision(_ quantization: String) -> Int {
@@ -40,8 +40,8 @@ enum LocalQuantization {
     case "Q4_K_M", "Q4_0": 0.97
     case "IQ4_XS": 0.96
     case "Q3_K_M", "IQ3_S", "IQ3_XXS": 0.85
-    // The only Q2_0 packages are ternary Bonsai packs, whose family score already includes the ternary loss.
-    case "Q2_0": 1
+    // Two packings of the same ternary Bonsai weights, whose family score already includes the ternary loss.
+    case "Q2_0", "PTQ1_0": 1
     default: 1
     }
   }
@@ -72,6 +72,8 @@ struct LocalModelAssessment: Identifiable, Sendable {
   let isMeasured: Bool
   /// What installing it would download now, less than the package when part of it is here already.
   var downloadByteCount: Int64 = 0
+  /// It fits in four fifths of the memory budget, so other apps keep comfortable room.
+  var leavesRoom = false
   var id: String { model.id }
   /// Users can install compatible packages above the recommended memory budget.
   /// Disk space and runtime compatibility still determine whether installation
@@ -207,10 +209,12 @@ enum LocalModelSelector {
     let allFamilies = grouped.compactMap { family in
       choice(in: family) ?? family.min { $0.model.expectedByteCount < $1.model.expectedByteCount }
     }.sorted(by: qualityOrder)
-    // Bonsai 2 is Recommended whenever one is usable, even when it misses the speed bar,
-    // and Faster prefers it too, ahead of better-ranked families (owner, 2026-10-31).
+    // A Bonsai is Recommended whenever one is usable, even when it misses the speed bar,
+    // and Faster prefers it too, ahead of better-ranked families (owner, 2026-10-31). One that
+    // leaves other apps comfortable room comes first, so the 27B doesn't fill a 16 GB Mac.
     func isBonsai(_ assessment: LocalModelAssessment) -> Bool { assessment.model.resolvedProfile?.isTernary ?? false }
-    let recommended = candidates.first { isBonsai($0) && $0.isUsable }
+    let recommended = candidates.first { isBonsai($0) && $0.isUsable && $0.leavesRoom }
+      ?? candidates.first { isBonsai($0) && $0.isUsable }
       ?? candidates.first(where: \.isFast) ?? candidates.first(where: \.isUsable)
     var faster: LocalModelAssessment?
     var smarter: LocalModelAssessment?
@@ -278,10 +282,14 @@ enum LocalModelSelector {
       calibration: measurements.filter { $0.isApplicableForCalibration(to: hardware) })
     let speed = exact?.metrics.generationTokensPerSecond ?? estimate.speed
     let ttft = exact?.metrics.timeToFirstToken ?? estimate.ttft
+    let runtimeMemory = max(model.estimatedRuntimeMemory, exact?.metrics.peakMemoryBytes ?? 0)
+    let comfortable = runtimeMemory <= hardware.inferenceMemoryBudget * 4 / 5
+      && hardware.physicalMemory >= model.recommendedMemory
     func result(_ fit: LocalModelFit, _ reason: String) -> LocalModelAssessment {
       LocalModelAssessment(model: model, fit: fit, reason: reason, tokensPerSecond: speed,
                            timeToFirstToken: ttft, isMeasured: exact != nil,
-                           downloadByteCount: model.downloadByteCount - (installed ? 0 : keptBytes))
+                           downloadByteCount: model.downloadByteCount - (installed ? 0 : keptBytes),
+                           leavesRoom: comfortable)
     }
     guard model.supportsVision, (try? model.validate()) != nil, LocalModelCompatibility.supports(model) else {
       return result(.unsupported, "Requires an unsupported architecture, chat format, context, or llama.cpp build.")
@@ -300,14 +308,11 @@ enum LocalModelSelector {
     guard installed || hardware.availableDiskBytes >= requiredDisk(download: model.downloadByteCount - keptBytes) else {
       return result(.disk, "Needs room for the download and 2 GB of free space.")
     }
-    let runtimeMemory = max(model.estimatedRuntimeMemory, exact?.metrics.peakMemoryBytes ?? 0)
     guard hardware.physicalMemory >= model.minimumMemory,
           runtimeMemory <= hardware.inferenceMemoryBudget else {
       return result(.memory, "Does not leave enough memory for macOS and other apps.")
     }
     if speed < 8 || ttft > 5 { return result(.slow, "Fits in memory, but replies may take longer.") }
-    let comfortable = runtimeMemory <= hardware.inferenceMemoryBudget * 4 / 5
-      && hardware.physicalMemory >= model.recommendedMemory
     return result(comfortable ? .excellent : .good, "Fits with memory reserved for macOS.")
   }
 
