@@ -60,7 +60,7 @@ private struct ComposerIntentChipBody: View {
   @State private var isHovered = false
 
   var body: some View {
-    let shape = Capsule(style: .continuous)
+    let shape = Capsule(style: .circular)
     let hovered = isHovered && isEnabled
     configuration.label
       .foregroundStyle(palette.accentText.color)

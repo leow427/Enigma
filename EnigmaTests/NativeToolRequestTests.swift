@@ -885,7 +885,7 @@ final class NativeToolRequestTests: XCTestCase {
     var cards: [ToolPermissionRequest] = []
     try await send("Who is Alice?", to: chat, answers: [.conversation], cards: &cards)
     XCTAssertEqual(cards.map(\.permission.kind), [.searchAfterMessages], "Looking someone up is free; what follows isn't")
-    XCTAssertEqual(cards.first?.detail, "This chat includes names or numbers of people you know. It will be sent to search sites.")
+    XCTAssertEqual(cards.first?.ask.note, "This chat includes names or numbers of people you know. Allowing covers later searches in it too.")
     let session = try XCTUnwrap(chat.selectedSessionID)
     XCTAssertNotEqual(chat.selectedSession?.holdsMessageText, true)
     await chat.sessionWriter.waitForPendingWrites()
@@ -915,8 +915,8 @@ final class NativeToolRequestTests: XCTestCase {
     chat.selectSession(id: files.id)
     var cards: [ToolPermissionRequest] = []
     try await send("Look it up", to: chat, answers: [.deny], cards: &cards)
-    XCTAssertEqual(cards.map(\.title), ["Search the web for “a” after using your files?"])
-    XCTAssertEqual(cards.first?.detail, "This chat used your files. It will be sent to search sites.")
+    XCTAssertEqual(cards.map(\.ask.question), ["Can I search the web after using your files?"])
+    XCTAssertEqual(cards.first?.ask.place, "I'd be sending this search to search sites.")
     XCTAssertTrue(search.queries.values.isEmpty)
     try await send("Go on then", to: chat, answers: [.conversation], cards: &cards)
     XCTAssertEqual(cards.count, 2, "Allowed once, the rest of the chat's lookups don't ask")
@@ -1038,7 +1038,7 @@ final class NativeToolRequestTests: XCTestCase {
       try await send("Read Alice, then search", to: chat, answers: [.conversation, .deny], cards: &cards)
       let card = try XCTUnwrap(cards.last, "key \(hasKey)")
       XCTAssertEqual(card.permission.kind, .searchAfterMessages, "key \(hasKey)")
-      XCTAssertEqual(card.detail, "This chat includes text from your messages. It will be sent to "
+      XCTAssertEqual(card.ask.place, "I'd be sending this search to "
                      + (hasKey ? "Brave." : "search sites."), "key \(hasKey)")
     }
   }
@@ -1222,7 +1222,7 @@ final class NativeToolRequestTests: XCTestCase {
     chat.submitNative("Summarize", route: Self.cloudRoute, plan: plan("Summarize", chat: chat)) { accepted = true }
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(cards.map(\.permission), [.shareMessageText])
-    XCTAssertEqual(cards.first?.title, "Send text from your messages to Anthropic?")
+    XCTAssertEqual(cards.first?.ask.question, "Can I send this chat to Anthropic?")
     XCTAssertEqual(cards.first?.offersAlways, false)
     XCTAssertTrue(provider.toolStreams.values.isEmpty)
     XCTAssertFalse(accepted, "The draft stays")
@@ -1551,9 +1551,8 @@ final class NativeToolRequestTests: XCTestCase {
     var cards: [ToolPermissionRequest] = []
     try await send("Search it", to: claudeCode, route: Self.claudeCodeRoute, answers: [.conversation, .always], cards: &cards)
     XCTAssertEqual(cards.last?.permission, .providerSearchAfterMessages(provider: .claudeCode))
-    XCTAssertEqual(cards.last?.title, "Let Claude Code search the web in this chat?")
-    XCTAssertEqual(cards.last?.detail,
-                   "This chat includes text from your messages. Claude Code's web search runs its own queries on Anthropic's servers, and Enigma can't check each one.")
+    XCTAssertEqual(cards.last?.ask.question, "Can Claude Code search the web in this chat?")
+    XCTAssertEqual(cards.last?.ask.place, "Claude Code writes the searches and runs them on Anthropic's servers.")
     XCTAssertTrue(store.alwaysGrants.contains { $0.kind == .providerSearchAfterMessages && $0.provider == .claudeCode })
     XCTAssertEqual(MessagesSettingsSection.rowText(for: try XCTUnwrap(store.alwaysGrants.first {
       $0.kind == .providerSearchAfterMessages })), "Let Claude Code search the web in chats with your messages, contacts or files")
@@ -1586,7 +1585,7 @@ final class NativeToolRequestTests: XCTestCase {
       var cards: [ToolPermissionRequest] = []
       try await send("Search it", to: chat, route: Self.cloudRoute, answers: [.deny], cards: &cards)
       XCTAssertEqual(cards.map(\.permission), [.providerSearchAfterMessages(provider: .anthropic)], label)
-      XCTAssertTrue(cards.first?.detail.contains(detail) == true, label)
+      XCTAssertTrue(cards.first?.ask.note?.contains(detail) == true, label)
       XCTAssertNil(provider.runs.first?.request.providerSearch, label)
       try await send("Go on then", to: chat, route: Self.cloudRoute, answers: [.conversation], cards: &cards)
       XCTAssertNotNil(provider.runs.last?.request.providerSearch, label)
@@ -2268,9 +2267,10 @@ final class NativeToolRequestTests: XCTestCase {
     let card = try XCTUnwrap(cards.first)
     XCTAssertEqual(card.runsBefore, 0, "Nothing reached the provider before the answer")
     XCTAssertEqual(card.request.permission, .shareLocation(provider: .openAI, area: Self.austinArea))
-    XCTAssertEqual(card.request.title, "Share your location with OpenAI?")
-    XCTAssertEqual(card.request.detail,
-                   "OpenAI's web search will use Austin, TX, United States to find nearby results. Its search gets only this area, never your coordinates.")
+    XCTAssertEqual(card.request.ask, EnigmaAsk(question: "Can I share your area?",
+      box: .init(label: "Your area", text: "Austin, TX, United States"), staysHere: false,
+      place: "I'd be sending it to OpenAI, for its web search.",
+      note: "Only this area, never your coordinates. It helps find nearby results."))
     XCTAssertTrue(card.request.offersAlways)
     let sent = try XCTUnwrap(provider.runs.first?.request.providerSearch?.location)
     XCTAssertEqual(sent, ProviderSearchLocation(city: "Austin", region: "TX", countryCode: "US",
@@ -2773,8 +2773,8 @@ final class NativeToolRequestTests: XCTestCase {
 
   /// Gate 3 for find_places and get_weather, on Enigma's backend (a local turn) and the provider's.
   func testPlacesAndWeatherAskFirstAfterMessageText() async throws {
-    let lookUps: [ToolPermission] = [.placesAfterMessages(title: "Find coffee in Soho?"),
-                                     .weatherAfterMessages(title: "Check the weather for Paris?")]
+    let lookUps: [ToolPermission] = [.placesAfterMessages(place: "coffee in Soho"),
+                                     .weatherAfterMessages(place: "Paris")]
     let calls: [(String, String)] = [("get_messages", Self.aliceRead), ("find_places", #"{"query":"coffee","area":"Soho"}"#),
                                      ("get_weather", #"{"place":"Paris"}"#)]
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)

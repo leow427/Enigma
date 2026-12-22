@@ -286,17 +286,19 @@ listed source means its excerpt was sent, not that the full page was read.
 ### Permission cards
 
 On a model that chooses its own tools, a reply can pause on a card in the chat
-before a tool reads private data: **Allow reading your chat with ‹name›?**,
-**Search all your messages for “‹query›”?**, or, once message text, names or
-numbers of people you know, or your files on this Mac are in the chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
-you?** or **Check the weather for ‹place›?**, or **Let ‹provider› search the web
-in this chat?** (ChatGPT's or Claude Code's own search). The detail line says
-where the data goes (**It stays on this Mac.**, **It will be sent to ‹company›.**,
-**It will be sent to search sites.**, or Brave, Apple Maps or Open-Meteo), and the
-buttons are **Don't allow** (Escape), **For this conversation** and **Always**.
+before a tool reads private data: **Can I read your chat with ‹name›?** or
+**Can I search all your messages?**, or, once message text, names or numbers of
+people you know, or your files on this Mac are in the chat, **Can I search the
+web?** (Enigma's search), **Can I look this up in Apple Maps?** or **Can I check
+the weather?**, or **Can ‹provider› search the web in this chat?** (ChatGPT's or
+Claude Code's own search). The character steps onto the card to ask, and goes back
+to its reply once you answer. The line under the question says where the data goes:
+● **It stays on this Mac.** or ○ **I'd be sending what I read to ‹company›.** What a
+model wrote, like a search, is in its own box. The answers are **Don't allow**
+(Escape), **For this conversation** and **Always**.
 One card is open at a time; the reply carries on once you answer, and Stop or
 a new chat answers Don't allow. Other chats can't be opened while it waits. A chat holding message text
-can also ask **Send text from your messages to ‹company›?** before a cloud
+can also ask **Can I send this chat to ‹company›?** before a cloud
 model gets it. See [Messages](Messages.md#permission-cards).
 
 ### Attachments in the chat

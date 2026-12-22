@@ -92,7 +92,7 @@ Fonts come from `EnigmaTypography`.
 | Role | Font | Notes |
 | --- | --- | --- |
 | Chrome, labels, buttons, headings | System (SF Pro), `EnigmaTypography.ui` | Headings are semibold with slightly negative tracking. No italics. |
-| Assistant replies only | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
+| Assistant replies, and the question on a card the character asks from | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing; a question is 16.5 pt medium. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
 | Commands, metadata, hints, stats | SF Mono, `EnigmaTypography.mono` | 11 to 12 pt, in `textTertiary` or `accentText`. |
 
 SF Symbols use the shared symbol tokens (`EnigmaTypography.symbol` and its
@@ -157,7 +157,16 @@ glyph is Stop, on the solid Send button.
   them. Dashed means not sent yet: it's the only dashed line in the app, and
   a sent message is the usual solid `userBubble`.
 - **Cards.** Notices, consent, approvals, attachments, and errors in a chat
-  are opaque `surface` cards with a `border` edge and one accent button each.
+  are opaque `surface` cards with a `border` edge and at most one accent button.
+- **Cards that ask** (`EnigmaAskCard`). Before something leaves this Mac or happens
+  in the person's name, the character steps onto a 40 pt ledge cut from the card's
+  corner and asks, in the first person and in fixed words. Under the question, ● or ○
+  says where the words would go and always names who gets them. Anything a model or
+  another person wrote sits in a labelled box, never in the question. The answers are
+  outlined `userBubble` bubbles of equal weight: the safe one first, with `esc`, none
+  filled, and none on Return. Allowing answers wake after half a second. A card that
+  deletes a file or changes a settings file has no character and a plain semibold question: it looks different on
+  purpose. Requests that come from macOS, notices and failures aren't asked this way.
 - **Compact panel.** An optional `› selected "…"` line, the input row with
   the character on the left, and a monospace hint row whose every hint is a
   real shortcut. Sending the first question moves the chat into the window,
@@ -227,6 +236,7 @@ Its outline is thick and redrawn with a slight jitter 12 times a second.
 | --- | --- |
 | Idle | A slow turn and gentle bob. Leans toward the cursor. |
 | Listening | Turns toward the composer and nudges with each keystroke. |
+| Asking | Upright on a card's ledge. Leans toward nothing, not the cursor or an answer, and can't be dragged. |
 | Thinking | Morphs between lobe counts while spinning; the hole splits into three. |
 | Answering | One ripple and a small bounce per streamed update. |
 | Error | Turns `warning` amber, sags, and droops its antenna. |
@@ -234,7 +244,8 @@ Its outline is thick and redrawn with a slight jitter 12 times a second.
 Screens hold an `EnigmaCharacterController`, mark where it sits with
 `.enigmaCharacterSlot(id:size:)`, and the window root draws it once with
 `.enigmaCharacterStage(_:)`. It falls to a lower slot and glides to a higher
-one. Open menus and the welcome tour draw above the character, and take the
+one, and always glides to and from a card that asks, while the outline mark waits
+beside the reply. Open menus and the welcome tour draw above the character, and take the
 clicks on their rows and buttons: the window has one `.enigmaMenuHost()`,
 outside the stage. The slash-command list opens in place, under the stage, so
 it marks itself with `.enigmaCharacterCover(cornerRadius:)`; the stage doesn't

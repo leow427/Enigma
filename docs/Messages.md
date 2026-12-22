@@ -145,17 +145,18 @@ after you answer a card.
 
 #### Permission cards
 
-The reply pauses on a card in the chat, in the style of the send card:
+The reply pauses on a card in the chat, which the character steps onto to ask:
 
 | Before | Card | Remembered |
 | --- | --- | --- |
-| Reading a chat (`get_messages`) | **Allow reading your chat with ‹name›?** *With Alice, Bob, Carol, Dan, Eve and 3 others.* (anyone in a group can change its name) | Per chat and destination |
-| Searching all chats (`search_messages`) | **Search all your messages for “‹query›”?** | Per destination |
-| A web search, places lookup or weather check once message text, or names or numbers from Messages or Contacts, are in the chat | **Search the web for “‹query›”?** *This chat includes text from your messages. It will be sent to search sites.* (Brave, while a Brave key is saved); **Find ‹what› near you?** or **Find ‹what› in ‹area›?** (Apple Maps); **Check the weather for ‹place›?** or **Check the weather for your area?** (Open-Meteo) | Once per kind (web search, places, weather), for every destination |
-| ChatGPT's or Claude Code's own web search once message text, or names or numbers, are in the chat, or on a typed `/messages` turn | **Let ‹provider› search the web in this chat?** *This chat includes text from your messages. ‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma can't check each one.* | Per provider |
+| Reading a chat (`get_messages`) | **Can I read your chat with ‹name›?** *group of 8 people: Alice, Bob, Carol, Dan, Eve and 3 others* (anyone in a group can change its name) | Per chat and destination |
+| Searching all chats (`search_messages`) | **Can I search all your messages?**, with the search in a box | Per destination |
+| A web search, places lookup or weather check once message text, or names or numbers from Messages or Contacts, are in the chat | **Can I search the web?** *I'd be sending this search to search sites.* (Brave, while a Brave key is saved); **Can I look this up in Apple Maps?**; **Can I check the weather?** (Open-Meteo). What the model wrote is in a box, and the card says *This chat includes text from your messages.* | Once per kind (web search, places, weather), for every destination |
+| ChatGPT's or Claude Code's own web search once message text, or names or numbers, are in the chat, or on a typed `/messages` turn | **Can ‹provider› search the web in this chat?** *‹provider› writes the searches and runs them on ‹company›'s servers. This chat includes text from your messages, and I can't check each search.* | Per provider |
 
-For the first two, the detail line names where the text goes: **It stays on
-this Mac.** on a local route, or **It will be sent to OpenAI** (the OpenAI API
+For the first two, the line under the question names where the text goes: ● **It
+stays on this Mac.** and which model reads it, on a local route, or ○ **I'd be
+sending what I read to OpenAI** (the OpenAI API
 and ChatGPT via Codex), **Anthropic** (the Anthropic API and Claude Code) or
 **Google** (Gemini). The answers are:
 
@@ -214,20 +215,20 @@ it, and from then on:
 
 Each read narrows the companies the chat may go to: text allowed only on this
 Mac never reaches a company that saw earlier text in the chat, unless you choose
-Allow. On these models the per-chat cards replace the one-time **Use Messages
-with ‹provider›?** notice.
+Allow. On these models the per-chat cards replace the one-time **Can I use
+Messages with ‹provider›?** card.
 
 ### Approving a send
 
-Before anything is sent, a **Send this message?** card appears in the chat. It
-shows:
+Before anything is sent, a **Should I send this to ‹name›?** card appears in the
+chat. It shows:
 
-- each recipient's name and handle (phone number or email), or the group name
-  and every participant,
+- the recipient's handle (phone number or email), or a group's name and its
+  people. A group of more than five shows four, with a button that lists the rest,
 - the service (iMessage, SMS, or RCS), and
 - the text. Characters that draw nothing or change the reading direction show as �, and
   three or more blank lines in a row as "(n blank lines)", so nothing in a message is
-  hidden; what is sent is the exact text. If it doesn't fit, the card says **Scroll to
+  hidden; what is sent is the exact text. If it doesn't fit, the card says **scroll to
   read all** with the message's length.
 
 Choose **Send** to send it, or **Don't Send** (Escape) to decline. Send has no
@@ -338,7 +339,8 @@ different signing identity, such as the unsigned product of
   numbers, and email addresses, plus companies and Contacts labels when telling
   apart people who share a name with each other or with a group) are sent to the selected provider, the same
   place your chat already goes. Before the first cloud `/messages` request to
-  each provider, Enigma asks **Use Messages with \<provider\>?**. Choosing
+  each provider, a card asks **Can I use Messages with \<provider\>?**, and your
+  message waits in the composer. Choosing
   **Continue** is remembered for that provider; **Cancel** sends nothing.
 - **Models that choose their own tools:** no message text reaches any model,
   local or cloud, without a card answered for that chat (or for searching all

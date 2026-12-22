@@ -514,6 +514,88 @@ final class FileModeUITests: XCTestCase {
     XCTAssertNil(files.protectedWrite)
   }
 
+  /// The task's send took its files from the composer, and the question is still about them.
+  func testAProtectedEditAsksAboutCodexAndRestoresItsRequest() async throws {
+    try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
+    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
+      fileCloudAvailability: { .available(modelID: "configured-codex") }, sessionStore: .init(applicationSupportDirectory: root))
+    sessionWriters.append(chat.sessionWriter)
+    await chat.refreshInstalledModel()
+    let suite = "FileModeCodexCard-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.set(true, forKey: WelcomeSetup.completedKey)
+    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let mac = LocalHardwareProfile(physicalMemory: 32 * LocalHardwareProfile.gib, isAppleSilicon: true, hasMetal: true,
+      hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
+      availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
+      metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in mac })
+    let screen = ScreenComposerCoordinator()
+    let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat, screen: screen,
+      modelAdvisor: advisor, searchSettings: .offline(defaults: defaults), startPreferences: StartPreferences(defaults: defaults),
+      welcomeSetup: WelcomeSetup(defaults: defaults), appearance: EnigmaAppearancePreference(defaults: defaults))
+      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }))
+    let controller = SpotlightPanelController(contentView: view)
+    controller.show()
+    addTeardownBlock { @MainActor in controller.hide(); view.window?.contentView = nil }
+    func shows(_ name: String) -> Bool { EnigmaMainWindowTests.Host.marker(name, in: view) != nil }
+    await files.activate(from: .menu)
+    chat.submitFiles("Update code.swift", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+    try await waitForUI("the offer to use Codex", in: view) { !chat.isBusy && shows("Use Codex for protected edits") }
+
+    try await clickTestControl("Use Codex for protected edits", in: view)
+    try await waitForUI("the question", in: view) { shows("Asks Can Codex edit these files?") }
+    try await clickTestControl("Cancel", in: view)
+    try await waitForUI("the question gone", in: view) { !shows("Asks Can Codex edit these files?") }
+    XCTAssertNotNil(files.protectedWrite, "Cancel keeps the offer")
+    XCTAssertNil(files.selection)
+
+    try await clickTestControl("Use Codex for protected edits", in: view)
+    try await waitForUI("the question again", in: view) { shows("Asks Can Codex edit these files?") }
+    try await clickTestControl("Use Codex", in: view)
+    try await waitForUI("the request back in the field", in: view) {
+      screen.draft == "Update code.swift" && files.selection != nil && !shows("Asks Can Codex edit these files?")
+    }
+    XCTAssertNil(files.protectedWrite)
+    XCTAssertNil(chat.activeRequest, "Only the person's own Send sends it")
+
+    // The answered question doesn't come back for the next files.
+    files.restoreSelection(nil)
+    await files.activate(from: .menu)
+    try await waitForUI("the files attached again", in: view) { files.selection != nil && shows("Remove MyProject") }
+    XCTAssertFalse(shows("Asks Can Codex edit these files?"))
+  }
+
+  func testAClickMeantForOneFilesCardNeverApprovesTheNext() async throws {
+    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"),
+                                    grantDelay: .milliseconds(300))
+    for name in ["a.txt", "b.txt"] { try Data(name.utf8).write(to: project.appendingPathComponent(name)) }
+    await files.activate(from: .menu)
+    let tools = try files.begin(access: .readWrite)
+    func delete(_ name: String) async throws -> (task: Task<AgentToolResult, Never>, asked: WorkspaceConfirmation) {
+      let task = Task { await tools.execute(name: "delete_file", arguments: .object(["path": .string(name)])) }
+      try await waitForUI("the question about \(name)") { files.confirmation != nil }
+      return (task, try XCTUnwrap(files.confirmation))
+    }
+    let first = try await delete("a.txt")
+    files.answerConfirmation(true, to: first.asked)
+    XCTAssertEqual(files.confirmation, first.asked, "It only just opened")
+    files.answerConfirmation(false, to: first.asked)
+    let kept = await first.task.value
+    XCTAssertFalse(kept.success, "Keep File always counts")
+    let second = try await delete("b.txt")
+    try await Task.sleep(for: .milliseconds(400))
+    files.answerConfirmation(true, to: first.asked)
+    XCTAssertEqual(files.confirmation, second.asked, "A click on the card before it")
+    files.answerConfirmation(true, to: second.asked)
+    let deleted = await second.task.value
+    XCTAssertTrue(deleted.success)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: project.appendingPathComponent("a.txt").path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: project.appendingPathComponent("b.txt").path))
+    await files.finish(workspace: tools.workspace)
+  }
+
   // MARK: Auto after a file task
 
   private func session(title: String = "Files", usedLocalFiles: Bool?, attachments: [MessageAttachment]?) -> ChatSession {

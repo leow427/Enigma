@@ -562,14 +562,17 @@ private struct EnigmaCharacterLayer: View {
       // Clicks where something covers the character go to it instead.
       .contentShape(EnigmaCharacterHitShape(
         covers: places.covers.map { $0.path.offsetBy(dx: side / 2 - position.x, dy: side / 2 - position.y) }))
-      .gesture(drag, including: reduceMotion ? .none : .all)
-      .pointerStyle(reduceMotion ? nil : (controller.model.isDragging ? .grabActive : .grabIdle))
+      // While it asks it stays put, so it can't be dragged over the answers.
+      .gesture(drag, including: isHeld ? .none : .all)
+      .pointerStyle(isHeld ? nil : (controller.model.isDragging ? .grabActive : .grabIdle))
       .accessibilityElement()
       .accessibilityLabel(EnigmaCharacterState.accessibilityLabel)
       .accessibilityValue(controller.state.accessibilityValue)
       .accessibilityAddTraits(.isImage)
       .position(position)
   }
+
+  private var isHeld: Bool { reduceMotion || (controller.state == .asking && !controller.model.isDragging) }
 
   private var drag: some Gesture {
     DragGesture(minimumDistance: 0, coordinateSpace: .named(EnigmaCharacterStage.coordinateSpace))
@@ -752,6 +755,7 @@ private struct EnigmaMarkPreview: View {
 
 #Preview("Idle") { EnigmaCharacterPreview(.idle).enigmaTheme(.system) }
 #Preview("Listening") { EnigmaCharacterPreview(.listening).enigmaTheme(.system) }
+#Preview("Asking") { EnigmaCharacterPreview(.asking).enigmaTheme(.system) }
 #Preview("Thinking") { EnigmaCharacterPreview(.thinking).enigmaTheme(.system) }
 #Preview("Answering") { EnigmaCharacterPreview(.answering).enigmaTheme(.system) }
 #Preview("Error") { EnigmaCharacterPreview(.error).enigmaTheme(.system) }

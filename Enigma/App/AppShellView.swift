@@ -173,14 +173,7 @@ struct AppShellView: View {
           MacPermissionRows.openScreenSettings()
         }
       }
-      if let approval = messages.pendingSend {
-        MessagesSendApprovalCard(approval: approval) { messages.answer($0, to: approval.id) }
-          .id(approval.id)
-      }
-      if let request = toolPermissions.pending {
-        ToolPermissionCard(request: request) { toolPermissions.answer($0, to: request.id) }
-          .id(request.id)
-      }
+      askCards
       if let issue = messages.issue {
         MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
       }
@@ -190,10 +183,100 @@ struct AppShellView: View {
             : localChat.installedModel.flatMap { $0.allowsSensitiveTools ? nil : $0.displayName },
           useCodex: { isFileCloudConsentPresented = true })
       }
+      if let codexQuestion {
+        CodexFilesCard(files: codexQuestion.attachments.map(\.name), slot: askSlot, answer: answerCodexConsent)
+          .transition(askTransition)
+      }
+      if let confirmation = files.confirmation {
+        FileConfirmationCard(confirmation: confirmation) { files.answerConfirmation($0, to: confirmation) }
+          .id(confirmation.path)
+          .transition(askTransition)
+      }
       FileChangeSummary(files: files, isBusy: localChat.isBusy)
     }
     // Notices fade in and out; Reduce Motion keeps them still.
     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: localChat.contextNotice)
+    .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 1), value: openAsk)
+  }
+
+  /// The cards that wait for an answer about Messages or a look-up, one at a time.
+  @ViewBuilder private var askCards: some View {
+    if let provider = messages.cloudDisclosure {
+      MessagesFirstUseCard(provider: provider, slot: askSlot) { answerDisclosure($0, to: provider) }
+        .id(provider)
+        .transition(askTransition)
+    }
+    if let approval = messages.pendingSend {
+      MessagesSendApprovalCard(approval: approval, slot: askSlot) { messages.answer($0, to: approval.id) }
+        .id(approval.id)
+        .transition(askTransition)
+    }
+    if let request = toolPermissions.pending {
+      ToolPermissionCard(request: request, localModel: localChat.installedModel?.displayName, slot: askSlot) {
+        toolPermissions.answer($0, to: request.id)
+      }
+      .id(request.id)
+      .transition(askTransition)
+    }
+  }
+
+  /// It rises 6 pt as it fades in, and only fades away.
+  private var askTransition: AnyTransition {
+    .asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)),
+                removal: .opacity.animation(.easeOut(duration: 0.12)))
+  }
+
+  /// What the open card asks, for its motion and VoiceOver. Nil when nothing waits.
+  private var openAsk: EnigmaAsk? {
+    if let confirmation = files.confirmation { return FileConfirmationCard.ask(confirmation) }
+    if let approval = messages.pendingSend { return MessagesSendApprovalCard.ask(approval) }
+    if let request = toolPermissions.pending { return request.ask }
+    if let provider = messages.cloudDisclosure { return MessagesFirstUseCard.ask(provider) }
+    if let codexQuestion { return CodexFilesCard.ask(codexQuestion.attachments.map(\.name)) }
+    return nil
+  }
+
+  /// The files Codex is being asked about, while that question is open.
+  private var codexQuestion: WorkspaceSelection? { isFileCloudConsentPresented ? files.codexSelection : nil }
+
+  /// Where the character stands on a card. In the panel it stays beside the field, above the card, and
+  /// in the tour it can be standing on the tour's own.
+  private var askSlot: EnigmaCharacterSlotID? {
+    shell.isSelectionComposer || (guidedTour.isActive && guidedTour.characterOnCard) ? nil : MainWindowCharacter.askSlot
+  }
+
+  /// A card the character asks from is open.
+  private var isCharacterAsking: Bool {
+    messages.pendingSend != nil || toolPermissions.pending != nil || asksBeforeSending
+  }
+
+  /// A card asks about the draft before it is sent, so the draft waits as it is.
+  private var asksBeforeSending: Bool {
+    messages.cloudDisclosure != nil || codexQuestion != nil
+  }
+
+  private func answerDisclosure(_ allowed: Bool, to provider: CloudProviderID) {
+    let prompt = messages.answerDisclosure(allow: allowed, to: provider)
+    if messages.cloudDisclosure == nil { shell.isComposerFocused = true }
+    if let prompt { submitMessages(prompt) }
+  }
+
+  private func answerCodexConsent(_ allowed: Bool) {
+    isFileCloudConsentPresented = false
+    shell.isComposerFocused = true
+    guard allowed else { return }
+    cloudSettings.preferredProvider = .chatGPT
+    shell.selectedMode = .cloud
+    if let handoff = files.prepareProtectedCloudDraft() {
+      cloudSettings.useChatGPTModelFromFileMode(handoff.modelID)
+      if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = handoff.prompt }
+    }
+  }
+
+  /// Closes a card about a draft that is no longer the one it asked about.
+  private func withdrawDraftQuestions() {
+    messages.withdrawDisclosure()
+    isFileCloudConsentPresented = false
   }
 
   /// The attached screenshot, with the consent sheet that asks before a cloud
@@ -382,11 +465,8 @@ struct AppShellView: View {
         phase: localChat.presentationMessages.last?.activity?.phase))
     }
     // A request waits on these cards, wherever VoiceOver is.
-    .onChange(of: toolPermissions.pending) { _, request in
-      SpokenStatus.announce(request.map(SpokenStatus.permission), isUrgent: true)
-    }
-    .onChange(of: messages.pendingSend) { _, approval in
-      SpokenStatus.announce(approval.map(SpokenStatus.send), isUrgent: true)
+    .onChange(of: openAsk) { _, ask in
+      SpokenStatus.announce(messages.pendingSend.map(SpokenStatus.send) ?? ask?.spoken, isUrgent: true)
     }
     // Only on a change, never at launch, when the model arrives after the window (F27).
     .onChange(of: sensitiveToolsAllowed) { old, new in
@@ -421,6 +501,18 @@ struct AppShellView: View {
       guard !welcomeSetup.isPresented else { return }
       character.attention = typing ? MainWindowCharacter.composerTarget : nil
     }
+    .onChange(of: DraftQuestion(draft: screen.draft, isOpen: asksBeforeSending)) { old, new in
+      // The field is held while a card asks about its draft, so this is a new chat or a restored draft.
+      if old.isOpen, new.isOpen, old.draft != new.draft { withdrawDraftQuestions() }
+    }
+    // Its files were removed, so the next ones attached aren't what it asked about.
+    .onChange(of: files.codexSelection == nil) { _, isGone in
+      if isGone { isFileCloudConsentPresented = false }
+    }
+    // In the panel the cards are in the details, and a question no one can see must not hold the field.
+    .onChange(of: shell.isSelectionDetailsPresented) { _, isPresented in
+      if !isPresented { withdrawDraftQuestions() }
+    }
     .onChange(of: screen.draft) { old, new in
       // Sending or clearing the draft brings back dismissed recognized commands.
       if new.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !dismissedInferences.isEmpty {
@@ -438,6 +530,11 @@ struct AppShellView: View {
       // In the open chat it falls into the first reply and moves down to each
       // newer one. Opening another chat, saved or new, puts it there at once.
       guard !welcomeSetup.isPresented, old.slot != new.slot else { return }
+      // To and from a question it always glides: a hop would be too playful for one.
+      if [old.slot, new.slot].contains(MainWindowCharacter.askSlot), old.session == new.session {
+        character.move(to: new.slot, .glide)
+        return
+      }
       // It flies between the tour's stops, but moves into and out of
       // the selection panel the way it does outside the tour.
       let panelMove = old.slot == CompactPanelLayout.inputSlot || new.slot == CompactPanelLayout.inputSlot
@@ -472,17 +569,10 @@ struct AppShellView: View {
       LocalModelOnboardingView(advisor: modelAdvisor, chat: localChat)
         .enigmaTheme(appearance.appearance)
     }
-    .modifier(MessagesDialogs(messages: messages, submit: submitMessages))
-    .modifier(FileModeDialogs(files: files, isCloudConsentPresented: $isFileCloudConsentPresented,
-      isBusy: localChat.isBusy, reviewAppearance: appearance.appearance, useCodex: {
-        cloudSettings.preferredProvider = .chatGPT
-        shell.selectedMode = .cloud
-        if let handoff = files.prepareProtectedCloudDraft() {
-          cloudSettings.useChatGPTModelFromFileMode(handoff.modelID)
-          if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = handoff.prompt }
-        }
-      }))
+    .modifier(FileModeDialogs(files: files, reviewAppearance: appearance.appearance))
+    .onChange(of: localChat.selectedSessionID) { _, _ in withdrawDraftQuestions() }
     .onChange(of: localChat.isBusy) { _, busy in
+      if busy { withdrawDraftQuestions() }
       // A disabled TextField cannot take focus at first-token acceptance.
       // Restore its editor only after the owning request has finished. The
       // window's editor stays editable during a reply, and keeps focus,
@@ -794,7 +884,7 @@ struct AppShellView: View {
       text: composerText, isFocused: composerFocus, isEnabled: composerCanType,
       availableCommands: availableCommands, insertion: composerInsertion, opensSuggestionsBelow: !docked,
       submit: { submitDraft() },
-      files: files, isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking,
+      files: files, isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking || asksBeforeSending,
       attach: { activateFileMode(from: .menu) },
       beginCommand: {
         shell.isComposerFocused = true
@@ -929,7 +1019,7 @@ struct AppShellView: View {
       placeholder: CompactPanelLayout.placeholder(hasSelection: !localChat.attachedContexts.isEmpty),
       opensSuggestionsAbove: compactOpensOverlaysAbove,
       insertion: composerInsertion, submit: { submitDraft() },
-      files: files, isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking,
+      files: files, isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking || asksBeforeSending,
       attach: { activateFileMode(from: .menu) },
       chip: CompactRouteChip.text(mode: shell.selectedMode, route: routeIndicator,
                                   modelName: shell.selectedMode == .auto ? nil : compactModelName),
@@ -971,7 +1061,8 @@ struct AppShellView: View {
         mode: shell.selectedMode, hasLocalModel: localChat.installedModel != nil,
         isCloudConfigured: cloudSettings.isConfigured, hasAutoCloud: autoCloudConfiguration != nil, isBusy: false),
       hasProblem: hasRouteProblem || hasSelectionProblem,
-      isTyping: isTypingInComposer))
+      isTyping: isTypingInComposer,
+      isAsking: isCharacterAsking))
   }
 
   /// In the compact panel, the selection couldn't be read or Accessibility is missing.
@@ -995,6 +1086,7 @@ struct AppShellView: View {
     if guidedTour.isActive && !shell.isSelectionComposer {
       if guidedTour.characterOnCard { return GuidedTourPerch.slot }
     }
+    if isCharacterAsking, let askSlot { return askSlot }
     let home = shell.isSelectionComposer ? CompactPanelLayout.inputSlot : MainWindowCharacter.mainSlot
     guard !isChatEmpty else { return home }
     return ConversationTranscript.latestReplySlot(messages: localChat.presentationMessages,
@@ -1125,7 +1217,7 @@ struct AppShellView: View {
   /// window as soon as its request starts, so there's no queue there.
   private var composerIsEnabled: Bool {
     !(localChat.isBusy || screen.isBusy || files.isWorking || files.isPicking)
-      && !welcomeSetup.isPresented
+      && !welcomeSetup.isPresented && !asksBeforeSending
   }
 
   /// Whether the window's field takes typing: during a reply too, including
@@ -1133,7 +1225,7 @@ struct AppShellView: View {
   /// picker, and a model install, delete or performance check still block it.
   private var composerCanType: Bool {
     !(screen.isBusy || files.isPicking || localChat.modelOperation?.blocksChat == true)
-      && !welcomeSetup.isPresented
+      && !welcomeSetup.isPresented && !asksBeforeSending
   }
 
   /// Send and Return queue the draft instead of sending it: a reply is
@@ -1154,7 +1246,7 @@ struct AppShellView: View {
 
   /// Send is available for a draft the selected route can take.
   private var canSendDraft: Bool {
-    !(!canSubmit || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !(!canSubmit || asksBeforeSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || screen.isBusy || files.isWorking || files.isPicking)
   }
 
@@ -1193,6 +1285,7 @@ struct AppShellView: View {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
+    .environment(\.characterIsAsking, isCharacterAsking && !shell.isSelectionComposer)
   }
 
   /// The one-time line under a chat just opened in the window from the panel:
@@ -1269,7 +1362,7 @@ struct AppShellView: View {
   }
 
   private func activateFileMode(from source: FileModeCoordinator.Activation) {
-    guard !localChat.isBusy, !screen.isBusy else { return }
+    guard !localChat.isBusy, !screen.isBusy, !asksBeforeSending else { return }
     Task {
       await files.activate(from: source)
       if files.selection != nil {
@@ -1283,7 +1376,7 @@ struct AppShellView: View {
   /// Whether files or an image can be attached now, as with the Attach button.
   private var canAttach: Bool {
     !localChat.isBusy && !screen.isBusy && !files.isWorking && !files.isPicking && !guidedTour.isActive
-      && !welcomeSetup.isPresented
+      && !welcomeSetup.isPresented && !asksBeforeSending
   }
 
   /// Files or an image dropped on the window, the panel or the field, or
@@ -1292,7 +1385,8 @@ struct AppShellView: View {
   private func attachDropped(_ item: ComposerPasteboard.Item) -> Bool {
     guard !guidedTour.isActive, !welcomeSetup.isPresented else { return false }
     guard canAttach else {
-      messages.report(ComposerSubmission.attachWhileBusyMessage)
+      // A card that asks is on screen, and says why by itself.
+      if !asksBeforeSending { messages.report(ComposerSubmission.attachWhileBusyMessage) }
       return false
     }
     messages.withdraw([ComposerSubmission.attachWhileBusyMessage])
@@ -1332,14 +1426,15 @@ struct AppShellView: View {
   /// into Recents, or kept temporary when "Keep selection chats private" is
   /// on. A send that started none stays in the panel, and opens its details
   /// on whatever stopped it, every time, so a repeated send never looks like
-  /// it did nothing. One waiting on a consent dialog leaves them to it.
+  /// it did nothing. One waiting on a question opens them on its card.
   private func finishSendFromPanel() {
     guard shell.isSelectionComposer else { return }
     if localChat.activeRequest != nil {
       NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil)
       return
     }
-    guard screenUploadConsent == nil, messages.cloudDisclosure == nil else { return }
+    guard screenUploadConsent == nil else { return }
+    if messages.cloudDisclosure != nil { shell.revealSelectionProblem(); return }
     var failed = false
     if case .failed = localChat.state { failed = true }
     // A question typed with no model ready sends nothing, so the details say what's missing.
@@ -1399,7 +1494,7 @@ struct AppShellView: View {
   }
 
   private func submitDraft(recognizesCommands: Bool = true) {
-    guard !welcomeSetup.isPresented else { return }
+    guard !welcomeSetup.isPresented, !asksBeforeSending else { return }
     // During the tour a send plays a scripted reply.
     if guidedTour.isActive {
       advanceTour()
@@ -1689,6 +1784,13 @@ struct AppShellView: View {
       ? SettingsView.SettingsRequest(destination: .cloud, opensAdvanced: true) as Any
       : SettingsView.SettingsDestination.local as Any)
   }
+}
+
+/// The draft, and whether a card asks about it. Compared together, a question and the draft it is
+/// about arriving in one update isn't a changed draft.
+private struct DraftQuestion: Equatable {
+  let draft: String
+  let isOpen: Bool
 }
 
 /// Which chat is open and where the character sits in it.

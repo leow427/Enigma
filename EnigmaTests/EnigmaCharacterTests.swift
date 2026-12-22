@@ -347,10 +347,26 @@ final class EnigmaCharacterTests: XCTestCase {
     XCTAssertEqual(model.frame.errorTint, 0)
   }
 
+  /// It must not seem to point at an answer.
+  func testAskingLeansTowardNothing() {
+    func model(attention: CGPoint? = nil, pointer: CGPoint? = nil) -> EnigmaCharacterModel {
+      var model = makeModel(.asking, on: Slot(center: CGPoint(x: 100, y: 100), size: 30))
+      model.attention = attention
+      model.pointer = pointer
+      if let attention { XCTAssertFalse(model.key(towards: attention), "Typing doesn't nudge it either") }
+      for _ in 0..<60 { model.step(dt: 1.0 / 60) }
+      return model
+    }
+    let side = CGPoint(x: 180, y: 110)
+    let still = model().frame
+    XCTAssertEqual(model(attention: side).frame, still)
+    XCTAssertEqual(model(pointer: side).frame, still)
+  }
+
   func testAccessibilityLabelAndValues() {
     XCTAssertEqual(EnigmaCharacterState.accessibilityLabel, "Enigma")
     XCTAssertEqual(EnigmaCharacterState.allCases.map(\.accessibilityValue),
-                   ["Idle", "Listening", "Thinking", "Answering", "Something went wrong"])
+                   ["Idle", "Listening", "Waiting for your answer", "Thinking", "Answering", "Something went wrong"])
   }
 
   @MainActor

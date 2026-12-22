@@ -152,7 +152,7 @@ struct ReplySourcesButton: View {
         Capsule().fill(palette.userBubble.color)
         if isLit { Capsule().fill(palette.hover.color) }
       }
-      .overlay { Capsule().strokeBorder(palette.hairline.color, lineWidth: 1) }
+      .overlay { Capsule(style: .circular).strokeBorder(palette.hairline.color, lineWidth: 1) }
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)

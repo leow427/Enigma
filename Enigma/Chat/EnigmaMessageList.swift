@@ -586,9 +586,7 @@ private struct EnigmaReplySlot: View {
         if reply.isLatest {
           EnigmaLatestReplySlot(slot: reply.slot)
         } else {
-          EnigmaMark(style: .outline)
-            .frame(width: ConversationTranscript.markSize, height: ConversationTranscript.markSize)
-            .opacity(0.55)
+          EnigmaReplyMark()
             .frame(width: size, height: size)
             .offset(y: ReplySlotPlacement.restingOffset)
             .enigmaTestMarker("Earlier reply mark")
@@ -596,6 +594,20 @@ private struct EnigmaReplySlot: View {
       }
       .allowsHitTesting(false)
   }
+}
+
+/// The outline that stands in for the character beside a reply it isn't at.
+private struct EnigmaReplyMark: View {
+  var body: some View {
+    EnigmaMark(style: .outline)
+      .frame(width: ConversationTranscript.markSize, height: ConversationTranscript.markSize)
+      .opacity(0.55)
+  }
+}
+
+extension EnvironmentValues {
+  /// Whether the character has left the latest reply for a card that asks.
+  @Entry var characterIsAsking = false
 }
 
 /// The character's slot beside the latest reply. It scrolls with the reply,
@@ -606,6 +618,7 @@ private struct EnigmaReplySlot: View {
 private struct EnigmaLatestReplySlot: View {
   let slot: EnigmaCharacterSlotID
   @State private var placement = ReplySlotPlacement.waiting
+  @Environment(\.characterIsAsking) private var characterIsAsking
 
   var body: some View {
     let size = ConversationTranscript.slotSize
@@ -615,6 +628,7 @@ private struct EnigmaLatestReplySlot: View {
         Group {
           if placement.isVisible {
             Color.clear.enigmaCharacterSlot(id: slot, size: size, movesWithContent: true)
+              .overlay { if characterIsAsking { EnigmaReplyMark().enigmaTestMarker("Asking reply mark") } }
           } else {
             Color.clear.frame(width: size, height: size)
           }

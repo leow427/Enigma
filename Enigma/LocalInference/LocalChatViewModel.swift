@@ -1455,14 +1455,14 @@ final class LocalChatViewModel: ObservableObject {
       }
       if plan.offeredParts.contains(.places) {
         parts.append(PlaceSearchTool(places: placeSearch, location: location, units: { .current },
-                                     mayQuery: { await mayLookUp(.placesAfterMessages(title: $0)) }, onSources: onSources,
+                                     mayQuery: { await mayLookUp(.placesAfterMessages(place: $0)) }, onSources: onSources,
                                      onPlaces: { @MainActor [weak self] places in
                                        self?.addReplyPlaces(places, messageID: responseID, requestID: requestID)
                                      }))
       }
       if plan.offeredParts.contains(.weather) {
         parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
-                                 mayQuery: { await mayLookUp(.weatherAfterMessages(title: $0)) }, onSources: onSources,
+                                 mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
                                  }))
@@ -1798,9 +1798,8 @@ final class LocalChatViewModel: ObservableObject {
                                             holding: hasMessageText ? .messageText : .contactDetails) else { return false }
     }
     guard sessions.first(where: { $0.id == sessionID })?.mayHoldLocalFileText == true,
-          let service = permission.lookUpService else { return true }
-    let question = ToolPermissionRequest(permission: permission, destination: destination, session: sessionID).title
-    return await toolPermissions.authorize(.lookUpAfterFiles(title: question, service: service), destination: destination,
+          permission.lookUpService != nil else { return true }
+    return await toolPermissions.authorize(.lookUpAfterFiles(permission), destination: destination,
                                            session: sessionID)
   }
 

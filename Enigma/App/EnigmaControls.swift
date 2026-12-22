@@ -982,7 +982,7 @@ struct EnigmaProgressBar: View {
           Capsule().fill(palette.accentText.color).frame(width: proxy.size.width * clamped)
         }
       }
-      .overlay { if contrast == .increased { EnigmaEdgeStroke(shape: Capsule(), edge: .border) } }
+      .overlay { if contrast == .increased { EnigmaEdgeStroke(shape: Capsule(style: .circular), edge: .border) } }
       .frame(width: width, height: 4)
       .frame(maxWidth: width == nil ? .infinity : nil)
       .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: clamped)
@@ -1465,14 +1465,28 @@ private struct EnigmaMenuHostModifier: ViewModifier {
 @MainActor
 final class EnigmaEscapeDismissal {
   private static let live = NSHashTable<EnigmaEscapeDismissal>.weakObjects()
+  private static var opened = 0
   weak var window: NSWindow?
-  var dismiss: (() -> Void)?
+  private var dismiss: (() -> Void)?
+  private var isQuestion = false
+  private var order = 0
 
   init() { Self.live.add(self) }
 
-  /// Closes the latest open thing in `window`. Returns false when there's none.
+  func open(isQuestion: Bool, dismiss: @escaping () -> Void) {
+    Self.opened += 1
+    order = Self.opened
+    self.isQuestion = isQuestion
+    self.dismiss = dismiss
+  }
+
+  func close() { dismiss = nil }
+
+  /// Closes the latest open thing in `window`, a question before anything it is shown in. Returns
+  /// false when there's none.
   static func dismiss(in window: NSWindow) -> Bool {
-    guard let item = live.allObjects.last(where: { $0.window === window && $0.dismiss != nil }),
+    let open = live.allObjects.filter { $0.window === window && $0.dismiss != nil }
+    guard let item = open.max(by: { ($0.isQuestion ? 1 : 0, $0.order) < ($1.isQuestion ? 1 : 0, $1.order) }),
           let dismiss = item.dismiss else { return false }
     item.dismiss = nil
     dismiss()
@@ -1482,20 +1496,21 @@ final class EnigmaEscapeDismissal {
 
 extension View {
   /// While this view is shown, Escape in its window runs `dismiss` first.
-  func enigmaDismissesOnEscape(_ dismiss: @escaping () -> Void) -> some View {
-    modifier(EnigmaEscapeDismissalModifier(dismiss: dismiss))
+  func enigmaDismissesOnEscape(isQuestion: Bool = false, _ dismiss: @escaping () -> Void) -> some View {
+    modifier(EnigmaEscapeDismissalModifier(isQuestion: isQuestion, dismiss: dismiss))
   }
 }
 
 private struct EnigmaEscapeDismissalModifier: ViewModifier {
+  let isQuestion: Bool
   let dismiss: () -> Void
   @State private var dismissal = EnigmaEscapeDismissal()
 
   func body(content: Content) -> some View {
     content
       .background(EnigmaMenuWindowReader { [dismissal] in dismissal.window = $0 })
-      .onAppear { dismissal.dismiss = dismiss }
-      .onDisappear { dismissal.dismiss = nil }
+      .onAppear { dismissal.open(isQuestion: isQuestion, dismiss: dismiss) }
+      .onDisappear { dismissal.close() }
   }
 }
 

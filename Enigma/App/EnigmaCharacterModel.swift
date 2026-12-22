@@ -10,6 +10,8 @@ import Foundation
 enum EnigmaCharacterState: String, CaseIterable, Sendable {
   case idle
   case listening
+  /// Waiting for an answer to a card: upright, and leaning toward nothing.
+  case asking
   case thinking
   case answering
   case error
@@ -22,6 +24,7 @@ enum EnigmaCharacterState: String, CaseIterable, Sendable {
     switch self {
     case .idle: "Idle"
     case .listening: "Listening"
+    case .asking: "Waiting for your answer"
     case .thinking: "Thinking"
     case .answering: "Answering"
     case .error: "Something went wrong"
@@ -31,7 +34,7 @@ enum EnigmaCharacterState: String, CaseIterable, Sendable {
   var mode: EnigmaCharacterMode {
     switch self {
     case .idle: .idle
-    case .listening: .listening
+    case .listening, .asking: .listening
     case .thinking: .thinking
     case .answering: .answering
     case .error: .error
@@ -541,7 +544,7 @@ struct EnigmaCharacterModel: Sendable {
   /// A typing nudge: a bump toward `point`, a little squash, and a flick of the antenna.
   @discardableResult
   mutating func key(towards point: CGPoint) -> Bool {
-    guard !reduceMotion else { return false }
+    guard !reduceMotion, state != .asking else { return false }
     aim = atan2(point.y - y.value, point.x - x.value)
     bump.kick(3.2, limit: 9.6)
     squash.kick(1.4, limit: 14)
@@ -758,8 +761,10 @@ struct EnigmaCharacterModel: Sendable {
     }
   }
 
+  /// What it leans toward: nothing while it asks, so it never points at an answer.
+  private var focus: CGPoint? { state == .asking ? nil : attention ?? (reduceMotion ? nil : pointer) }
+
   private mutating func stepAttention(_ dt: Double) {
-    let focus = attention ?? (reduceMotion ? nil : pointer)
     guard let focus, drag == nil else {
       bump.target = 0
       gazeX.target = 0
@@ -861,7 +866,7 @@ struct EnigmaCharacterModel: Sendable {
 
   private func antennaAngle(centerX: Double) -> Double {
     var lean = 0.0
-    if let focus = attention ?? (reduceMotion ? nil : pointer), drag == nil {
+    if let focus, drag == nil {
       let offset = focus.x - centerX
       lean = clampUnit(abs(offset) / EnigmaCharacterTuning.leanRange) * (offset < 0 ? -1 : 1) * 0.45
     }

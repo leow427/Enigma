@@ -49,7 +49,7 @@ struct FileAttachmentCard: View {
             if let blockedModelName {
               note(SensitiveTools.offNotice(blockedModelName))
                 .enigmaTestMarker("Read only reason")
-              // Through the Codex consent sheet, which then switches to Cloud.
+              // Through the card that asks about Codex, which then switches to Cloud.
               Button("Switch to Cloud", action: useCodex)
                 .enigmaButtonStyle(.text)
                 .disabled(isBusy || files.isWorking)

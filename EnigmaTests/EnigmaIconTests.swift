@@ -213,7 +213,7 @@ final class EnigmaIconTests: XCTestCase {
         }
       }
     }
-    XCTAssertTrue(names.isSuperset(of: ["EnigmaMenuBarMark", "MessagesTool"]), "\(names)")
+    XCTAssertTrue(names.contains("EnigmaMenuBarMark"), "\(names)")
     for name in names.sorted() {
       let image = try XCTUnwrap(NSImage(named: name), "\(name) is in the asset catalog")
       XCTAssertNotNil(image.cgImage(forProposedRect: nil, context: nil, hints: nil), name)

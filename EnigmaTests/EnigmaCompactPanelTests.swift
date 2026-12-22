@@ -265,6 +265,43 @@ final class EnigmaCompactPanelTests: XCTestCase {
     XCTAssertFalse(host.window.isVisible)
   }
 
+  /// A card in the details answers Escape before they close, and a question no one can see any more
+  /// must not hold the field.
+  @MainActor
+  func testAQuestionInTheDetailsTakesEscapeFirstAndGoesWithThem() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self)
+    let messages = fixture.chat.appleMessages
+    host.present("Please send the report today.")
+    try await host.waitForComposer()
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the details", in: host.view) { host.shows("Selection details panel") }
+    func ask() async throws {
+      messages.requestDisclosure(for: .openAI, prompt: "what did Sam say")
+      try await waitForUI("the card", in: host.view) {
+        host.shows("Continue") && composerEditor(in: host.view)?.isEditable == false
+      }
+    }
+    try await ask()
+    XCTAssertTrue(host.window.performKeyEquivalent(with: try host.escape()))
+    try await waitForUI("the question answered", in: host.view) {
+      messages.cloudDisclosure == nil && composerEditor(in: host.view)?.isEditable == true
+    }
+    XCTAssertTrue(host.shows("Selection details panel"), "The details stay")
+    try await ask()
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the question gone with the details", in: host.view) {
+      messages.cloudDisclosure == nil && !host.shows("Selection details panel")
+        && composerEditor(in: host.view)?.isEditable == true
+    }
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the details again", in: host.view) { host.shows("Selection details panel") }
+    try await ask()
+    host.controller.hide()
+    try await waitForUI("the question gone with the panel", in: host.view) { messages.cloudDisclosure == nil }
+    XCTAssertFalse(messages.hasDisclosed(.openAI))
+  }
+
   /// Low on the screen, the command list and the menu open above the input,
   /// which stays put; the details push the panel up to fit, and every one of
   /// them hands the panel back to its place when it closes.

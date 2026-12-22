@@ -251,6 +251,8 @@ enum MainWindowCharacter {
   static let mainSlotSize: CGFloat = 92
   /// The composer, which the character turns toward while someone types.
   static let composerTarget: EnigmaCharacterTargetID = "main.composer"
+  /// The ledge of a card that asks.
+  static let askSlot: EnigmaCharacterSlotID = "main.ask"
 
   struct Inputs: Equatable {
     /// A request is preparing or searching, or a capture, file pick, or model task is running.
@@ -261,11 +263,14 @@ enum MainWindowCharacter {
     var hasProblem = false
     /// The composer has focus and holds a draft.
     var isTyping = false
+    /// A card waits for the person's answer.
+    var isAsking = false
   }
 
-  /// It answers while a reply streams, thinks while work is underway, shows
+  /// It asks while a card waits, answers while a reply streams, thinks while work is underway, shows
   /// the error state when the route can't run, and listens while someone types.
   static func state(_ inputs: Inputs) -> EnigmaCharacterState {
+    if inputs.isAsking { return .asking }
     if inputs.isStreaming { return .answering }
     if inputs.isWorking { return .thinking }
     if inputs.hasProblem || !inputs.routeCanRun { return .error }
@@ -622,24 +627,12 @@ enum SpokenStatus {
     }
   }
 
-  /// A model's own query can quote a message, so it is on the card but not said unasked.
-  static func permission(_ request: ToolPermissionRequest) -> String {
-    let question = switch request.permission {
-    case .searchChats: "Allow a search of all your messages?"
-    case .searchAfterMessages: "Allow a web search?"
-    case .placesAfterMessages: "Allow a search for places?"
-    case .weatherAfterMessages: "Allow a weather lookup?"
-    case .lookUpAfterFiles: "Allow lookups in a chat that used your files?"
-    case .readChat, .shareMessageText, .shareLocation, .providerSearchAfterMessages: request.title
-    }
-    return "Enigma is waiting for you. \(question)"
-  }
-
   @MainActor
   static func send(_ approval: MessagesSendApproval) -> String {
-    let names = approval.recipients.map { ToolPermissionRequest.oneLine($0.name ?? $0.handle) }
-    let people = approval.isGroup ? MessagesSendApprovalCard.groupLabel(approval) : nil
-    return "Enigma is waiting for you. Send a message to \(people ?? names.formatted(.list(type: .and)))?"
+    let ask = MessagesSendApprovalCard.ask(approval)
+    // A group's name says more than how many are in it.
+    guard approval.isGroup, let name = ask.subject else { return ask.spoken }
+    return "Enigma asks: \(ask.question.dropLast()) in \(name)? \(ask.place)"
   }
 
   /// A list's highlighted row: "/search, Search the web, 2 of 7".

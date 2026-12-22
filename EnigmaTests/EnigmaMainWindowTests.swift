@@ -123,16 +123,19 @@ final class EnigmaMainWindowTests: XCTestCase {
       SpokenStatus.send(MessagesSendApproval(conversationName: group, isGroup: isGroup, recipients: recipients,
                                              service: "iMessage", text: "A secret", target: .chat("x")))
     }
-    XCTAssertEqual(send([.init(name: "Alice", handle: "+15550100")]), "Enigma is waiting for you. Send a message to Alice?")
-    XCTAssertEqual(send([.init(name: nil, handle: "+15550100")]), "Enigma is waiting for you. Send a message to +15550100?")
+    XCTAssertEqual(send([.init(name: "Alice", handle: "+15550100")]),
+                   "Enigma asks: Should I send this to Alice? I'd be sending it as you, by iMessage.")
+    XCTAssertEqual(send([.init(name: nil, handle: "+15550100")]),
+                   "Enigma asks: Should I send this to +15550100? I'd be sending it as you, by iMessage.")
     XCTAssertEqual(send([.init(name: "Alice", handle: "a"), .init(name: "Bob", handle: "b")], group: "Trip", isGroup: true),
-                   "Enigma is waiting for you. Send a message to Group: Trip?")
-    let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .thisMac, session: UUID())
-    XCTAssertEqual(SpokenStatus.permission(read), "Enigma is waiting for you. Allow reading your chat with Mom?")
+                   "Enigma asks: Should I send this to 2 people in Trip? I'd be sending it as you, by iMessage.")
+    let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .anthropic, session: UUID())
+    XCTAssertEqual(read.ask.spoken, "Enigma asks: Can I read your chat with Mom? I'd be sending what I read to Anthropic.")
+    // A model's own words can quote a message, so they are on the card but not said unasked.
     for permission in [ToolPermission.searchChats(query: "a secret"), .searchAfterMessages(query: "a secret"),
-                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret"),
-                       .lookUpAfterFiles(title: "a secret", service: "Brave")] {
-      let said = SpokenStatus.permission(ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()))
+                       .placesAfterMessages(place: "a secret"), .weatherAfterMessages(place: "a secret"),
+                       .lookUpAfterFiles(.searchAfterMessages(query: "a secret"))] {
+      let said = ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()).ask.spoken
       XCTAssertFalse(said.contains("secret"), said)
     }
 
@@ -2453,6 +2456,7 @@ extension EnigmaMainWindowTests {
     let files: FileModeCoordinator
     let picker: MainWindowTestPicker
     let screen: ScreenComposerCoordinator
+    let credentials = ScreenTestCredentialStore()
     let cloud: CloudSettingsModel
     let search: WebSearchSettings
     let advisor: LocalModelAdvisor
@@ -2525,12 +2529,12 @@ extension EnigmaMainWindowTests {
           pastes.automatic.append(automatic)
           return true
         },
-        files: files, toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
+        files: files, appleMessages: MessagesCoordinator(defaults: defaults),
+        toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
         messagesAccess: messagesAccess, fileInference: toolInference, visionEngine: engine,
         searchSettings: searchKey == nil ? nil : search, sessionStore: store, nativeToolsEnabled: nativeToolsEnabled)
       self.chat = chat
       await chat.refreshInstalledModel()
-      let credentials = ScreenTestCredentialStore()
       cloud = CloudSettingsModel(credentialStore: credentials,
         catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),
         preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false },

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import XCTest
 @testable import Enigma
@@ -1205,11 +1206,24 @@ final class EnigmaConversationTests: XCTestCase {
         recipients: (1...people).map { .init(name: "Person \($0)", handle: "+1 555 010\($0)") },
         service: "SMS", text: "Hi", target: .chat("c"))
     }
-    let label = MessagesSendApprovalCard.accessibilityLabel
-    XCTAssertEqual(label(approval("Family\n\u{202E}", isGroup: true, 2)),
-                   "To Group: Family \u{FFFD}: Person 1, +1 555 0101; Person 2, +1 555 0102. Via SMS")
-    XCTAssertEqual(MessagesSendApprovalCard.groupLabel(approval(nil, isGroup: true, 3)), "Group of 3 people")
-    XCTAssertEqual(label(approval(nil, isGroup: false, 1)), "To Person 1, +1 555 0101. Via SMS")
+    let ask = MessagesSendApprovalCard.ask
+    let one = ask(approval(nil, isGroup: false, 1))
+    XCTAssertEqual([one.question, one.subject, one.box?.text, one.place],
+                   ["Should I send this to Person 1?", "+1 555 0101", "Hi", "I'd be sending it as you, by SMS."])
+    let group = ask(approval("Family\n\u{202E}", isGroup: true, 2))
+    XCTAssertEqual([group.question, group.subject], ["Should I send this to 2 people?", "Family \u{FFFD}"])
+    XCTAssertNil(ask(approval(nil, isGroup: true, 3)).subject)
+
+    // Everyone in a group is named, or a button shows the rest.
+    func listed(_ people: Int, everyone: Bool = false) -> [Int] {
+      let people = MessagesSendApprovalCard.listed(approval(nil, isGroup: true, people), everyone: everyone)
+      return [people.shown.count, people.more]
+    }
+    XCTAssertEqual(listed(5), [5, 0], "One left over is named too")
+    XCTAssertEqual(listed(7), [4, 3])
+    XCTAssertEqual(listed(7, everyone: true), [7, 0])
+    XCTAssertEqual(MessagesSendApprovalCard.listed(approval(nil, isGroup: false, 1), everyone: false).shown.count, 0,
+                   "The question names them")
   }
 
   @MainActor
@@ -1258,6 +1272,152 @@ final class EnigmaConversationTests: XCTestCase {
     let afterCancel = await cancelled.value
     XCTAssertFalse(afterCancel, "Stopping the request declines, as before")
     try await waitForUI("the card to close", in: host.view) { !host.shows("Don't Send") }
+  }
+
+  @MainActor
+  func testTheCharacterStepsOntoACardThatAsksAndBackToItsReply() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    let character = fixture.character
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    try await send("Explain actors", in: host, fixture)
+    try await waitForUI("the reply's stream", in: host.view) { fixture.engine.requestCount == 1 }
+    fixture.engine.send("Actors protect their own state.")
+    try await waitForUI("the character beside the reply", in: host.view, timeout: .seconds(4)) {
+      host.shows("Reply") && character.isPresent && !character.model.isFalling
+        && character.model.slot?.size == ConversationTranscript.slotSize
+    }
+    let replySlot = character.activeSlot
+    XCTAssertFalse(host.shows("Asking reply mark"))
+
+    let permissions = fixture.chat.toolPermissions
+    let asked = Task {
+      await permissions.authorize(.readChat(chatGUID: "c", name: "Mom"), destination: .thisMac, session: UUID())
+    }
+    var fell = false
+    try await waitForUI("the character on the card", in: host.view) {
+      fell = fell || character.model.isFalling
+      return character.activeSlot == MainWindowCharacter.askSlot && character.state == .asking
+        && character.isPresent && host.shows("Asking reply mark") && host.shows("Don't allow")
+    }
+    XCTAssertEqual(character.model.slot?.size, EnigmaLedgeShape.slotSize)
+    try await clickTestControl("Don't allow", in: host.view)
+    let allowed = await asked.value
+    XCTAssertFalse(allowed)
+    try await waitForUI("the character back beside the reply", in: host.view) {
+      fell = fell || character.model.isFalling
+      return character.activeSlot == replySlot && character.state == .answering && !host.shows("Asking reply mark")
+    }
+    XCTAssertFalse(fell, "It glides to a question and back, with no hop")
+    fixture.engine.finish()
+  }
+
+  /// The panel takes Escape before SwiftUI does, so a card has to tell it.
+  @MainActor
+  func testEscapeGivesTheSafeAnswerBeforeHidingThePanel() async throws {
+    let fixture = try await Fixture(test: self)
+    let view = NSHostingView(rootView: fixture.shell())
+    let controller = SpotlightPanelController(sizeStore: PanelSizeStore(defaults: fixture.defaults), contentView: view,
+                                              reduceMotion: { true })
+    controller.show()
+    addTeardownBlock { @MainActor in controller.hide(); view.window?.contentView = nil }
+    let window = try XCTUnwrap(view.window)
+    func shows(_ name: String) -> Bool { Host.marker(name, in: view) != nil }
+    func escape() throws {
+      NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+        isARepeat: false, keyCode: 53)))
+    }
+    try await waitForUI("the composer", in: view) { composerEditor(in: view)?.isEditable == true }
+    // Once with the keyboard in the field, and once with it nowhere.
+    for focus in [composerEditor(in: view), nil] {
+      let asked = Task {
+        await fixture.chat.toolPermissions.authorize(.readChat(chatGUID: "c", name: "Mom"), destination: .thisMac, session: UUID())
+      }
+      try await waitForUI("the card", in: view) { shows("Don't allow") }
+      XCTAssertTrue(window.makeFirstResponder(focus))
+      try escape()
+      XCTAssertTrue(controller.isVisible, "Escape answers the card")
+      let allowed = await asked.value
+      XCTAssertFalse(allowed)
+      try await waitForUI("the card to close", in: view) { !shows("Don't allow") }
+    }
+    // The field is held while this one asks.
+    fixture.screen.draft = "/messages what did Sam say"
+    fixture.chat.appleMessages.requestDisclosure(for: .openAI, prompt: "what did Sam say")
+    try await waitForUI("the first-use card", in: view) { shows("Continue") && composerEditor(in: view)?.isEditable == false }
+    try escape()
+    XCTAssertTrue(controller.isVisible)
+    try await waitForUI("the card to close", in: view) { !shows("Continue") }
+    XCTAssertFalse(fixture.chat.appleMessages.hasDisclosed(.openAI))
+    XCTAssertEqual(fixture.screen.draft, "/messages what did Sam say")
+    try escape()
+    XCTAssertFalse(controller.isVisible, "With nothing open, Escape hides the panel")
+  }
+
+  /// Send opens the card, nothing gets past it, and Continue sends what it asked about, once.
+  @MainActor
+  func testSendingAsksAboutMessagesFirstAndContinueSendsOnce() async throws {
+    // Each send first checks that Messages can be read. Here it can't, so nothing is asked of OpenAI.
+    let sends = OSAllocatedUnfairLock(initialState: 0)
+    let fixture = try await Fixture(test: self, messagesAccess: {
+      sends.withLock { $0 += 1 }
+      throw MessagesError.fullDiskAccessRequired
+    })
+    fixture.cloud.preferredProvider = .openAI
+    fixture.cloud.chooseModel("an-unreviewed-model")
+    try fixture.credentials.setAPIKey("test-key", for: .openAI)
+    fixture.start.mode = .cloud
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    let messages = fixture.chat.appleMessages
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "/messages what did Sam say"
+    try await waitForUI("the draft", in: host.view) { composerEditor(in: host.view)?.string == "/messages what did Sam say" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("the card", in: host.view) { host.shows("Continue") && messages.cloudDisclosure == .openAI }
+    XCTAssertNil(fixture.chat.activeRequest)
+    XCTAssertEqual(fixture.screen.draft, "/messages what did Sam say")
+    // Return, as the field would send it.
+    _ = composerEditor(in: host.view)?.submit?()
+    XCTAssertEqual(sends.withLock { $0 }, 0, "Return sends nothing past the question")
+    XCTAssertEqual(messages.cloudDisclosure, .openAI)
+    try await clickTestControl("Continue", in: host.view)
+    try await waitForUI("the question sent", in: host.view) { sends.withLock { $0 } == 1 && messages.issue != nil }
+    XCTAssertTrue(messages.hasDisclosed(.openAI))
+    try await waitForUI("the card to close", in: host.view) { !host.shows("Continue") }
+    XCTAssertEqual(sends.withLock { $0 }, 1)
+  }
+
+  @MainActor
+  func testTheFirstUseOfMessagesAsksOnACardAndTheDraftWaits() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    let messages = fixture.chat.appleMessages
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "/messages what did Sam say"
+    func ask() async throws {
+      messages.requestDisclosure(for: .openAI, prompt: "what did Sam say")
+      try await waitForUI("the card, with the draft held", in: host.view) {
+        host.shows("Continue") && composerEditor(in: host.view)?.isEditable == false
+      }
+    }
+    try await ask()
+    try await clickTestControl("Cancel", in: host.view)
+    try await waitForUI("the card to close", in: host.view) {
+      !host.shows("Continue") && composerEditor(in: host.view)?.isEditable == true
+    }
+    XCTAssertFalse(messages.hasDisclosed(.openAI))
+    XCTAssertEqual(fixture.screen.draft, "/messages what did Sam say", "Cancel sends nothing and keeps the draft")
+
+    try await ask()
+    fixture.screen.clearDraft()
+    try await waitForUI("the question withdrawn with its draft", in: host.view) { messages.cloudDisclosure == nil }
+
+    fixture.screen.draft = "/messages what did Sam say"
+    try await ask()
+    fixture.chat.submit("Something else")
+    try await waitForUI("the question withdrawn", in: host.view) { messages.cloudDisclosure == nil }
+    XCTAssertFalse(messages.hasDisclosed(.openAI), "Another request going first is no answer")
   }
 
   @MainActor
@@ -1516,8 +1676,18 @@ final class EnigmaConversationTests: XCTestCase {
       ScreenUploadConsentView(consent: ScreenUploadConsent(attachment: attachment, provider: .anthropic),
                                     allow: {}, decline: {})
     }
-    try EnigmaSnapshot.save("card-tool-permission", size: CGSize(width: 600, height: 300)) {
+    try EnigmaSnapshot.save("card-tool-permission", size: CGSize(width: 600, height: 1180)) {
       VStack(alignment: .trailing, spacing: 12) {
+        ToolPermissionCard(request: ToolPermissionRequest(permission: .readChat(chatGUID: "c", name: "Mom",
+                                                                                participants: ["+1 555 0100"]),
+                                                          destination: .anthropic, session: UUID()), slot: "ask") { _ in }
+        MessagesFirstUseCard(provider: .chatGPT, slot: "ask") { _ in }
+        CodexFilesCard(files: ["Project", "notes.md"], slot: "ask") { _ in }
+        FileConfirmationCard(confirmation: .delete(path: "Project/old-notes.md")) { _ in }
+        ToolPermissionCard(request: ToolPermissionRequest(permission: .searchChats(query: "rent"),
+                                                          destination: .thisMac, session: UUID()),
+                           localModel: "Qwen3 8B", slot: "ask") { _ in }
+          .frame(width: 316)
         ToolPermissionCard(request: ToolPermissionRequest(permission: .readChat(chatGUID: "c", name: "Mom"),
                                                           destination: .anthropic, session: UUID())) { _ in }
         ToolPermissionCard(request: ToolPermissionRequest(permission: .searchAfterMessages(query: "pizza near Union Square"),
