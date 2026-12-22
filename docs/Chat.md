@@ -4,7 +4,7 @@ Enigma's main window is a chat with a local or cloud model. Type a question in
 the composer and press **Return**; the reply streams in beside the Enigma
 character, and the conversation is saved to the sidebar's **Recents**.
 
-![A chat in Paper](design/ui-revamp/screenshots/phase-10/chat-paper.png)
+![A chat in Light](design/ui-revamp/screenshots/phase-10/chat-paper.png)
 
 ## Using chat
 
@@ -164,7 +164,7 @@ closes an open menu or, with none open, hides the window.
   writes tables as tab-separated rows, empty cells included (a line break in a
   cell becomes a space). Rich text has
   fonts, paragraph breaks, list markers, links and monospace code (Menlo) but
-  no colours, so Ink's light text never pastes invisibly onto a white page.
+  no colours, so the dark theme's light text never pastes invisibly onto a white page.
   Copy reply copies the reply's own text only: after `/edit`, the revised
   text in the revision card under it isn't included, and a reply with only
   whitespace has no Copy reply icon.

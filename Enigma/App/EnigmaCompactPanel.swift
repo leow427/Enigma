@@ -239,6 +239,8 @@ struct EnigmaCompactComposer: View {
   var attach: () -> Void
 
   var chip: String
+  /// Where the next request runs, as the chip's ● or ○.
+  var route: ComposerRouteIndicator?
   var menu: ModeAndModelMenu
   var menuActions: ModeAndModelMenu.Actions
   @Binding var isMenuPresented: Bool
@@ -291,7 +293,10 @@ struct EnigmaCompactComposer: View {
         EnigmaMenu("Mode and model", sections: menu.sections(menuActions), style: .plain,
                    accessibilityValue: menu.label, isPresented: $isMenuPresented, returnFocus: menuClosed,
                    anchorBounds: rowFrame) {
-          Text(chip)
+          HStack(spacing: 5) {
+            if let route { Text(route.glyph).foregroundStyle(route.color(in: palette).color).fixedSize() }
+            Text(chip)
+          }
             .font(EnigmaTypography.mono(11))
             .foregroundStyle(palette.textSecondary.color)
             .lineLimit(1)

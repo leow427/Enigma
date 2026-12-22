@@ -28,16 +28,20 @@ extension EnigmaColor {
   }
 }
 
-/// The two kinds of line the UI draws around and between things.
+/// The three kinds of line the UI draws around and between things.
 enum EnigmaEdge {
   /// Row dividers.
   case hairline
-  /// Window, field, menu, and outlined-button edges.
+  /// Window, menu and card edges.
   case border
+  /// The edge of something to click or type in: outlined buttons, fields, a switch that's off.
+  case control
 
   /// Under Increase Contrast, hairlines and borders both use `border` at
-  /// three times its opacity, which is 3:1 on every surface.
+  /// three times its opacity, which is 3:1 on every surface. A control's edge always is, so it
+  /// takes `textSecondary` to stay the stronger one.
   func color(in palette: EnigmaPalette, increasedContrast: Bool) -> EnigmaColor {
+    if self == .control { return increasedContrast ? palette.textSecondary : palette.controlEdge }
     if increasedContrast { return palette.border.withOpacity(palette.border.opacity * 3) }
     return self == .hairline ? palette.hairline : palette.border
   }
@@ -67,9 +71,9 @@ enum EnigmaButtonKind: Sendable {
   /// The one `accent`-filled button in a card, like Replace text or Send,
   /// sized to sit beside secondary buttons.
   case compactPrimary
-  /// Outlined in `border`.
+  /// Outlined in `controlEdge`.
   case secondary
-  /// Outlined in `border`, with an `accentText` label: a quiet notice that
+  /// Outlined in `controlEdge`, with an `accentText` label: a quiet notice that
   /// asks to be read, like What's new? after an update.
   case notice
   /// Plain text, like Back.
@@ -94,7 +98,12 @@ enum EnigmaButtonKind: Sendable {
     }
   }
 
-  var edge: EnigmaEdge? { self == .secondary || self == .notice || self == .keycap ? .border : nil }
+  var edge: EnigmaEdge? {
+    switch self {
+    case .secondary, .notice, .keycap: .control
+    default: nil
+    }
+  }
 
   var font: Font {
     switch self {
@@ -609,7 +618,7 @@ struct EnigmaTextField: View {
     .padding(.horizontal, 10)
     .padding(.vertical, 7)
     .background(palette.surface.color, in: shape)
-    .enigmaEdge(shape)
+    .enigmaEdge(shape, .control)
     .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 8, outset: 0)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onChange(of: isFocused) { _, focused in onFocusChange(focused) }
@@ -871,31 +880,36 @@ private struct EnigmaRowButtonBody: View {
 /// A monospace state, like `● connected` or `○ not connected`.
 struct EnigmaStatusLine: View {
   enum Status: Equatable, Sendable {
-    case on, off, busy, problem
+    /// `attention` is something a rule or a setting stopped, or that waits for the person; `problem` failed.
+    case on, off, busy, attention, problem
 
     var glyph: String {
       switch self {
       case .on: "●"
       case .off: "○"
       case .busy: "◌"
-      case .problem: "!"
+      case .attention, .problem: "!"
       }
     }
 
-    /// People read these, so only `on` uses the accent; the rest use readable text colors.
+    /// The glyph's color, which `on`'s words share.
     func color(in palette: EnigmaPalette) -> EnigmaColor {
       switch self {
-      case .on: palette.accentText
+      case .on: palette.success
       case .off, .busy: palette.textSecondary
-      case .problem: palette.textPrimary
+      case .attention: palette.attention
+      case .problem: palette.error
       }
     }
+
+    /// A sentence about what went wrong stays black: only its `!` is colored.
+    var isSentence: Bool { self == .attention || self == .problem }
   }
 
   let status: Status
   let text: String
   /// Only the glyph takes the status color; the text is `textSecondary`, or
-  /// `textPrimary` for a problem. For long lines, like the main page's status.
+  /// `textPrimary` for a problem, as a problem's always is. For long lines, like the main page's status.
   var tintsGlyphOnly = false
   @Environment(\.enigmaPalette) private var palette
 
@@ -907,17 +921,17 @@ struct EnigmaStatusLine: View {
 
   /// The text's color when only the glyph is tinted.
   static func quietTextColor(for status: Status, in palette: EnigmaPalette) -> EnigmaColor {
-    status == .problem ? palette.textPrimary : palette.textSecondary
+    status.isSentence ? palette.textPrimary : palette.textSecondary
   }
 
   @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 6) {
-      Text(status.glyph).fontWeight(status == .problem ? .bold : .regular)
+      Text(status.glyph).fontWeight(status.isSentence ? .bold : .regular)
         .foregroundStyle(status.color(in: palette).color)
       Text(text).fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle((tintsGlyphOnly ? Self.quietTextColor(for: status, in: palette)
+        .foregroundStyle((tintsGlyphOnly || status.isSentence ? Self.quietTextColor(for: status, in: palette)
                           : status.color(in: palette)).color)
     }
     .font(EnigmaTypography.detail(11.5, settings: settingsStyle))
@@ -1048,8 +1062,10 @@ struct EnigmaSwitch: View {
   var body: some View {
     let increased = contrast == .increased
     Button { isOn.toggle() } label: {
-      Capsule()
+      // Circular: a hairline around a continuous one draws a stray bar at each end.
+      Capsule(style: .circular)
         .fill(Self.trackColor(isOn: isOn, in: palette, increasedContrast: increased).color)
+        .overlay { if !isOn { EnigmaEdgeStroke(shape: Capsule(style: .circular), edge: .control) } }
         .frame(width: Self.trackSize.width, height: Self.trackSize.height)
         .overlay(alignment: .leading) {
           Circle()
@@ -1062,7 +1078,7 @@ struct EnigmaSwitch: View {
         }
         // The track's color changes without a bounce.
         .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: isOn)
-        .contentShape(Capsule())
+        .contentShape(Capsule(style: .circular))
     }
     .buttonStyle(.plain)
     .focused($isFocused)
@@ -1078,8 +1094,8 @@ struct EnigmaSwitch: View {
 
 // MARK: Segmented text control
 
-/// A choice between a few options written as words, like System / Paper /
-/// Ink. The chosen word is darker and underlined in `accentText`.
+/// A choice between a few options written as words, like System / Light /
+/// Dark. The chosen word is darker and underlined in `accentText`.
 struct EnigmaSegmentedControl<Value: Hashable>: View {
   let label: String
   @Binding var selection: Value
@@ -1925,7 +1941,7 @@ private struct EnigmaMenuTriggerChrome: ViewModifier {
         if isHovered && isEnabled { shape.fill(palette.hover.color) }
       }
       .overlay {
-        if style == .field { EnigmaEdgeStroke(shape: shape) }
+        if style == .field { EnigmaEdgeStroke(shape: shape, edge: .control) }
       }
       .contentShape(shape)
       .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)

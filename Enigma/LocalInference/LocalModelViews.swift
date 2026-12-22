@@ -140,7 +140,7 @@ struct LocalModelOperationView: View {
         .foregroundStyle(palette.textTertiary.color)
         if benchmark.underperformed,
            let faster = advisor.recommendations(installedModels: chat.installedModels).fasterAlternative(to: benchmark.modelID) {
-          EnigmaStatusLine(.problem, "This model ran slower than expected. For quicker replies, try \(faster.model.displayName) in the model manager.")
+          EnigmaStatusLine(.attention, "This model ran slower than expected. For quicker replies, try \(faster.model.displayName) in the model manager.")
         }
       }
       if let notice = advisor.notice { note(notice) }
@@ -211,7 +211,7 @@ struct LocalModelOnboardingView: View {
           if let note = recommendations.needsDiskNote { EnigmaNote(note).padding(.top, 10) }
           if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
             VStack(alignment: .leading, spacing: 4) {
-              EnigmaStatusLine(.problem, "No suitable model found")
+              EnigmaStatusLine(.attention, "No suitable model found")
               Text("No supported text-and-image model fits this Mac’s memory or disk budget. Review Settings → On this Mac for the specific limits. Cloud is also available.")
                 .font(EnigmaTypography.ui(12))
                 .foregroundStyle(palette.textSecondary.color)

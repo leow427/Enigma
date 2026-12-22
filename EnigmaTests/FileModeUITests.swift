@@ -694,7 +694,12 @@ final class FileModeUITests: XCTestCase {
     view.frame = NSRect(x: 0, y: 0, width: 660, height: 310)
     view.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
-    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    // Two pixels a point on any screen, so the count below means the same everywhere.
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 2, pixelsHigh: Int(view.bounds.height) * 2,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB))
+    bitmap.size = view.bounds.size
     view.cacheDisplay(in: view.bounds, to: bitmap)
     // The cards' folder glyphs draw in the palette's accent text.
     let accent = EnigmaPalette.ink.accentText

@@ -62,7 +62,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(ChatRouteStatus.make(context).text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .problem,
+    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .limit,
       text: CloudModelCompatibility.unsupported.message, action: .openModelSettings))
     context.isCloudConfigured = true
     context.cloudCompatibility = .unverified
@@ -96,7 +96,9 @@ final class EnigmaMainWindowTests: XCTestCase {
       modelDisplayName: "Qwen3 8B", reason: .cloudUnavailable, limitation: nil)
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready, text: "Auto · Local · Qwen3 8B"))
     context.autoDecision = AutoRouter.localFallback(localModel: nil)
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .problem)
+    XCTAssertEqual(ChatRouteStatus.make(context).kind, .limit)
+    XCTAssertEqual(ChatRouteStatus.make(context).lineStatus, .attention, "A limit isn't a failure")
+    XCTAssertEqual(ChatRouteStatus.make(context).lineLimit, 6)
     XCTAssertEqual(ChatRouteStatus.make(context).action, .chooseModel, "Nothing could answer, so it offers a model")
     context.request = .init(phase: "Preparing…", name: "Local · Qwen3 8B")
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .busy, text: "Preparing… · Local · Qwen3 8B"),
@@ -2537,6 +2539,7 @@ extension EnigmaMainWindowTests {
       setup = WelcomeSetup(defaults: defaults)
       start = StartPreferences(defaults: defaults)
       appearance = EnigmaAppearancePreference(defaults: defaults)
+      // System would follow the appearance of the Mac the tests run on.
       appearance.appearance = .paper
       let root = root
       test.addTeardownBlock { @MainActor in

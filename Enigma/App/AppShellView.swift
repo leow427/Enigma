@@ -933,6 +933,7 @@ struct AppShellView: View {
       attach: { activateFileMode(from: .menu) },
       chip: CompactRouteChip.text(mode: shell.selectedMode, route: routeIndicator,
                                   modelName: shell.selectedMode == .auto ? nil : compactModelName),
+      route: routeIndicator,
       menu: modeAndModelMenu, menuActions: modeAndModelActions,
       isMenuPresented: $shell.isModePalettePresented,
       menuClosed: { shell.isComposerFocused = true },

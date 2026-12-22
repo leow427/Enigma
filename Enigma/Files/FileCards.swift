@@ -69,7 +69,7 @@ struct FileAttachmentCard: View {
       }
       if let notice = files.notice { note(notice) }
       if let notice = files.protectedWrite {
-        EnigmaStatusLine(.problem, notice.message)
+        EnigmaStatusLine(.attention, notice.message)
         if case .cloudRequired = notice {
           Button("Use Codex", action: useCodex)
             .enigmaButtonStyle(.secondary)

@@ -42,7 +42,7 @@ struct LocalModelManagerSection: View {
           EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
         }
         if chat.installedModel?.supportsVision == false {
-          EnigmaStatusLine(.problem, "Your selected model supports text and OCR only. Install a recommended package to answer visual questions. Your existing files stay available below.")
+          EnigmaStatusLine(.attention, "Your selected model supports text and OCR only. Install a recommended package to answer visual questions. Your existing files stay available below.")
         }
       }
       .padding(.top, 14)
@@ -67,7 +67,7 @@ struct LocalModelManagerSection: View {
       EnigmaNote("Picked for this Mac's memory and measured speed. Check performance measures the selected model here.")
       if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
         VStack(alignment: .leading, spacing: 4) {
-          EnigmaStatusLine(.problem, "No suitable model found")
+          EnigmaStatusLine(.attention, "No suitable model found")
           Text("No supported text-and-image model fits this Mac's memory or disk budget. All models below shows the specific limits. Cloud is also available.")
             .font(EnigmaTypography.ui(12))
             .foregroundStyle(palette.textSecondary.color)
@@ -145,7 +145,7 @@ struct LocalModelManagerSection: View {
         if assessment.fit.canRun {
           mono(assessment.fit.rawValue, color: palette.textSecondary)
         } else {
-          EnigmaStatusLine(.problem, assessment.fit.rawValue)
+          EnigmaStatusLine(.attention, assessment.fit.rawValue)
         }
         mono("\(model.maker) · \(model.downloadByteCount.formatted(.byteCount(style: .file))) · \(model.license)")
         mono(LocalModelSettingsLogic.sensitiveToolsLine(allowed: model.allowsSensitiveTools == true))
@@ -158,7 +158,7 @@ struct LocalModelManagerSection: View {
           mono("Vision + Audio model · Audio is not yet available in Enigma.")
         }
         if assessment.permitsMemoryOverride {
-          EnigmaStatusLine(.problem, LocalModelSettingsLogic.memoryWarning).padding(.top, 2)
+          EnigmaStatusLine(.attention, LocalModelSettingsLogic.memoryWarning).padding(.top, 2)
         }
         EnigmaDisclosure("Model details") {
           VStack(alignment: .leading, spacing: 2) {
@@ -266,7 +266,7 @@ struct LocalContextSizeRow: View {
       }
       if let asking {
         VStack(alignment: .leading, spacing: 8) {
-          EnigmaStatusLine(.problem, pending == nil ? "\(Self.warning) \(Self.waitingNote)" : Self.warning)
+          EnigmaStatusLine(.attention, pending == nil ? "\(Self.warning) \(Self.waitingNote)" : Self.warning)
           HStack(spacing: 8) {
             Button("Use It") { apply(asking) }
               .enigmaButtonStyle(.secondary)

@@ -1,7 +1,8 @@
 # UI Style Specification
 
-Enigma's interface uses two themes, Paper and Ink, on opaque surfaces, with
-one flat, hand-drawn character for personality. This file is the reference
+Enigma's interface uses two themes, Light (paper) and Dark (graphite), on opaque
+surfaces, with one flat, hand-drawn character for personality. The code calls
+them `.paper` and `.ink`, the names they were first saved under. This file is the reference
 for every screen. The full design record, with the reasoning and the
 interactive mockups, is in
 [docs/design/ui-revamp/README.md](ui-revamp/README.md).
@@ -22,8 +23,8 @@ interactive mockups, is in
 
 ## Themes and color tokens
 
-Appearance is a System / Paper / Ink choice in Settings → General (key
-`enigma.appearance`, default Paper). System follows the Mac. Every window
+Appearance is a System / Light / Dark choice in Settings → General (key
+`enigma.appearance`, default System). System follows the Mac. Every window
 and sheet applies it at its root with `.enigmaTheme(_:)`, which sets the
 palette in the environment and the matching color scheme.
 
@@ -32,34 +33,40 @@ Colors come only from the palette in the environment
 `Enigma/App/EnigmaTheme.swift`. Translucent tokens are the base color at the
 given opacity.
 
-| Token | Paper | Ink | Use |
+| Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `background` | `#F3EEE4` | `#121411` | Window and chat canvas |
-| `sidebar` | `#E8E1D3` | `#0D0F0C` | Sidebar and Settings navigation |
-| `surface` | `#FCFAF5` | `#1A1D19` | Composer, compact panel, cards |
-| `menu` | `#FFFFFF` | `#232721` | Menus and the model picker, always opaque |
-| `userBubble` | `#E6DFD0` | `#21251F` | The person's own messages |
-| `textPrimary` | `#211E19` | `#C8CCBF` | Body text |
-| `textSecondary` | `#5B554A` | `#959B8D` | Supporting text |
-| `textTertiary` | `#827B6D` | `#737968` | Timestamps, placeholders, hints |
-| `hairline` | `#24201A` at 10% | `#C8CCBF` at 8% | Row dividers |
-| `border` | `#24201A` at 18% | `#C8CCBF` at 15% | Window, card, and menu edges |
-| `hover` | `#24201A` at 5% | `#C8CCBF` at 5% | Hover fill |
-| `accent` | `#3F5A12` | `#7E9C6B` | Send, primary buttons, switches |
-| `onAccent` | `#F5F8EA` | `#0F160B` | Text and icons on `accent` |
-| `accentText` | `#4A6A14` | `#9CB687` | Command names, selection dots, links, the What's new? label |
-| `characterBody` | `#C3DE5E` | `#8FAA6A` | Character fill |
-| `characterInk` | `#211E19` | `#BFC3B3` | Character outline, legs, antenna |
-| `warning` | `#E0A33B` | `#E0A33B` | The character's error state |
-| `contextHigh` | `#B8800F` | `#E0A33B` | The context ring from 70% (3:1 on `surface`) |
-| `contextFull` | `#B3261E` | `#E06C5F` | The context ring from 90% |
-| `contextTrack` | `#24201A` at 14% | `#C8CCBF` at 16% | The context ring's unfilled part |
-| `codeKeyword` | `#8A3B6E` | `#C09AB6` | Code keywords; terminal commands |
-| `codeString` | `#3F6B1A` | `#A7BF86` | Code strings; terminal paths |
-| `codeNumber` | `#A04A12` | `#D2A57E` | Code numbers |
-| `codeComment` | `#6E685C` | `#828879` | Code comments |
-| `codeType` | `#1D6375` | `#88B8AE` | Code types; terminal flags |
-| `codeVariable` | `#3A4FA0` | `#A6B0D6` | Code variables, JSON keys, CSS properties |
+| `background` | `#F3EEE4` | `#151716` | Window and chat canvas |
+| `sidebar` | `#E8E1D3` | `#0F1110` | Sidebar and Settings navigation |
+| `surface` | `#FCFAF5` | `#212524` | Composer, compact panel, cards |
+| `menu` | `#FFFFFF` | `#2C302F` | Menus and the model picker, always opaque |
+| `userBubble` | `#E6DFD0` | `#2B2F2D` | The person's own messages |
+| `textPrimary` | `#211E19` | `#ECEEEA` | Body text |
+| `textSecondary` | `#5B554A` | `#AEB4AE` | Supporting text |
+| `textTertiary` | `#827B6D` | `#949A94` | Timestamps, placeholders, hints |
+| `hairline` | `#24201A` at 10% | `#ECEEEA` at 9% | Row dividers |
+| `border` | `#24201A` at 18% | `#ECEEEA` at 16% | Window, card, and menu edges |
+| `hover` | `#24201A` at 5% | `#ECEEEA` at 6% | Hover fill |
+| `accent` | `#3F5A12` | `#C6E85A` | Send, primary buttons, switches |
+| `onAccent` | `#F5F8EA` | `#14180A` | Text and icons on `accent` |
+| `accentText` | `#4A6A14` | `#C3DF6E` | Command names, selection dots, links, the What's new? label |
+| `characterBody` | `#C3DE5E` | `#A6C83E` | Character fill |
+| `characterInk` | `#211E19` | `#ECEFE6` | Character outline, legs, antenna |
+| `warning` | `#E0A33B` | `#E8A93A` | The character's error state |
+| `contextHigh` | `#B8800F` | `#E8A93A` | The context ring from 70% (3:1 on `surface`) |
+| `contextFull` | `#B3261E` | `#F28478` | The context ring from 90% |
+| `contextTrack` | `#24201A` at 14% | `#ECEEEA` at 17% | The context ring's unfilled part |
+| `codeKeyword` | `#8A3B6E` | `#D9A3CC` | Code keywords; terminal commands |
+| `codeString` | `#3F6B1A` | `#B4D480` | Code strings; terminal paths |
+| `codeNumber` | `#A04A12` | `#E3B083` | Code numbers |
+| `codeComment` | `#6E685C` | `#949A94` | Code comments |
+| `codeType` | `#1D6375` | `#8CC6D6` | Code types; terminal flags |
+| `codeVariable` | `#3A4FA0` | `#B2BCF0` | Code variables, JSON keys, CSS properties |
+| `controlEdge` | `#857E6E` | `#747A74` | The edge of an outlined button, a field and a switch that's off (3:1) |
+| `statusLocal` | `#4A6A14` | `#C3DF6E` | ● and the words for this Mac |
+| `statusCloud` | `#1F5C99` | `#8FBFF0` | ○ and the words for the cloud |
+| `success` | `#4A6A14` | `#C3DF6E` | ● and the words for what's on or done |
+| `attention` | `#87560A` | `#EBB24A` | `!` for something a rule or a setting stopped, or that waits for the person |
+| `error` | `#B3261E` | `#F68F83` | `!` for something that failed |
 
 Rules:
 
@@ -70,6 +77,11 @@ Rules:
   `code…` tokens at 4.5:1 on `surface`, where code blocks sit.
 - Use at most one `accent`-filled control per view: Send in the composer, the
   primary button on a step or card. Every other button is outlined or text.
+- The five meaning colors go on a glyph and at most the short words beside it
+  (`● local`, `○ cloud`, `● connected`), never on a card, a button or a whole
+  sentence. A sentence after `!` stays `textPrimary`. The glyph and the words
+  always say it too, so nothing depends on seeing the color. A failure is
+  `error`; a limit, a missing permission or a file rule is `attention`.
 - Never hard-code a color, and never use a material, `glassEffect`, blur,
   gradient, or glow.
 
@@ -159,7 +171,7 @@ glyph is Stop, on the solid Send button.
   longer explanation is behind an ⓘ popover beside the title. Rarely needed
   rows are under the page's **› Advanced** disclosure. Settings uses SF Pro
   only, no monospace, apart from key caps and commands to paste. Appearance is
-  a System / Paper / Ink text control, never pill segments. Cards are drawn by
+  a System / Light / Dark text control, never pill segments. Cards are drawn by
   `.settingsCards(inset:)` from marks rows leave behind, so pages stay flat
   lists of headings, rows and closing hairlines.
 - **Welcome.** The character large on the first step, then a pinned header
@@ -241,7 +253,7 @@ Swift code. Regenerate the committed icons with `scripts/generate-app-icons.sh`.
   instantly. Screens cross-fade instead of sliding.
 - **Reduce Transparency:** nothing changes, because every surface is opaque.
 - **Increase Contrast:** hairlines and borders use the `border` token at
-  three times its opacity (`EnigmaEdge`), which is 3:1, and `textTertiary` is
+  three times its opacity (`EnigmaEdge`), which is 3:1, control edges use `textSecondary`, and `textTertiary` is
   drawn as `textSecondary`.
 - **VoiceOver:** the character is one element labeled "Enigma" that announces
   its state. It is never a control. `SpokenStatus` says what happens away from
@@ -253,7 +265,8 @@ Swift code. Regenerate the committed icons with `scripts/generate-app-icons.sh`.
 
 ## Screenshots
 
-`EnigmaSnapshot` in the test target renders a view in Paper and Ink when
+`EnigmaSnapshot` in the test target renders a view in Light and Dark when
 `ENIGMA_SNAPSHOT_DIR` is set (pass it to the test host as
-`TEST_RUNNER_ENIGMA_SNAPSHOT_DIR`). The current set of every screen is in
-[docs/design/ui-revamp/screenshots/phase-10/](ui-revamp/screenshots/phase-10/).
+`TEST_RUNNER_ENIGMA_SNAPSHOT_DIR`). The last full set, in
+[docs/design/ui-revamp/screenshots/phase-10/](ui-revamp/screenshots/phase-10/),
+is from before the dark theme turned charcoal.

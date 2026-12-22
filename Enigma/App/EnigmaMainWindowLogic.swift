@@ -33,7 +33,9 @@ struct ChatRouteStatus: Equatable {
     case busy
     /// Something needed is missing, like a model or a sign-in.
     case missing
-    /// The route can't run as chosen, or the last request failed.
+    /// The route can't run as chosen: a limit, not a failure.
+    case limit
+    /// The last request failed.
     case problem
   }
 
@@ -49,8 +51,9 @@ struct ChatRouteStatus: Equatable {
   let kind: Kind
   let text: String
   var action: Action?
-  /// Room for a provider's whole explanation when something failed.
-  var lineLimit: Int { kind == .problem ? 6 : 2 }
+  /// Whether the text explains why something didn't or can't run, so it's shown in full.
+  var isExplanation: Bool { kind == .problem || kind == .limit }
+  var lineLimit: Int { isExplanation ? 6 : 2 }
 
   /// A running request: its phase, like `Preparing…`, and its name, like `Local · Qwen`.
   struct Request: Equatable {
@@ -136,7 +139,7 @@ struct ChatRouteStatus: Equatable {
       return ChatRouteStatus(kind: .missing, text: text, action: .openSettings)
     }
     guard context.isCloudConfigured else {
-      return ChatRouteStatus(kind: .problem, text: context.cloudCompatibility.message, action: .openModelSettings)
+      return ChatRouteStatus(kind: .limit, text: context.cloudCompatibility.message, action: .openModelSettings)
     }
     switch context.state {
     case .preparing, .refiningSearch, .searching:
@@ -170,7 +173,7 @@ struct ChatRouteStatus: Equatable {
                                text: "Auto · \(route.mode.displayName) · \(decision.modelDisplayName ?? route.modelID)")
       }
       if let limitation = decision.limitation {
-        return ChatRouteStatus(kind: .problem, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
+        return ChatRouteStatus(kind: .limit, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
       }
     }
     if let name = context.localModelName, !context.hasAutoCloud {
@@ -189,6 +192,7 @@ struct ChatRouteStatus: Equatable {
     case .ready: .on
     case .busy: .busy
     case .missing: .off
+    case .limit: .attention
     case .problem: .problem
     }
   }
@@ -209,6 +213,8 @@ enum ComposerRouteIndicator: Equatable {
   case local
   case cloud
 
+  init(_ mode: ChatMode) { self = mode == .cloud ? .cloud : .local }
+
   /// The running request's route wins. Auto shows its latest decision, then
   /// whichever route it can use. Nil when no route can run.
   static func make(mode: ChatMode, requestMode: ChatMode?, autoDecisionMode: ChatMode?,
@@ -224,7 +230,9 @@ enum ComposerRouteIndicator: Equatable {
     }
   }
 
-  var text: String { self == .local ? "● local" : "○ cloud" }
+  var glyph: String { self == .local ? "●" : "○" }
+  var text: String { glyph + (self == .local ? " local" : " cloud") }
+  func color(in palette: EnigmaPalette) -> EnigmaColor { self == .local ? palette.statusLocal : palette.statusCloud }
   var accessibilityLabel: String { self == .local ? "Runs on this Mac" : "Runs in the cloud" }
 
   /// The line under the docked composer. With no route to run, the general line.

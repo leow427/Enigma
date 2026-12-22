@@ -166,7 +166,8 @@ struct TourDocumentView: View {
           }
           .opacity(replaced ? 0 : 1)
         Text(TourScene.revised)
-          .background(palette.accent.color.opacity(0.22).padding(-2))
+          // The pretend document is white in either look.
+          .background(EnigmaPalette.paper.accent.color.opacity(0.22).padding(-2))
           .opacity(replaced ? 1 : 0)
       }
       .animation(.easeInOut(duration: 0.35), value: replaced)

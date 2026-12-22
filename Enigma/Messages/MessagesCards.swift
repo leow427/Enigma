@@ -152,7 +152,7 @@ struct MessagesIssueCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      EnigmaStatusLine(.problem, issue.message)
+      EnigmaStatusLine(issue.pane == nil ? .problem : .attention, issue.message)
       HStack(spacing: 8) {
         if let pane = issue.pane {
           Button(pane.settingsButtonTitle) { openSettings(pane) }

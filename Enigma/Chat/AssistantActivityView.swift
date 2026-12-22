@@ -63,7 +63,7 @@ struct AssistantActivityView: View {
       }
     } label: {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
-        Text(status.glyph).fontWeight(status == .problem ? .bold : .regular)
+        Text(status.glyph).fontWeight(status.isSentence ? .bold : .regular)
           .foregroundStyle(status.color(in: palette).color)
         Text(activity.status)
           .foregroundStyle((isHovered ? palette.textPrimary : palette.textSecondary).color)

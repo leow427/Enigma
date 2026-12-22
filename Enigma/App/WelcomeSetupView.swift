@@ -415,7 +415,7 @@ struct WelcomeSetupView: View {
       .padding(.top, 14)
       if let line = WelcomeSetup.modelLine(hasModel: chat.installedModel != nil || cloud.isConfigured,
                                            operation: chat.modelOperation) {
-        EnigmaStatusLine(line.isBusy ? .busy : .problem, line.text).padding(.top, 14)
+        EnigmaStatusLine(line.isBusy ? .busy : .attention, line.text).padding(.top, 14)
       }
       VStack(alignment: .leading, spacing: 4) {
         note("The tour helps you turn on Accessibility, Screen Recording and Full Disk Access, only for what you want.")

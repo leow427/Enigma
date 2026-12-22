@@ -38,15 +38,17 @@ final class EnigmaSettingsTests: XCTestCase {
   // MARK: Appearance setting
 
   @MainActor
-  func testAppearanceDefaultsToPaperAndIsSaved() throws {
+  func testAppearanceFollowsTheMacUntilChosenAndIsSaved() throws {
     let defaults = try makeDefaults()
     let preference = EnigmaAppearancePreference(defaults: defaults)
-    XCTAssertEqual(preference.appearance, .paper, "Enigma starts in Paper")
+    XCTAssertEqual(preference.appearance, .system)
     preference.appearance = .ink
     XCTAssertEqual(defaults.string(forKey: EnigmaAppearancePreference.appearanceKey), "ink")
     XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .ink, "A new launch reads it back")
     defaults.set("sepia", forKey: EnigmaAppearancePreference.appearanceKey)
-    XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .paper, "Unknown values fall back")
+    XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .system, "Unknown values fall back")
+    defaults.set("paper", forKey: EnigmaAppearancePreference.appearanceKey)
+    XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .paper, "An earlier choice is kept")
   }
 
   @MainActor
@@ -79,7 +81,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let controller = SettingsWindowController(contentView: NSView(), appearance: appearance)
     let window = try XCTUnwrap(controller.window)
     defer { window.close() }
-    XCTAssertEqual(window.appearance?.name, .aqua, "Paper by default")
+    XCTAssertNil(window.appearance, "Follows the Mac by default")
     XCTAssertTrue(window.backgroundColor === EnigmaAppearance.windowBackground)
     XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
     XCTAssertEqual(window.titleVisibility, .hidden)
@@ -358,8 +360,8 @@ final class EnigmaSettingsTests: XCTestCase {
   func testAppearanceStartModeAndSwitchesChangeTheirSettings() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
-    try await waitForUI("the appearance control", in: host.view) { host.shows("Appearance: Ink") }
-    try host.press("Appearance: Ink")
+    try await waitForUI("the appearance control", in: host.view) { host.shows("Appearance: Dark") }
+    try host.press("Appearance: Dark")
     try await waitForUI("Ink saved", in: host.view) { fixture.appearance.appearance == .ink }
     XCTAssertEqual(fixture.defaults.string(forKey: EnigmaAppearancePreference.appearanceKey), "ink")
 
@@ -444,7 +446,7 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertFalse(fixture.defaults.bool(forKey: SelectionEditingSettings.privateChatsKey))
     // General doesn't hold it.
     let general = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
-    try await waitForUI("General", in: general.view) { general.shows("Appearance: Ink") }
+    try await waitForUI("General", in: general.view) { general.shows("Appearance: Dark") }
     XCTAssertFalse(general.shows(SelectionEditingSettings.privateChatsTitle))
   }
 
@@ -1111,7 +1113,7 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(Form.connectionStatus(state: .failed("Nope"), hasAPIKey: true),
                    Form.ConnectionStatus(kind: .failed, text: "Nope"))
     XCTAssertEqual(APIKeyRow.status(Form.ConnectionStatus(kind: .failed, text: "x")), .problem)
-    XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.unsupported), .problem)
+    XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.unsupported), .attention)
     XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.compatible), .on)
   }
 
@@ -1375,6 +1377,8 @@ final class EnigmaSettingsTests: XCTestCase {
       selection = SelectionEditingSettings(defaults: defaults)
       location = LocationService(defaults: defaults)
       appearance = EnigmaAppearancePreference(defaults: defaults)
+      // System would follow the appearance of the Mac the tests run on.
+      appearance.appearance = .paper
       updater = AppUpdater(backend: updaterBackend)
       test.addTeardownBlock { @MainActor in
         await chat.stopStreaming()?.value

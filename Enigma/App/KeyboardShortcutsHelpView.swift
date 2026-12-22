@@ -90,7 +90,7 @@ struct KeyboardShortcutsList: View {
       EnigmaNote("Change any shortcut in Settings → Shortcuts.").padding(.top, 10)
       EnigmaNote(KeyboardShortcutsHelp.selectionNote).padding(.top, 6)
       VStack(alignment: .leading, spacing: 8) {
-        EnigmaStatusLine(selectionAccess.isGranted ? .on : .off,
+        EnigmaStatusLine(selectionAccess.isGranted ? .on : .attention,
                          selectionAccess.isGranted ? "accessibility enabled" : "accessibility permission required")
         EnigmaNote(KeyboardShortcutsHelp.accessibilityNote(appName: SelectionAccessibilityAccess.appName))
         Button("Open Accessibility Settings…") { selectionAccess.requestAccess() }
