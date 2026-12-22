@@ -934,7 +934,7 @@ final class BackgroundCompactionTests: XCTestCase {
   func testAFailureKeptOverAModelPickStaysWithItsChat() async throws {
     let ways: [((LocalChatViewModel) -> Void)?] = [nil, { $0.newChat() }, { $0.startGhostChat() }, { $0.startTemporaryChat(context: nil) }]
     for leave in ways {
-      let engine = GatedEngine(replyFails: true, replyWaits: true)
+      let engine = GatedEngine(replyFails: true, replyWaits: true, selectWaits: true)
       let chat = try await chat(engine)
       chat.submit("Now?")
       try await waitUntil { engine.replies == 1 }
@@ -942,6 +942,7 @@ final class BackgroundCompactionTests: XCTestCase {
       await engine.replyGate.open()
       try await waitUntil { chat.pendingModelID == nil && chat.state == .preparing }
       leave?(chat)
+      await engine.selectGate.open()
       try await waitUntil { !chat.isBusy }
       XCTAssertEqual(chat.failure != nil, leave == nil)
     }
@@ -1099,10 +1100,11 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
   let model = LocalModel(id: "gated", displayName: "Gated", fileURL: URL(fileURLWithPath: "/tmp/gated.gguf"))
   let summaryGate = Gate()
   let replyGate = Gate()
+  let selectGate = Gate()
   let other = LocalModel(id: "other", displayName: "Other", fileURL: URL(fileURLWithPath: "/tmp/other.gguf"))
   private var unloadCount = 0
   var unloads: Int { lock.withLock { unloadCount } }
-  private let summaryFails: Bool, replyFails: Bool, replyWaits: Bool
+  private let summaryFails: Bool, replyFails: Bool, replyWaits: Bool, selectWaits: Bool
   private let lock = NSLock()
   private var recorded: [LocalModelRequest] = []
   var requests: [LocalModelRequest] { lock.withLock { recorded } }
@@ -1111,9 +1113,10 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
 
   private let reply: String
 
-  init(reply: String = "Reply.", summaryFails: Bool = false, replyFails: Bool = false, replyWaits: Bool = false) {
+  init(reply: String = "Reply.", summaryFails: Bool = false, replyFails: Bool = false, replyWaits: Bool = false,
+       selectWaits: Bool = false) {
     self.reply = reply
-    (self.summaryFails, self.replyFails, self.replyWaits) = (summaryFails, replyFails, replyWaits)
+    (self.summaryFails, self.replyFails, self.replyWaits, self.selectWaits) = (summaryFails, replyFails, replyWaits, selectWaits)
   }
 
   private static func summarizes(_ request: LocalModelRequest) -> Bool {
@@ -1123,7 +1126,7 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
   func installedModels() async -> [LocalModel] { [model, other] }
-  func selectModel(id: String) async throws {}
+  func selectModel(id: String) async throws { if selectWaits { await selectGate.wait() } }
   func download(_ model: LocalModelDescriptor,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     throw LocalInferenceError.noModelInstalled
