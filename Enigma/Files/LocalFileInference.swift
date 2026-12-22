@@ -9,8 +9,8 @@ enum LocalFileRuntime {
       ?? first(LocalFileRuntimeSetup.olderExecutables(in: tools)) ?? first(system)
   }
 
-  /// Whether an up-to-date server Enigma installed can run it. One from Homebrew may be any version,
-  /// so Settings still offers Enigma's own, as it does over an older one.
+  /// Whether today's server, or the one an installed model came with, can run it. One from Homebrew may
+  /// be any version, so Settings still offers Enigma's own, as it does over older file tools.
   static func hasOwnRuntime(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
     (first(own(model, environment)) ?? first(ofInstalledModels())) != nil
   }

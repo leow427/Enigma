@@ -99,7 +99,18 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
   var isMixtureOfExperts: Bool { self == .gemma4A4B || self == .qwen36_35BA3B }
 
   /// Ternary weights run on different kernels, so their speed never calibrates ordinary packages, or the reverse.
-  var isTernary: Bool { self == .bonsai2_4B || self == .bonsai2_9B || self == .bonsai2_27B }
+  var isTernary: Bool { ternaryPace != nil }
+
+  /// Tokens per second × billions of parameters, for each GB/s of memory bandwidth. Ordinary answers
+  /// on a 24 GB M5 Pro at 267 GB/s ran at 115, 72 and 23 tokens per second (2026-12-22).
+  var ternaryPace: Double? {
+    switch self {
+    case .bonsai2_4B: 2.0
+    case .bonsai2_9B: 2.6
+    case .bonsai2_27B: 2.4
+    default: nil
+    }
+  }
 
   /// Whether the model chooses Enigma's tools itself on every turn (F32). Every
   /// quantization of a family shares it. Families outside the catalogue stay off,

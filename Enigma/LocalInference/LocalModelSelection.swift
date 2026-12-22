@@ -318,9 +318,6 @@ enum LocalModelSelector {
 
   static let denseEfficiency = 0.75
   static let mixtureEfficiency = 0.45
-  /// Unpacking ternary weights takes time too: the three Bonsai models measured 0.41 to 0.54 on an
-  /// M5 Pro (2026-12-22).
-  static let ternaryEfficiency = 0.5
   static let promptFactor = 1.3
 
   /// GB/s: the measured bandwidth when present (measured in the current power
@@ -343,28 +340,37 @@ enum LocalModelSelector {
     return latest(kind.filter { $0.architecture == model.architecture }) ?? latest(kind)
   }
 
-  /// Decode is memory-bound: bandwidth × efficiency ÷ active weight bytes. A
-  /// benchmark on this Mac replaces the starting efficiency and prompt factor.
+  /// Decode is memory-bound: bandwidth × efficiency ÷ active weight bytes. Ternary weights also
+  /// take time to unpack, so those models go by their measured pace. A benchmark on this Mac
+  /// replaces the starting efficiency or pace, and the prompt factor.
   static func estimate(_ model: LocalModelDescriptor, hardware: LocalHardwareProfile,
                        calibration benchmarks: [LocalModelBenchmark]) -> (speed: Double, ttft: Double) {
     let bandwidth = bandwidth(for: hardware)
-    let isTernary = model.resolvedProfile?.isTernary ?? false
-    var efficiency = model.isMixtureOfExperts ? mixtureEfficiency : isTernary ? ternaryEfficiency : denseEfficiency
+    let parameters = model.resolvedActiveParameterBillions
+    let pace = model.resolvedProfile?.ternaryPace
+    var decode: Double
+    if let pace {
+      decode = bandwidth * pace / parameters
+    } else {
+      let efficiency = model.isMixtureOfExperts ? mixtureEfficiency : denseEfficiency
+      decode = bandwidth * 1e9 * efficiency / model.activeWeightBytes
+    }
     var factor = promptFactor
     if let run = calibration(for: model, from: benchmarks) {
-      // Ternary packings hold the same weights in files of different sizes and run about equally
-      // fast, so a run of one stands for a model of its size, not for its bytes.
-      let bytes = isTernary
-        ? run.calibrationActiveParameterBillions / model.resolvedActiveParameterBillions * model.activeWeightBytes
-        : run.calibrationActiveWeightBytes
-      efficiency = run.metrics.generationTokensPerSecond * bytes / (bandwidth * 1e9)
+      let measured = run.metrics.generationTokensPerSecond
+      if let pace, let runPace = run.calibrationProfile?.ternaryPace {
+        // How this Mac compares with the one the paces are from. It goes by parameters because a
+        // model's packings hold the same weights and run about as fast, in files of different sizes.
+        decode = measured * run.calibrationActiveParameterBillions / runPace * pace / parameters
+      } else {
+        decode = measured * run.calibrationActiveWeightBytes / model.activeWeightBytes
+      }
       // A short benchmark prompt understates prompt speed, so a run may only
       // raise the prior; an exact measurement of the package still wins.
       factor = max(promptFactor,
                    run.metrics.promptTokensPerSecond * run.calibrationActiveParameterBillions / (bandwidth * 7))
     }
-    let decode = bandwidth * 1e9 * efficiency / model.activeWeightBytes
-    let prompt = factor * bandwidth * 7 / model.resolvedActiveParameterBillions
+    let prompt = factor * bandwidth * 7 / parameters
     return (decode, 256 / max(1, prompt) + 1 / max(0.1, decode))
   }
 }

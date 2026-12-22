@@ -251,6 +251,9 @@ final class LocalVisionTests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)
     XCTAssertEqual(LocalFileRuntime.executable(for: imported, environment: [:], tools: tools)?.path, server.path)
     XCTAssertFalse(LocalFileRuntime.hasOwnRuntime(for: imported, environment: [:]), "Settings still offers Install")
+    let current = ["AI_SPOTLIGHT_LLAMA_SERVER_PATH": "/bin/echo"]
+    XCTAssertEqual(LocalFileRuntime.executable(for: imported, environment: current, tools: tools)?.path, "/bin/echo",
+                   "The older one is only for when there is no other")
   }
 
   /// Text models reach the server by another list of arguments.

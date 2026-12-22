@@ -199,7 +199,8 @@ final class LocalModelEstimateTests: XCTestCase {
     XCTAssertEqual(try estimate("qwen3.5-4b-q8_0", [bonsai]).speed, try estimate("qwen3.5-4b-q8_0").speed)
     XCTAssertEqual(try estimate("qwen3.5-4b-q8_0", [bonsai, twelveQAT]).speed, 51.61, accuracy: 0.01)
     XCTAssertEqual(try estimate("bonsai-2-4b-q2_0", [twelveQAT]).speed, try estimate("bonsai-2-4b-q2_0").speed)
-    XCTAssertEqual(try estimate("bonsai-2-9b-q2_0", [bonsai, twelveQAT]).speed, 110 * 4.66 / 9.65, accuracy: 0.01)
+    XCTAssertEqual(try estimate("bonsai-2-9b-q2_0", [bonsai, twelveQAT]).speed, 110 * (4.66 / 2.0) * (2.6 / 9.65),
+                   accuracy: 0.01)
     // The smaller file holds the same weights, so a check of the larger one carries over as it is.
     let smaller = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == bonsai.modelID })
     XCTAssertEqual(LocalModelSelector.estimate(smaller, hardware: ownersMac, calibration: [bonsai]).speed, 110, accuracy: 0.01)
@@ -209,7 +210,29 @@ final class LocalModelEstimateTests: XCTestCase {
   func testTernaryStartingEstimatesAreNearTheMeasuredSpeeds() throws {
     for (model, measured) in zip(LocalModelManifest.bundled.models, [115.0, 72, 23]) {
       let speed = LocalModelSelector.estimate(model, hardware: ownersMac, calibration: []).speed
-      XCTAssertEqual(speed, measured, accuracy: measured * 0.25, model.id)
+      XCTAssertEqual(speed, measured, accuracy: measured * 0.02, model.id)
+    }
+  }
+
+  /// A 24 GB Mac at 100 GB/s is offered the 9B and one at 120 GB/s the 27B, and checking a model that
+  /// runs as expected doesn't change that.
+  func testAnExpectedCheckKeepsEveryPick() throws {
+    for (bandwidth, recommended) in [(100 * 0.87, "Bonsai 2 9B"), (120 * 0.87, "Bonsai 2.5 27B")] {
+      var mac = ownersMac
+      mac.measuredBandwidth = bandwidth
+      func starting(_ model: LocalModelDescriptor) -> Double {
+        LocalModelSelector.estimate(model, hardware: mac, calibration: []).speed
+      }
+      for checked in LocalModelManifest.bundled.models {
+        let run = record(id: checked.id, architecture: checked.architecture, bytes: checked.expectedByteCount,
+                         parameters: checked.parameterBillions, speed: starting(checked), prompt: 100,
+                         build: LocalVisionRuntime.build, recordedAt: .now - 60, checksum: checked.checksumSHA256)
+        let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac, measurements: [run])
+        XCTAssertEqual(recs.recommended?.model.displayName, recommended, "\(checked.id) at \(bandwidth)")
+        for assessment in recs.assessments {
+          XCTAssertEqual(assessment.tokensPerSecond, starting(assessment.model), accuracy: 0.001, assessment.id)
+        }
+      }
     }
   }
 

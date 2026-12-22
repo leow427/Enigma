@@ -93,7 +93,7 @@ final class LocalModelCatalogueTests: XCTestCase {
     let expected: [(Int, Double, String?, String?, String?)] = [
       (8, 68, "Bonsai 2 4B", nil, nil), (8, 100, "Bonsai 2 4B", nil, nil),
       (16, 68, "Bonsai 2 9B", nil, nil), (16, 120, "Bonsai 2 9B", "Bonsai 2 4B", "Bonsai 2.5 27B"),
-      // The 27B would write 7.4 tok/s at 100 GB/s, below the 8 a reply can be followed at.
+      // The 27B would write 7.5 tok/s at 100 GB/s, below the 8 a reply can be followed at.
       (24, 68, "Bonsai 2 9B", nil, nil), (24, 100, "Bonsai 2 9B", "Bonsai 2 4B", nil),
       (24, 120, "Bonsai 2.5 27B", "Bonsai 2 4B", nil),
       (24, 307, "Bonsai 2.5 27B", "Bonsai 2 9B", nil), (36, 150, "Bonsai 2.5 27B", "Bonsai 2 4B", nil),
@@ -436,14 +436,14 @@ final class LocalModelCatalogueTests: XCTestCase {
   func testExpectedPicksFromTheWiderCatalogue() {
     let expected: [(Int, Double, String?, String?, String?)] = [
       // The best usable Bonsai is Recommended even when it misses the speed bar:
-      // Bonsai 2 4B reaches 24.4 tok/s here, but its first token takes over 2 s.
+      // Bonsai 2 4B reaches 25.4 tok/s here, but its first token takes over 2 s.
       (8, 68, "bonsai-2-4b-q2_0", nil, nil),
       (8, 100, "bonsai-2-4b-q2_0", nil, nil),
-      // Bonsai 2 27B doesn't fit 16 GB. Bonsai 2 4B (43 tok/s) is twice as fast
-      // as Bonsai 2 9B (20.4); Qwen3.5 9B IQ4_XS (12.96) ranks above 12.5 but is slow.
+      // Bonsai 2 27B doesn't fit 16 GB. Bonsai 2 4B (44.8 tok/s) is 1.6 times as
+      // fast as Bonsai 2 9B (28.1); Qwen3.5 9B IQ4_XS (12.96) ranks above 12.5 but is slow.
       (16, 120, "bonsai-2-9b-q2_0", "bonsai-2-4b-q2_0", "qwen3.5-9b-iq4_xs"),
       // Below 8 tok/s Bonsai 2 27B isn't usable, so Bonsai 2 9B is Recommended.
-      (24, 68, "bonsai-2-9b-q2_0", "qwen3.5-2b-q8_0", "qwen3.5-9b-iq4_xs"),
+      (24, 68, "bonsai-2-9b-q2_0", nil, "qwen3.5-9b-iq4_xs"),
       (24, 100, "bonsai-2-9b-q2_0", "bonsai-2-4b-q2_0", "gemma-4-12b-iq4_xs"),
       (24, 307, "bonsai-2-27b-q2_0", "bonsai-2-9b-q2_0", nil),
       // Qwen3.8 27B IQ4_XS (26.88) still ranks above Bonsai 2 27B (26), so it's Smarter.
@@ -451,9 +451,9 @@ final class LocalModelCatalogueTests: XCTestCase {
       (36, 150, "bonsai-2-27b-q2_0", "bonsai-2-4b-q2_0", nil),
       // Qwen3.8 27B's fast size is 3-bit (23.8), but its slower IQ4_XS (26.88) is Smarter.
       (64, 460, "bonsai-2-27b-q2_0", "bonsai-2-9b-q2_0", "qwen3.8-27b-iq4_xs"),
-      // Bonsai 2 27B decodes at 35 tok/s; Qwen3.8 27B Q5_K_M is fast too but ranks
-      // higher (27.72 above 26), so it's Smarter.
-      (128, 614, "bonsai-2-27b-q2_0", "bonsai-2-9b-q2_0", "qwen3.8-27b-q5_k_m"),
+      // Bonsai 2 27B decodes at 46 tok/s, so no Faster is offered; Qwen3.8 27B
+      // Q5_K_M is fast too but ranks higher (27.72 above 26), so it's Smarter.
+      (128, 614, "bonsai-2-27b-q2_0", nil, "qwen3.8-27b-q5_k_m"),
     ]
     for (memory, bandwidth, recommended, faster, smarter) in expected {
       let recs = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: mac(memoryGiB: memory, publishedBandwidth: bandwidth))
@@ -466,18 +466,18 @@ final class LocalModelCatalogueTests: XCTestCase {
 
   func testOwnersMacRecommendsBonsai2_27BOverTheWiderCatalogue() throws {
     let recs = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac)
-    // Bonsai 2 27B fits at 9.69 GiB and decodes at 17.5 tok/s; its first token
-    // takes 2.99 s, but the best usable Bonsai is Recommended anyway.
+    // Bonsai 2 27B fits at 9.69 GiB and decodes at 23.1 tok/s; its first token
+    // takes 2.97 s, but the best usable Bonsai is Recommended anyway.
     let recommended = try XCTUnwrap(recs.recommended)
     XCTAssertEqual(recommended.id, "bonsai-2-27b-q2_0")
-    XCTAssertEqual(recommended.tokensPerSecond, 17.51, accuracy: 0.01)
-    XCTAssertEqual(recommended.timeToFirstToken, 2.99, accuracy: 0.01)
+    XCTAssertEqual(recommended.tokensPerSecond, 23.05, accuracy: 0.01)
+    XCTAssertEqual(recommended.timeToFirstToken, 2.97, accuracy: 0.01)
     XCTAssertFalse(recommended.isFast)
     XCTAssertEqual(recommended.fit, .excellent)
     XCTAssertEqual(Double(recommended.model.estimatedRuntimeMemory) / Double(gib), 9.69, accuracy: 0.01)
     XCTAssertEqual(Double(ownersMac.inferenceMemoryBudget) / Double(gib), 14.21, accuracy: 0.01)
     XCTAssertEqual(recs.faster?.id, "bonsai-2-9b-q2_0")
-    XCTAssertEqual(recs.faster?.tokensPerSecond ?? 0, 52.22, accuracy: 0.01)
+    XCTAssertEqual(recs.faster?.tokensPerSecond ?? 0, 71.94, accuracy: 0.01)
     // Nothing that fits ranks above 26: Qwen3.8 27B's 3-bit candidate is 23.8.
     XCTAssertNil(recs.smarter)
     // A Bonsai Recommended is a choice, not a best-available fallback.
@@ -506,8 +506,8 @@ final class LocalModelCatalogueTests: XCTestCase {
     let calibrated = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac, measurements: runs)
     let calibratedRecommended = try XCTUnwrap(calibrated.recommended)
     XCTAssertEqual(calibratedRecommended.id, "bonsai-2-27b-q2_0")
-    XCTAssertEqual(calibratedRecommended.tokensPerSecond, 17.51, accuracy: 0.01)
-    XCTAssertEqual(calibratedRecommended.timeToFirstToken, 2.99, accuracy: 0.01)
+    XCTAssertEqual(calibratedRecommended.tokensPerSecond, 23.05, accuracy: 0.01)
+    XCTAssertEqual(calibratedRecommended.timeToFirstToken, 2.97, accuracy: 0.01)
     XCTAssertEqual(try XCTUnwrap(calibrated.assessments.first { $0.id == "gemma-4-12b-q5_k_m" }).tokensPerSecond,
                    27.50, accuracy: 0.01)
 
@@ -521,7 +521,7 @@ final class LocalModelCatalogueTests: XCTestCase {
       metrics: LocalBenchmarkMetrics(timeToFirstToken: 1.6, generationTokensPerSecond: 26,
         promptTokensPerSecond: 160, peakMemoryBytes: 9_000_000_000, promptTokenCount: 140,
         generatedTokenCount: 64, modelLoadSeconds: 4),
-      predictedTokensPerSecond: 17.51, predictedTimeToFirstToken: 2.99)
+      predictedTokensPerSecond: 23.05, predictedTimeToFirstToken: 2.97)
     let promoted = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac, measurements: runs + [measured])
     XCTAssertEqual(promoted.recommended?.id, "bonsai-2-27b-q2_0")
     XCTAssertTrue(promoted.recommended?.isMeasured ?? false)

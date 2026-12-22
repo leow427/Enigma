@@ -20,8 +20,9 @@ Every picker shows the same three choices for this Mac, in this order:
   1.5 times as fast as Recommended. It's offered only while Recommended is under
   40 tokens per second; above that Recommended already feels instant.
 - **smarter, slower replies**: a model that ranks above Recommended but is slower.
-  Today that is only Bonsai 2.5 27B on 16 GB Macs, and some with 18 GB, where it
-  fits but leaves other apps little room. See [Ranked quality](#ranked-quality).
+  Today that is only Bonsai 2.5 27B, on 16 GB Macs (and some with 18 GB) from about
+  110 GB/s, where it fits but leaves other apps little room. See
+  [Ranked quality](#ranked-quality).
 
 Empty roles are left out, and a best-available Recommended is offered alone. A
 Bonsai Recommended is tagged **recommended** even when it misses the speed
@@ -276,7 +277,7 @@ goes to the cloud; it unloads a minute later, as after any turn.
 
 ### How the three models did
 
-Measured 2026-12-22 on a 24 GB M5 Pro with b11734, through Enigma's own tool loop
+Measured 2026-12-22 on a 24 GB M5 Pro with the larger `Q2_0` files on b11734, through Enigma's own tool loop
 on invented prompts (`NativeToolsEvalTests` holds the 72 tool prompts). "Tool" is
 strict: the first tool a model chooses has to be the expected one.
 
@@ -384,11 +385,10 @@ Recommended Bonsai 2 9B (12.5).
 
 When Recommended is a 3-bit package (factor under 0.96), Smarter also
 considers its own family's smallest usable package of IQ4_XS or better,
-ranked with the other candidates. A fast family never offers that 4-bit size
-otherwise: on a 64 GB Mac at about 400 GB/s measured, Bonsai 2 27B is
-Recommended (26.0, 39.4 tok/s, first token in 1.98 s); Qwen3.8 27B's candidate
-is its fast IQ3_S (23.8), so its IQ4_XS (26.88, 21.1 tok/s, which misses a
-2-second first token by milliseconds) gets no role and there is no Smarter.
+ranked with the other candidates. Above a Bonsai Recommended, it considers every
+family's: on a 64 GB Mac at about 400 GB/s measured, Bonsai 2 27B is Recommended
+(26.0, 34.5 tok/s) and Qwen3.8 27B's candidate is its fast IQ3_S (23.8), but its
+IQ4_XS (26.88, 21.1 tok/s) ranks higher and is Smarter.
 
 `LocalModelRecommendations.roles` holds the non-empty roles in order; Settings,
 Welcome (`WelcomeSetup.choices`) and the ⌘K sheet all render it, so every picker
@@ -466,9 +466,13 @@ minimum Mac memory is its estimate.
 - **Decode** = bandwidth × efficiency ÷ active weight bytes. Active weight bytes
   are the file size × active ÷ total parameters: the whole file for a dense
   model, the active experts for a mixture of experts, and the effective
-  parameters for a Gemma E-model. The starting efficiency is 0.5 for ternary
-  models, which is every model in today's catalogue, 0.75 for other dense models
-  and 0.45 for mixture-of-experts models.
+  parameters for a Gemma E-model. The starting efficiency is 0.75 for dense
+  models and 0.45 for mixture-of-experts models.
+- **Decode of ternary models**, which is every model in today's catalogue, =
+  bandwidth × pace ÷ parameters (billions), with a pace measured for each
+  (`LocalMultimodalProfile.ternaryPace`): 2.0 for the 4B, 2.6 for the 9B and 2.4 for
+  the 27B. Unpacking the weights takes time too, so the file's size alone would
+  promise more than they reach.
 - **Prompt** = 1.3 × bandwidth × 7 ÷ active parameters (billions).
 - **First token** = 256 ÷ prompt speed + 1 ÷ decode speed.
 - **Calibration.** The latest applicable benchmark on this Mac of the same kind
@@ -476,8 +480,8 @@ minimum Mac memory is its estimate.
   efficiency, with no cap;
   a benchmark of the same architecture is preferred. It may only raise the
   prompt factor above 1.3, because the check's short prompt understates prompt
-  speed. Between ternary models it goes by parameters instead of bytes, because
-  their packings hold the same weights in files of different sizes.
+  speed. Between ternary models it scales their paces, so checking one that runs as
+  expected leaves the others' estimates as they were.
   Calibration uses benchmarks recorded on this hardware, in the current power
   mode, within 90 days, on any runtime build, because efficiency belongs to the
   Mac. Benchmarks of packages that left the catalogue still count; imported
@@ -612,7 +616,7 @@ The three Bonsai packages also get `--cache-type-k q8_0 --cache-type-v q8_0
 the chat's memory in 8 bits instead of 16. The last guesses the next words from text
 already in the chat and keeps the guesses the model agrees with, so it needs no second
 model and doesn't change what the model would say. Measured 2026-12-22 on a 24 GB M5
-Pro with 32K tokens of context:
+Pro with 32K tokens of context, with the larger `Q2_0` files on llama.cpp b11734:
 
 | | Bonsai 2 4B | Bonsai 2 9B | Bonsai 2.5 27B |
 |---|---|---|---|
@@ -628,7 +632,7 @@ drop those pages when another app needs the room. Drafting then adds up to about
 as a chat grows, less than the cache saves. The tool, message and file scores above were
 taken without these options; with them the 4B and 9B gave the same verdict on every tool
 prompt and file, and the 4B missed one more of 16 sends (it wrote the message out instead
-of sending it).@@27@@
+of sending it).
 
 Options that didn't help: a smaller `--ubatch-size` saves about 10 MB. `ngram-mod` made
 ordinary answers about 10% slower. A context of 8K instead of 32K saves 770 to 1,540 MB
@@ -731,10 +735,9 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
   purely limited by memory bandwidth. I-quants cost more to decode, so their
   estimates may be optimistic until that package's own **Check performance**
   runs.
-- The ternary models' starting efficiency comes from one Mac, a 24 GB M5 Pro
-  (267 GB/s measured), where the three ran at 0.41 to 0.54. The estimate there is
-  within 25% of each, too high for the 4B and too low for the other two. Chips that
-  differ more are unknown until **Check performance** runs. Ternary packages run on
+- The ternary models' paces come from one Mac, a 24 GB M5 Pro (267 GB/s
+  measured), where ordinary answers ran at 115, 72 and 23 tokens per second. How other
+  chips compare is unknown until **Check performance** runs. Ternary packages run on
   their own kernels, so a Bonsai benchmark calibrates only other Bonsai packages, and
   an ordinary benchmark never calibrates Bonsai.
 - An installed model that hasn't been updated keeps its older runtime, and its checks
