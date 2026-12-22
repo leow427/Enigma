@@ -28,11 +28,14 @@ final class EnigmaSettingsTests: XCTestCase {
       availableDiskBytes: 200 * gib, metalRecommendedWorkingSet: 12 * gib, metalMaximumBufferLength: 8 * gib,
       lowPowerMode: false)
     XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware),
-                   "10 CPUs · Metal · \((12 * gib).formatted(.byteCount(style: .memory))) Metal working set")
+                   "10 CPUs · Metal · \((12 * gib).formatted(.byteCount(style: .memory))) Metal working set · memory bandwidth not measured")
+    XCTAssertEqual(LocalModelSettingsLogic.hardwareSummary(hardware),
+                   "Fixture chip · \(hardware.inferenceMemoryBudget.formatted(.byteCount(style: .memory))) for models · \((200 * gib).formatted(.byteCount(style: .file))) free")
+    hardware.measuredBandwidth = 267.4
     hardware.metalRecommendedWorkingSet = nil
-    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs · Metal")
+    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs · Metal · 267 GB/s memory bandwidth")
     hardware.hasMetal = false
-    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs · CPU inference")
+    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs · CPU inference · 267 GB/s memory bandwidth")
   }
 
   // MARK: Appearance setting
@@ -368,6 +371,11 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertFalse(fixture.start.showsSidebar)
     try host.press("Show sidebar switch")
     try await waitForUI("the sidebar switch", in: host.view) { fixture.start.showsSidebar }
+
+    XCTAssertEqual(fixture.start.summonOpens, .panel, "A new question opens in the panel unless this says otherwise")
+    try host.press("Open Enigma as: Window")
+    try await waitForUI("the window chosen", in: host.view) { fixture.start.summonOpens == .window }
+    XCTAssertEqual(StartPreferences(defaults: fixture.defaults).summonOpens, .window)
 
     try host.press("Prefer Start Mode")
     try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Cloud") }
@@ -731,10 +739,10 @@ final class EnigmaSettingsTests: XCTestCase {
     try await waitForUI("the recommended package", in: host.view) {
       host.shows("Install \(recommended.model.displayName)")
     }
-    for shown in ["For this Mac", "All models", "Check this Mac", "Check performance", "267 GB/s"] {
+    for shown in ["For this Mac", "All models", "Check this Mac", "This Mac", "Facts \(recommended.model.displayName)"] {
       XCTAssertTrue(host.shows(shown), shown)
     }
-    for gone in ["Detect Mac capabilities", "Refresh recommendations", "Download files", "Lightweight",
+    for gone in ["Check performance", "Hardware details", "Detect Mac capabilities", "Refresh recommendations", "Download files", "Lightweight",
                  "Models for other memory sizes", "On this Mac"] {
       XCTAssertFalse(host.shows(gone), gone)
     }
@@ -759,12 +767,40 @@ final class EnigmaSettingsTests: XCTestCase {
   }
 
   @MainActor
-  func testBandwidthStat() {
-    var mac = hardware(memory: 32)
-    mac.measuredBandwidth = 267.4
-    XCTAssertTrue(LocalModelSettingsLogic.bandwidthStat(mac) == ("267 GB/s", "memory bandwidth"))
-    mac.measuredBandwidth = nil
-    XCTAssertTrue(LocalModelSettingsLogic.bandwidthStat(mac) == ("Not measured", "memory bandwidth"))
+  func testAModelsFactsAreItsSizeSpeedAndFit() throws {
+    let model = try XCTUnwrap(LocalModelManifest.bundled.models.first)
+    let size = model.downloadByteCount.formatted(.byteCount(style: .file))
+    func facts(_ fit: LocalModelFit, measured: Bool = false) -> String {
+      LocalModelSettingsLogic.facts(LocalModelAssessment(model: model, fit: fit, reason: "Why", tokensPerSecond: 25.6,
+                                                         timeToFirstToken: 1, isMeasured: measured))
+    }
+    XCTAssertEqual(facts(.excellent), "\(size) · about 26 tokens a second · fits well")
+    XCTAssertEqual(facts(.good, measured: true), "\(size) · 26 tokens a second · fits")
+    XCTAssertEqual(facts(.slow), "\(size) · about 26 tokens a second · may be slow")
+    for fit in [LocalModelFit.memory, .disk, .unsupported] { XCTAssertEqual(facts(fit), size) }
+  }
+
+  /// An installed model is listed once, with its details, and its performance check is there.
+  @MainActor
+  func testAnInstalledChoiceMovesToTheTopWithItsDetails() async throws {
+    let probe = try await Fixture(test: self)
+    let recommended = try XCTUnwrap(probe.advisor.recommendations(installedModels: []).recommended).model
+    let file = URL(fileURLWithPath: "/tmp/enigma-settings-fixture.gguf")
+    // Whole, so it doesn't count as needing an update, which would keep it among the choices.
+    let installed = LocalModel(id: recommended.id, displayName: recommended.displayName, fileURL: file, catalogDescriptor: recommended,
+      visionConfiguration: LocalVisionConfiguration(projectorURL: file, serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"),
+        contextWindow: recommended.recommendedContextSize, packageRevision: recommended.packageRevision))
+    XCTAssertFalse(recommended.requiresUpdate(installed))
+    let fixture = try await Fixture(test: self, engine: SettingsRecordingEngine(installed: [installed]))
+    await fixture.chat.refreshInstalledModel()
+    let roles = fixture.advisor.recommendations(installedModels: fixture.chat.installedModels).roles
+    XCTAssertTrue(roles.contains { $0.id == installed.id })
+    XCTAssertFalse(LocalModelSettingsLogic.notInstalled(roles, installed: [installed]).contains { $0.id == installed.id })
+    let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
+    try await waitForUI("the installed model", in: host.view) {
+      host.shows("On this Mac") && host.shows("Facts \(installed.displayName)") && host.shows("Delete \(installed.displayName)")
+    }
+    XCTAssertFalse(host.shows("Install \(installed.displayName)"))
   }
 
   @MainActor
@@ -781,12 +817,12 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertTrue(host.shows("On this Mac"))
     XCTAssertTrue(host.shows("Delete Google Gemma 4 12B"))
     XCTAssertEqual(LocalModelSettingsLogic.installedSubtitle(for: legacy, inCatalogue: false),
-                   "Legacy/imported image model · Select to use for all requests · Can't change files or send messages")
+                   "Imported or older model")
     let current = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     let installed = LocalModel(id: current.id, displayName: current.displayName, fileURL: file,
                                catalogDescriptor: current)
     XCTAssertEqual(LocalModelSettingsLogic.installedSubtitle(for: installed, inCatalogue: true),
-                   "Q5_K_M · Google · Can change files and send messages")
+                   current.summary)
   }
 
   /// F27 (was F6): Settings → Local models points a Mac that only runs small models at the cloud.

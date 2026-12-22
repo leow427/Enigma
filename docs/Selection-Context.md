@@ -36,8 +36,10 @@ modifier, typing or clicking cancels the double tap. The double tap is ignored
 while macOS Secure Event Input is on (for example, in a password field).
 
 Separately, pressing **Option** and **Control** together and releasing them
-(**⌥⌃**) shows or hides the Enigma panel without capturing anything. Using them
-with another key, modifier or click does nothing.
+(**⌥⌃**) shows or hides Enigma without capturing anything. Using them
+with another key, modifier or click does nothing. For a new question it opens this
+same small panel, without the selection line (see
+[Opening Enigma](Welcome-and-Settings.md#opening-enigma)).
 
 ### What the panel shows
 

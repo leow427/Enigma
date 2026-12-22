@@ -76,6 +76,9 @@ struct GeneralSettingsPage: View {
   let chat: LocalChatViewModel
   @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
 
+  @ShortcutKeys(.summon) private var summonKeys
+
+  static let summonNote = "The panel is a small window for a new question; the answer opens in the full window. With a chat used in the last five minutes, a draft or a reply to come back to, the full window opens either way."
   static let newChatsNote = "Used at launch, for each new chat, and for each selection chat."
   static let inferCommandsNote = "Turns on Messages, Think, Edit, and Translate when your wording asks for them, shown as a chip you can remove. Screen and Snapshot always need their command."
 
@@ -91,6 +94,11 @@ struct GeneralSettingsPage: View {
       EnigmaRow("Start mode", subtitle: "Auto picks a model for each question.", info: Self.newChatsNote) {
         EnigmaMenu("Prefer Start Mode", selection: $startPreferences.mode,
                    options: ChatMode.allCases.map { EnigmaOption($0, $0.displayName) })
+      }
+      EnigmaRow(summonKeys.map { "Open with \($0)" } ?? "Open with the shortcut", subtitle: "For a new question.",
+                info: Self.summonNote) {
+        EnigmaSegmentedControl("Open Enigma as", selection: $startPreferences.summonOpens,
+                               options: StartPreferences.SummonTarget.allCases.map { EnigmaOption($0, $0.title) })
       }
       EnigmaRow("Show sidebar") {
         EnigmaSwitch("Show sidebar", isOn: $startPreferences.showsSidebar)

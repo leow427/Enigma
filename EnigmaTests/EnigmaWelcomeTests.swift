@@ -27,8 +27,7 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   /// VoiceOver reads the counter in words and each checklist step's state.
   @MainActor
-  func testTourCardSpeaksItsCounterAndSteps() {
-    XCTAssertEqual(GuidedTour.Stop.ask.counterLabel, "Stop 1 of \(GuidedTour.Stop.allCases.count)")
+  func testTourCardSpeaksItsSteps() {
     XCTAssertEqual(GuidedTour.Stop.stepState(isDone: true, isCurrent: false), "done")
     XCTAssertEqual(GuidedTour.Stop.stepState(isDone: false, isCurrent: true), "current")
     XCTAssertEqual(GuidedTour.Stop.stepState(isDone: false, isCurrent: false), "to do")
@@ -41,6 +40,43 @@ final class EnigmaWelcomeTests: XCTestCase {
       XCTAssertEqual(GuidedTourCard.advanceLabel(at: stop), "Next", "\(stop)")
     }
     XCTAssertEqual(GuidedTourCard.advanceLabel(at: .done), "Start chatting")
+  }
+
+  /// Four stops, then the end, which goes on to the other five only when asked.
+  @MainActor
+  func testTheTourHasFourStopsAndMoreWhenAsked() {
+    let tour = GuidedTour(defaults: UserDefaults(suiteName: #function)!, persists: false)
+    defer { tour.end() }
+    func walk() -> [GuidedTour.Stop] {
+      var stops: [GuidedTour.Stop] = []
+      while let stop = tour.stop, stops.count < 20 { stops.append(stop); if stop == .done { break }; tour.next() }
+      return stops
+    }
+    // `go` would open the pretend document at the selection stop, so only the order is checked here.
+    XCTAssertEqual(GuidedTour.main, [.ask, .keys, .selection, .permissions, .done])
+    XCTAssertEqual(Set(GuidedTour.main + GuidedTour.more), Set(GuidedTour.Stop.allCases))
+    XCTAssertTrue(tour.position(of: .permissions).map { $0 == (4, 4) } == true)
+    XCTAssertNil(tour.position(of: .done))
+    tour.go(.done)
+    XCTAssertTrue(tour.offersMore)
+    tour.showMore()
+    XCTAssertFalse(tour.canGoBack(from: .code))
+    XCTAssertTrue(tour.position(of: .files).map { $0 == (2, 5) } == true)
+    XCTAssertEqual(walk(), GuidedTour.more + [.done])
+    XCTAssertFalse(tour.offersMore, "Everything has been shown")
+    tour.back()
+    XCTAssertEqual(tour.stop, .modes)
+
+    tour.show(.files)
+    XCTAssertNil(tour.position(of: .files), "One stop on its own isn't counted")
+    XCTAssertFalse(tour.canGoBack(from: .files))
+    XCTAssertEqual(walk(), [.files, .done])
+    tour.next()
+    XCTAssertNil(tour.stop)
+
+    // Picked up after a restart at a stop of the longer route.
+    tour.go(.messages)
+    XCTAssertEqual(tour.route, GuidedTour.more + [.done])
   }
 
   func testInviteShowsOnceToExistingUsersOnly() {

@@ -41,6 +41,10 @@ struct AppShellView: View {
   @State private var copiedReply: CopiedReply?
   /// A sent message is open in its editor.
   @State private var isEditingMessage = false
+  /// A tour stop chosen in Help, until the sheet has closed.
+  @State private var requestedStop: GuidedTour.Stop?
+  /// The chat and mode a stop from Help was opened in.
+  @State private var beforeStop: (session: UUID?, mode: ChatMode)?
   @State private var editedRevisions: Set<UUID> = []
   @Environment(\.enigmaPasteboard) private var pasteboard
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
@@ -552,7 +556,7 @@ struct AppShellView: View {
       // question lands, unless "Keep selection chats private" is on.
       shell.openSelectionChatInWindow(showsSidebar: startPreferences.showsSidebar)
       // The tour's chats stay temporary, never in Recents.
-      if !guidedTour.isActive { localChat.openTemporaryChatInWindow() }
+      if !guidedTour.isActive, localChat.isSelectionChat { localChat.openTemporaryChatInWindow() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .selectionPanelPlaced)) { notification in
       guard let roomBelow = notification.object as? CGFloat else { return }
@@ -572,12 +576,18 @@ struct AppShellView: View {
       shell.beginSelectionComposer(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.startTemporaryChat(context: notification.object as? ConversationContext)
     }
+    .onReceive(NotificationCenter.default.publisher(for: .questionPanelRequested)) { notification in
+      guard !welcomeSetup.isPresented else { return }
+      beginQuestion(leavingChat: notification.object as? Bool ?? false)
+    }
     .onReceive(NotificationCenter.default.publisher(for: .selectionNotCaptured)) { notification in
       guard !welcomeSetup.isPresented, let notice = notification.object as? String else { return }
       localChat.selectionNotCaptured(notice)
     }
     .onReceive(NotificationCenter.default.publisher(for: .newChatRequested)) { _ in
       guard !welcomeSetup.isPresented else { return }
+      // ⌘N asks for a new chat, except where it's the stop's own step.
+      if guidedTour.stop != .newChat { beforeStop = nil }
       setDraftAside()
       shell.startNewChat(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.newChat()
@@ -777,8 +787,8 @@ struct AppShellView: View {
     }
     // The sender holds this view, which holds the chat: let go with the view.
     .onDisappear { localChat.queuedMessageSender = nil }
-    .onChange(of: localChat.selectedSessionID) { _, _ in
-      if shell.sessionChanged(isTemporaryChat: localChat.isTemporaryChat) {
+    .onChange(of: localChat.selectedSessionID) { old, new in
+      if shell.sessionChanged(isTemporaryChat: localChat.isTemporaryChat, isFirst: old == nil || new == nil) {
         NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
       }
       // A screenshot stays with the draft, as its text does; a capture's error doesn't.
@@ -792,8 +802,9 @@ struct AppShellView: View {
         localChat.stopStreaming()
       }
     }
-    .sheet(isPresented: $shell.isHelpPresented) {
-      KeyboardShortcutsHelpView()
+    // The sheet has to be gone before the tour moves the window.
+    .sheet(isPresented: $shell.isHelpPresented, onDismiss: showRequestedStop) {
+      KeyboardShortcutsHelpView(canShowStops: canShowStops, show: { requestedStop = $0 })
         .enigmaTheme(appearance.appearance)
     }
     .sheet(isPresented: $shell.isWhatsNewPresented) {
@@ -1035,6 +1046,16 @@ struct AppShellView: View {
     screen.clearDraft(holding: !guidedTour.isActive && !(localChat.isSelectionChat && screen.heldDraft != nil))
   }
 
+  /// The summon shortcut's panel. Leaving a chat, it starts a new one as ⌘N does. A new chat already
+  /// open keeps the mode chosen for it, and stays temporary if the ghost button made it so.
+  private func beginQuestion(leavingChat: Bool) {
+    let isGhostChat = localChat.isTemporaryChat && !localChat.isSelectionChat
+    if leavingChat { setDraftAside() }
+    shell.beginSelectionComposer(mode: leavingChat ? startPreferences.mode : shell.selectedMode,
+                                 showsSidebar: startPreferences.showsSidebar, asksNewQuestion: true)
+    if leavingChat || !isGhostChat { localChat.newChat() }
+  }
+
   /// F10: the ghost button starts a temporary chat, reset as ⌘N resets a new chat; in one, it
   /// leaves it for an ordinary new chat.
   private func toggleTemporaryChat() {
@@ -1189,16 +1210,19 @@ struct AppShellView: View {
       notice: SensitiveTools.isNotice(localChat.contextNotice) || SelectionCaptureNotice.keptChat(localChat.contextNotice)
         ? localChat.contextNotice : nil,
       selection: {
-        EnigmaCompactSelectionLine(
-          contexts: localChat.attachedContexts,
-          isBusy: localChat.isBusy || selectionContext.isWorking,
-          statusNeedsAttention: CompactPanelCharacter.statusNeedsAttention(
-            notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive),
-          isStatusPresented: shell.isSelectionDetailsPresented,
-          toggleStatus: { shell.isSelectionDetailsPresented.toggle() },
-          remove: { localChat.removeContext(id: $0) },
-          openInWindow: { NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil) },
-          opensPrivately: selectionEditing.keepsChatsPrivate)
+        // A new question has no selection to speak of.
+        if !shell.isQuestionPanel {
+          EnigmaCompactSelectionLine(
+            contexts: localChat.attachedContexts,
+            isBusy: localChat.isBusy || selectionContext.isWorking,
+            statusNeedsAttention: CompactPanelCharacter.statusNeedsAttention(
+              notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive),
+            isStatusPresented: shell.isSelectionDetailsPresented,
+            toggleStatus: { shell.isSelectionDetailsPresented.toggle() },
+            remove: { localChat.removeContext(id: $0) },
+            openInWindow: { NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil) },
+            opensPrivately: selectionEditing.keepsChatsPrivate)
+        }
       },
       composer: { compactComposer },
       attachment: {
@@ -1279,7 +1303,7 @@ struct AppShellView: View {
     CompactPanelCharacter.hasSelectionProblem(
       isPanel: shell.isSelectionComposer,
       hasSelection: !localChat.attachedContexts.isEmpty, notice: selectionContext.notice,
-      isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive, isTemporaryChat: localChat.isTemporaryChat)
+      isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive, isTemporaryChat: localChat.isSelectionChat)
   }
 
   /// The last request failed, or Auto can't take the next one. A route that's
@@ -1371,12 +1395,40 @@ struct AppShellView: View {
     }
   }
 
-  /// Leaves the tour for a fresh chat.
+  /// Whether one stop, from Help, would take nothing with it: it uses the message field, and leaves
+  /// the open chat, which a saved one survives.
+  private var canShowStops: Bool {
+    let state = ChatReturnState(chat: localChat, screen: screen)
+    return !state.hasUnsentWork && !state.isBusy && !state.hasSelection && !isEditingMessage && !localChat.isChatActive
+      && (!localChat.isTemporaryChat || localChat.messages.isEmpty)
+  }
+
+  /// The stop chosen in Help, once its sheet is gone.
+  private func showRequestedStop() {
+    guard let stop = requestedStop else { return }
+    requestedStop = nil
+    Task {
+      // macOS 26 calls a sheet dismissed while it is still attached to its window.
+      for _ in 0..<100 where NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+        try? await Task.sleep(for: .milliseconds(10))
+      }
+      guard canShowStops, !guidedTour.isActive else { return }
+      beforeStop = (localChat.isTemporaryChat ? nil : localChat.selectedSessionID, shell.selectedMode)
+      guidedTour.show(stop)
+    }
+  }
+
+  /// Leaves the tour for a fresh chat, or, after a stop from Help, for the chat and mode it was opened in.
   private func finishGuidedTour() {
     guard guidedTour.isActive else { return }
     guidedTour.end()
     localChat.newChat()
     draft = ""
+    if let (session, mode) = beforeStop {
+      beforeStop = nil
+      shell.selectedMode = mode
+      if let session { localChat.selectSession(id: session) }
+    }
     shell.isComposerFocused = true
   }
 

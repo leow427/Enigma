@@ -122,7 +122,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     // shortcut asks about a fresh selection and otherwise opens Enigma.
     let summon: @MainActor () -> Void = { [weak self] in
       self?.selectionShortcut?.reset()
-      if ShortcutStore.shared.selectionSameAsSummon { panelController.summonOrSelect() } else { panelController.toggle() }
+      if ShortcutStore.shared.selectionSameAsSummon { panelController.summonOrSelect() } else { panelController.summon() }
     }
     let select: @MainActor () -> Void = { panelController.summonSelectionContext() }
     let panelShortcut = PanelShortcutMonitor(action: .summon, handler: summon)
