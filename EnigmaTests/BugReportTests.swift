@@ -32,6 +32,17 @@ final class BugReportTests: XCTestCase {
                    URL(string: "https://formspree.io/f/mjyyanzn"))
   }
 
+  func testTheFormSaysWhatIsInTheReport() {
+    var report = BugReport()
+    let always = "Goes to Enigma's developer: your words, and which Mac, version and models you use. "
+    XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs and this chat are off.")
+    report.includesLogs = true
+    XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs are in it. This chat is off.")
+    report.includesConversation = true
+    XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs and the chat are in it.")
+    XCTAssertEqual(BugReportView.place(report, hasChat: false), always + "Logs are in it. This chat is off.", "No chat to send")
+  }
+
   func testReplyToOnlyForAnAddress() {
     var report = BugReport()
     XCTAssertNil(report.replyTo)

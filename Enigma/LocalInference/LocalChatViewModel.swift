@@ -72,6 +72,8 @@ final class LocalChatViewModel: ObservableObject {
     messagesFollowUpSessionID != nil && messagesFollowUpSessionID == selectedSessionID
   }
   @Published private(set) var installedModel: LocalModel?
+  /// The model downloading, or the last one downloaded this launch.
+  @Published private(set) var downloadedModelName: String?
   /// A local model picked while a reply ran, loaded once the chat is free (B21).
   @Published private(set) var pendingModelID: String?
   @Published private(set) var installedModels: [LocalModel] = []
@@ -701,6 +703,7 @@ final class LocalChatViewModel: ObservableObject {
     // Updating a model you aren't using leaves the one you are using alone.
     let updatesAnother = installedModel != nil && installedModel?.id != descriptor.id
       && installedModels.contains { $0.id == descriptor.id }
+    downloadedModelName = descriptor.displayName
     modelOperation = .downloading(ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: descriptor.downloadByteCount))
     installationTask = Task { [weak self, engine] in
       do {

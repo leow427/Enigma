@@ -28,6 +28,10 @@ opens, or Enigma quits. **Include logs** always starts off.
 
 ## The form
 
+A line under the title says who gets the report and what is in it, and follows
+the switches: "Goes to Enigma's developer: your words, and which Mac, version and
+models you use. Logs and this chat are off."
+
 - **What happened?** (required), **Steps to reproduce** and **Your email, if
   you'd like a reply** (both optional). In the first two, Return starts a new
   line.

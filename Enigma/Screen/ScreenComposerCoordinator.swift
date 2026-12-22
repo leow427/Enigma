@@ -12,7 +12,8 @@ final class ScreenComposerCoordinator: ObservableObject {
   @Published private(set) var isReading = false
   var isBusy: Bool { isCapturing || isReading }
   @Published var error: String?
-  @Published private(set) var needsScreenRecordingSettings = false
+  /// Screen Recording is what the last capture lacked, or can't use until Enigma reopens.
+  @Published private(set) var permissionProblem: ScreenCaptureError?
   private let captureService: any ScreenCapturing
   private let ocrService: any ScreenOCRReading
   private var revision = UUID()
@@ -41,7 +42,7 @@ final class ScreenComposerCoordinator: ObservableObject {
     revision = operation
     isCapturing = true
     error = nil
-    needsScreenRecordingSettings = false
+    permissionProblem = nil
     defer { isCapturing = false; isReading = false }
     do {
       guard let image = try await captureRegion(desktop: desktop) else { return nil }
@@ -62,7 +63,7 @@ final class ScreenComposerCoordinator: ObservableObject {
     } catch {
       if let captureError = error as? ScreenCaptureError {
         switch captureError {
-        case .permissionDenied, .restartRequired: needsScreenRecordingSettings = true
+        case .permissionDenied, .restartRequired: permissionProblem = captureError
         default: break
         }
       }
@@ -86,7 +87,7 @@ final class ScreenComposerCoordinator: ObservableObject {
     let operation = UUID()
     revision = operation
     error = nil
-    needsScreenRecordingSettings = false
+    permissionProblem = nil
     isReading = true
     defer { isReading = false }
     do {
@@ -171,7 +172,7 @@ final class ScreenComposerCoordinator: ObservableObject {
     revision = UUID()
     attachment = nil
     error = nil
-    needsScreenRecordingSettings = false
+    permissionProblem = nil
   }
 
   /// Text and a screenshot a new chat took out of the composer: in memory only, until the next send.

@@ -28,6 +28,17 @@ struct BugReportView: View {
     "The email is open in your mail app. If none opened, send the text under What will be sent to \(recipient)."
   }
   static let subtitle = "Sent straight from Enigma. It’s anonymous unless you add your email."
+  /// Who gets the report and what is in it, as the switches stand.
+  static func place(_ report: BugReport, hasChat: Bool) -> String {
+    let sendsChat = report.includesConversation && hasChat
+    let extra = switch (report.includesLogs, sendsChat) {
+    case (false, false): "Logs and this chat are off."
+    case (true, false): "Logs are in it. This chat is off."
+    case (false, true): "The chat is in it. Logs are off."
+    case (true, true): "Logs and the chat are in it."
+    }
+    return "Goes to Enigma's developer: your words, and which Mac, version and models you use. \(extra)"
+  }
   static let sentNote = "Sent. Thank you for the report."
   static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead."
 
@@ -65,11 +76,10 @@ struct BugReportView: View {
         .accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 28)
         .padding(.top, 24)
-      Text(Self.subtitle)
-        .font(EnigmaTypography.ui(13))
-        .foregroundStyle(palette.textSecondary.color)
+      EnigmaPlaceLine(staysHere: false, text: Self.place(report, hasChat: chosenChat != nil))
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 28)
-        .padding(.top, 4)
+        .padding(.top, 6)
         .padding(.bottom, 12)
       ScrollView {
         form

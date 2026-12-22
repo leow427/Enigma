@@ -1085,18 +1085,13 @@ extension LocalChatViewModel {
 /// The one-time invite under the empty chat's greeting.
 struct TourInvite: View {
   let answer: (_ takeTour: Bool) -> Void
-  @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
-    HStack(spacing: 10) {
-      Text("See what Enigma can do")
-        .font(EnigmaTypography.ui(13))
-        .foregroundStyle(palette.textSecondary.color)
-      Button("Take the tour") { answer(true) }
-        .enigmaButtonStyle(.primary)
-      Button("Not now") { answer(false) }
-        .enigmaButtonStyle(.text)
-    }
+    EnigmaOfferCard(title: "See what Enigma can do?", answers: [
+      // Escape hides the window, as with no card: nothing waits for this answer.
+      EnigmaAnswer(title: "Not now") { answer(false) },
+      EnigmaAnswer(title: "Take the tour") { answer(true) },
+    ])
     .enigmaTestMarker("Tour invite")
   }
 }

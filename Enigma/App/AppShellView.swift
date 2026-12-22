@@ -173,10 +173,11 @@ struct AppShellView: View {
         screenshotAttachment(attachment)
       }
       if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage) {
-        ScreenUploadsOffCard(review: { reviewScreenPermission() }, openSettings: openScreenPage)
+        ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
+                             openSettings: openScreenPage)
       }
       if let error = screen.error {
-        ScreenErrorCard(error: error, needsScreenRecordingSettings: screen.needsScreenRecordingSettings) {
+        ScreenErrorCard(error: error, permission: screen.permissionProblem) {
           MacPermissionRows.openScreenSettings()
         }
       }
@@ -362,10 +363,22 @@ struct AppShellView: View {
     isFileCloudConsentPresented = false
   }
 
+  /// Where the attached picture would go on the mode picked now.
+  private var screenshotPlace: ScreenAttachmentPlace {
+    let mode = shell.selectedMode
+    let canUseCloud = mode == .cloud ? cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
+      : mode == .auto && autoCloudConfiguration != nil
+    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil,
+                 recipient: canUseCloud ? cloudSettings.preferredProvider.recipientName : nil,
+                 sendsPictures: screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission
+                   && (mode == .auto || CloudModelCapabilities.takesImages(provider: cloudSettings.preferredProvider,
+                                                                           modelID: cloudSettings.preferredModelID)))
+  }
+
   /// The attached screenshot, with the consent sheet that asks before a cloud
   /// model sees it.
   private func screenshotAttachment(_ attachment: ScreenAttachment) -> some View {
-    ScreenAttachmentCard(attachment: attachment, isBusy: localChat.isBusy || screen.isBusy,
+    ScreenAttachmentCard(attachment: attachment, place: screenshotPlace, isBusy: localChat.isBusy || screen.isBusy,
       remove: screen.removeAttachment, retake: captureScreen)
       .sheet(item: $screenUploadConsent, onDismiss: { shell.isComposerFocused = !localChat.isBusy }) { consent in
         ScreenUploadConsentView(consent: consent,
@@ -862,10 +875,9 @@ struct AppShellView: View {
       availableExamples: examples.count,
       topBar: { topBar.allowsHitTesting(!guidedTour.isActive) },
       header: { style in
-        VStack(spacing: 14) {
-          EnigmaMainPageHeader(style: style, greeting: MainPageGreeting.text(at: .now), status: routeStatusSummary,
-                               performStatusAction: performRouteAction, mode: $shell.selectedMode,
-                               isStatusActionEnabled: !localChat.isBusy)
+        EnigmaMainPageHeader(style: style, greeting: MainPageGreeting.text(at: .now), status: routeStatusSummary,
+                             performStatusAction: performRouteAction, mode: $shell.selectedMode,
+                             isStatusActionEnabled: !localChat.isBusy, setup: setupCard) {
           if showsTourInvite {
             TourInvite { guidedTour.dismissInvite(takeTour: $0) }
               .transition(.opacity)
@@ -1005,6 +1017,19 @@ struct AppShellView: View {
     return status
   }
 
+  /// Neither this Mac nor a provider can answer yet. Waits until this Mac was looked at, so it never flashes at launch.
+  private var needsSetup: Bool {
+    modelAdvisor.hardware != nil && localChat.installedModels.isEmpty && !cloudSettings.hasAnyCloudAccess
+      && !guidedTour.isActive && !welcomeSetup.isPresented && routeStatusSummary?.kind == .missing
+  }
+
+  private var setupCard: EnigmaSetupCard? {
+    guard needsSetup else { return nil }
+    let recommended = modelAdvisor.recommendations(installedModels: []).recommended
+    return EnigmaSetupCard(download: recommended?.downloadByteCount, isEnabled: !localChat.isBusy,
+                           chooseModel: { performRouteAction(.chooseModel) }, signIn: { performRouteAction(.openSettings) })
+  }
+
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
     switch action {
     case .chooseModel: Task { await modelAdvisor.replayOnboarding() }
@@ -1139,7 +1164,7 @@ struct AppShellView: View {
         isCloudConfigured: cloudSettings.isConfigured, hasAutoCloud: autoCloudConfiguration != nil, isBusy: false),
       hasProblem: hasRouteProblem || hasSelectionProblem,
       isTyping: isTypingInComposer,
-      isAsking: isCharacterAsking || shownFailure?.isProblem == false))
+      isAsking: isCharacterAsking || shownFailure?.isProblem == false || (isChatEmpty && needsSetup)))
   }
 
   /// In the compact panel, the selection couldn't be read or Accessibility is missing.

@@ -1992,14 +1992,20 @@ final class EnigmaMainWindowTests: XCTestCase {
   }
 
   @MainActor
-  func testChoosingAModelFromTheMainPageOpensTheModelSheet() async throws {
+  func testWithNothingSetUpTheMainPageAsksWhereToThink() async throws {
     let fixture = try await Fixture(test: self, model: nil)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
-    try await clickTestControl("Routing mode: Local", in: host.view)
-    try await waitForUI("the missing-model status and its action", in: host.view) {
-      host.shows("Choose a model to chat on this Mac.") && host.shows("Choose a model…")
+    try await waitForUI("the question, with the character standing on it", in: host.view) {
+      host.shows("Asks Where should I think?") && host.shows("Choose a model…") && host.shows("Sign in…")
+        && fixture.character.state == .asking && fixture.character.activeSlot == MainWindowCharacter.mainSlot
     }
-    XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
+    XCTAssertFalse(host.shows("Page status Choose a local model or connect Cloud to use Auto."), "Asked once")
+    XCTAssertFalse(host.shows("Routing mode: Local"), "There is nothing to route to yet")
+    let settings = expectation(forNotification: .settingsRequested, object: nil) {
+      ($0.object as? SettingsView.SettingsDestination) == .cloud
+    }
+    try await clickTestControl("Sign in…", in: host.view)
+    await fulfillment(of: [settings], timeout: 3)
 
     try await clickTestControl("Choose a model…", in: host.view)
     try await waitForUI("the model sheet, which recommends one", in: host.view) {
@@ -2009,6 +2015,20 @@ final class EnigmaMainWindowTests: XCTestCase {
     fixture.advisor.dismissOnboarding()
     try await waitForUI("the sheet to close", in: host.view) { host.window.attachedSheet == nil }
     XCTAssertNil(fixture.chat.installedModel, "Closing installs nothing")
+
+    // With a provider connected, only the mode that has no model says so.
+    try fixture.cloud.saveAPIKey("test-key", for: .openAI)
+    try await clickTestControl("Routing mode: Local", in: host.view)
+    try await waitForUI("the missing-model status and its action", in: host.view) {
+      !host.shows("Asks Where should I think?") && host.shows("Page status Choose a model to chat on this Mac.")
+        && host.shows("Choose a model…")
+    }
+    XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
+  }
+
+  func testTheSetupCardNamesTheDownloadOnlyWhenOneFits() {
+    XCTAssertEqual(EnigmaSetupCard.local(download: nil), "Your questions stay here. Works offline.")
+    XCTAssertEqual(EnigmaSetupCard.local(download: 3_200_000_000), "Your questions stay here. Works offline. One download, 3.2 GB.")
   }
 
   @MainActor
@@ -2056,7 +2076,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let opened = expectation(forNotification: .settingsRequested, object: nil) {
       ($0.object as? SettingsView.SettingsDestination) == .screen
     }
-    try await clickTestControl("Open Screen Settings", in: host.view)
+    try await clickTestControl("Screen Settings", in: host.view)
     await fulfillment(of: [opened], timeout: 3)
   }
 
@@ -2471,6 +2491,10 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     host.window.setContentSize(PanelSizeStore.minimumSize)
     try await snapshot("minimum-size", host, fixture) { host.shows("Send message") }
+
+    let empty = try await Fixture(test: self, model: nil)
+    let first = Host(empty, size: size, test: self)
+    try await snapshot("nothing-set-up", first, empty) { first.shows("Asks Where should I think?") && first.shows("Example /screen") }
 
     try EnigmaSnapshot.save("help", size: KeyboardShortcutsHelpView.size) {
       KeyboardShortcutsHelpView()

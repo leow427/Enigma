@@ -73,6 +73,25 @@ enum MessagesPrivacyPane: String, Sendable {
 
   var url: URL { URL(string: "x-apple.systempreferences:com.apple.preference.security?\(rawValue)")! }
 
+  /// The card's question, and what Enigma can't do until it's answered in System Settings.
+  var question: String {
+    switch self {
+    case .fullDiskAccess: "Turn on Full Disk Access?"
+    case .automation: "Turn on Automation for Messages?"
+    case .contacts: "Turn on Contacts?"
+    }
+  }
+  var explanation: String {
+    switch self {
+    case .fullDiskAccess:
+      "Enigma can't read your messages without it. Turn on Enigma in System Settings, then quit and reopen Enigma."
+    case .automation:
+      "Enigma can't send messages without it. In System Settings, open Enigma's list and turn on Messages."
+    case .contacts:
+      "Enigma can't match names to numbers without it. Turn on Enigma in System Settings."
+    }
+  }
+
   /// The button that opens this pane.
   var settingsButtonTitle: String {
     switch self {

@@ -60,9 +60,9 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertEqual(probe.endCount, 0)
     XCTAssertEqual(screen.draft, "keep this question")
     XCTAssertNotNil(screen.error)
-    XCTAssertTrue(screen.needsScreenRecordingSettings)
+    XCTAssertEqual(screen.permissionProblem, .permissionDenied)
     screen.clearDraft()
-    XCTAssertFalse(screen.needsScreenRecordingSettings)
+    XCTAssertNil(screen.permissionProblem)
   }
 
   func testOnlyPermissionFailuresOfferScreenRecordingSettings() async {
@@ -74,7 +74,7 @@ final class ScreenCaptureTests: XCTestCase {
       let screen = ScreenComposerCoordinator(captureService: ScreenCaptureService(environment: environment))
       screen.draft = "/screen keep this question"
       _ = await screen.capture(submittedCommand: true)
-      XCTAssertEqual(screen.needsScreenRecordingSettings, failure == .permissionDenied || failure == .restartRequired)
+      XCTAssertEqual(screen.permissionProblem, failure == .invalidImage ? nil : failure)
       XCTAssertEqual(screen.draft, "/screen keep this question")
       XCTAssertNil(screen.attachment)
     }

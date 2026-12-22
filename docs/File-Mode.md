@@ -25,7 +25,8 @@ grants file access. Drops are refused while a reply runs, a screenshot is being
 read, or the picker is open: the pointer shows no copy badge, and a paste says
 "Wait for Enigma to finish before attaching."
 
-A card above the composer lists each attachment with its access, **read & edit**
+A card above the composer has a row for each attachment. It says where the contents go (`●` stays
+on this Mac, `○` goes to Codex when you send) and its access, **read & edit**
 or **read only**, and an **×** to remove it. Removing the last one returns to
 ordinary chat. Then type what you want and send, for example "Fix the typos in
 notes.md" or "Summarize what this project does".
@@ -117,8 +118,8 @@ startup files such as `.zshrc`, `.envrc`, `.mcp.json`, `.claude.json`, anything 
 Deleting a file always asks first: **Delete this file?** with **Delete** and
 **Keep File**.
 
-After a task changes files, a line above the composer shows **N files changed**
-with **Review** and **Undo**, and an **Earlier changes** menu for older tasks in
+After a task changes files, a line above the composer shows **N files changed** and
+where, with **Undo** and **Review**, and an **Earlier changes** menu for older tasks in
 the same chat. **Review** lists each file as Created, Edited or Deleted (a move
 shows as both), with before and after previews, and **Undo Changes**.
 

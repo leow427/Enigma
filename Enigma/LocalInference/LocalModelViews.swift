@@ -91,12 +91,16 @@ enum MeteredDownloadPrompt {
 struct LocalModelOperationView: View {
   @ObservedObject var chat: LocalChatViewModel
   @ObservedObject var advisor: LocalModelAdvisor
+  /// Closes the sheet once its download is ready.
+  var use: (() -> Void)?
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       switch chat.modelOperation {
+      case .downloading(let progress) where !settingsStyle:
+        ModelDownloadLine(name: chat.downloadedModelName ?? "The model", progress: progress) { chat.cancelInstallation() }
       case .downloading(let progress):
         HStack(spacing: 12) {
           EnigmaStatusLine(.busy, Self.text(for: progress))
@@ -129,7 +133,17 @@ struct LocalModelOperationView: View {
               .disabled(!chat.canChangeModels)
               .enigmaTestMarker("Start a new list")
           }
-        } else if let notice = chat.benchmarkNotice { note(notice) }
+        } else {
+          if !settingsStyle, let name = chat.downloadedModelName, name == chat.installedModel?.displayName {
+            HStack(spacing: 12) {
+              EnigmaPlaceLine(staysHere: true, text: "\(name) is ready. It answers on this Mac.")
+                .enigmaTestMarker("Model ready")
+              Spacer(minLength: 0)
+              if let use { Button("Use it", action: use).enigmaAnswerStyle().enigmaTestMarker("Use it") }
+            }
+          }
+          if let notice = chat.benchmarkNotice { note(notice) }
+        }
       }
       if let benchmark = advisor.latestBenchmark(for: chat.installedModel), chat.modelOperation == nil {
         VStack(alignment: .leading, spacing: 2) {
@@ -163,6 +177,45 @@ struct LocalModelOperationView: View {
       .font(EnigmaTypography.ui(12))
       .foregroundStyle(palette.textSecondary.color)
       .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// A download as a line from Hugging Face to this Mac, filling toward this Mac.
+struct ModelDownloadLine: View {
+  let name: String
+  let progress: ModelDownloadProgress
+  let cancel: () -> Void
+  @Environment(\.enigmaPalette) private var palette
+
+  /// "43% of 4.9 GB", or what it waits for.
+  static func text(for progress: ModelDownloadProgress) -> String {
+    let size = ByteCountFormatter.string(fromByteCount: progress.expectedByteCount, countStyle: .file)
+    let done = "\(Int(progress.fractionCompleted * 100))% of \(size)"
+    if progress.fractionCompleted >= 1 { return "verifying and installing…" }
+    return switch progress.phase {
+    case .downloading: done
+    case .waitingForNetwork: "\(done), waiting to try again…"
+    case .verifying: "\(done), verifying…"
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        EnigmaSmallPlace(staysHere: false, text: "Hugging Face").fixedSize()
+        EnigmaProgressBar(fraction: progress.fractionCompleted, width: nil)
+        EnigmaSmallPlace(staysHere: true, text: "this Mac").fixedSize()
+      }
+      HStack(spacing: 12) {
+        (Text(name).fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
+          + Text(", \(Self.text(for: progress))").foregroundStyle(palette.textSecondary.color))
+          .font(EnigmaTypography.ui(13))
+          .monospacedDigit()
+        Spacer(minLength: 0)
+        Button("Cancel", action: cancel).enigmaButtonStyle(.text)
+      }
+    }
+    .accessibilityElement(children: .contain)
   }
 }
 
@@ -225,7 +278,7 @@ struct LocalModelOnboardingView: View {
       }
       .padding(.horizontal, -10)
       .padding(.top, 4)
-      LocalModelOperationView(chat: chat, advisor: advisor).padding(.top, 12)
+      LocalModelOperationView(chat: chat, advisor: advisor, use: advisor.dismissOnboarding).padding(.top, 12)
       Text("One download includes the model, matching image support and runtime. Every component is verified before installation.")
         .font(EnigmaTypography.ui(12))
         .foregroundStyle(palette.textSecondary.color)
