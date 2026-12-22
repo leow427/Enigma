@@ -42,7 +42,7 @@ for example `Local OCR · Image not sent` or `Vision · Cloud`.
 You can also attach an image you already have: drag an image file, or an image
 from a web page in Safari or Chrome, onto the main window, the compact panel or the
 message field, or paste image data (**⌘V**), such as an image copied from a browser. Enigma accepts what macOS can decode,
-including HEIC (a GIF uses its first frame), up to 50 MB; a PDF goes to
+including HEIC (a GIF uses its first frame), up to 50 MB and 100 megapixels; a PDF goes to
 [File Mode](File-Mode.md) instead. The card reads **Attached image** and has no
 **Retake**. It's read and sent exactly like a capture: the same OCR on your Mac,
 the same text-or-image choice and the same cloud upload permission. One image at a
@@ -63,8 +63,9 @@ Then it decides what the selected model receives:
   about that text, for example a word, an error code, a value, or "transcribe this".
   The model gets your question plus the extracted text.
 - **The image** (plus the OCR text) when the question is visual (colors, shapes,
-  layout, positions, charts, diagrams, icons, "what does this look like", "where
-  is…") or when there's too little readable text.
+  layout, charts, diagrams, icons, a place on screen such as "on the left" or "the
+  right window", "what does this look like", "where is…" except "where is the bug")
+  or when there's too little readable text.
 
 Enigma waits at most three seconds for the text. The first recognition after
 macOS starts can take much longer while Vision loads its model; if the text isn't
@@ -210,13 +211,19 @@ The capture flow runs from the composer to the request:
    `CGPreflightScreenCaptureAccess`/`CGRequestScreenCaptureAccess`, waits 200 ms for
    the panel to leave, then runs `/usr/sbin/screencapture` (`-i -x` for a region,
    one file per display for the desktop, composited by `NSScreen` frames). Images
-   are decoded before the temporary files are removed.
+   are decoded and drawn off the main thread, before the temporary files are
+   removed; files a crash left are removed at the next launch. A desktop capture
+   stops after 10 s, since Enigma's windows are hidden meanwhile. No file means
+   Escape, unless Screen Recording is off by then.
 4. `SpotlightPanelController` (`Enigma/App/SpotlightPanelController.swift`) orders
    the panel and Enigma's other visible windows out during capture and restores
    them afterwards; `show`, `toggle` and `summonSelectionContext` do nothing meanwhile.
 5. `ScreenOCRService` (`Enigma/Screen/ScreenOCRService.swift`) uses
-   `VNRecognizeTextRequest` (accurate, no language correction). `ScreenOCRResult`
-   orders lines top to bottom, left to right; it's usable at 40+ non-whitespace
+   `VNRecognizeTextRequest` (accurate, no language correction). Vision silently
+   loses text in images over about 3,500 px, so a larger capture is read in
+   overlapping 2,560 × 1,600 px parts (`ScreenOCRTile`); each word is kept by one
+   part, and one longer than the overlap, such as a path, is split between two. `ScreenOCRResult` orders rows top to bottom, left to right, and puts
+   ` | ` between items side by side on a row, such as two windows; it's usable at 40+ non-whitespace
    characters and confidence 0.55 or higher.
 6. `AppShellView.submitScreenAttachment` (`Enigma/App/AppShellView.swift`) asks
    `AutoRouter` for Auto's route, then `ScreenRoutingPolicy.decide`
@@ -254,7 +261,7 @@ Recording rows used in Settings and the welcome setup.
 - Search queries derived from a screenshot may contain on-screen details.
 - Exclusion from screen sharing is best effort, as described above.
 - One image per message. Drops and image pastes are refused while a reply runs, an
-  image is being read, or File Mode is busy.
+  image is being read, or File Mode is busy; a refused paste says so.
 
 ## Tests
 
@@ -262,9 +269,10 @@ Automated tests inject capture, OCR, search, provider and runtime boundaries, so
 they run offline without selecting a region or downloading a model.
 
 - `EnigmaTests/ScreenCaptureTests.swift`: command parsing, permission and restart
-  paths, temporary-file cleanup, cancellation, Retake, the OCR time cap, hiding and
-  restoring the panel.
-- `EnigmaTests/ScreenOCRTests.swift`: OCR ordering, thresholds and image preprocessing.
+  paths, temporary-file cleanup, the desktop time limit, cancellation, Retake, the OCR
+  time cap, image size limits, hiding and restoring the panel.
+- `EnigmaTests/ScreenOCRTests.swift`: OCR ordering, large screens, thresholds and image
+  preprocessing.
 - `EnigmaTests/ScreenRoutingTests.swift`: text-or-image decisions, Local/Cloud/Auto
   routing, consent defaults, offline fallback and model capabilities.
 - `EnigmaTests/ScreenPipelineTests.swift`: the request pipeline, search planning,

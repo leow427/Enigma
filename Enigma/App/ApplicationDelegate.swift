@@ -67,6 +67,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       OrphanedServers.reap()
       LocalModelInstallationStore().removeAbandonedStaging()
     }
+    Task.detached(priority: .utility) { ScreenCaptureService.removeLeftovers() }
     NSApp.setActivationPolicy(.accessory)
     SystemSettingsWindowOrder.shared.start()
     // A copy outside Applications cannot update; offer to move it before anything starts.

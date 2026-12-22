@@ -100,6 +100,8 @@ extension EnigmaLog {
     case .missingAPIKey: "missingAPIKey"
     case .unsupportedModel: "unsupportedModel"
     case .offline: "offline"
+    case .timedOut: "timedOut"
+    case .outOfCredit: "outOfCredit"
     case .authenticationFailed: "authenticationFailed"
     case .rateLimited: "rateLimited"
     case .quotaExhausted: "quotaExhausted"
@@ -174,6 +176,8 @@ extension EnigmaLog {
     case .tooLarge: "files-tooLarge"
     case .conflict: "files-conflict"
     case .inactive: "files-inactive"
+    case .notDownloaded: "files-notDownloaded"
+    case .unsupportedNewFile: "files-unsupportedNewFile"
     case .patchNotFound: "files-patchNotFound"
     case .partlyRead: "files-partlyRead"
     case .unsupportedText: "files-unsupportedText"
@@ -232,6 +236,8 @@ extension EnigmaLog {
     case .alreadyCapturing: "capture-alreadyCapturing"
     case .unreadableImage: "capture-unreadableImage"
     case .imageTooLarge: "capture-imageTooLarge"
+    case .tooManyPixels: "capture-tooManyPixels"
+    case .timedOut: "capture-timedOut"
     }
   }
 

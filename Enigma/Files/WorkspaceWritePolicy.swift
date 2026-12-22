@@ -9,8 +9,13 @@ enum WorkspaceWriteClassifier {
   static let noteNames: Set<String> = ["note", "notes", "plan", "plans", "checklist", "checklists", "todo", "readme"]
   static let sensitiveNames: Set<String> = ["agents.md", "claude.md", "gemini.md", "copilot-instructions.md"]
 
+  /// Names as a case-insensitive disk compares them, where `.zſhrc` opens `.zshrc`; lowercasing alone keeps the ſ.
+  private static func folded(_ path: String) -> [String] {
+    path.folding(options: .caseInsensitive, locale: nil).split(separator: "/").map(String.init)
+  }
+
   static func classify(path: String, data: Data?, createdBySpotlight: Bool) -> WorkspaceWriteClass {
-    let components = path.lowercased().split(separator: "/").map(String.init)
+    let components = folded(path)
     guard let name = components.last else { return .protectedWrite }
     let stem = (name as NSString).deletingPathExtension
     if ["config", "configuration", "settings", "manifest", "package", "project", "database"].contains(stem)
@@ -32,6 +37,45 @@ enum WorkspaceWriteClassifier {
       return .protectedWrite
     }
     return .safeWrite
+  }
+}
+
+/// A change that waits for the user's answer, whichever model asked for it.
+enum WorkspaceConfirmation: Equatable, Sendable {
+  case delete(path: String)
+  /// A file that other software runs or trusts without asking.
+  case changeSettings(path: String)
+
+  var path: String { switch self { case .delete(let path), .changeSettings(let path): path } }
+}
+
+extension WorkspaceWriteClassifier {
+  /// Shell startup files, editor and agent settings that run commands, login items, SSH access and
+  /// GitHub workflows: a text the model read could aim for these. `path` is the full path.
+  static func canRunCode(path: String) -> Bool {
+    var components = folded(path)
+    // A project checked out under `.claude/worktrees/<name>` or `.cursor/worktrees/<name>` isn't settings.
+    if let index = components.lastIndex(of: "worktrees"), index > 0, [".claude", ".cursor"].contains(components[index - 1]) {
+      components.removeFirst(min(index + 2, components.count))
+    }
+    guard let name = components.popLast() else { return false }
+    let folders: Set<String> = [".claude", ".cursor", ".vscode", ".idea", ".ssh", ".husky", "launchagents", "launchdaemons"]
+    if components.contains(where: folders.contains) { return true }
+    if zip(components, components.dropFirst()).contains(where: {
+      ($0 == ".github" && $1 == "workflows") || ($0 == "fish" && $1 == "conf.d")
+    }) { return true }
+    return [".mcp.json", ".claude.json", ".tcshrc", ".cshrc", ".login", ".logout", ".kshrc", ".envrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile",
+            ".bash_login", ".bash_logout", ".profile", "config.fish"].contains(name)
+  }
+
+  /// Files a cloud search leaves out unless asked for by name: a match would send a line of them.
+  /// `relativePath` starts at the attachment, so a project called password-manager is still searched.
+  static func mayHoldSecrets(path: String, relativePath: String) -> Bool {
+    let components = folded(path)
+    guard let name = components.last else { return false }
+    return components.dropLast().contains(where: { [".ssh", ".aws", ".gnupg"].contains($0) })
+      || name.hasPrefix(".env") || name.hasPrefix("id_") || name.hasSuffix(".pem") || name.hasSuffix(".key")
+      || (folded(relativePath) + [name]).contains { part in ["secret", "credential", "password"].contains(where: part.contains) }
   }
 }
 

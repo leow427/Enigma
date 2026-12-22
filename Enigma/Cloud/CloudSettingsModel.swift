@@ -184,6 +184,7 @@ final class CloudSettingsModel: ObservableObject {
   @Published private(set) var isDiscovering = false
   @Published private(set) var credentialRevision = 0
   @Published private(set) var connectionStates: [CloudProviderID: ConnectionState] = [:]
+  private var connectionTests: [CloudProviderID: UUID] = [:]
   @Published private(set) var chatGPTAccount: CodexAccount?
   @Published private(set) var isSigningIn = false
   @Published private(set) var accountError: String?
@@ -556,6 +557,7 @@ final class CloudSettingsModel: ObservableObject {
     try credentialStore.setAPIKey(trimmedAPIKey, for: provider)
     credentialRevision += 1
     connectionStates[provider] = .idle
+    connectionTests[provider] = nil
     if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
     if provider == .gemini, preferredProvider == .free { showFreeModels() }
   }
@@ -564,6 +566,7 @@ final class CloudSettingsModel: ObservableObject {
     try credentialStore.removeAPIKey(for: provider)
     credentialRevision += 1
     connectionStates[provider] = .idle
+    connectionTests[provider] = nil
     if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
     if provider == .gemini, preferredProvider == .free { showFreeModels() }
   }
@@ -599,10 +602,23 @@ final class CloudSettingsModel: ObservableObject {
       hasLoadedModelList = true
       selectDefaultModelIfNeeded()
     } catch {
+      let known = Self.endsAccess(error) ? [] : await catalog.lastModels(for: provider)
       guard preferredProvider == provider, discoveryID == id else { return }
-      models = []
-      hasLoadedModelList = false
+      // A failed refresh leaves the list on screen, or shows the last one fetched.
+      if Self.endsAccess(error) { models = [] } else if models.isEmpty { models = known }
+      hasLoadedModelList = !models.isEmpty
       discoveryError = error.localizedDescription
+      if hasLoadedModelList { selectDefaultModelIfNeeded() }
+    }
+  }
+
+  /// Whether an error means the account can't be used, so its models shouldn't be offered.
+  private static func endsAccess(_ error: Error) -> Bool {
+    switch error {
+    case CloudProviderError.authenticationFailed, CloudProviderError.missingAPIKey: true
+    case CodexError.notSignedIn, CodexError.notInstalled: true
+    case ClaudeCodeError.notSignedIn, ClaudeCodeError.notSubscription, ClaudeCodeError.notInstalled: true
+    default: false
     }
   }
 
@@ -662,9 +678,13 @@ final class CloudSettingsModel: ObservableObject {
   }
 
   func testConnection(to provider: CloudProviderID) async {
+    let id = UUID()
+    connectionTests[provider] = id
     connectionStates[provider] = .testing
     do {
       let discovered = try await catalog.models(for: provider, forceRefresh: true)
+      // A newer check, or a changed or removed key, has the last word.
+      guard connectionTests[provider] == id else { return }
       connectionStates[provider] = .connected(discovered.count)
       if provider == preferredProvider {
         models = discovered
@@ -673,6 +693,7 @@ final class CloudSettingsModel: ObservableObject {
         selectDefaultModelIfNeeded()
       }
     } catch {
+      guard connectionTests[provider] == id else { return }
       connectionStates[provider] = .failed(error.localizedDescription)
     }
   }

@@ -160,6 +160,43 @@ final class ShellPresentationTests: XCTestCase {
     XCTAssertFalse(shell.isComposerFocused, "Work that disables the field still takes focus")
   }
 
+  func testAReplyEndingLeavesFocusInAnotherField() {
+    var shell = ShellPresentation(mode: .auto, showsSidebar: true)
+    shell.requestBusyChanged(false, composerStaysEditable: true, isFocusElsewhere: true)
+    XCTAssertFalse(shell.isComposerFocused, "The next keys would go into the draft")
+    shell.isComposerFocused = true
+    shell.requestBusyChanged(false, composerStaysEditable: true, isFocusElsewhere: true)
+    XCTAssertTrue(shell.isComposerFocused)
+    shell.isComposerFocused = false
+    shell.requestBusyChanged(true, composerStaysEditable: true, isFocusElsewhere: true)
+    XCTAssertFalse(shell.isComposerFocused, "A queued message starting takes no focus either")
+    shell.requestBusyChanged(true, composerStaysEditable: true)
+    XCTAssertTrue(shell.isComposerFocused, "After clicking Send, it does")
+  }
+
+  @MainActor
+  func testFocusElsewhereMeansAnotherFieldBesideTheComposer() {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let page = NSView(), composer = SlashCommandTextView(), other = NSTextView()
+    page.addSubview(composer)
+    page.addSubview(other)
+    window.contentView = page
+    XCTAssertFalse(ComposerFocus.isElsewhere(in: nil))
+    window.makeFirstResponder(nil)
+    XCTAssertFalse(ComposerFocus.isElsewhere(in: window), "Nothing has focus")
+    window.makeFirstResponder(composer)
+    XCTAssertFalse(ComposerFocus.isElsewhere(in: window))
+    let button = NSButton()
+    page.addSubview(button)
+    window.makeFirstResponder(button)
+    XCTAssertFalse(ComposerFocus.isElsewhere(in: window), "As after clicking Send: it takes no typing")
+    window.makeFirstResponder(other)
+    XCTAssertTrue(ComposerFocus.isElsewhere(in: window))
+    composer.removeFromSuperview()
+    XCTAssertFalse(ComposerFocus.isElsewhere(in: window), "Another window, such as Settings, says nothing about the chat's")
+  }
+
   func testWelcomeSetupClosesOverlaysAndResetsToAuto() {
     var shell = ShellPresentation(mode: .cloud, showsSidebar: true)
     shell.isModePalettePresented = true
@@ -208,7 +245,9 @@ final class ComposerSubmissionTests: XCTestCase {
   func testNothingIsSentWithoutAPromptOrAReadyModel() {
     XCTAssertEqual(plan(""), .none)
     XCTAssertEqual(plan("   "), .none)
-    XCTAssertEqual(plan("/search"), .none)
+    XCTAssertEqual(plan("/search"), .needsPrompt, "Send looks available, so it says what's missing")
+    XCTAssertEqual(plan("/think"), .needsPrompt)
+    XCTAssertEqual(plan("/search", canSubmit: false), .none, "With no route, the route's status says so")
     XCTAssertEqual(plan("Hello", canSubmit: false), .none)
   }
 
@@ -230,6 +269,10 @@ final class ComposerSubmissionTests: XCTestCase {
   func testAttachedFilesSendTheDraftExactlyAsTyped() {
     XCTAssertEqual(plan("  Summarize these\n", files: true, canSubmit: false), .files(prompt: "  Summarize these\n"))
     XCTAssertEqual(plan("", files: true), .files(prompt: ""))
+    XCTAssertEqual(plan("/think", files: true), .needsPrompt)
+    XCTAssertEqual(plan("/think", screenshot: true), .needsPrompt)
+    XCTAssertEqual(plan("/search", screenshot: true), .needsPrompt)
+    XCTAssertEqual(plan("", screenshot: true), .screenAttachment)
   }
 
   func testAttachedFilesRejectScreenSearchAndMessages() {
@@ -245,7 +288,8 @@ final class ComposerSubmissionTests: XCTestCase {
     XCTAssertEqual(plan("/messages /search Sam"), .messagesConflict)
     XCTAssertEqual(plan("/messages /screen Sam"), .messagesConflict)
     XCTAssertEqual(plan("/messages Sam", screenshot: true), .messagesConflict)
-    XCTAssertEqual(plan("/messages"), .none)
+    XCTAssertEqual(plan("/messages"), .needsPrompt)
+    XCTAssertEqual(plan("/messages", canSubmit: false), .none)
   }
 
   func testScreenCommandsCaptureFirst() {

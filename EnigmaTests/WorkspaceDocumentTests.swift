@@ -21,7 +21,7 @@ final class WorkspaceDocumentTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     let text = try await workspace.readFile("note.rtf")
     XCTAssertEqual(text, "Heading\nbefore and coloured text.")
-    let matches = try await workspace.searchFiles("before and")
+    let matches = try await workspace.searchFiles("before and").matches
     XCTAssertEqual(matches, ["note.rtf:2: before and coloured text."])
   }
 
@@ -209,5 +209,60 @@ final class WorkspaceDocumentTests: XCTestCase {
     } catch { }
     XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Project/note.rtf")), original)
     XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Project/z-new.rtf").path))
+  }
+
+  // MARK: PDFs
+
+  private func pdf(pages: Int, text: String?, password: String? = nil) throws -> Data {
+    let data = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 300, height: 300)
+    let context = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &box,
+      password.map { [kCGPDFContextUserPassword: $0, kCGPDFContextOwnerPassword: $0] as CFDictionary }))
+    for _ in 0..<pages {
+      context.beginPDFPage(nil)
+      if let text {
+        context.textPosition = CGPoint(x: 20, y: 150)
+        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12)])), context)
+      }
+      context.endPDFPage()
+    }
+    context.closePDF()
+    return data as Data
+  }
+
+  func testAPDFThatCannotBeReadSaysWhy() async throws {
+    let (root, workspace) = try fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let project = root.appendingPathComponent("Project")
+    try pdf(pages: 1, text: nil).write(to: project.appendingPathComponent("scan.pdf"))
+    try pdf(pages: 1, text: "Locked", password: "x").write(to: project.appendingPathComponent("locked.pdf"))
+    try pdf(pages: 201, text: "Page").write(to: project.appendingPathComponent("long.pdf"))
+    try Data("not a PDF".utf8).write(to: project.appendingPathComponent("broken.pdf"))
+    for (name, reason) in [("scan.pdf", "no selectable text"), ("locked.pdf", "password"), ("long.pdf", "201 pages"), ("broken.pdf", "can’t be opened")] {
+      let result = await AgentFileTools(workspace: workspace).execute(name: "read_file", arguments: .object(["path": .string(name)]))
+      XCTAssertFalse(result.success, name)
+      XCTAssertFalse(result.terminal, "The task goes on without it")
+      XCTAssertTrue(result.text.contains(reason), "\(name): \(result.text)")
+    }
+  }
+
+  func testLaterPagesOfALargePDFDoNotExtractItAgain() async throws {
+    let (root, workspace) = try fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    // Over the limit for other files, which can be edited.
+    let file = root.appendingPathComponent("Project/big.pdf")
+    let padding = Data("\n%".utf8) + Data(repeating: 0x20, count: WorkspaceAccess.fileLimit + 1) + Data("\n".utf8)
+    var data = try pdf(pages: 2, text: "Quarterly report")
+    data.append(padding)
+    try data.write(to: file)
+    let first = try await workspace.readExcerpt("big.pdf", limit: 9)
+    XCTAssertEqual(first["text"].string, "Quarterly")
+    let second = try await workspace.readExcerpt("big.pdf", offset: 10, limit: 6)
+    XCTAssertEqual(second["text"].string, "report")
+    let count = await workspace.extractionCount
+    XCTAssertEqual(count, 1)
+    try pdf(pages: 1, text: "Changed").write(to: file)
+    let changed = try await workspace.readExcerpt("big.pdf", limit: 7)
+    XCTAssertEqual(changed["text"].string, "Changed", "A changed file is read again")
   }
 }

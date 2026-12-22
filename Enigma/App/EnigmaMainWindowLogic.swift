@@ -38,7 +38,7 @@ struct ChatRouteStatus: Equatable {
   }
 
   enum Action: Equatable {
-    /// Import a GGUF model file.
+    /// Open the model sheet, which recommends and downloads one.
     case chooseModel
     case openSettings
   }
@@ -106,7 +106,7 @@ struct ChatRouteStatus: Equatable {
       }
     }
     if let failure = context.modelFailure, context.state == .idle {
-      return ChatRouteStatus(kind: .problem, text: failure)
+      return ChatRouteStatus(kind: .problem, text: failure, action: .chooseModel)
     }
     return switch context.state {
     case .preparing, .refiningSearch, .searching: ChatRouteStatus(kind: .busy, text: "Loading local model…")
@@ -116,7 +116,7 @@ struct ChatRouteStatus: Equatable {
       if let name = context.localModelName {
         ChatRouteStatus(kind: .ready, text: "\(name) is ready · on this Mac")
       } else {
-        ChatRouteStatus(kind: .missing, text: "A local GGUF model is required.", action: .chooseModel)
+        ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel)
       }
     }
   }
@@ -152,7 +152,14 @@ struct ChatRouteStatus: Equatable {
   }
 
   private static func auto(_ context: Context) -> ChatRouteStatus {
-    if case .failed(let message) = context.state { return ChatRouteStatus(kind: .problem, text: message) }
+    let hasRoute = context.localModelName != nil || context.hasAutoCloud
+    var failure: String?
+    if case .failed(let message) = context.state { failure = message }
+    // As in Local mode, but a download leaves a cloud reply's error in view.
+    if let operation = context.modelOperation, context.state == .idle || failure != nil && (operation.blocksChat || !hasRoute) {
+      return modelOperation(operation)
+    }
+    if let failure { return ChatRouteStatus(kind: .problem, text: failure) }
     if let decision = context.autoDecision {
       if let route = decision.route {
         let working = context.state == .preparing || context.state == .streaming
@@ -160,16 +167,18 @@ struct ChatRouteStatus: Equatable {
                                text: "Auto · \(route.mode.displayName) · \(decision.modelDisplayName ?? route.modelID)")
       }
       if let limitation = decision.limitation {
-        return ChatRouteStatus(kind: .problem, text: limitation.message)
+        return ChatRouteStatus(kind: .problem, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
       }
     }
     if let name = context.localModelName, !context.hasAutoCloud {
       return ChatRouteStatus(kind: .ready, text: "Cloud isn’t connected; Auto stays local · \(name)")
     }
-    if context.localModelName != nil || context.hasAutoCloud {
+    if hasRoute {
       return ChatRouteStatus(kind: .ready, text: "Auto chooses the lowest-latency capable model.")
     }
-    return ChatRouteStatus(kind: .missing, text: "Choose a local model or connect Cloud to use Auto.")
+    // The model that was to be the first one didn't arrive.
+    if let failure = context.modelFailure { return ChatRouteStatus(kind: .problem, text: failure, action: .chooseModel) }
+    return ChatRouteStatus(kind: .missing, text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel)
   }
 
   var lineStatus: EnigmaStatusLine.Status {
@@ -183,7 +192,7 @@ struct ChatRouteStatus: Equatable {
 
   var actionTitle: String? {
     switch action {
-    case .chooseModel: "Choose a GGUF model…"
+    case .chooseModel: "Choose a model…"
     case .openSettings: "Open Settings"
     case nil: nil
     }

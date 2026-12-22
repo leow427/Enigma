@@ -115,7 +115,7 @@ final class FileAgentTests: XCTestCase {
   func testDeletionRequiresHostConfirmation() async throws {
     let denied = await AgentFileTools(workspace: workspace).execute(name: "delete_file", arguments: .object(["path": .string("file.txt")]))
     XCTAssertFalse(denied.success)
-    let accepted = await AgentFileTools(workspace: workspace, confirmDeletion: { _ in true })
+    let accepted = await AgentFileTools(workspace: workspace, confirm: { _ in true })
       .execute(name: "delete_file", arguments: .object(["path": .string("file.txt")]))
     XCTAssertTrue(accepted.success)
     let changes = await workspace.changeSet()
@@ -150,6 +150,26 @@ final class FileAgentTests: XCTestCase {
     let changes = await workspace.changeSet()
     XCTAssertEqual(changes.count, 1)
     _ = try await workspace.undo(changes)
+  }
+
+  /// Codex has room for more at a time than a small local model.
+  func testCodexReadsLongerPagesThanLocalModels() async throws {
+    try Data(String(repeating: "a", count: 20_000).utf8).write(to: root.appendingPathComponent("Project/long.txt"))
+    func maximum(_ tools: [CodexValue]) -> Int? {
+      tools.first { $0["name"].string == "read_file" }?["inputSchema"]["properties"]["limit"]["maximum"].integer
+    }
+    let selection = workspace.selection
+    XCTAssertEqual(maximum(CodexFileMode.threadParameters(model: "m", selection: selection)["dynamicTools"].array ?? []), 16_000)
+    XCTAssertEqual(maximum(AgentFileTools.definitions(access: .readOnly).map(\.codex)), 2_000)
+    let tools = AgentFileTools(workspace: workspace)
+    let codex = await CodexFileMode.handle(method: "item/tool/call", params: .object([
+      "tool": .string("read_file"), "turnId": .string("turn"), "callId": .string("call"), "namespace": .null,
+      "arguments": .object(["path": .string("long.txt")])]), tools: tools)
+    XCTAssertTrue(codex["contentItems"].array?.first?["text"].string?.contains(#""next_offset":16000"#) == true, "\(codex)")
+    let local = await tools.execute(name: "read_file", arguments: .object(["path": .string("long.txt")]))
+    XCTAssertTrue(local.text.contains(#""next_offset":2000"#), local.text)
+    let tooMuch = await tools.execute(name: "read_file", arguments: .object(["path": .string("long.txt"), "limit": .number(2_001)]))
+    XCTAssertFalse(tooMuch.success)
   }
 
   func testCodexNeverApprovesShellOrExtraPermissions() async throws {
@@ -392,6 +412,19 @@ final class FileAgentTests: XCTestCase {
     XCTAssertEqual(changes.changes.first?.before.data, Data("Before".utf8))
   }
 
+  /// Told that text can't be a Word document, the model saves .rtf instead, and the task ends well.
+  func testAnotherFormatSettlesARefusedDocument() async throws {
+    let inference = ScriptedFileInference([
+      call("1", "create_file", #"{"path":"Report.docx","content":"Hello"}"#),
+      call("2", "create_file", #"{"path":"report.rtf","content":"Hello"}"#),
+      .init(role: "assistant", content: "Saved as report.rtf.")])
+    let said = LockedStrings()
+    try await LocalFileAgent(inference: inference).run(messages: [], model: model,
+      tools: AgentFileTools(workspace: workspace)) { said.append($0) }
+    XCTAssertTrue(said.values.joined().contains("Saved as report.rtf."), "\(said.values)")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Project/report.rtf").path))
+  }
+
   func testFailedEditCannotBeReportedAsSuccessfulCompletion() async throws {
     let inference = ScriptedFileInference([
       call("1", "apply_patch", #"{"path":"file.txt","old_text":"Missing","new_text":"After"}"#),
@@ -484,12 +517,12 @@ final class FileAgentTests: XCTestCase {
     }
   }
 
-  /// Text that can't be read back, here a "PDF" of plain text, was still saved.
+  /// Text that can't be read back, here one that starts like rich text but isn't, was still saved.
   func testAnEditWithoutAReadBackStillReportsSuccess() async throws {
     let result = await AgentFileTools(workspace: workspace).execute(name: "create_file",
-      arguments: .object(["path": .string("x.pdf"), "content": .string("Plain text")]))
+      arguments: .object(["path": .string("x.txt"), "content": .string(#"{\rtfoo"#)]))
     XCTAssertTrue(result.success, result.text)
-    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Project/x.pdf").path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Project/x.txt").path))
   }
 
   func testAnUnreadShortFileIsRefusedOnceWithItsTextThenReplaced() async throws {
@@ -562,7 +595,7 @@ final class FileAgentTests: XCTestCase {
       .failure(.operation("Injected runtime failure"))])
     do {
       try await LocalFileAgent(inference: inference).run(messages: [], model: model,
-        tools: AgentFileTools(workspace: workspace, confirmDeletion: { _ in true })) { _ in }
+        tools: AgentFileTools(workspace: workspace, confirm: { _ in true })) { _ in }
       XCTFail()
     } catch { XCTAssertEqual(error as? FileModeError, .operation("Injected runtime failure")) }
     let changes = await workspace.changeSet()

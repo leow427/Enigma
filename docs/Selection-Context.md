@@ -71,7 +71,8 @@ chat, the problem shows in the window and the selection stays attached; with a
 local model the question also stays in the composer to send again. A send that
 doesn't start a request leaves the panel where it is: one Auto can't route, or
 one that fails before it starts, opens the details with the problem, every time
-you send it; one waiting for you to allow a screenshot upload waits for your
+you send it, and so does one with no model ready, which offers **Choose a
+model…**; one waiting for you to allow a screenshot upload waits for your
 answer.
 
 **Escape** closes, in order, the command list, an open menu, the details, and then

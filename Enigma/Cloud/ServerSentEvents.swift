@@ -30,6 +30,13 @@ struct ServerSentEventParser: Sendable {
       if line.last == 0x0D { line.removeLast() }
       parseLine(String(decoding: line, as: UTF8.self), into: &events)
     }
+    // Without the blank line that ends it, the last event may be cut off anywhere.
+    let last = dataLines.joined(separator: "\n")
+    guard last == "[DONE]" || (try? JSONSerialization.jsonObject(with: Data(last.utf8))) != nil else {
+      eventName = nil
+      dataLines.removeAll()
+      return events
+    }
     dispatch(into: &events)
     return events
   }
@@ -56,9 +63,9 @@ struct ServerSentEventParser: Sendable {
   }
 
   private mutating func dispatch(into events: inout [ServerSentEvent]) {
-    guard eventName != nil || !dataLines.isEmpty else { return }
+    defer { eventName = nil }
+    guard !dataLines.isEmpty else { return }
     events.append(ServerSentEvent(event: eventName, data: dataLines.joined(separator: "\n")))
-    eventName = nil
     dataLines.removeAll(keepingCapacity: true)
   }
 }

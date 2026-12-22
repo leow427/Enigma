@@ -3,6 +3,13 @@ import AppKit
 /// Converts document bytes after WorkspaceAccess has authorized and read them. This layer never
 /// opens URLs or external resources; both agents edit the same decoded text and journal raw bytes.
 enum WorkspaceDocument {
+  /// Formats with their own structure: plain text under one of these names is a file that doesn't open.
+  /// `key` is also a common name for a text key, so only a new one is refused.
+  static let structuredExtensions: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key",
+    "png", "jpg", "jpeg", "gif", "heic", "tif", "tiff", "webp", "bmp"]
+
+  static func isStructured(path: String) -> Bool { structuredExtensions.contains((path as NSString).pathExtension.lowercased()) }
+
   static func isRTF(path: String, data: Data? = nil) -> Bool {
     (path as NSString).pathExtension.lowercased() == "rtf" || data?.starts(with: Data(#"{\rtf"#.utf8)) == true
   }
@@ -17,10 +24,18 @@ enum WorkspaceDocument {
 
   static func create(path: String, content: String) throws -> Data {
     try validateContent(content)
+    guard !isStructured(path: path) else { throw FileModeError.unsupportedNewFile }
     if isRTF(path: path) {
       return try encode(NSAttributedString(string: content), attributes: [:])
     }
     return Data(content.utf8)
+  }
+
+  /// Refuses a document's format before anything asks for its text, which can't be read.
+  static func checkEditable(path: String, data: Data) throws {
+    guard isRTF(path: path, data: data) || !isStructured(path: path) || path.lowercased().hasSuffix(".key") else {
+      throw FileModeError.unsupportedNewFile
+    }
   }
 
   static func edit(path: String, data: Data, oldText: String? = nil, content: String, strictPatch: Bool = false) throws -> Data {
@@ -50,6 +65,7 @@ enum WorkspaceDocument {
       document.replaceCharacters(in: range, with: replacement)
       return try encode(document, attributes: attributes)
     }
+    try checkEditable(path: path, data: data)
     let original = try text(path: path, data: data)
     let mark = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data([0xEF, 0xBB, 0xBF]) : Data()
     let content = matchingLineBreaks(content, in: original)

@@ -21,7 +21,8 @@ private func eventObject(_ event: ServerSentEvent) throws -> [String: Any] {
 struct OpenAIToolStreamAssembler: ToolStreamAssembler {
   private var items: [(index: Int, item: [String: Any])] = []
   private var openCalls: Set<Int> = []
-  private var status: String?
+  /// The final `response`, without the output, which arrived item by item.
+  private var response: [String: Any]?
 
   /// The output items in order, as the whole-response path appended them to the input.
   var replayItems: [[String: Any]] { output.compactMap(OpenAIResponsesClient.replayable) }
@@ -31,12 +32,12 @@ struct OpenAIToolStreamAssembler: ToolStreamAssembler {
   }
 
   mutating func consume(_ event: ServerSentEvent) throws -> String? {
-    // The plain OpenAI client accepts this sentinel; completion still comes from `response.completed`.
+    // Some servers end with this sentinel; completion still comes from `response.completed`.
     guard event.data != "[DONE]" else { return nil }
     let object = try eventObject(event)
     let index = object["output_index"] as? Int ?? items.count
     switch object["type"] as? String {
-    case "response.output_text.delta":
+    case "response.output_text.delta", "response.refusal.delta":
       return (object["delta"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     case "response.output_item.added":
       if (object["item"] as? [String: Any])?["type"] as? String == "function_call" { openCalls.insert(index) }
@@ -44,10 +45,10 @@ struct OpenAIToolStreamAssembler: ToolStreamAssembler {
       guard let item = object["item"] as? [String: Any] else { throw CloudProviderError.invalidResponse }
       items.append((index, item))
       openCalls.remove(index)
-    case "response.completed":
-      status = "completed"
-    case "response.incomplete":
-      status = "incomplete"
+    case "response.completed", "response.incomplete":
+      let details = (object["response"] as? [String: Any])?["incomplete_details"]
+      response = ["status": object["type"] as? String == "response.completed" ? "completed" : "incomplete",
+                  "incomplete_details": details ?? NSNull()]
     case "response.failed", "error":
       let response = object["response"] as? [String: Any]
       throw CloudProviderError.providerMessage(
@@ -60,9 +61,11 @@ struct OpenAIToolStreamAssembler: ToolStreamAssembler {
   }
 
   func finish() throws -> CloudToolLoop.Turn {
-    guard openCalls.isEmpty else { throw CloudProviderError.invalidResponse }
-    guard let status else { throw CloudProviderError.streamEndedUnexpectedly }
-    return try OpenAIResponsesClient.toolTurn(["status": status, "output": output])
+    guard var response else { throw CloudProviderError.streamEndedUnexpectedly }
+    response["output"] = output
+    let turn = try OpenAIResponsesClient.toolTurn(response)
+    guard openCalls.isEmpty || turn.earlyEnd != nil else { throw CloudProviderError.invalidResponse }
+    return turn
   }
 }
 
@@ -71,6 +74,9 @@ struct AnthropicToolStreamAssembler: ToolStreamAssembler {
   private var blocks: [(index: Int, block: [String: Any])] = []
   private var partialJSON: [Int: String] = [:]
   private var open: Set<Int> = []
+  /// Calls whose arguments never became JSON, as in a turn cut off inside one.
+  private var hasBrokenCall = false
+  private var stopReason: String?
   private var stopped = false
 
   /// The assistant content, unchanged, as the whole-response path appended it to the messages
@@ -110,13 +116,14 @@ struct AnthropicToolStreamAssembler: ToolStreamAssembler {
             let position = blocks.firstIndex(where: { $0.index == index }) else { throw CloudProviderError.invalidResponse }
       if let json = partialJSON[index] {
         let text = json.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let input = text.isEmpty ? [String: Any]()
-                : try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
-          throw CloudProviderError.invalidResponse
-        }
-        blocks[position].block["input"] = input
+        let input = text.isEmpty ? [:] : try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        blocks[position].block["input"] = input ?? [:]
+        // Why the turn ended comes after it, and decides whether that's an error.
+        if input == nil { hasBrokenCall = true }
       }
       open.remove(index)
+    case "message_delta":
+      if let reason = (object["delta"] as? [String: Any])?["stop_reason"] as? String { stopReason = reason }
     case "message_stop":
       stopped = true
     case "error":
@@ -129,9 +136,12 @@ struct AnthropicToolStreamAssembler: ToolStreamAssembler {
   }
 
   func finish() throws -> CloudToolLoop.Turn {
-    guard open.isEmpty else { throw CloudProviderError.invalidResponse }
     guard stopped else { throw CloudProviderError.streamEndedUnexpectedly }
-    return try AnthropicMessagesClient.toolTurn(["content": assistantContent])
+    var response: [String: Any] = ["content": assistantContent]
+    response["stop_reason"] = stopReason
+    let turn = try AnthropicMessagesClient.toolTurn(response)
+    guard turn.earlyEnd != nil || open.isEmpty && !hasBrokenCall else { throw CloudProviderError.invalidResponse }
+    return turn
   }
 }
 

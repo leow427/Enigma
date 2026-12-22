@@ -349,7 +349,7 @@ final class ScreenViewTests: XCTestCase {
           width: min(size.width, size.height) * 0.4, height: min(size.width, size.height) * 0.4)).fill()
         return true
       }
-      let data = try XCTUnwrap(try ScreenAttachment(image: source).makeMessagePreview())
+      let data = try XCTUnwrap(try ScreenAttachment(image: source).messagePreview)
       let image = try XCTUnwrap(NSImage(data: data))
       let view = NSHostingView(rootView: SentImagePreview(image: image))
       XCTAssertEqual(view.fittingSize.width, expected[index].width, accuracy: 0.5)
@@ -1004,6 +1004,8 @@ final class ScreenViewTests: XCTestCase {
     _ = try composerField(in: fixture.view).attachItems(from: pasteboard)
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertNil(fixture.screen.attachment, "Pastes are refused while a reply runs")
+    XCTAssertEqual(fixture.chat.appleMessages.issue?.message, ComposerSubmission.attachWhileBusyMessage, "and say so")
+    XCTAssertEqual(try composerField(in: fixture.view).canAttach?(), false, "A drag isn't offered a drop it would refuse")
     XCTAssertNotNil(attachedID)
   }
 
@@ -1016,6 +1018,7 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertTrue(consent.explanation.hasPrefix("This image will be sent to Gemini for image analysis"), consent.explanation)
     XCTAssertFalse(consent.explanation.contains("captures"), consent.explanation)
     XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("and attached images"))
+    XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("Settings → Screen"), "Where the switch is")
     let region = ScreenUploadConsent(attachment: try ScreenAttachment(image: image, source: .screenRegion), provider: .gemini)
     XCTAssertEqual(region.title, "Send selected region to Gemini?")
 

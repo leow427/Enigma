@@ -105,9 +105,9 @@ struct AppShellView: View {
   private func composerAccessories(showsScreenshot: Bool = true) -> some View {
     VStack(alignment: .trailing, spacing: 8) {
       // The empty page shows the status under its greeting instead. The
-      // panel has no page, so its details show a problem that kept a question
-      // from starting.
-      if !isChatEmpty || (shell.isSelectionComposer && routeStatusSummary.kind == .problem) {
+      // panel has no page, so its details show what keeps a question from
+      // starting: a problem, a missing model or work on one.
+      if !isChatEmpty || (shell.isSelectionComposer && routeStatusSummary.kind != .ready) {
         EnigmaRouteStatusLine(status: routeStatusSummary, isActionEnabled: !localChat.isBusy,
                               performAction: performRouteAction)
       }
@@ -165,7 +165,7 @@ struct AppShellView: View {
         screenshotAttachment(attachment)
       }
       if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage) {
-        ScreenUploadsOffCard(review: { reviewScreenPermission() }, openSettings: openConnectionSettings)
+        ScreenUploadsOffCard(review: { reviewScreenPermission() }, openSettings: openScreenPage)
       }
       if let error = screen.error {
         ScreenErrorCard(error: error, needsScreenRecordingSettings: screen.needsScreenRecordingSettings) {
@@ -459,10 +459,11 @@ struct AppShellView: View {
     // Drops on the window or panel outside the message field, which takes its own (F4).
     // shortcut: reads the system drag pasteboard (NSDraggingInfo's) so drops follow the field's
     // rules; move to NSItemProvider loading if SwiftUI ever stops using it.
-    .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { _ in
+    .onDrop(of: canAttach ? [.fileURL, .image] : [], isTargeted: $isDropTargeted) { _ in
       ComposerPasteboard.item(in: NSPasteboard(name: .drag)).map(attachDropped) ?? false
     }
-    .environment(\.composerDrops, ComposerDrops(attach: { attachDropped($0) }, targetChanged: { isDropTargeted = $0 }))
+    .environment(\.composerDrops, ComposerDrops(attach: { attachDropped($0) }, canAttach: { canAttach },
+                                               targetChanged: { isDropTargeted = $0 }))
     .environment(\.composerDropTargeted, isDropTargeted)
     .sheet(isPresented: $modelAdvisor.isOnboardingPresented, onDismiss: { modelAdvisor.dismissOnboarding() }) {
       LocalModelOnboardingView(advisor: modelAdvisor, chat: localChat)
@@ -481,8 +482,11 @@ struct AppShellView: View {
     .onChange(of: localChat.isBusy) { _, busy in
       // A disabled TextField cannot take focus at first-token acceptance.
       // Restore its editor only after the owning request has finished. The
-      // window's editor stays editable during a reply, and keeps focus.
-      shell.requestBusyChanged(busy, composerStaysEditable: !shell.isSelectionComposer && composerCanType)
+      // window's editor stays editable during a reply, and keeps focus,
+      // unless the person has moved on to another field meanwhile.
+      shell.requestBusyChanged(busy, composerStaysEditable: !shell.isSelectionComposer && composerCanType,
+                               isFocusElsewhere: !shell.isSelectionComposer && ComposerFocus.isElsewhere)
+      if !busy { messages.withdraw([ComposerSubmission.attachWhileBusyMessage]) }
       // Whatever held the chat has let go, such as the file picker: the
       // next queued message can go.
       if !busy { localChat.drainQueue() }
@@ -814,7 +818,7 @@ struct AppShellView: View {
 
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
     switch action {
-    case .chooseModel: isModelImporterPresented = true
+    case .chooseModel: Task { await modelAdvisor.replayOnboarding() }
     case .openSettings: openSettings()
     }
   }
@@ -1255,12 +1259,22 @@ struct AppShellView: View {
     }
   }
 
+  /// Whether files or an image can be attached now, as with the Attach button.
+  private var canAttach: Bool {
+    !localChat.isBusy && !screen.isBusy && !files.isWorking && !files.isPicking && !guidedTour.isActive
+      && !welcomeSetup.isPresented
+  }
+
   /// Files or an image dropped on the window, the panel or the field, or
   /// pasted (F4): refused while Attach is, then attached as Attach or a
   /// screenshot would be. False when nothing was attached.
   private func attachDropped(_ item: ComposerPasteboard.Item) -> Bool {
-    guard !localChat.isBusy, !screen.isBusy, !files.isWorking, !files.isPicking, !guidedTour.isActive,
-          !welcomeSetup.isPresented else { return false }
+    guard !guidedTour.isActive, !welcomeSetup.isPresented else { return false }
+    guard canAttach else {
+      messages.report(ComposerSubmission.attachWhileBusyMessage)
+      return false
+    }
+    messages.withdraw([ComposerSubmission.attachWhileBusyMessage])
     let route: ComposerDrop?
     switch item {
     case .image(let data):
@@ -1307,7 +1321,9 @@ struct AppShellView: View {
     guard screenUploadConsent == nil, messages.cloudDisclosure == nil else { return }
     var failed = false
     if case .failed = localChat.state { failed = true }
-    if failed || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.error != nil
+    // A question typed with no model ready sends nothing, so the details say what's missing.
+    let isBlocked = !canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.error != nil
         || messages.issue != nil {
       shell.revealSelectionProblem()
     }
@@ -1373,7 +1389,11 @@ struct AppShellView: View {
       draft = ""
       return
     }
-    guard !localChat.isBusy, !screen.isBusy, !files.isWorking, !files.isPicking else { return }
+    guard !localChat.isBusy, !screen.isBusy, !files.isWorking, !files.isPicking else {
+      // A model being installed holds the panel's question; its details show the progress.
+      if localChat.modelOperation?.blocksChat == true { shell.revealSelectionProblem() }
+      return
+    }
     // A typed /screen captures first; the send that follows the capture
     // finishes it, so an earlier problem doesn't reopen the details meanwhile.
     var finishesSend = true
@@ -1381,6 +1401,8 @@ struct AppShellView: View {
     let originalDraft = draft
     let submission = ComposerSubmission.plan(composerIntent(recognizesCommands: recognizesCommands), hasFileSelection: files.selection != nil,
                                              hasScreenshot: screen.isEnabled, canSubmit: canSubmit)
+    messages.withdraw([ComposerSubmission.needsPromptMessage, ComposerSubmission.nothingToFindMessage,
+                       ComposerSubmission.attachWhileBusyMessage])
     switch submission {
     case .none:
       return
@@ -1395,6 +1417,8 @@ struct AppShellView: View {
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .nothingToFind:
       messages.report(ComposerSubmission.nothingToFindMessage)
+    case .needsPrompt:
+      messages.report(ComposerSubmission.needsPromptMessage)
     case .mapsConflict:
       messages.report(ComposerSubmission.mapsConflictMessage)
     case .messages(let prompt):
@@ -1471,7 +1495,7 @@ struct AppShellView: View {
     let intent = ComposerIntent.resolve(intentContext(draft: message.text, hasFileSelection: false, hasScreenshot: false,
                                                       dismissed: message.dismissed))
     switch ComposerSubmission.plan(intent, hasFileSelection: false, hasScreenshot: false, canSubmit: canSubmit) {
-    case .none, .captureScreen, .screenAttachment, .fileConflict, .files, .nothingToFind, .mapsConflict, .compact:
+    case .none, .captureScreen, .screenAttachment, .fileConflict, .files, .nothingToFind, .needsPrompt, .mapsConflict, .compact:
       return
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
@@ -1624,6 +1648,12 @@ struct AppShellView: View {
   private func openConnectionSettings() {
     shell.prepareForSettings()
     NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.cloud)
+  }
+
+  /// Where screenshots may be sent, in Enigma's own settings.
+  private func openScreenPage() {
+    shell.prepareForSettings()
+    NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.screen)
   }
 
   private func openSettings() {

@@ -12,7 +12,7 @@ enum CodexFileMode {
       "approvalPolicy": .string("untrusted"), "approvalsReviewer": .string("user"),
       "environments": .array([]),
       "runtimeWorkspaceRoots": .array(selection.attachments.filter(\.isDirectory).map { .string($0.url.path) }),
-      "dynamicTools": .array(AgentFileTools.definitions(access: .readWrite).map(\.codex)),
+      "dynamicTools": .array(AgentFileTools.definitions(access: .readWrite, pageLimit: AgentFileTools.cloudPageLimit).map(\.codex)),
       "baseInstructions": .string("You are Enigma, a helpful assistant for file analysis and editing.\n" + ChatResponseStyle.instructions),
       "developerInstructions": .string(AgentFileTools.instructions + "\nAccess: Read & Edit\n" + selection.context),
       "config": .object(["project_doc_max_bytes": .number(0), "features.skip_host_skill_discovery": .bool(true),
@@ -40,6 +40,8 @@ enum CodexFileMode {
             params["callId"].string?.isEmpty == false else {
         return AgentToolResult(text: "Invalid File Mode tool call.", success: false).codex
       }
+      var tools = tools
+      tools.pageLimit = AgentFileTools.cloudPageLimit
       return await tools.execute(name: name, arguments: params["arguments"]).codex
     case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
       // Never approve direct execution or unjournaled native edits, including outside-root grants.
