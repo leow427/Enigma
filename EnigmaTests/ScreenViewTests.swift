@@ -889,7 +889,7 @@ final class ScreenViewTests: XCTestCase {
 
   private func renderPanel(_ view: NSView, state: String) async throws {
     let expected = switch state {
-    case "attached": ["screen region", "what is the answer"]
+    case "attached": ["part of your screen", "what is the answer"]
     case "loading": ["thinking", "what is the answer"]
     case "reply": ["the answer is", "generating response"]
     default: ["the answer is", "local ocr"]
@@ -947,10 +947,10 @@ final class ScreenViewTests: XCTestCase {
       XCTAssertEqual(fixture.screen.attachment?.source, command == "/screen" ? .fullDesktop : .screenRegion)
       let originalID = try XCTUnwrap(fixture.screen.attachment?.id)
       let text = try screenshotText(in: fixture.view, name: "compact-\(command.dropFirst())")
-      XCTAssertTrue(text.contains(command == "/screen" ? "all displays" : "screen region"), text)
-      XCTAssertTrue(text.contains("attached"), text)
+      XCTAssertTrue(text.contains(command == "/screen" ? "all your displays" : "part of your screen"), text)
+      XCTAssertTrue(text.contains("only its text goes to"), text)
       XCTAssertTrue(text.contains("retake"), text)
-      XCTAssertTrue(text.contains("remove"), text)
+      XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Remove", in: fixture.view))
       let editor = try composerField(in: fixture.view)
       XCTAssertTrue(fixture.view.bounds.contains(fixture.view.convert(editor.bounds, from: editor)))
 
@@ -1102,7 +1102,7 @@ final class ScreenViewTests: XCTestCase {
     try await waitForScreenshotState { fixture.window.attachedSheet != nil }
     let sheet = try XCTUnwrap(fixture.window.attachedSheet?.contentView)
     await settleScreenshotView(sheet)
-    XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Send full desktop to OpenAI?", in: sheet))
+    XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Send this picture to OpenAI?", in: sheet))
     try await pressScreenshotControl("Allow & Send", in: sheet)
     try await waitForScreenshotState { fixture.cloudProvider.requests.count == 1 && !fixture.chat.isBusy }
     XCTAssertTrue(fixture.settings.allowCloudScreenshots)
@@ -1159,10 +1159,10 @@ final class ScreenViewTests: XCTestCase {
     await settleScreenshotView(sheet)
     XCTAssertEqual(sheet.window?.sharingType, .none as NSWindow.SharingType)
     let text = try screenshotText(in: sheet)
-    XCTAssertTrue(text.contains("send full desktop to"), text)
-    XCTAssertTrue(text.contains("captures the full desktop, including all displays"), text)
-    XCTAssertTrue(text.contains("future region and full-desktop screenshots"), text)
-    XCTAssertTrue(text.contains("without uploading an image"), text)
+    XCTAssertTrue(text.contains("send this picture to gemini"), text)
+    XCTAssertTrue(text.contains("will see this picture of all your displays"), text)
+    XCTAssertTrue(text.contains("won't ask again for screenshots or attached images, with any cloud provider"), text)
+    XCTAssertTrue(text.contains("may be sent even if the image isn't"), text)
     XCTAssertTrue(text.contains("keep screenshots local") && text.contains("allow & send"), text)
     XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
     let attachmentID = fixture.screen.attachment?.id
@@ -1416,7 +1416,7 @@ final class ScreenViewTests: XCTestCase {
         } && EnigmaMainWindowTests.Host.marker("Compact panel", in: fixture.view) != nil
       }
       let text = try screenshotText(in: fixture.view, name: "new-compact-\(command.dropFirst())")
-      XCTAssertTrue(text.contains("attached"), text)
+      XCTAssertTrue(text.contains("only its text goes to"), text)
       XCTAssertTrue(text.contains("selected passage fixture"), text)
       let editor = try composerField(in: fixture.view)
       XCTAssertTrue(fixture.view.bounds.contains(fixture.view.convert(editor.bounds, from: editor)))
@@ -1455,10 +1455,10 @@ final class ScreenViewTests: XCTestCase {
     await settleScreenshotView(sheet)
     XCTAssertEqual(sheet.window?.sharingType, .none as NSWindow.SharingType)
     let text = try screenshotText(in: sheet)
-    XCTAssertTrue(text.contains("send selected region to"), text)
-    XCTAssertTrue(text.contains("captures the selected region"), text)
-    XCTAssertTrue(text.contains("future region and full-desktop screenshots"), text)
-    XCTAssertTrue(text.contains("without uploading an image"), text)
+    XCTAssertTrue(text.contains("send this picture to anthropic"), text)
+    XCTAssertTrue(text.contains("part of your screen"), text)
+    XCTAssertTrue(text.contains("won't ask again for screenshots or attached images, with any cloud provider"), text)
+    XCTAssertTrue(text.contains("may be sent even if the image isn't"), text)
     XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
     let attachmentID = fixture.screen.attachment?.id
     try await pressScreenshotControl("Keep Screenshots Local", in: sheet)

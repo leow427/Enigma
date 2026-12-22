@@ -160,6 +160,12 @@ struct AppShellView: View {
       if !selectionAccess.isGranted && localChat.isSelectionChat && !guidedTour.isActive {
         AccessibilityNeededCard(appName: SelectionAccessibilityAccess.appName) { selectionAccess.requestAccess() }
       }
+      // Above the selection, so its button is in view: the panel's details scroll.
+      if let error = screen.error {
+        ScreenErrorCard(error: error, permission: screen.permissionProblem) {
+          MacPermissionRows.openScreenSettings()
+        }
+      }
       // Only the panel has the card; the window shows the selection as a bubble once sent (B22).
       ForEach(shell.isSelectionComposer ? localChat.attachedContexts : []) { context in
         SelectionContextCard(context: context, isBusy: localChat.isBusy || selectionContext.isWorking) {
@@ -175,11 +181,6 @@ struct AppShellView: View {
       if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage) {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
-      }
-      if let error = screen.error {
-        ScreenErrorCard(error: error, permission: screen.permissionProblem) {
-          MacPermissionRows.openScreenSettings()
-        }
       }
       askCards
       if let issue = messages.issue {
@@ -254,8 +255,12 @@ struct AppShellView: View {
     switch answer {
     case .onThisMac:
       guard localChat.installedModel != nil, shell.selectedMode != .local, localChat.messageQueue.isEmpty else { return false }
-      return failure.questionID.map(canResend) ?? (draftChatMessage != nil)
-    case .tryAgain: return failure.questionID.map { canResend($0) && canRegenerate } ?? canSendDraft
+      return failure.questionID.map(canResend) ?? (failure.isDraft && draftChatMessage != nil)
+    case .tryAgain:
+      if let question = failure.questionID { return canResend(question) && canRegenerate }
+      // What failed here isn't sent to the cloud because the mode is Cloud now.
+      return failure.isDraft && canSendDraft && localChat.messageQueue.isEmpty
+        && (!failure.ranHere || shell.selectedMode != .cloud || draftChatMessage != nil)
     case .continueWithLocal: return localChat.installedModel != nil && shell.selectedMode != .local
     // The panel's chat has its own way to start again.
     case .newChat: return !shell.isSelectionComposer
@@ -282,13 +287,14 @@ struct AppShellView: View {
   /// The failure's card is in the reply that failed. The panel shows no replies.
   private var isFailureInReply: Bool {
     guard !shell.isSelectionComposer, let id = localChat.failure?.replyID else { return false }
-    return localChat.presentationMessages.last?.id == id
+    return localChat.presentationMessages.contains { $0.id == id }
   }
 
   /// Where the character stands on a failure's card. Beside a reply with no text it is already there.
   private var failureSlot: EnigmaCharacterSlotID? {
     guard shownFailure != nil, !isCharacterAsking, askSlot != nil else { return nil }
-    if isFailureInReply, localChat.presentationMessages.last?.content.allSatisfy(\.isWhitespace) != false { return nil }
+    if isFailureInReply, let last = localChat.presentationMessages.last, last.id == localChat.failure?.replyID,
+       last.content.allSatisfy(\.isWhitespace) { return nil }
     return MainWindowCharacter.failureSlot
   }
 
@@ -298,14 +304,18 @@ struct AppShellView: View {
     case .onThisMac:
       if let question = failure.questionID {
         resend(from: question, text: nil, on: .local)
-      } else if let message = draftChatMessage {
-        let sent = draft
-        submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
-        rememberSentDraft(sent)
-        finishSendFromPanel()
+      } else {
+        sendDraftHere()
       }
     case .tryAgain:
-      if let question = failure.questionID { resend(from: question, text: nil) } else { submitDraft() }
+      // What failed on this Mac is tried on this Mac, whatever the mode is.
+      if let question = failure.questionID {
+        resend(from: question, text: nil, on: failure.ranHere ? .local : nil)
+      } else if failure.ranHere, draftChatMessage != nil {
+        sendDraftHere()
+      } else {
+        submitDraft()
+      }
     case .openSettings: performRouteAction(.openSettings)
     case .openModelSettings: performRouteAction(.openModelSettings)
     case .chooseModel: performRouteAction(.chooseModel)
@@ -315,6 +325,14 @@ struct AppShellView: View {
       localChat.dismissFailure()
       shell.isComposerFocused = true
     }
+  }
+
+  private func sendDraftHere() {
+    guard let message = draftChatMessage else { return }
+    let sent = draft
+    submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
+    rememberSentDraft(sent)
+    finishSendFromPanel()
   }
 
   /// What the open card asks, for its motion and VoiceOver. Nil when nothing waits.
@@ -590,8 +608,7 @@ struct AppShellView: View {
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
     .onChange(of: files.error) { _, error in
-      // A failed task's reason is said with its reply.
-      if error.map({ localChat.state != .failed($0) }) ?? false { SpokenStatus.announce(error) }
+      SpokenStatus.announce(error)
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
     .onChange(of: messages.issue) { _, issue in
@@ -1477,7 +1494,9 @@ struct AppShellView: View {
   /// or a card's question.
   private func regenerateNewestReply() {
     guard !shell.isSelectionComposer, !welcomeSetup.isPresented, !isEditingMessage, !asksBeforeSending else { return }
-    if shownFailure?.answers.contains(.tryAgain) == true { return answerFailure(.tryAgain) }
+    // Not for an earlier reply, where trying again removes what follows: that takes its button.
+    if let failure = shownFailure, failure.answers.contains(.tryAgain),
+       failure.questionID == nil || failure.replyID == localChat.presentationMessages.last?.id { return answerFailure(.tryAgain) }
     guard let regenerateAction,
           case .reply(let reply)? = conversationTranscript.rows.last, let question = reply.regeneratesFrom else { return }
     regenerateAction(question)

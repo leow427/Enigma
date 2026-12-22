@@ -180,7 +180,7 @@ final class CloudStreamingTransportTests: XCTestCase {
         fixture.source.send(Data("data: {\"type\":".utf8))
         fixture.source.finish(error: networkFailure ? URLError(.networkConnectionLost) : nil)
         let error = await consumer.value
-        XCTAssertEqual(error, networkFailure ? .offline : .streamEndedUnexpectedly)
+        XCTAssertEqual(error, networkFailure ? .connectionLost : .streamEndedUnexpectedly)
         XCTAssertEqual(events, [.token("Partial 🦊")])
       }
     }
@@ -252,7 +252,7 @@ final class CloudStreamingTransportTests: XCTestCase {
       } else {
         fixture.source.finish(error: URLError(.networkConnectionLost))
         await fulfillment(of: [try XCTUnwrap(failed)], timeout: 2)
-        XCTAssertEqual(viewModel.state, .failed(CloudProviderError.offline.localizedDescription))
+        XCTAssertEqual(viewModel.state, .failed(CloudProviderError.connectionLost.localizedDescription))
       }
       XCTAssertFalse(viewModel.isBusy)
       XCTAssertNil(viewModel.activeRequest)

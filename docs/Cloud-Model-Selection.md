@@ -319,6 +319,9 @@ busy, had a server error or dropped the connection. `x-should-retry` overrides
 that rule, and `Retry-After` the wait; if it asks for more than 10 seconds, the
 request fails at once. A reply that has started is never sent again. A provider
 may say nothing for five minutes, since some think that long.
+A first try that can't connect is `CloudProviderError.offline`, the only one that proves
+nothing was sent. A connection that breaks, or a later try or step that can't connect,
+is `.connectionLost` (`laterCloudError`).
 `cloudHTTPError` reads the error's own code before its HTTP status, so an account
 without credit is told apart from a busy provider and from a wrong key.
 
