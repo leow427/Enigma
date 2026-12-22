@@ -32,7 +32,7 @@ struct LocalModelChoiceRow: View {
         ForEach(Self.details(for: assessment), id: \.self) { line in
           Text(line)
             .font(EnigmaTypography.mono(11))
-            .foregroundStyle(palette.textTertiary.color)
+            .foregroundStyle(palette.textSecondary.color)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -40,7 +40,7 @@ struct LocalModelChoiceRow: View {
     } trailing: {
       Text(assessment.model.downloadByteCount, format: .byteCount(style: .file))
         .font(EnigmaTypography.mono(11.5))
-        .foregroundStyle(palette.textTertiary.color)
+        .foregroundStyle(palette.textSecondary.color)
     }
     .accessibilityLabel(Self.accessibilityLabel(for: assessment, role: role))
     .accessibilityHint("\(ByteCountFormatter.string(fromByteCount: assessment.model.downloadByteCount, countStyle: .file)) download")

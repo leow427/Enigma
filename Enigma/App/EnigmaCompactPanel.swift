@@ -291,7 +291,7 @@ struct EnigmaCompactComposer: View {
                    anchorBounds: rowFrame) {
           Text(chip)
             .font(EnigmaTypography.mono(11))
-            .foregroundStyle(palette.textTertiary.color)
+            .foregroundStyle(palette.textSecondary.color)
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: 200, alignment: .trailing)
@@ -378,7 +378,7 @@ struct EnigmaCompactHints: View {
         shortcuts.lineLimit(1)
       }
     }
-    .foregroundStyle(palette.textTertiary.color)
+    .foregroundStyle((notice == nil ? palette.textTertiary : palette.textSecondary).color)
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)

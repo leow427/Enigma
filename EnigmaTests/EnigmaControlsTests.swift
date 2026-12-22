@@ -42,15 +42,19 @@ final class EnigmaControlsTests: XCTestCase {
     }
   }
 
-  func testIncreaseContrastDrawsHairlinesAndBordersAtDoubleBorderOpacity() {
+  func testIncreaseContrastMakesEdgesAndFaintTextReadable() {
     for palette in palettes {
       XCTAssertEqual(EnigmaEdge.hairline.color(in: palette, increasedContrast: false), palette.hairline)
       XCTAssertEqual(EnigmaEdge.border.color(in: palette, increasedContrast: false), palette.border)
       for edge in [EnigmaEdge.hairline, .border] {
         let strong = edge.color(in: palette, increasedContrast: true)
-        XCTAssertEqual(strong.opacity, palette.border.opacity * 2, accuracy: 0.0001)
         XCTAssertEqual(strong.withOpacity(1), palette.border.withOpacity(1))
+        for surface in [palette.background, palette.sidebar, palette.surface, palette.menu, palette.userBubble] {
+          XCTAssertGreaterThanOrEqual(strong.contrastRatio(on: surface), 3)
+          XCTAssertGreaterThanOrEqual(palette.increasingContrast(true).textTertiary.contrastRatio(on: surface), 4.5)
+        }
       }
+      XCTAssertEqual(palette.increasingContrast(false), palette)
     }
     XCTAssertEqual(EnigmaColor(hex: 0x000000, opacity: 0.7).withOpacity(1.4).opacity, 1, "Opacity tops out at 1")
   }
@@ -174,7 +178,7 @@ extension EnigmaControlsTests {
       XCTAssertEqual(EnigmaSwitch.trackColor(isOn: true, in: palette, increasedContrast: false), palette.accent)
       XCTAssertEqual(EnigmaSwitch.trackColor(isOn: false, in: palette, increasedContrast: false), palette.border)
       XCTAssertEqual(EnigmaSwitch.trackColor(isOn: false, in: palette, increasedContrast: true).opacity,
-                     palette.border.opacity * 2, accuracy: 0.0001, "Increase Contrast doubles the track")
+                     palette.border.opacity * 3, accuracy: 0.0001, "Increase Contrast strengthens the track")
       XCTAssertEqual(EnigmaSwitch.knobColor(isOn: true, in: palette), palette.onAccent)
       // The knob stands out from its track in both states.
       XCTAssertGreaterThanOrEqual(EnigmaSwitch.knobColor(isOn: true, in: palette).contrastRatio(on: palette.accent), 3)

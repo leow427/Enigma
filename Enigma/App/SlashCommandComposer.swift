@@ -110,6 +110,7 @@ private struct EnigmaSlashSuggestions: View {
 
   @ObservedObject var completion: CommandCompletionModel
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.enigmaTourDemo) private var isTourDemo
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -152,8 +153,17 @@ private struct EnigmaSlashSuggestions: View {
     .enigmaEdge(shape)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Slash commands")
+    // The field keeps the focus, so VoiceOver is told which command Return would pick.
+    .onChange(of: spokenSelection, initial: true) { _, text in if !isTourDemo { SpokenStatus.announce(text) } }
     .frame(width: 400)
     .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var spokenSelection: String? {
+    guard completion.commands.indices.contains(completion.selected) else { return nil }
+    let command = completion.commands[completion.selected]
+    return SpokenStatus.row(command.token, detail: command.description, index: completion.selected,
+                            count: completion.commands.count)
   }
 }
 

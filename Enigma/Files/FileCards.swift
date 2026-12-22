@@ -102,7 +102,7 @@ struct FileChangeSummary: View {
   var body: some View {
     if let latest = files.visibleChanges.first {
       HStack(alignment: .center, spacing: 6) {
-        Text("\(latest.count) \(latest.count == 1 ? "file" : "files") changed")
+        Text("\(latest.countText) changed")
           .font(EnigmaTypography.mono(11.5))
           .foregroundStyle(palette.textSecondary.color)
         Button("Review") { files.review = latest }
@@ -143,7 +143,7 @@ struct FileChangesReview: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
-          Text("\(changeSet.count) files changed")
+          Text("\(changeSet.countText) changed")
             .font(EnigmaTypography.ui(19, weight: .semibold))
             .tracking(-0.3)
             .foregroundStyle(palette.textPrimary.color)

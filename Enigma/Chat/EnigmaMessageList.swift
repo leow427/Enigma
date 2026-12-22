@@ -268,7 +268,7 @@ struct EnigmaUserMessage: View {
     if let editNote {
       Text(editNote)
         .font(EnigmaTypography.mono(11))
-        .foregroundStyle(palette.textTertiary.color)
+        .foregroundStyle(palette.textSecondary.color)
         .fixedSize(horizontal: false, vertical: true)
         .enigmaTestMarker("Edit note")
     }
@@ -478,6 +478,7 @@ struct ChatIconButton: View {
   var size: CGFloat = 11.5
   var weight: Font.Weight = .regular
   let action: () -> Void
+  private static let frame = CGSize(width: 24, height: 18)
   @FocusState private var isFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -487,7 +488,8 @@ struct ChatIconButton: View {
         .font(EnigmaTypography.symbol(size))
         .fontWeight(weight)
     }
-    .buttonStyle(EnigmaIconButtonStyle(size: CGSize(width: 24, height: 18), isFocused: isFocused))
+    .buttonStyle(EnigmaIconButtonStyle(size: Self.frame, isFocused: isFocused))
+    .enigmaIconHitArea(Self.frame)
     .focused($isFocused)
     .focusEffectDisabled()
     .opacity(ChatCopyButton.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: false))
