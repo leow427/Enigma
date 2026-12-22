@@ -1361,11 +1361,13 @@ struct AppShellView: View {
       cloudProvider: cloudSettings.preferredProvider, cloudModelID: cloudSettings.preferredModelID)
   }
 
-  /// The route a chat or Messages send takes through `submitNative`, or nil for today's path.
-  private func nativeRoute(for submission: ComposerSubmission, mode: ChatMode? = nil) -> Route? {
-    ComposerSubmission.nativeRoute(for: submission, mode: mode ?? shell.selectedMode, nativeToolsEnabled: localChat.nativeToolsEnabled,
-      localModel: localChat.installedModel, cloudProvider: cloudSettings.preferredProvider,
-      cloudModelID: cloudSettings.preferredModelID)
+  /// Where a send goes, from what's selected and connected now.
+  private var sendPlanner: SendPlanner {
+    SendPlanner(mode: shell.selectedMode, localModel: localChat.installedModel, provider: cloudSettings.preferredProvider,
+                modelID: cloudSettings.preferredModelID, isOffline: connectivity.isOffline,
+                nativeToolsEnabled: localChat.nativeToolsEnabled, isCloudConfigured: { cloudSettings.isConfigured },
+                autoCloud: { cloudSettings.autoCloudConfiguration() },
+                freeModelsOutNotice: { cloudSettings.freeModelsOutNotice() }, modelName: { cloudSettings.modelName($0) })
   }
 
   private var composerIntent: ComposerIntent { composerIntent(recognizesCommands: true) }
@@ -1448,49 +1450,26 @@ struct AppShellView: View {
       rememberSentDraft(originalDraft)
     case .compact:
       draft = ""
-      if let route = compactRoute() { Task { await localChat.compactNow(route: route) } }
+      if let route = sendPlanner.compactRoute() { Task { await localChat.compactNow(route: route) } }
     }
-  }
-
-  /// The model `/compact` summarizes with: the selected route; in Auto, this Mac's model, else Auto's cloud.
-  private func compactRoute() -> Route? {
-    let mode = shell.selectedMode
-    if mode != .cloud, let model = localChat.installedModel {
-      return Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false)
-    }
-    if mode == .auto {
-      return autoCloudConfiguration.map { Route(mode: .cloud, providerID: $0.provider.rawValue, modelID: $0.modelID, usesNetwork: true,
-                                                isAuto: true) }
-    }
-    let modelID = cloudSettings.preferredModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-    return mode == .cloud && !modelID.isEmpty
-      ? Route(mode: .cloud, providerID: cloudSettings.preferredProvider.rawValue, modelID: modelID, usesNetwork: true) : nil
   }
 
   /// Sends a chat message on the selected route. The resolved draft already
   /// decided search, including a dismissed search chip.
   private func submitChat(_ prompt: String, searchEnabled: Bool, onAccepted accepted: @escaping @MainActor () -> Void) {
-    let mode = chatSendMode()
-    if let route = nativeRoute(for: .chat(prompt: prompt, searchEnabled: searchEnabled), mode: mode) {
+    let plan = sendPlanner.chat(prompt: prompt, searchEnabled: searchEnabled)
+    if let notice = plan.notice { localChat.nextReplyNotice = notice }
+    switch plan.send {
+    case .native(let route):
       let typed = ComposerCommands((searchEnabled ? "/search " : "") + prompt)
       localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: typed), onAccepted: accepted)
-      return
-    }
-    switch mode {
     case .local:
       localChat.submit(prompt, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: accepted)
-    case .cloud:
-      localChat.submitCloud(
-        prompt,
-        provider: cloudSettings.preferredProvider,
-        modelID: cloudSettings.preferredModelID,
-        searchEnabled: searchEnabled,
-        allowsAutomaticSearch: false,
-        onAccepted: accepted
-      )
-    case .auto:
-      localChat.submitAuto(prompt, cloud: reachableAutoCloud, searchEnabled: searchEnabled,
-                           allowsAutomaticSearch: false, onAccepted: accepted)
+    case .cloud(let provider, let modelID):
+      localChat.submitCloud(prompt, provider: provider, modelID: modelID, searchEnabled: searchEnabled,
+                            allowsAutomaticSearch: false, onAccepted: accepted)
+    case .auto(let cloud):
+      localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: accepted)
     }
   }
 
@@ -1509,7 +1488,7 @@ struct AppShellView: View {
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .messages(let prompt):
-      if let route = nativeRoute(for: .messages(prompt: prompt)) {
+      if let route = sendPlanner.messagesRoute(prompt: prompt) {
         localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt)),
                                onAccepted: onAccepted)
         return
@@ -1536,7 +1515,7 @@ struct AppShellView: View {
   private func submitMessages(_ prompt: String) {
     defer { finishSendFromPanel() }
     let originalDraft = draft
-    let route = nativeRoute(for: .messages(prompt: prompt))
+    let route = sendPlanner.messagesRoute(prompt: prompt)
     if ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: route,
                                                   hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) {
       messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt)
@@ -1561,42 +1540,17 @@ struct AppShellView: View {
     guard intent.hasPrompt else { return }
     let prompt = intent.submissionPrompt
     let searchEnabled = localChat.shouldSearch(prompt, explicitlyEnabled: intent.search, allowsAutomaticSearch: false)
-    let automatic = shell.selectedMode == .auto ? AutoRouter.decide(AutoRouter.Request(
-      selectedMode: .auto, webSearchEnabled: searchEnabled, prompt: prompt,
-      contextMessages: localChat.autoRoutingContextMessages, localModel: localChat.installedModel,
-      additionalInputTokens: ContextEstimate.tokens(attachment.ocrText) + 512
-        + (ScreenRoutingPolicy.requiresVision(prompt: prompt, ocr: ScreenOCRResult(text: attachment.ocrText,
-          confidence: attachment.ocrConfidence)) ? 4096 : 0),
-      cloud: reachableAutoCloud,
-      summary: localChat.appliedSummary.map(ChatCompactor.rendered))) : nil
-    if let limitation = automatic?.limitation {
-      screen.error = limitation.message
+    let plan = sendPlanner.screen(SendPlanner.Screenshot(
+      prompt: prompt, searchEnabled: searchEnabled,
+      ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
+      contextMessages: localChat.autoRoutingContextMessages, summary: localChat.appliedSummary.map(ChatCompactor.rendered),
+      allowsCloudScreenshots: screenSettings.allowCloudScreenshots,
+      hasExplainedCloudPermission: screenSettings.hasExplainedCloudPermission,
+      autoMayUse: localChat.autoMayUse, filesStay: localChat.localFilesStay))
+    guard case .send(let decision, let mode, let notice) = plan else {
+      if case .refused(let reason) = plan { screen.error = reason }
       return
     }
-    // Auto keeps a chat that holds message text, or used files, on this Mac, as submitAuto does.
-    let staysLocal = automatic?.route.map { !localChat.autoMayUse($0) } ?? false
-    let filesStay = automatic?.route.map(localChat.localFilesStay) ?? false
-    if staysLocal, localChat.installedModel == nil {
-      screen.error = filesStay ? AutoRouter.localFilesStayNotice : NativeToolsError.messageTextStays.localizedDescription
-      return
-    }
-    // Auto's cloud pick, not the Cloud-mode choice: for Free models they differ (F34).
-    let typedID = cloudSettings.preferredModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-    var cloudText = cloudSettings.isConfigured
-      ? CloudModel(id: typedID, displayName: cloudSettings.modelName(typedID),
-                   provider: cloudSettings.preferredProvider).screenModel : nil
-    if let route = automatic?.route, route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID) {
-      cloudText = CloudModel(id: route.modelID, displayName: cloudSettings.modelName(route.modelID), provider: provider).screenModel
-      cloudText?.isAuto = true
-    }
-    let request = ScreenRoutingPolicy.Request(
-      prompt: prompt, ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
-      mode: shell.selectedMode, localText: localChat.installedModel?.screenModel, cloudText: staysLocal ? nil : cloudText,
-      autoRoute: staysLocal ? nil : automatic?.route,
-      allowCloudScreenshots: screenSettings.allowCloudScreenshots,
-      hasExplainedCloudPermission: screenSettings.hasExplainedCloudPermission, isOffline: connectivity.isOffline
-    )
-    let decision = ScreenRoutingPolicy.decide(request)
     screen.updateDecision(decision)
     screen.error = nil
     switch decision {
@@ -1605,8 +1559,8 @@ struct AppShellView: View {
     case .blocked(let reason):
       screen.error = reason
     case .text, .vision:
-      if filesStay { localChat.nextReplyNotice = AutoRouter.localFilesStayNotice }
-      localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: shell.selectedMode,
+      if let notice { localChat.nextReplyNotice = notice }
+      localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
         searchEnabled: searchEnabled, allowsAutomaticSearch: false,
         cloudUploadAllowed: { screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission }) {
           acceptDraft(originalDraft)
@@ -1638,21 +1592,8 @@ struct AppShellView: View {
     }
   }
 
-  /// The mode a chat goes out on: Cloud with every free model out of usage answers on this Mac
-  /// instead, saying so above the reply (F34).
-  private func chatSendMode() -> ChatMode {
-    guard shell.selectedMode == .cloud, localChat.installedModel != nil,
-          let notice = cloudSettings.freeModelsOutNotice() else { return shell.selectedMode }
-    localChat.nextReplyNotice = notice
-    return .local
-  }
-
 
   private var autoCloudConfiguration: AutoRouter.CloudConfiguration? { cloudSettings.autoCloudConfiguration() }
-  /// What Auto may route to right now.
-  private var reachableAutoCloud: AutoRouter.CloudConfiguration? {
-    AutoRouter.reachableCloud(autoCloudConfiguration, isOffline: connectivity.isOffline, localModel: localChat.installedModel)
-  }
 
   private func openConnectionSettings() {
     shell.prepareForSettings()
