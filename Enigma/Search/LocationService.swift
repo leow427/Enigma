@@ -14,10 +14,10 @@ enum LocationIntent {
     guard !WebSearchPolicy.isOfflineOrTransformation(text),
           !matches(optOutLocation, text) else { return false }
     if matches(namedPlace, text) || cityBeforeWeather(text) != nil { return false }
-    if matches(nearbyCue, text) || hasLocalPlaceCue(text) { return true }
+    if matches(nearbyCue, text) || hasLocalPlaceCue(text) || hasNearestCue(text) { return true }
     guard asksAboutWeather(text) else { return false }
-    // Named destinations take precedence over the device's location.
-    if matches(namedDestination, text) { return false }
+    // Named destinations take precedence over the device's location. "is it warm enough for shorts" names none.
+    if asksOnlyHowItFeels(text) ? namesPlaceElsewhere(text) : matches(namedDestination, text) { return false }
     // "what's the forecast for home prices": in a forecast-only question a time or home word counts only on its own.
     if !matches(weatherWord, text) && !matches(bareWeatherTopic, text) && matches(forecastDestination, text) { return false }
     return !matches(conceptualWeather, text)
@@ -25,7 +25,33 @@ enum LocationIntent {
 
   /// "near me", "nearby", "around me", "in my area", "locally", or "local" before a place word.
   static func hasNearbyCue(normalized text: String) -> Bool {
-    matches(SearchRouting.nearbyPhrase, text) || hasLocalPlaceCue(text)
+    matches(SearchRouting.nearbyPhrase, text) || hasLocalPlaceCue(text) || hasNearestCue(text)
+  }
+
+  /// "nearest gas station", "coffee near here", "is there a target around here"; not "around here" in a
+  /// message about something else, or in one about code.
+  static func hasNearestCue(_ text: String) -> Bool {
+    (matches(nearestPlace, text) || matches(placeNearHere, text)) && !isDeveloperQuestion(text)
+  }
+
+  /// Another place in a question about how it feels: "in the uk", "on maui", or "for paris", where only
+  /// a known city or a region counts ("a jacket for court" names none).
+  private static func namesPlaceElsewhere(_ text: String) -> Bool {
+    matches(inThePlace, text) || matches(onPlace, text) || placeAfterFor(text) != nil
+  }
+
+  /// "paris" in "do i need a jacket for paris tomorrow" or "… going to paris today".
+  private static func placeAfterFor(_ text: String) -> String? {
+    forPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).lazy.compactMap { match -> String? in
+      guard let range = Range(match.range(at: 1), in: text) else { return nil }
+      let place = text[range].trimmingCharacters(in: .whitespaces.union(.punctuationCharacters))
+      return namesKnownCity(place.split(separator: " ").map(String.init)) || OpenMeteoGeocoder.isRegion(place) ? place : nil
+    }.first
+  }
+
+  /// "do i need a jacket for court tomorrow": no other weather word, so not every "for" names a place.
+  private static func asksOnlyHowItFeels(_ text: String) -> Bool {
+    matches(feelsLikeWord, text) && !matches(weatherWord, text) && !matches(precipitation, text)
   }
 
   /// "local <place word>", except an ambiguous word in a how-to or developer question:
@@ -58,6 +84,7 @@ enum LocationIntent {
   /// "temperature to bake salmon") only with a time word, a weather verb or "do i need", or
   /// "temperature in <named place>" (D12).
   private static func asksAboutWeather(_ text: String) -> Bool {
+    if matches(indoors, text) || matches(weatherThing, text) && !matches(wearsForWeather, text) { return false }
     // "forecast" alone is a weather word only after a topic word or leading the question: "sales
     // forecast" and "how to forecast demand" aren't about the weather (D24).
     if matches(weatherWord, text) || matches(forecastAsWeather, text) {
@@ -69,6 +96,7 @@ enum LocationIntent {
       return matches(comingDays, text) && weatherPlace(normalized: text) != nil
     }
     guard matches(bareWeatherTopic, text) else { return false }
+    if matches(feelsLikeOutside, text) || matches(feelsLikeQuestion, text) { return true }
     if matches(bareWeatherTiming, text) || matches(temperatureNow, text) || matches(bareTopicNow, text) { return true }
     // "rain in seattle this weekend": these times count anywhere only with a place, so "my baby's
     // temperature is 101 right now" isn't a weather question (D24).
@@ -83,6 +111,7 @@ enum LocationIntent {
   /// drafts stay linear.
   static func weatherPlace(normalized text: String) -> String? {
     if let city = cityBeforeWeather(text) { return city }
+    if asksOnlyHowItFeels(text) { return mapsArea(normalized: text) ?? placeAfterFor(text) }
     var found: String?
     weatherPlacePattern.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { match, _, stop in
       guard let match, let range = Range(match.range(at: 1), in: text) else { return }
@@ -97,16 +126,20 @@ enum LocationIntent {
   /// "nyc" in "nyc weather today" (D18): up to three words before "weather" and only time words
   /// after it. Never "local", "my", "current", an adjective, a time, a language or a developer word.
   static func cityBeforeWeather(_ text: String) -> String? {
-    guard let match = cityWeatherPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+    let whole = NSRange(text.startIndex..., in: text)
+    let short = cityTopicPattern.firstMatch(in: text, range: whole) ?? topicCityPattern.firstMatch(in: text, range: whole)
+    guard let match = cityWeatherPattern.firstMatch(in: text, range: whole) ?? short,
           let range = Range(match.range(at: 1), in: text) else { return nil }
     var words = text[range].split(separator: " ").map(String.init)
     // A descriptive first word describes the weather ("hourly weather", "beach weather"); later, a place
     // name can hold one ("bay area", "long beach").
     guard let first = words.first, !descriptiveWeatherWord.contains(first) else { return nil }
-    for word in words {
+    let afterComma = words.firstIndex { $0.hasSuffix(",") }.map { $0 + 1 }
+    for (index, word) in words.enumerated() where index != afterComma {
       if functionWord.contains(word) || matches(timePhrase, word) || matches(developerWords, word)
         || matches(notAPlace, word) { return nil }
     }
+    if match === short, !namesKnownCity(words) { return nil }
     // "boston hourly weather": a trailing modifier isn't part of the city.
     while words.count > 1, let last = words.last, weatherModifier.contains(last) { words.removeLast() }
     return words.joined(separator: " ")
@@ -118,6 +151,57 @@ enum LocationIntent {
 
   // Compiled once. All patterns are fixed, tested source literals, never user-provided regexes.
   private static let cityWeatherPattern = try! NSRegularExpression(pattern: #"^([a-z][a-z'.-]*(?: [a-z][a-z'.-]*){0,2}) weather(?: (?:today|tonight|tomorrow|this week|this weekend|right now|now|forecast))*[?.!]*$"#)
+  private static let telegraphTime = #"(?:today|tonight|tomorrow|this week|this weekend|next week|right now|now)"#
+  /// "tokyo rain forecast tomorrow", "chicago snow this week": a city, a topic word, a time. "vail snow
+  /// this weekend" and "seattle rain right now" stay on the web (D24).
+  private static let cityTopicPattern = try! NSRegularExpression(pattern: #"^([a-z][a-z'.,-]*(?: [a-z][a-z'.-]*){0,2}?) (?:rain|snow|temperature|umbrella|weather|forecast)(?: forecast)?(?: (?:today|tonight|tomorrow|this week|next week|now))+[?.!]*$"#)
+  /// "weather tokyo tomorrow", "chance of rain chicago tomorrow", "will it rain tokyo tomorrow", "weather nyc".
+  private static let topicCityPattern = try! NSRegularExpression(pattern: #"^(?:weather(?: forecast)?|(?:(?:chances? of|will it|is it going to|is it) )?(?:rain|raining|snow|snowing|temperature)(?: forecast)?(?=.* \#(telegraphTime)[?.!]*$)) (?!\#(telegraphTime))([a-z][a-z'.-]*,?(?: (?!\#(telegraphTime))[a-z][a-z'.-]*){0,2}?)(?: \#(telegraphTime))*[?.!]*$"#)
+  /// The cities "weather boston" and "chicago snow this week" are taken to name. Without "in" nothing
+  /// marks a place, and "later", "wedding" and "hard" are towns too, so any other word keeps the
+  /// current location in use.
+  private static let knownCities: Set<String> = Set("""
+    new york;new york city;nyc;los angeles;la;chicago;houston;phoenix;philadelphia;philly;san antonio;san diego;dallas;austin;jacksonville;fort worth;san jose;
+    columbus;charlotte;indianapolis;san francisco;sf;seattle;denver;oklahoma city;nashville;washington;washington dc;dc;el paso;las vegas;vegas;boston;detroit;portland;
+    louisville;memphis;baltimore;milwaukee;albuquerque;tucson;fresno;sacramento;mesa;atlanta;kansas city;colorado springs;omaha;raleigh;miami;virginia beach;long beach;
+    oakland;minneapolis;bakersfield;tulsa;tampa;arlington;aurora;new orleans;wichita;cleveland;honolulu;anaheim;orlando;st louis;st. louis;saint louis;pittsburgh;cincinnati;
+    anchorage;henderson;greensboro;lincoln;buffalo;newark;durham;st paul;st. paul;irvine;reno;scottsdale;boise;spokane;richmond;des moines;salt lake city;baton rouge;
+    birmingham;rochester;providence;knoxville;fort lauderdale;chattanooga;santa fe;santa barbara;palm springs;savannah;charleston;madison;ann arbor;boulder;aspen;brooklyn;
+    manhattan;queens;staten island;hartford;albany;syracuse;akron;toledo;lexington;little rock;tallahassee;key west;eugene;tacoma;bellevue;springfield;burlington;
+    toronto;montreal;vancouver;calgary;edmonton;ottawa;winnipeg;quebec city;halifax;victoria;mexico city;guadalajara;monterrey;cancun;tijuana;havana;san juan;kingston;nassau;
+    panama city;bogota;medellin;cartagena;lima;quito;santiago;buenos aires;montevideo;sao paulo;rio de janeiro;rio;brasilia;caracas;
+    london;manchester;liverpool;leeds;bristol;edinburgh;glasgow;cardiff;belfast;dublin;cork;galway;oxford;cambridge;brighton;york;paris;lyon;marseille;nice;bordeaux;toulouse;
+    strasbourg;berlin;munich;hamburg;frankfurt;cologne;stuttgart;dusseldorf;vienna;salzburg;zurich;geneva;basel;bern;amsterdam;rotterdam;the hague;brussels;antwerp;bruges;luxembourg;
+    madrid;barcelona;seville;valencia;malaga;bilbao;lisbon;porto;rome;milan;naples;florence;venice;turin;bologna;palermo;athens;thessaloniki;santorini;copenhagen;stockholm;gothenburg;
+    oslo;bergen;helsinki;reykjavik;tallinn;riga;vilnius;warsaw;krakow;prague;budapest;bratislava;ljubljana;zagreb;dubrovnik;split;belgrade;sarajevo;sofia;bucharest;kyiv;kiev;odesa;moscow;
+    st petersburg;istanbul;ankara;antalya;tbilisi;yerevan;baku;tel aviv;jerusalem;beirut;amman;damascus;baghdad;tehran;riyadh;jeddah;mecca;dubai;abu dhabi;doha;kuwait city;muscat;
+    cairo;alexandria;casablanca;marrakech;tunis;algiers;lagos;abuja;accra;dakar;nairobi;addis ababa;kampala;kigali;dar es salaam;johannesburg;cape town;durban;pretoria;harare;
+    karachi;lahore;islamabad;delhi;new delhi;mumbai;bombay;bangalore;bengaluru;hyderabad;chennai;kolkata;calcutta;pune;jaipur;goa;kathmandu;dhaka;colombo;
+    bangkok;chiang mai;phuket;hanoi;ho chi minh city;saigon;da nang;phnom penh;siem reap;kuala lumpur;singapore;jakarta;bali;manila;cebu;
+    hong kong;macau;taipei;shanghai;beijing;shenzhen;guangzhou;chengdu;xian;wuhan;seoul;busan;tokyo;osaka;kyoto;yokohama;nagoya;sapporo;fukuoka;hiroshima;
+    sydney;melbourne;brisbane;perth;adelaide;canberra;hobart;gold coast;cairns;darwin;auckland;wellington;christchurch;queenstown
+    """.split(whereSeparator: { $0 == ";" || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) })
+
+  /// "portland", "portland, maine" or "portland me": a known city, then at most its state or country.
+  /// A state or country counts by its full name: "me", "in" and "or" are abbreviations too.
+  private static func namesKnownCity(_ words: [String]) -> Bool {
+    let whole = words.joined(separator: " ")
+    if whole == "uk" || whole.count > 3 && OpenMeteoGeocoder.isRegion(whole) { return true }
+    return (1...max(1, min(4, words.count))).contains { count in
+      guard count <= words.count else { return false }
+      let city = words.prefix(count).joined(separator: " ").trimmingCharacters(in: [",", "."])
+      let rest = words.dropFirst(count).joined(separator: " ")
+      return knownCities.contains(city) && (rest.isEmpty || OpenMeteoGeocoder.isRegion(rest))
+    }
+  }
+  private static let nearestPlaceWord = #"(?:\#(SearchRouting.placeWords)|starbucks|stores?|shops?|bank|airport|beach|post office)"#
+  /// "nearest coffee shop", "closest pharmacy to me"; "nearest coffee shop to the louvre" is about the Louvre.
+  static let nearestPlace = try! NSRegularExpression(pattern: #"\b(?:nearest|closest) (?:\w+ ){0,2}?\#(nearestPlaceWord)\b(?! holiday)(?!(?: \w+){0,2} (?:to|from|for) (?!me\b|us\b|here\b|my\b))"#)
+  /// Places people ask for by "is there a … around here", and which other sentences mention too.
+  private static let askedPlaceWord = #"(?:doctors?|dentists?|vets?|mechanics?|garages?|barbers?|barbershops?|hairdressers?|salons?|spas?|florists?|laundromats?|dry cleaners?|car wash(?:es)?|atms?|banks?|target|walmart|costco|ikea|trader joe's|whole foods|mcdonald's|malls?|markets?|bookstores?|bookshops?|bars?|clubs?|brewery|breweries|diners?|delis?|food|food trucks?|places? to \w+|somewhere to \w+|cinemas?|(?:movie )?theat(?:er|re)s?|parks?|playgrounds?|pools?|beach(?:es)?|trails?|hikes?|zoos?|library|libraries|church(?:es)?|mosques?|synagogues?|schools?|motels?|hostels?|campgrounds?|parking|chargers?|charging stations?|(?:train |bus |subway |metro )?stations?|bus stops?|toilets?|bathrooms?|restrooms?)"#
+  /// "Around here" counts only with somewhere to go: "i feel so alone around here" and "is there a typo
+  /// around here" aren't searches.
+  private static let placeNearHere = try! NSRegularExpression(pattern: #"\b\#(nearestPlaceWord)(?: \w+){0,2} (?:near|around) here\b|\b(?:(?:is|are) there|where(?:'s| is| are)|find(?: me)?|any) (?:[\w'-]+ ){0,4}?\#(askedPlaceWord)(?: [\w'-]+){0,2} (?:near|around) here\b|\b(?:things|what's there|what is there|anything|something) to do(?: [\w'-]+){0,2} (?:near|around) here\b|\bwhere (?:can|should|do) (?:i|we) (?:eat|drink|park|swim|shop|stay|go|get|buy|find)\b(?: [\w'-]+){0,4} (?:near|around) here\b"#)
   /// Words that never belong to a city before "weather", wherever they are ("hows the weather").
   private static let functionWord: Set<String> = ["my", "our", "your", "the", "a", "an", "what", "what's", "whats",
     "how", "how's", "hows", "is", "are", "any", "check", "show", "get", "give", "tell", "me", "this", "next", "now",
@@ -154,7 +238,7 @@ enum LocationIntent {
   static let languages = #"(?:english|spanish|french|german|italian|portuguese|chinese|mandarin|cantonese|japanese|korean|arabic|russian|hindi|dutch|swedish|norwegian|danish|finnish|polish|turkish|greek|hebrew|latin|vietnamese|thai|indonesian|ukrainian|czech|hungarian|romanian|irish|welsh|swahili|tagalog|persian|farsi|urdu|bengali|punjabi|sign language)"#
   private static let softwareWords = try! NSRegularExpression(pattern: #"\b(?:apps?|widgets?)\b"#)
   private static let businessHowTo = try! NSRegularExpression(pattern: #"^how (?:to|do i|do you|can i) (?:open|start|run|own|market)\b"#)
-  private static let developerWords = try! NSRegularExpression(pattern: #"\b(?:import|imports|install|installing|installed|link|linking|linker|package|packages|module|modules|dependency|dependencies|pip|npm|yarn|pnpm|cargo|cmake|gradle|maven|cocoapods|spm|python|swift|swiftui|java|javascript|typescript|node|rust|golang|ruby|php|cpp|xcode|compile|compiler|framework|sdk|api|code|repo|git|github|docker|project|elixir|kotlin|haskell|scala|dart|flutter|react|vue|angular|django|rails|laravel|dotnet|csharp|unity)\b"#)
+  private static let developerWords = try! NSRegularExpression(pattern: #"\b(?:import|imports|install|installing|installed|link|linking|linker|package|packages|module|modules|dependency|dependencies|pip|npm|yarn|pnpm|cargo|cmake|gradle|maven|cocoapods|spm|python|swift|swiftui|java|javascript|typescript|node|rust|golang|ruby|php|cpp|xcode|compile|compiler|framework|sdk|api|sql|array|algorithm|code|repo|git|github|docker|project|elixir|kotlin|haskell|scala|dart|flutter|react|vue|angular|django|rails|laravel|dotnet|csharp|unity)\b"#)
   private static let optOutLocation = try! NSRegularExpression(pattern: #"\b(?:(?:do not|don't|dont|never) (?:use|access|share|detect) (?:my |the )?location|without (?:my )?location)\b"#)
   static let namedPlace = try! NSRegularExpression(pattern: #"\b(?:in|at|near)\s+(?!(?:me|my|this|the|here|\#(nearTime))\b)[a-z]"#)
   private static let nearbyCue = try! NSRegularExpression(pattern: #"\b(?:near me|around me|nearby|my (?:current )?location|where am i|in my area|locally|local (?:weather|events|places))\b"#)
@@ -173,7 +257,23 @@ enum LocationIntent {
   /// A bare topic word with "this weekend", "right now" or a part of the day, as the whole question (D24).
   private static let bareTopicNow = try! NSRegularExpression(pattern: #"^(?:(?:what's|what is|any|is there|will there be|how much) )?(?:the )?(?:rain|snow|temperature|umbrella) (?:this weekend|right now|this (?:morning|afternoon|evening))[?.!]*$"#)
   private static let placedTime = try! NSRegularExpression(pattern: #"\b(?:this weekend|right now|this (?:morning|afternoon|evening))\b"#)
-  private static let bareWeatherTopic = try! NSRegularExpression(pattern: #"\b(?:temperature|rain|raining|snow|snowing|umbrella)\b"#)
+  private static let weatherThing = try! NSRegularExpression(pattern: #"\b(?:rain|snow|weather) (?:radar|jackets?|boots?|coats?|tires?|gauges?|barrels?|gear|pants|sensors?|balloons?|vanes?|stripping|emoji|icons?|blowers?|globes?|angels?|white)\b|\bsnow on the beach\b(?! (?:today|tonight|tomorrow|this|next|right now|now|later)\b)|\bumbrella (?:insurance|policy|stands?|academy)\b|\btemperature (?:sensors?|scale|conversion)\b"#)
+  /// "do i need a rain jacket today" asks for the forecast; "best rain jackets" doesn't.
+  private static let wearsForWeather = try! NSRegularExpression(pattern: #"\b(?:do|will|should) i (?:need|wear|bring|take|pack)(?: to (?:wear|bring|take|pack))? (?:my |an? |some )?(?:rain|snow) (?:jackets?|boots?|coats?|gear|pants)\b"#)
+  private static let indoors = try! NSRegularExpression(pattern: #"\b(?:in|at) (?:the |my |our |a )?(?:oven|fridge|refrigerator|freezer|bedroom|server room)\b|\bin (?:the|my|our|a) (?:room|house|car|pool|office)\b|\bin (?:outer )?space\b(?! coast)"#)
+  private static let bareWeatherTopic = try! NSRegularExpression(pattern: #"\b(?:temperature|rain|raining|snow|snowing|umbrella)\b|\#(feelsLike)"#)
+  /// "do i need a jacket", "is it windy", "how cold is it", "uv index", "when is sunset".
+  private static let feelsLike = #"\b(?:do i need (?:a |an |my )?(?:jacket|coat|sweater|sunscreen|gloves)|(?:is it|will it|is it going to|is it gonna) (?:be |get )?(?:too |very |really |that )?(?:sunny|cloudy|windy|humid|hot|cold|warm|chilly|foggy|freezing)|how (?:hot|cold|warm|windy|humid) (?:is it|will it (?:be|get)|is it going to (?:be|get))|(?:what's|what is) the uv index|(?:when|what time) (?:is|does) (?:the )?(?:sunrise|sunset|sun (?:rise|set)))\b(?= *(?:[?.!,]|$|outside|out|today|tonight|tomorrow|right|now|this|in|at|on|for|here|enough|index))"#
+  private static let feelsLikeWord = try! NSRegularExpression(pattern: feelsLike)
+  /// "in the uk", not "in the morning" or "at the weekend".
+  private static let inThePlace = try! NSRegularExpression(pattern: #"\b(?:in|at|near) the (?!(?:\#(times)|next|coming|early|late|middle|moment|sun|shade|same|same time|future)\b)[a-z]"#)
+  /// "on maui", not "on monday", "on the 4th", "on christmas" or "on my run".
+  private static let onPlace = try! NSRegularExpression(pattern: #"\bon (?!(?:\#(times)|sundays?|saturdays?|weekends?|christmas|easter|new year|average|my|me|our|this|that|a|an|the)\b)[a-z]"#)
+  private static let forPattern = try! NSRegularExpression(pattern: #"\b(?:for|to|visit|visiting) (?=([a-z](?:(?!\s+(?:today|tonight|tomorrow|this|next|on|in|at|for|near|right now|now|later)\b).)*))"#)
+  private static let precipitation = try! NSRegularExpression(pattern: #"\b(?:temperature|rain|raining|snow|snowing|umbrella|forecast)\b"#)
+  /// "is it windy", "how cold is it", "when is sunset" as the whole question.
+  private static let feelsLikeQuestion = try! NSRegularExpression(pattern: #"^\#(feelsLike)[?.! ]*$"#)
+  private static let feelsLikeOutside = try! NSRegularExpression(pattern: #"\#(feelsLike) (?:it )?(?:outside|out there)\b"#)
   /// A time word, a weather verb ("will it rain", "is it gonna snow", "chance of rain"), "do i need",
   /// "outside" next to the topic word, or "temperature near me" (D15). "Outside" alone isn't enough:
   /// "too cold to sleep outside" isn't a forecast question.

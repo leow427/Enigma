@@ -464,7 +464,7 @@ struct EnigmaReplyView<Revision: View>: View {
           EnigmaThinkingLine()
         }
         // Above the text, from the moment the forecast arrives; the description streams in under it.
-        ForEach(reply.weatherCards, id: \.place) { card in
+        ForEach(reply.weatherCards) { card in
           WeatherCardView(model: card)
         }
         if !reply.content.isEmpty {

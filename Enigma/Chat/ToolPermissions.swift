@@ -35,7 +35,9 @@ enum ToolDestination: String, Codable, Sendable, CaseIterable {
 
 /// What a tool asks to do. Only the chat GUID keys a read; the name is for the card.
 enum ToolPermission: Sendable, Equatable {
-  case readChat(chatGUID: String, name: String)
+  /// `participants` say who is behind a name other people can choose: a named group's members, or a
+  /// person's number or address.
+  case readChat(chatGUID: String, name: String, participants: [String] = [])
   case searchChats(query: String)
   /// `service` names who receives the query on the card: Brave with a saved key, otherwise the
   /// search sites (D131).
@@ -53,9 +55,31 @@ enum ToolPermission: Sendable, Equatable {
   /// Let a provider's own web search run in a chat that holds message text (owner, 2026-10-29). Its
   /// queries run on the provider's servers, where no card can ask, so this asks once, per provider.
   case providerSearchAfterMessages(provider: CloudProviderID)
+  /// Any of Enigma's lookups in a chat that used files on this Mac (owner, 2026-12-21), asked once
+  /// per chat: `title` is the first one's question, and `service` who it goes to.
+  case lookUpAfterFiles(title: String, service: String)
 }
 
 extension ToolPermission {
+  /// Who gets the question of one of Enigma's own lookups.
+  var lookUpService: String? {
+    switch self {
+    case .searchAfterMessages(_, let service), .lookUpAfterFiles(_, let service): service
+    case .placesAfterMessages: Self.placesService
+    case .weatherAfterMessages: Self.weatherService
+    case .readChat, .searchChats, .shareMessageText, .shareLocation, .providerSearchAfterMessages: nil
+    }
+  }
+
+  /// Whether Don't allow also answers the same question for the rest of the reply, when a model asks
+  /// again. The others are asked before a reply starts, or keep their own answer.
+  var staysDeclinedInTurn: Bool {
+    switch self {
+    case .readChat, .searchChats, .searchAfterMessages, .placesAfterMessages, .weatherAfterMessages, .lookUpAfterFiles: true
+    case .shareMessageText, .shareLocation, .providerSearchAfterMessages: false
+    }
+  }
+
   /// Who gets `web_search`'s query on gate 3's card when it runs on this Mac (D131).
   static let searchSitesService = "search sites"
   /// Who gets `find_places`' and `get_weather`'s questions on gate 3's cards.
@@ -68,7 +92,7 @@ enum ToolPermissionAnswer: Sendable { case deny, conversation, always }
 struct ToolAlwaysGrant: Codable, Hashable, Identifiable, Sendable {
   enum Kind: String, Codable, Sendable {
     case readChat, searchChats, searchAfterMessages, placesAfterMessages, weatherAfterMessages, shareMessageText,
-         shareLocation, providerSearchAfterMessages
+         shareLocation, providerSearchAfterMessages, lookUpAfterFiles
   }
 
   let kind: Kind
@@ -103,7 +127,7 @@ struct ToolAlwaysGrant: Codable, Hashable, Identifiable, Sendable {
 
   init(_ permission: ToolPermission, destination: ToolDestination) {
     switch permission {
-    case .readChat(let guid, let name):
+    case .readChat(let guid, let name, _):
       self.init(kind: .readChat, chatGUID: guid, chatName: name, destination: destination)
     case .searchChats:
       self.init(kind: .searchChats, chatGUID: nil, chatName: nil, destination: destination)
@@ -119,6 +143,8 @@ struct ToolAlwaysGrant: Codable, Hashable, Identifiable, Sendable {
       self.init(kind: .shareLocation, chatGUID: nil, chatName: nil, destination: nil, provider: provider)
     case .providerSearchAfterMessages(let provider):
       self.init(kind: .providerSearchAfterMessages, chatGUID: nil, chatName: nil, destination: nil, provider: provider)
+    case .lookUpAfterFiles:
+      self.init(kind: .lookUpAfterFiles, chatGUID: nil, chatName: nil, destination: nil)
     }
   }
 }
@@ -133,6 +159,8 @@ final class ToolGrantStore: ObservableObject {
   @Published private(set) var alwaysGrants: [ToolAlwaysGrant]
   private var conversationGrants: [UUID: Set<ToolAlwaysGrant.Key>] = [:]
   private var sessionsWithMessageText: Set<UUID> = []
+  /// Sessions a tool gave people's names, numbers or addresses, but not always their messages.
+  private var sessionsWithContactDetails: Set<UUID> = []
   /// The companies all of each session's message text was allowed to go to, so it never moves
   /// on without asking. This Mac is always allowed.
   private var messageTextDestinations: [UUID: Set<ToolDestination>] = [:]
@@ -178,6 +206,7 @@ final class ToolGrantStore: ObservableObject {
   func endSession(_ session: UUID) {
     conversationGrants[session] = nil
     sessionsWithMessageText.remove(session)
+    sessionsWithContactDetails.remove(session)
     messageTextDestinations[session] = nil
   }
 
@@ -199,6 +228,10 @@ final class ToolGrantStore: ObservableObject {
   }
 
   func hasMessageText(session: UUID) -> Bool { sessionsWithMessageText.contains(session) }
+
+  /// Contact details entered the session: later lookups ask first, but the chat may still go anywhere.
+  func markContactDetails(session: UUID) { sessionsWithContactDetails.insert(session) }
+  func hasContactDetails(session: UUID) -> Bool { sessionsWithContactDetails.contains(session) }
 
   private func save() {
     guard let data = try? JSONEncoder().encode(alwaysGrants) else { return }

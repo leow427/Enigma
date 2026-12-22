@@ -624,6 +624,7 @@ enum SpokenStatus {
     case .searchAfterMessages: "Allow a web search?"
     case .placesAfterMessages: "Allow a search for places?"
     case .weatherAfterMessages: "Allow a weather lookup?"
+    case .lookUpAfterFiles: "Allow lookups in a chat that used your files?"
     case .readChat, .shareMessageText, .shareLocation, .providerSearchAfterMessages: request.title
     }
     return "Enigma is waiting for you. \(question)"

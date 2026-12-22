@@ -64,7 +64,7 @@ struct MessagesTools: AgentToolbox {
   var stepBudget: ToolStepBudget?
 
   static let maximumTextLength = 4_000
-  static let declinedResult = "The user declined."
+  static let declinedResult = "The user declined. Don't ask for this again in this reply: answer without it."
   static let noRoom = "No room is left in this conversation for more from Messages. Answer from what you already have."
   /// Flagged routes only (F32 CP5): every model tried searched all chats for a question about one
   /// person's chat, which asks the user for more than the question needs.
@@ -159,6 +159,9 @@ struct MessagesTools: AgentToolbox {
       return AgentToolResult(text: String(decoding: try Self.encoded(output), as: UTF8.self), success: true)
     } catch is CancellationError {
       return AgentToolResult(text: "The request was stopped.", success: false, terminal: true, stop: .cancelled)
+    } catch let error as MessagesError where error.namesPeople {
+      await gate?.didReturnContactDetails()
+      return AgentToolResult(text: error.localizedDescription, success: false)
     } catch is AccessDeclined {
       return AgentToolResult(text: Self.declinedResult, success: false)
     } catch is NoRoom {
@@ -271,6 +274,7 @@ struct MessagesTools: AgentToolbox {
     }
     if kept < conversations.count { result["truncated"] = .bool(true) }
     result["conversations"] = .array(Array(conversations.prefix(kept)))
+    if !conversations.isEmpty { await gate?.didReturnContactDetails() }
     if showsText.prefix(kept).contains(true) { try await gate?.didReturnMessageText() }
     return .object(result)
   }
@@ -288,7 +292,8 @@ struct MessagesTools: AgentToolbox {
     let room = try room()
     let summary = try await summary(of: chat)
     if let gate {
-      guard await gate.mayRead(chatGUID: chat.guid, name: summary["name"]?.string ?? chat.guid) else {
+      let name = summary["name"]?.string ?? chat.guid
+      guard await gate.mayRead(chatGUID: chat.guid, name: name, participants: await participants(of: chat, shownAs: name)) else {
         try Task.checkCancellation()
         throw AccessDeclined()
       }
@@ -312,6 +317,7 @@ struct MessagesTools: AgentToolbox {
     result["messages"] = .array(Array(messages.suffix(kept)))
     result["next_before"] = records.count == limit || kept < records.count
       ? records.suffix(kept).first.map { .number(Double($0.rowID)) } ?? .null : .null
+    await gate?.didReturnContactDetails()
     if !records.isEmpty { try await gate?.didReturnMessageText() }
     return .object(result)
   }
@@ -422,6 +428,7 @@ struct MessagesTools: AgentToolbox {
       guard people + others > 0 else { throw NoRoom() }
       result["truncated"] = .bool(true)
     }
+    if people + others > 0 { await gate?.didReturnContactDetails() }
     return .object(result)
   }
 
@@ -457,6 +464,7 @@ struct MessagesTools: AgentToolbox {
     let confirmed = if let lastMessageID {
       await waitForOutgoing(text, to: approval.target, after: lastMessageID, since: started)
     } else { false }
+    await gate?.didReturnContactDetails()
     return .object([
       "status": .string(confirmed ? "sent" : "handed_to_messages"),
       "recipients": .array(approval.recipients.map { .string($0.name.map { "\($0) (\(approval.service))" } ?? $0.handle) }),
@@ -603,6 +611,16 @@ struct MessagesTools: AgentToolbox {
   }
 
   private static let previewLength = 200
+
+  /// Who the permission card shows under a chat's name: a named group's members, or the number or
+  /// address behind a person's. Empty when the name already says so.
+  private func participants(of chat: MessagesChatRecord, shownAs name: String) async -> [String] {
+    var people: [String] = []
+    for handle in chat.handles {
+      people.append(chat.isGroup ? await names.name(for: handle) ?? handle : handle)
+    }
+    return people.joined(separator: ", ") == name ? [] : people
+  }
 
   private func message(_ record: MessagesMessageRecord, limit: Int = 2_000) async -> CodexValue {
     var fields: [String: CodexValue] = ["id": .number(Double(record.rowID))]

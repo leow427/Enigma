@@ -128,7 +128,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .thisMac, session: UUID())
     XCTAssertEqual(SpokenStatus.permission(read), "Enigma is waiting for you. Allow reading your chat with Mom?")
     for permission in [ToolPermission.searchChats(query: "a secret"), .searchAfterMessages(query: "a secret"),
-                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret")] {
+                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret"),
+                       .lookUpAfterFiles(title: "a secret", service: "Brave")] {
       let said = SpokenStatus.permission(ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()))
       XCTAssertFalse(said.contains("secret"), said)
     }

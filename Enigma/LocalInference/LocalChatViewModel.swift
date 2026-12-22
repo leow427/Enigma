@@ -476,6 +476,8 @@ final class LocalChatViewModel: ObservableObject {
   private let searchSettings: WebSearchSettings?
   private let locationProvider: (any LocationProviding)?
   private var requestLocationContext: String?
+  /// Whether this Mac has no network now, for errors that don't say so themselves.
+  var isOffline: @MainActor () -> Bool = { ScreenConnectivity.shared.isOffline }
   /// `find_places` and `get_weather` on capable turns (F29 CP6); replaceable in tests.
   /// Offline in the test host, so a default-built chat never reaches Apple Maps or Open-Meteo (D139).
   var placeSearch: any PlaceSearching = TestHost.isActive ? MapKitPlaceSearch.offline : MapKitPlaceSearch()
@@ -572,6 +574,9 @@ final class LocalChatViewModel: ObservableObject {
     // Gate 3 keeps asking in a chat that held message text before a relaunch.
     for session in sessions where session.holdsMessageText == true {
       self.toolPermissions.store.markMessageText(session: session.id)
+    }
+    for session in sessions where session.holdsContactDetails == true {
+      self.toolPermissions.store.markContactDetails(session: session.id)
     }
     self.files.onSelectionChange = { [weak self] selection in
       guard let self else { return }
@@ -986,7 +991,7 @@ final class LocalChatViewModel: ObservableObject {
       if local, self?.activeRequest?.id == active.id { await fileInference.unload() }
       // A request that ends while an approval is open never sends. One that was stopped declined
       // it then, and a card open now belongs to the next.
-      if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
+      if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
       // A permission macOS withheld mid-request gets the card with its settings button, which
       // says everything the status line would; the reply still reads Request failed.
       let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
@@ -1198,15 +1203,15 @@ final class LocalChatViewModel: ObservableObject {
             summary: { plain.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
           let compactedHistory = compacted.messages
           var plan = plan, toolbox = toolbox
-          // In a chat holding message text, or on a typed /messages turn, the provider's search runs
-          // only once the user allows it for this provider; declined, the turn doesn't search
-          // (owner, 2026-10-29). Allowed, a Messages read no longer restarts the request.
+          // In a chat holding message text, contact details or text from local files, or on a typed
+          // /messages turn, the provider's search runs only once the user allows it for this provider;
+          // declined, the turn doesn't search (owner, 2026-10-29 and 2026-12-21). Allowed, a Messages read no longer restarts the request.
           var searchApproved = false, asked = false
           if plan.searchBackend == .provider, let owner {
-            if plan.messagesRequested || owner.chatHoldsMessageText(sessionID) {
+            if let holding = plan.messagesRequested ? .messageText : owner.lookUpHolding(sessionID) {
               asked = true
               searchApproved = try await owner.allowsProviderSearch(route: route, destination: destination,
-                                                                    sessionID: sessionID)
+                                                                    sessionID: sessionID, holding: holding)
               if !searchApproved {
                 plan = plan.withoutSearch()
                 NativeTools.logger.info("Provider search declined: \(route.providerID, privacy: .public)")
@@ -1300,7 +1305,8 @@ final class LocalChatViewModel: ObservableObject {
               if restarting {
                 // The chat now holds message text: the provider searches again only if allowed.
                 searchApproved = try await owner.allowsProviderSearch(route: route, destination: destination,
-                                                                      sessionID: sessionID)
+                                                                      sessionID: sessionID,
+                                                                      holding: .messageText)
                 if !searchApproved { plan = plan.withoutSearch() }
               } else {
                 plan = plan.remade(providerSearch: false)
@@ -1317,7 +1323,7 @@ final class LocalChatViewModel: ObservableObject {
       } catch { failure = ReplyEndingError.reported(error) }
       // A request that ends while a send approval is open never sends. One that was stopped
       // declined it then, and a card open now belongs to the next.
-      if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
+      if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
       let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
       if let settingsError, self?.activeRequest?.id == active.id { self?.appleMessages.report(settingsError) }
       await self?.finishGeneration(id: active.id, error: failure, showsProblem: settingsError == nil)
@@ -1359,11 +1365,11 @@ final class LocalChatViewModel: ObservableObject {
           return found.results
         },
         evidenceCap: evidenceTokens, stepBudget: stepBudget,
-        mayQuery: { [weak self] query in
-          guard await coordinator.store.hasMessageText(session: sessionID) else { return true }
-          let service = await self?.usesBraveSearch == true ? "Brave" : ToolPermission.searchSitesService
-          return await coordinator.authorize(.searchAfterMessages(query: query, service: service), destination: destination,
-                                             session: sessionID)
+        mayQuery: { @MainActor [weak self] query in
+          guard let self else { return false }
+          let service = self.usesBraveSearch ? "Brave" : ToolPermission.searchSitesService
+          return await self.mayLookUp(.searchAfterMessages(query: query, service: service), destination: destination,
+                                      sessionID: sessionID)
         },
         onSources: { [weak self] sources in
           await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
@@ -1376,9 +1382,8 @@ final class LocalChatViewModel: ObservableObject {
         return try? await provider.currentLocation()
       }
       // Each tool has its own grant: allowing web search never lets places or weather through (gate 3).
-      let mayLookUp: @Sendable (ToolPermission) async -> Bool = { permission in
-        guard await coordinator.store.hasMessageText(session: sessionID) else { return true }
-        return await coordinator.authorize(permission, destination: destination, session: sessionID)
+      let mayLookUp: @Sendable (ToolPermission) async -> Bool = { @MainActor [weak self] permission in
+        await self?.mayLookUp(permission, destination: destination, sessionID: sessionID) ?? false
       }
       let onSources: @Sendable ([WebSearchSource]) async -> Void = { [weak self] sources in
         await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
@@ -1410,7 +1415,7 @@ final class LocalChatViewModel: ObservableObject {
                                                                       session: sessionID),
                                          restartsProviderSearch: plan.searchBackend == .provider && !providerSearchApproved) {
         [weak self] in
-        await self?.saveMessageTextMark(sessionID)
+        await self?.saveToolMarks(sessionID)
       }
       if let sendLedger { messages.ledger = sendLedger }
       messages.stepBudget = stepBudget
@@ -1512,13 +1517,21 @@ final class LocalChatViewModel: ObservableObject {
     toolPermissions.store.hasMessageText(session: sessionID) || sessions.first { $0.id == sessionID }?.holdsMessageText == true
   }
 
+  /// What a chat holds that a search could repeat, the most private first.
+  private func lookUpHolding(_ sessionID: UUID) -> ToolPermissionRequest.Holding? {
+    if chatHoldsMessageText(sessionID) { return .messageText }
+    if toolPermissions.store.hasContactDetails(session: sessionID) { return .contactDetails }
+    return sessions.first { $0.id == sessionID }?.mayHoldLocalFileText == true ? .files : nil
+  }
+
   /// The provider-search card (owner, 2026-10-29): the provider's queries run on its servers, where
-  /// no card can ask, so in a chat with message text the user allows the search itself, per
+  /// no card can ask, so in a chat with something private the user allows the search itself, per
   /// provider. A grant answers without a card; Stop while it shows ends the turn.
-  private func allowsProviderSearch(route: Route, destination: ToolDestination, sessionID: UUID) async throws -> Bool {
+  private func allowsProviderSearch(route: Route, destination: ToolDestination, sessionID: UUID,
+                                    holding: ToolPermissionRequest.Holding) async throws -> Bool {
     guard let provider = CloudProviderID(rawValue: route.providerID) else { return false }
     let allowed = await toolPermissions.authorize(.providerSearchAfterMessages(provider: provider),
-                                                  destination: destination, session: sessionID)
+                                                  destination: destination, session: sessionID, holding: holding)
     try Task.checkCancellation()
     return allowed
   }
@@ -1555,7 +1568,7 @@ final class LocalChatViewModel: ObservableObject {
     func merged(_ existing: [WeatherCardModel]?) -> [WeatherCardModel] {
       var all = existing ?? []
       for card in cards {
-        if let index = all.firstIndex(where: { $0.place == card.place }) { all[index] = card } else { all.append(card) }
+        if let index = all.firstIndex(where: { $0.id == card.id }) { all[index] = card } else { all.append(card) }
       }
       return all
     }
@@ -1709,12 +1722,33 @@ final class LocalChatViewModel: ObservableObject {
     if let index = sessions.firstIndex(where: { $0.id == sessionID }) { sessions[index].holdsMessageText = true }
   }
 
-  /// Saves that a chat holds message text as soon as a tool returns some, before any reply can
-  /// quote it, so gate 3 still asks after a relaunch.
-  private func saveMessageTextMark(_ sessionID: UUID) {
-    guard toolPermissions.store.hasMessageText(session: sessionID),
-          let index = sessions.firstIndex(where: { $0.id == sessionID }), sessions[index].holdsMessageText != true else { return }
-    sessions[index].holdsMessageText = true
+  /// Gate 3: whether one of Enigma's own lookups may run with a query a model wrote. It asks in a chat
+  /// that holds message text or contact details, once per kind of lookup, and in one that used files on
+  /// this Mac, once for all of them.
+  private func mayLookUp(_ permission: ToolPermission, destination: ToolDestination, sessionID: UUID) async -> Bool {
+    let store = toolPermissions.store
+    let hasMessageText = store.hasMessageText(session: sessionID)
+    if hasMessageText || store.hasContactDetails(session: sessionID) {
+      guard await toolPermissions.authorize(permission, destination: destination, session: sessionID,
+                                            holding: hasMessageText ? .messageText : .contactDetails) else { return false }
+    }
+    guard sessions.first(where: { $0.id == sessionID })?.mayHoldLocalFileText == true,
+          let service = permission.lookUpService else { return true }
+    let question = ToolPermissionRequest(permission: permission, destination: destination, session: sessionID).title
+    return await toolPermissions.authorize(.lookUpAfterFiles(title: question, service: service), destination: destination,
+                                           session: sessionID)
+  }
+
+  /// Saves that a chat holds message text or contact details as soon as a tool returns some, before
+  /// any reply can quote it, so gate 3 still asks after a relaunch.
+  private func saveToolMarks(_ sessionID: UUID) {
+    guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+    let store = toolPermissions.store
+    let addsText = store.hasMessageText(session: sessionID) && sessions[index].holdsMessageText != true
+    let addsDetails = store.hasContactDetails(session: sessionID) && sessions[index].holdsContactDetails != true
+    guard addsText || addsDetails else { return }
+    if addsText { sessions[index].holdsMessageText = true }
+    if addsDetails { sessions[index].holdsContactDetails = true }
     if !isUnsaved(sessions[index]) { persistSessions(changed: sessionID) }
   }
 
@@ -2030,7 +2064,7 @@ final class LocalChatViewModel: ObservableObject {
           } catch {
             // A genuinely offline cloud attempt can fall back before any reply is accepted.
             if !target.isLocal, requestImage != nil, acceptedSession == nil,
-               normalizedCloudError(error) as? CloudProviderError == .offline,
+               isOfflineFailure(error, isOffline: owner.isOffline()),
                let fallback = await engine.installedModel(), fallback.supportsVision, selectedMode == .auto {
               try Task.checkCancellation()
               target = fallback.screenModel
@@ -2363,7 +2397,7 @@ final class LocalChatViewModel: ObservableObject {
     guard let task = generationTask else { return nil }
     showHeldText()
     files.revoke()
-    appleMessages.answer(false)
+    appleMessages.decline()
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
     endTrace(.stopped)
@@ -2745,15 +2779,23 @@ final class LocalChatViewModel: ObservableObject {
     // Only the typed question itself is rewritten; a query a model wrote goes as written (D107).
     request.isTypedQuestion = writtenQuery == nil && toolRecency == nil && !refined
     // A declined share-location card keeps web_search from the location too (D89).
-    if decision.needsCurrentLocation, !skipsLocation, let locationProvider {
-      let location = try await locationProvider.currentLocation()
-      try Task.checkCancellation()
-      guard activeRequest?.id == requestID else { throw CancellationError() }
-      // The model gets the exact location, local or cloud; the search sites only the city (owner, 2026-10-31).
-      requestLocationContext = location.modelContext
-      request.city = location.searchCity
-      request.coordinate = location.coordinate
-      request.distanceOrigin = location.exactCoordinate
+    // Nor does a query a model wrote ask for it without "near me": get_weather answers the weather here.
+    let needsLocation = decision.needsCurrentLocation
+      && (toolRecency == nil || LocationIntent.hasNearbyCue(normalized: WebSearchPolicy.questionText(typedQuestion)))
+    if needsLocation, !skipsLocation, let locationProvider {
+      do {
+        let location = try await locationProvider.currentLocation()
+        try Task.checkCancellation()
+        guard activeRequest?.id == requestID else { throw CancellationError() }
+        // The model gets the exact location, local or cloud; the search sites only the city (owner, 2026-10-31).
+        requestLocationContext = location.modelContext
+        request.city = location.searchCity
+        request.coordinate = location.coordinate
+        request.distanceOrigin = location.exactCoordinate
+      } catch is LocationError where toolRecency != nil {
+        // Location is off or not found: the model's own search still runs, without a city.
+        try Task.checkCancellation()
+      }
     }
     // Only the embedded text engine's models: a vision model on this path gets the code-only
     // clean-up and no check (D120, D124).
@@ -2841,6 +2883,7 @@ final class LocalChatViewModel: ObservableObject {
 
   private func beginGeneration(route: Route, modelDisplayName: String, userMessage: ChatMessage) -> ActiveRequest {
     cancelIdleUnload()
+    toolPermissions.startTurn()
     // A title still being written gives way to the new message (F38).
     titleRun?.task.cancel()
     requestLocationContext = nil
@@ -3691,15 +3734,21 @@ private final class NativeReplyStart: Sendable {
 private struct SavingMessagesGate: MessagesAccessGate {
   let gate: CoordinatorMessagesGate
   let restartsProviderSearch: Bool
-  let onMessageText: @Sendable () async -> Void
+  let onMark: @Sendable () async -> Void
 
-  func mayRead(chatGUID: String, name: String) async -> Bool { await gate.mayRead(chatGUID: chatGUID, name: name) }
+  func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool {
+    await gate.mayRead(chatGUID: chatGUID, name: name, participants: participants)
+  }
   func maySearch(query: String) async -> Bool { await gate.maySearch(query: query) }
   func isAllowed(chatGUID: String) async -> Bool { await gate.isAllowed(chatGUID: chatGUID) }
   func didReturnMessageText() async throws {
     await gate.didReturnMessageText()
-    await onMessageText()
+    await onMark()
     if restartsProviderSearch { throw ProviderSearchRestart() }
+  }
+  func didReturnContactDetails() async {
+    await gate.didReturnContactDetails()
+    await onMark()
   }
 }
 

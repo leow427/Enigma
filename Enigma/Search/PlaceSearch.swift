@@ -152,7 +152,7 @@ enum PlaceSearch {
   /// One decimal, in kilometres or miles.
   static func distance(_ meters: Double, units: MeasurementUnits) -> String {
     let posix = Locale(identifier: "en_US_POSIX")
-    return units == .us ? String(format: "%.1f mi", locale: posix, meters / 1_609.344)
+    return units.miles ? String(format: "%.1f mi", locale: posix, meters / 1_609.344)
       : String(format: "%.1f km", locale: posix, meters / 1_000)
   }
 }

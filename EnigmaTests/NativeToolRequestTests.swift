@@ -704,6 +704,26 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(other.messages.last?.content, "Found.")
   }
 
+  /// V10-2: a query the model wrote asks for the location only for "near me", and a location that
+  /// is off never stops it.
+  func testModelSearchesWorkWithoutLocation() async throws {
+    let search = NativeSearchProvider(results: Self.searchResults)
+    let inference = NativeScriptedInference(steps: [
+      .call("web_search", #"{"query":"weather tomorrow"}"#), .text("Rain."),
+      .call("web_search", #"{"query":"cafes near me open today"}"#), .text("Found."),
+    ])
+    let location = NativeLocation(.failure(LocationError.unavailable))
+    let chat = makeChat(inference: inference, search: search, locationProvider: location)
+    await chat.refreshInstalledModel()
+    try await send("What should I plan for?", to: chat)
+    XCTAssertEqual(location.calls, 0, "Weather wording alone doesn't ask")
+    try await send("Find a cafe near me", to: chat)
+    XCTAssertEqual(location.calls, 1)
+    XCTAssertEqual(search.requests.map(\.query).count, 2, "The search still runs")
+    XCTAssertEqual(search.requests.map(\.city), [nil, nil])
+    XCTAssertEqual(chat.messages.last?.content, "Found.")
+  }
+
   /// F29 CP5: `web_search` asks for the web route, with the city for a nearby query, the
   /// recency, and F32's budget for the route.
   func testNativeSearchBuildsWebRequest() async throws {
@@ -818,6 +838,73 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertTrue(search.queries.values.isEmpty)
     let requests = await inference.requests
     XCTAssertTrue(requests.last?.messages.last?.content?.contains(MessagesTools.declinedResult) == true)
+  }
+
+  /// V2-11: a small model tends to retry a refused call at once.
+  func testARefusedLookupIsNotAskedAgainInTheSameReply() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let search = NativeSearchProvider(results: Self.searchResults)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [
+      .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)"}"#),
+      .call("web_search", #"{"query":"secret"}"#), .call("web_search", #"{"query":"secret again"}"#), .text("Okay."),
+      .call("web_search", #"{"query":"third"}"#), .text("Found."),
+    ]), search: search, messagesDatabase: database)
+    await chat.refreshInstalledModel()
+    var cards: [ToolPermissionRequest] = []
+    try await send("Read Alice, then search", to: chat, answers: [.conversation, .deny], cards: &cards)
+    XCTAssertEqual(cards.map(\.permission.kind), [.readChat, .searchAfterMessages])
+    XCTAssertTrue(search.queries.values.isEmpty)
+    try await send("Search now", to: chat, answers: [.conversation], cards: &cards)
+    XCTAssertEqual(cards.count, 3, "The next message may ask again")
+    XCTAssertEqual(search.queries.values, ["third"])
+  }
+
+  func testALookupAfterContactDetailsAsksAndStillDoesAfterARelaunch() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [
+      .call("search_contacts", #"{"query":"Alice"}"#), .call("web_search", #"{"query":"q"}"#), .text("Done."),
+    ]), messagesDatabase: database, sessionStore: sessionStore)
+    await chat.refreshInstalledModel()
+    var cards: [ToolPermissionRequest] = []
+    try await send("Who is Alice?", to: chat, answers: [.conversation], cards: &cards)
+    XCTAssertEqual(cards.map(\.permission.kind), [.searchAfterMessages], "Looking someone up is free; what follows isn't")
+    XCTAssertEqual(cards.first?.detail, "This chat includes names or numbers of people you know. It will be sent to search sites.")
+    let session = try XCTUnwrap(chat.selectedSessionID)
+    XCTAssertNotEqual(chat.selectedSession?.holdsMessageText, true)
+    await chat.sessionWriter.waitForPendingWrites()
+
+    let reopened = makeChat(inference: NativeScriptedInference(steps: [.call("web_search", #"{"query":"q"}"#), .text("No.")]),
+                            messagesDatabase: database, sessionStore: sessionStore)
+    await reopened.refreshInstalledModel()
+    reopened.selectSession(id: session)
+    cards = []
+    try await send("Search again", to: reopened, cards: &cards)
+    XCTAssertEqual(cards.map(\.permission.kind), [.searchAfterMessages])
+  }
+
+  /// Owner, 2026-12-21: a chat that used files here asks once, whatever it looks up.
+  func testAChatThatUsedFilesAsksOnceBeforeItsFirstLookup() async throws {
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    var files = ChatSession(title: "Files", messages: [ChatMessage(role: .user, content: "Read notes.txt"),
+                                                       ChatMessage(role: .assistant, content: "It lists dates.")])
+    files.usedLocalFiles = true
+    try sessionStore.save([files])
+    let search = NativeSearchProvider(results: Self.searchResults)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [
+      .call("web_search", #"{"query":"a"}"#), .text("No."),
+      .call("web_search", #"{"query":"b"}"#), .call("web_search", #"{"query":"c"}"#), .text("Found."),
+    ]), search: search, sessionStore: sessionStore)
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: files.id)
+    var cards: [ToolPermissionRequest] = []
+    try await send("Look it up", to: chat, answers: [.deny], cards: &cards)
+    XCTAssertEqual(cards.map(\.title), ["Search the web for “a” after using your files?"])
+    XCTAssertEqual(cards.first?.detail, "This chat used your files. It will be sent to search sites.")
+    XCTAssertTrue(search.queries.values.isEmpty)
+    try await send("Go on then", to: chat, answers: [.conversation], cards: &cards)
+    XCTAssertEqual(cards.count, 2, "Allowed once, the rest of the chat's lookups don't ask")
+    XCTAssertEqual(search.queries.values, ["b", "c"])
   }
 
   func testNewChatStartsWithoutMessageText() async throws {
@@ -1364,7 +1451,8 @@ final class NativeToolRequestTests: XCTestCase {
     try await send("/messages what did Alice say?", to: chat, route: Self.cloudRoute,
                    answers: [.conversation, .conversation], cards: &cards)
     XCTAssertEqual(cards.map(\.permission), [.providerSearchAfterMessages(provider: .anthropic),
-                                             .readChat(chatGUID: MessagesFixture.aliceChat, name: "Alice Smith")])
+                                             .readChat(chatGUID: MessagesFixture.aliceChat, name: "Alice Smith",
+                                                       participants: [MessagesFixture.alice])])
     XCTAssertEqual(provider.runs.count, 1, "No restart")
     XCTAssertNotNil(provider.runs.first?.request.providerSearch)
     XCTAssertFalse(provider.runs.first?.toolNames.contains("web_search") ?? true)
@@ -1452,7 +1540,7 @@ final class NativeToolRequestTests: XCTestCase {
                    "This chat includes text from your messages. Claude Code's web search runs its own queries on Anthropic's servers, and Enigma can't check each one.")
     XCTAssertTrue(store.alwaysGrants.contains { $0.kind == .providerSearchAfterMessages && $0.provider == .claudeCode })
     XCTAssertEqual(MessagesSettingsSection.rowText(for: try XCTUnwrap(store.alwaysGrants.first {
-      $0.kind == .providerSearchAfterMessages })), "Let Claude Code search the web after reading messages")
+      $0.kind == .providerSearchAfterMessages })), "Let Claude Code search the web in chats with your messages, contacts or files")
     cards = []
     try await send("Again", to: claudeCode, route: Self.claudeCodeRoute, cards: &cards)
     XCTAssertTrue(cards.isEmpty, "Always: no card")
@@ -1465,6 +1553,28 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(cards.map(\.permission), [.shareMessageText, .providerSearchAfterMessages(provider: .anthropic)],
                    "Claude Code's grant doesn't cover the Anthropic API")
     XCTAssertNil(api.runs.first?.request.providerSearch)
+  }
+
+  /// Names, numbers and files can end up in the provider's own queries as message text can.
+  func testProviderSearchAsksInAChatWithContactDetailsOrFiles() async throws {
+    for (label, detail) in [("contacts", "names or numbers"), ("files", "used your files")] {
+      let folder = root.appendingPathComponent(label)
+      let sessionStore = ChatSessionStore(applicationSupportDirectory: folder)
+      var saved = ChatSession(title: label, messages: [ChatMessage(role: .user, content: "First"),
+                                                       ChatMessage(role: .assistant, content: "Done.")])
+      if label == "files" { saved.usedLocalFiles = true } else { saved.holdsContactDetails = true }
+      try sessionStore.save([saved])
+      let provider = ScriptedSearchProvider(runs: [[.token("No search.")], [.token("Searched.")]])
+      let chat = makeChat(cloud: provider, sessionStore: sessionStore, nativeWebSearchProviders: [.anthropic])
+      chat.selectSession(id: saved.id)
+      var cards: [ToolPermissionRequest] = []
+      try await send("Search it", to: chat, route: Self.cloudRoute, answers: [.deny], cards: &cards)
+      XCTAssertEqual(cards.map(\.permission), [.providerSearchAfterMessages(provider: .anthropic)], label)
+      XCTAssertTrue(cards.first?.detail.contains(detail) == true, label)
+      XCTAssertNil(provider.runs.first?.request.providerSearch, label)
+      try await send("Go on then", to: chat, route: Self.cloudRoute, answers: [.conversation], cards: &cards)
+      XCTAssertNotNil(provider.runs.last?.request.providerSearch, label)
+    }
   }
 
   func testStopWhileProviderSearchCardShowsEndsTheTurn() async throws {
