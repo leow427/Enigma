@@ -243,14 +243,32 @@ struct ReplySlotPlacement: Equatable {
 enum ReplyMetaLine {
   static func text(origin: ReplyOrigin?, searched: Bool, date: Date, now: Date = .now,
                    calendar: Calendar = .current, locale: Locale = .current) -> String {
-    var parts: [String] = []
-    if let origin {
-      if !origin.modelName.isEmpty { parts.append(origin.modelName) }
-      parts.append(place(origin))
+    let parts = parts(origin: origin, searched: searched, date: date, now: now, calendar: calendar, locale: locale)
+    return ([parts.name, parts.place].compactMap(\.self) + parts.after).joined(separator: " · ")
+  }
+
+  /// The line as drawn: the model's name, which is cut short when there's no room, then where the
+  /// reply ran, with its ● or ○ and that place's color, and the rest.
+  static func styled(origin: ReplyOrigin?, searched: Bool, date: Date,
+                     palette: EnigmaPalette) -> (name: String?, rest: AttributedString) {
+    let parts = parts(origin: origin, searched: searched, date: date, now: .now, calendar: .current, locale: .current)
+    var place: AttributedString?
+    if let origin, let words = parts.place {
+      let route = ComposerRouteIndicator(origin.mode)
+      place = AttributedString("\(route.glyph) \(words)")
+      place?.foregroundColor = route.color(in: palette).color
     }
-    if searched { parts.append(origin?.braveSearch == true ? "brave search" : "web search") }
-    parts.append(time(date, now: now, calendar: calendar, locale: locale))
-    return parts.joined(separator: " · ")
+    let line = [place].compactMap(\.self) + parts.after.map { AttributedString($0) }
+    let rest = line.dropFirst().reduce(into: line.first ?? "") { $0 += " · " + $1 }
+    return (parts.name, parts.name == nil ? rest : " · " + rest)
+  }
+
+  private static func parts(origin: ReplyOrigin?, searched: Bool, date: Date, now: Date, calendar: Calendar,
+                            locale: Locale) -> (name: String?, place: String?, after: [String]) {
+    let name = origin.map(\.modelName) ?? ""
+    let search = searched ? [origin?.braveSearch == true ? "brave search" : "web search"] : []
+    return (name.isEmpty ? nil : name, origin.map(place),
+            search + [time(date, now: now, calendar: calendar, locale: locale)])
   }
 
   /// Where the reply ran, in the mockup's lowercase: on this Mac, or the cloud provider.

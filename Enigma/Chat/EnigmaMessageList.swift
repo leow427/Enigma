@@ -485,11 +485,16 @@ struct EnigmaReplyView<Revision: View>: View {
               ChatRegenerateButton(removesLaterMessages: !reply.isLatest, isEmphasized: isHovered) { regenerate(question) }
                 .disabled(!canRegenerate)
             }
-            Text(ReplyMetaLine.text(origin: message.origin, searched: reply.searched, date: message.createdAt))
+            let meta = ReplyMetaLine.styled(origin: message.origin, searched: reply.searched, date: message.createdAt, palette: palette)
+            HStack(spacing: 0) {
+              if let name = meta.name { Text(name).truncationMode(.middle) }
+              Text(meta.rest).layoutPriority(1)
+            }
               .font(EnigmaTypography.mono(11))
               .foregroundStyle(palette.textTertiary.color)
               .lineLimit(1)
-              .truncationMode(.middle)
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel(ReplyMetaLine.text(origin: message.origin, searched: reply.searched, date: message.createdAt))
               .enigmaTestMarker("Reply meta")
             if let activity = reply.activity, !activity.sources.isEmpty {
               ReplySourcesButton(activity: activity, isExpanded: $sourcesExpanded)

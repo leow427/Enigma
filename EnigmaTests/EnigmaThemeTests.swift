@@ -13,37 +13,43 @@ final class EnigmaThemeTests: XCTestCase {
     XCTAssertEqual(color.opacity, 0.5)
   }
 
-  func testPalettesMatchTheRevampSpecTable() {
-    // Mirrors the color table in docs/design/ui-revamp/README.md and UI-Style.md.
+  func testPalettesMatchTheStyleGuidesTable() {
+    // Mirrors the color table in docs/design/UI-Style.md.
     let expected: [(KeyPath<EnigmaPalette, EnigmaColor>, paper: EnigmaColor, ink: EnigmaColor)] = [
-      (\.background, EnigmaColor(hex: 0xF3EEE4), EnigmaColor(hex: 0x121411)),
-      (\.sidebar, EnigmaColor(hex: 0xE8E1D3), EnigmaColor(hex: 0x0D0F0C)),
-      (\.surface, EnigmaColor(hex: 0xFCFAF5), EnigmaColor(hex: 0x1A1D19)),
-      (\.menu, EnigmaColor(hex: 0xFFFFFF), EnigmaColor(hex: 0x232721)),
-      (\.userBubble, EnigmaColor(hex: 0xE6DFD0), EnigmaColor(hex: 0x21251F)),
-      (\.textPrimary, EnigmaColor(hex: 0x211E19), EnigmaColor(hex: 0xC8CCBF)),
-      (\.textSecondary, EnigmaColor(hex: 0x5B554A), EnigmaColor(hex: 0x959B8D)),
-      (\.textTertiary, EnigmaColor(hex: 0x827B6D), EnigmaColor(hex: 0x737968)),
-      (\.hairline, EnigmaColor(hex: 0x24201A, opacity: 0.10), EnigmaColor(hex: 0xC8CCBF, opacity: 0.08)),
-      (\.border, EnigmaColor(hex: 0x24201A, opacity: 0.18), EnigmaColor(hex: 0xC8CCBF, opacity: 0.15)),
-      (\.hover, EnigmaColor(hex: 0x24201A, opacity: 0.05), EnigmaColor(hex: 0xC8CCBF, opacity: 0.05)),
-      (\.accent, EnigmaColor(hex: 0x3F5A12), EnigmaColor(hex: 0x7E9C6B)),
-      (\.onAccent, EnigmaColor(hex: 0xF5F8EA), EnigmaColor(hex: 0x0F160B)),
-      (\.accentText, EnigmaColor(hex: 0x4A6A14), EnigmaColor(hex: 0x9CB687)),
-      (\.characterBody, EnigmaColor(hex: 0xC3DE5E), EnigmaColor(hex: 0x8FAA6A)),
-      (\.characterInk, EnigmaColor(hex: 0x211E19), EnigmaColor(hex: 0xBFC3B3)),
-      (\.warning, EnigmaColor(hex: 0xE0A33B), EnigmaColor(hex: 0xE0A33B)),
-      (\.contextHigh, EnigmaColor(hex: 0xB8800F), EnigmaColor(hex: 0xE0A33B)),
-      (\.contextFull, EnigmaColor(hex: 0xB3261E), EnigmaColor(hex: 0xE06C5F)),
-      (\.contextTrack, EnigmaColor(hex: 0x24201A, opacity: 0.14), EnigmaColor(hex: 0xC8CCBF, opacity: 0.16)),
-      (\.codeKeyword, EnigmaColor(hex: 0x8A3B6E), EnigmaColor(hex: 0xC09AB6)),
-      (\.codeString, EnigmaColor(hex: 0x3F6B1A), EnigmaColor(hex: 0xA7BF86)),
-      (\.codeNumber, EnigmaColor(hex: 0xA04A12), EnigmaColor(hex: 0xD2A57E)),
-      (\.codeComment, EnigmaColor(hex: 0x6E685C), EnigmaColor(hex: 0x828879)),
-      (\.codeType, EnigmaColor(hex: 0x1D6375), EnigmaColor(hex: 0x88B8AE)),
-      (\.codeVariable, EnigmaColor(hex: 0x3A4FA0), EnigmaColor(hex: 0xA6B0D6)),
+      (\.background, EnigmaColor(hex: 0xF3EEE4), EnigmaColor(hex: 0x151716)),
+      (\.sidebar, EnigmaColor(hex: 0xE8E1D3), EnigmaColor(hex: 0x0F1110)),
+      (\.surface, EnigmaColor(hex: 0xFCFAF5), EnigmaColor(hex: 0x212524)),
+      (\.menu, EnigmaColor(hex: 0xFFFFFF), EnigmaColor(hex: 0x2C302F)),
+      (\.userBubble, EnigmaColor(hex: 0xE6DFD0), EnigmaColor(hex: 0x2B2F2D)),
+      (\.textPrimary, EnigmaColor(hex: 0x211E19), EnigmaColor(hex: 0xECEEEA)),
+      (\.textSecondary, EnigmaColor(hex: 0x5B554A), EnigmaColor(hex: 0xAEB4AE)),
+      (\.textTertiary, EnigmaColor(hex: 0x827B6D), EnigmaColor(hex: 0x949A94)),
+      (\.hairline, EnigmaColor(hex: 0x24201A, opacity: 0.10), EnigmaColor(hex: 0xECEEEA, opacity: 0.09)),
+      (\.border, EnigmaColor(hex: 0x24201A, opacity: 0.18), EnigmaColor(hex: 0xECEEEA, opacity: 0.16)),
+      (\.hover, EnigmaColor(hex: 0x24201A, opacity: 0.05), EnigmaColor(hex: 0xECEEEA, opacity: 0.06)),
+      (\.accent, EnigmaColor(hex: 0x3F5A12), EnigmaColor(hex: 0xC6E85A)),
+      (\.onAccent, EnigmaColor(hex: 0xF5F8EA), EnigmaColor(hex: 0x14180A)),
+      (\.accentText, EnigmaColor(hex: 0x4A6A14), EnigmaColor(hex: 0xC3DF6E)),
+      (\.characterBody, EnigmaColor(hex: 0xC3DE5E), EnigmaColor(hex: 0xA6C83E)),
+      (\.characterInk, EnigmaColor(hex: 0x211E19), EnigmaColor(hex: 0xECEFE6)),
+      (\.warning, EnigmaColor(hex: 0xE0A33B), EnigmaColor(hex: 0xE8A93A)),
+      (\.contextHigh, EnigmaColor(hex: 0xB8800F), EnigmaColor(hex: 0xE8A93A)),
+      (\.contextFull, EnigmaColor(hex: 0xB3261E), EnigmaColor(hex: 0xF28478)),
+      (\.contextTrack, EnigmaColor(hex: 0x24201A, opacity: 0.14), EnigmaColor(hex: 0xECEEEA, opacity: 0.17)),
+      (\.codeKeyword, EnigmaColor(hex: 0x8A3B6E), EnigmaColor(hex: 0xD9A3CC)),
+      (\.codeString, EnigmaColor(hex: 0x3F6B1A), EnigmaColor(hex: 0xB4D480)),
+      (\.codeNumber, EnigmaColor(hex: 0xA04A12), EnigmaColor(hex: 0xE3B083)),
+      (\.codeComment, EnigmaColor(hex: 0x6E685C), EnigmaColor(hex: 0x949A94)),
+      (\.codeType, EnigmaColor(hex: 0x1D6375), EnigmaColor(hex: 0x8CC6D6)),
+      (\.codeVariable, EnigmaColor(hex: 0x3A4FA0), EnigmaColor(hex: 0xB2BCF0)),
+      (\.controlEdge, EnigmaColor(hex: 0x857E6E), EnigmaColor(hex: 0x747A74)),
+      (\.statusLocal, EnigmaColor(hex: 0x4A6A14), EnigmaColor(hex: 0xC3DF6E)),
+      (\.statusCloud, EnigmaColor(hex: 0x1F5C99), EnigmaColor(hex: 0x8FBFF0)),
+      (\.success, EnigmaColor(hex: 0x4A6A14), EnigmaColor(hex: 0xC3DF6E)),
+      (\.attention, EnigmaColor(hex: 0x87560A), EnigmaColor(hex: 0xEBB24A)),
+      (\.error, EnigmaColor(hex: 0xB3261E), EnigmaColor(hex: 0xF68F83)),
     ]
-    XCTAssertEqual(expected.count, 26)
+    XCTAssertEqual(expected.count, 32)
     for (token, paper, ink) in expected {
       XCTAssertEqual(EnigmaPalette.paper[keyPath: token], paper, "\(token)")
       XCTAssertEqual(EnigmaPalette.ink[keyPath: token], ink, "\(token)")
@@ -76,6 +82,20 @@ final class EnigmaThemeTests: XCTestCase {
                      palette.codeComment, palette.codeType, palette.codeVariable] {
         XCTAssertGreaterThanOrEqual(syntax.contrastRatio(on: palette.surface), 4.5, name)
       }
+    }
+  }
+
+  func testMeaningColoursReadAndControlEdgesShowOnEverySurface() {
+    for (name, palette) in palettes {
+      let surfaces = [palette.background, palette.sidebar, palette.surface, palette.menu]
+      for surface in surfaces {
+        for color in [palette.statusLocal, palette.statusCloud, palette.success, palette.attention, palette.error] {
+          XCTAssertGreaterThanOrEqual(color.contrastRatio(on: surface), 4.5, "\(name) \(color) on \(surface)")
+        }
+        XCTAssertGreaterThanOrEqual(palette.controlEdge.contrastRatio(on: surface), 3, "\(name) \(surface)")
+      }
+      XCTAssertEqual(Set([palette.statusLocal, palette.statusCloud, palette.attention, palette.error].map { "\($0)" }).count, 4,
+                     "Each meaning is its own colour")
     }
   }
 

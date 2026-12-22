@@ -208,7 +208,7 @@ struct MacPermissionRows: View {
   }
 
   static func status(isEnabled: Bool) -> (EnigmaStatusLine.Status, String) {
-    isEnabled ? (.on, "enabled") : (.off, "action needed")
+    isEnabled ? (.on, "enabled") : (.attention, "action needed")
   }
 
   var body: some View {

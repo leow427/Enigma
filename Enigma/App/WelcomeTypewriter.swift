@@ -52,7 +52,7 @@ struct WelcomeTypewriter: View {
       HStack(spacing: 16) {
         Text("+").font(EnigmaTypography.ui(17))
         Text("/").font(EnigmaTypography.mono(15))
-        Text("● local").font(EnigmaTypography.mono(12))
+        Text("● local").font(EnigmaTypography.mono(12)).foregroundStyle(palette.statusLocal.color)
         Spacer()
         Circle().fill(palette.accent.color).frame(width: 26, height: 26)
           .overlay(Image(systemName: "arrow.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.onAccent.color))
@@ -62,7 +62,7 @@ struct WelcomeTypewriter: View {
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
     .background(palette.surface.color, in: shape)
-    .enigmaEdge(shape)
+    .enigmaEdge(shape, .control)
     .enigmaCharacterTarget(Self.target)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Examples of what you can ask")

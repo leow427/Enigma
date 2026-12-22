@@ -29,7 +29,7 @@ struct SelectionRevisionCard: View {
           .padding(6)
           .frame(minHeight: 120, maxHeight: 240)
           .background(palette.background.color, in: shape)
-          .enigmaEdge(shape)
+          .enigmaEdge(shape, .control)
           .tint(palette.accent.color)
           .accessibilityLabel("Edit revised text")
       } else {

@@ -91,8 +91,8 @@ struct EnigmaComposer: View {
   /// The edge picks up the accent while the field has focus, as in the mockup,
   /// and while files or an image are dragged over the window (F4).
   private var edgeColor: EnigmaColor {
-    if (isFocused && isEnabled) || isDropTargeted { return palette.accent.withOpacity(0.5) }
-    return EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased)
+    if (isFocused && isEnabled) || isDropTargeted { return palette.accent }
+    return EnigmaEdge.control.color(in: palette, increasedContrast: contrast == .increased)
   }
 
   private var bar: some View {
@@ -120,7 +120,7 @@ struct EnigmaComposer: View {
       if let route {
         Text(route.text)
           .font(EnigmaTypography.mono(11))
-          .foregroundStyle(palette.textTertiary.color)
+          .foregroundStyle(route.color(in: palette).color)
           .lineLimit(1)
           .padding(.leading, 6)
           .accessibilityLabel(route.accessibilityLabel)

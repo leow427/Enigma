@@ -169,7 +169,7 @@ Rarely needed settings are under a page's **› Advanced**.
 
 ![Settings, General](design/ui-revamp/screenshots/f14/settings-general-paper.png)
 
-- **General:** **Look → Appearance** (System, Paper by default, or Ink; see
+- **General:** **Look → Appearance** (System by default, Light, or Dark; see
   [design/UI-Style.md](design/UI-Style.md)); **New chats → Start mode** (Auto,
   Local, or Cloud) and **Show sidebar**, used at launch, for each new chat, and
   for each selection chat; **Commands → Recognize commands from your wording**
@@ -374,7 +374,7 @@ to open the page's Advanced too.
   and changed shortcuts, refused and warned clashes, Help listing a changed
   shortcut, and a shortcut that fails to register.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
-  Paper and Ink, with Advanced open on Cloud and Search; old destination
+  Light and Dark, with Advanced open on Cloud and Search; old destination
   names; Advanced settings… opening Cloud with Advanced open; search; cards;
   no monospace; the cloud plan rows; the update switches; API and Brave keys;
   blocked sites; permission status text.

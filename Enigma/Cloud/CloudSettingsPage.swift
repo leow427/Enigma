@@ -93,11 +93,11 @@ struct AdvancedCloudSettings: View {
     }
   }
 
-  /// Unsupported models are a problem; a compatible one reads as on.
+  /// Unsupported models are a limit; a compatible one reads as on.
   static func compatibilityStatus(_ compatibility: CloudModelCompatibility) -> EnigmaStatusLine.Status {
     switch compatibility {
     case .compatible: .on
-    case .unsupported: .problem
+    case .unsupported: .attention
     case .unselected, .unverified: .off
     }
   }

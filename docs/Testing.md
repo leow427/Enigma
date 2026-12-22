@@ -157,8 +157,8 @@ sRGB bitmaps at 2x. Tests use it two ways:
 
 - **Pixel checks** read colors from a rendered view (`render`, `capture`,
   `pixel`, `matches`). These always run.
-- **Screenshot files** are written by `EnigmaSnapshot.save`, once in Paper and
-  once in Ink, as `<name>-paper.png` and `<name>-ink.png`. They are written only
+- **Screenshot files** are written by `EnigmaSnapshot.save`, once in Light and
+  once in Dark, as `<name>-paper.png` and `<name>-ink.png`. They are written only
   when `ENIGMA_SNAPSHOT_DIR` names a folder; otherwise the calling test is
   skipped.
 

@@ -142,6 +142,21 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertFalse(time.contains("Oct"), "Today's replies show only the time")
     XCTAssertTrue(ReplyMetaLine.time(yesterday, now: now, calendar: calendar, locale: locale).contains("Oct 17"))
 
+    // Drawn, where the reply ran has its glyph and color.
+    for (origin, words, color) in [
+      (ReplyOrigin(mode: .local, providerID: "local", modelName: "Fixture 8B"), "● on this mac", EnigmaPalette.ink.statusLocal),
+      (ReplyOrigin(mode: .cloud, providerID: "openai", modelName: "GPT"), nil, EnigmaPalette.ink.statusCloud),
+    ] as [(ReplyOrigin, String?, EnigmaColor)] {
+      let (name, line) = ReplyMetaLine.styled(origin: origin, searched: true, date: earlier, palette: .ink)
+      XCTAssertEqual(name, origin.modelName, "Only the name is cut when there's no room")
+      let tinted = line.runs.filter { $0.swiftUI.foregroundColor != nil }
+      XCTAssertEqual(tinted.map { $0.swiftUI.foregroundColor }, [color.color])
+      let place = try XCTUnwrap(tinted.first.map { String(line[$0.range].characters) })
+      if let words { XCTAssertEqual(place, words) } else { XCTAssertTrue(place.hasPrefix("○ "), place) }
+      XCTAssertEqual((name ?? "") + String(line.characters).replacing(place, with: String(place.dropFirst(2))),
+                     ReplyMetaLine.text(origin: origin, searched: true, date: earlier), "The words are the same")
+    }
+
     XCTAssertEqual(meta(ReplyOrigin(mode: .local, providerID: "local", modelName: "Fixture 8B")),
                    "Fixture 8B · on this mac · \(time)")
     XCTAssertEqual(meta(ReplyOrigin(mode: .local, providerID: "local", modelName: "Fixture 8B"), searched: true),

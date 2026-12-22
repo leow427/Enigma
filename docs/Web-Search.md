@@ -183,7 +183,7 @@ grey for overcast and rain, pale for snow, dark for storms), with slow, cheap
 motion: drifting clouds, falling rain or snow, a turning sun, twinkling stars,
 rare dim lightning. It stops off screen, while the window is hidden, and under
 Reduce Motion. The place, the big temperature and the condition sit on the sky;
-the details sit on the card's surface, so they follow Paper and Ink.
+the details sit on the card's surface, so they follow Light and Dark.
 
 - **Today:** now, feels like, high and low, chance of rain and wind, and the
   next 6 hours.
