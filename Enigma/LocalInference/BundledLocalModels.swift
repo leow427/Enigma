@@ -14,8 +14,8 @@ struct LocalModelFamily: Sendable {
   let license: String
   let profile: LocalMultimodalProfile
   let qualityScore: Double
-  /// F27: may change files and send messages. Off only for the 4B-and-under families (owner,
-  /// 2026-11-06), which make the most mistakes with tools.
+  /// F27: may change files and send messages, each after a card or with Undo. On for every model
+  /// that was measured doing it (owner, 2026-12-22); the 4B-and-under families that left never were.
   let allowsSensitiveTools: Bool
   let summary: String
   /// "owner/name" on Hugging Face; weights and projector always share it and the revision.
@@ -70,7 +70,7 @@ enum BundledLocalModels {
       // PrismML "Ternary Bonsai 2 2B/4B/9B" whitepaper, October 2026, Tables 6–7: vision
       // retention 91.3% (overall 94.6%; MMMU-Pro 64.86 against 68.09). 13 × 0.913.
       qualityScore: 11.9,
-      allowsSensitiveTools: false,
+      allowsSensitiveTools: true,
       summary: "A ternary build of Qwen3.5 4B, small and fast for quick questions and screenshots.",
       repository: "prism-ml/Ternary-Bonsai-2-4B-gguf", revision: "8d6557168168f91ea6697a4a49ed2ef622b53adb",
       projectorFile: "Ternary-Bonsai-2-4B-mmproj-Q8_0.gguf", projectorByteCount: 366894624,

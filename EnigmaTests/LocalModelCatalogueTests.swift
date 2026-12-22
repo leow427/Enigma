@@ -136,12 +136,22 @@ final class LocalModelCatalogueTests: XCTestCase {
     XCTAssertEqual(models.first { $0.id == "qwen3.5-4b-q4_k_m" }?.trainedContextLength, 262_144)
   }
 
-  /// F27: only the 4B-and-under families may not change files or send messages (owner, 2026-11-06).
-  func testSensitiveToolsAreOffOnlyForFourBAndUnder() throws {
+  /// F27: every model offered may change files and send messages (owner, 2026-12-22). The small
+  /// families that left were never measured, so they stay blocked.
+  func testSensitiveToolsAreOffOnlyForTheSmallFamiliesThatLeft() throws {
+    XCTAssertTrue(LocalModelManifest.bundled.models.allSatisfy { $0.allowsSensitiveTools == true && $0.supportsNativeTools })
     XCTAssertEqual(Set(WiderCatalogue.families.filter { !$0.allowsSensitiveTools }.map(\.name)),
-      ["Qwen3.5 2B", "Qwen3.5 4B", "Gemma 4 E4B", "Bonsai 2 4B"])
+      ["Qwen3.5 2B", "Qwen3.5 4B", "Gemma 4 E4B"])
     XCTAssertEqual(WiderCatalogue.families.count, 14)
     XCTAssertTrue(models.allSatisfy { $0.allowsSensitiveTools != nil })
+  }
+
+  /// A Bonsai 2 4B installed while it was blocked follows today's review, without an update.
+  func testAnInstallFollowsItsPackagesCurrentReview() throws {
+    var saved = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "bonsai-2-4b-q2_0" })
+    saved.allowsSensitiveTools = false
+    XCTAssertTrue(LocalModel(id: saved.id, displayName: "", fileURL: URL(fileURLWithPath: "/tmp/m.gguf"),
+                             catalogDescriptor: saved).allowsSensitiveTools)
   }
 
   /// F27: imports never act; an install saved before the field goes by its family's current entry,

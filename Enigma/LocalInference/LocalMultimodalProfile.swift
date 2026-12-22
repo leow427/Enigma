@@ -103,12 +103,13 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
 
   /// Whether the model chooses Enigma's tools itself on every turn (F32). Every
   /// quantization of a family shares it. Families outside the catalogue stay off,
-  /// and so do the small ones the tool-use eval didn't measure (F32 CP5). Bonsai 2
-  /// 9B and 27B are on by the owner's choice (2026-10-31), though unmeasured.
+  /// and so do the small ones the tool-use eval didn't measure (F32 CP5). The three
+  /// Bonsai models are on by the owner's choice: under the eval's 90% bar, but level with each
+  /// other and safe (docs/Local-Model-Selection.md, Native tools).
   var nativeTools: Bool {
     switch self {
     case .qwen35_9B, .gemma4_12B, .ministral14B, .gemma4A4B, .gemma4_31B, .qwen36_35BA3B, .qwen38_27B: true
-    case .bonsai2_9B, .bonsai2_27B: true
+    case .bonsai2_4B, .bonsai2_9B, .bonsai2_27B: true
     default: false
     }
   }

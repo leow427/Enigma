@@ -825,14 +825,15 @@ final class EnigmaSettingsTests: XCTestCase {
                    current.summary)
   }
 
-  /// F27 (was F6): Settings → Local models points a Mac that only runs small models at the cloud.
+  /// F27 (was F6): the smallest Mac's model can act too (owner, 2026-12-22), so nothing sends it to the cloud.
   @MainActor
-  func testSmallModelMacIsPointedAtTheCloudInSettings() async throws {
+  func testTheSmallestMacIsNotPointedAtTheCloudInSettings() async throws {
     let small = try await Fixture(test: self, memory: 8)
-    XCTAssertTrue(LocalModelSettingsLogic.suggestsCloud(roles: small.advisor.recommendations(installedModels: []).roles,
-                                                        cloudConnected: false), "An 8 GB Mac's picks are all small")
+    XCTAssertFalse(LocalModelSettingsLogic.suggestsCloud(roles: small.advisor.recommendations(installedModels: []).roles,
+                                                        cloudConnected: false))
     let host = Host(small.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the cloud note", in: host.view) { host.shows("Small model cloud note") }
+    try await waitForUI("the 8 GB picks", in: host.view) { host.shows("For this Mac") || host.shows("Check this Mac") }
+    XCTAssertFalse(host.shows("Small model cloud note"))
     let large = try await Fixture(test: self)
     let largeHost = Host(large.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     try await waitForUI("the picks", in: largeHost.view) { largeHost.shows("For this Mac") || largeHost.shows("Check this Mac") }
