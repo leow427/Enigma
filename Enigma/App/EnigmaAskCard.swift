@@ -211,7 +211,7 @@ private struct EnigmaAskBox: View {
 
 /// The character's place on a card, in the step cut from its corner. It counts only while it can be
 /// seen, as when a tall card scrolls, so the character never stands over something else.
-private struct EnigmaLedgeSlot: View {
+struct EnigmaLedgeSlot: View {
   let slot: EnigmaCharacterSlotID
   @State private var isVisible = true
 

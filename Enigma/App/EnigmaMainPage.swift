@@ -211,8 +211,8 @@ struct EnigmaRouteStatusLine: View {
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Spacer(minLength: 0)
-      EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
+      EnigmaChatNote(status.text, mark: status.kind == .problem ? .problem : status.kind == .limit ? .attention : .info,
+                     isLive: status.kind == .modelWork)
         .lineLimit(status.lineLimit)
         .help(status.isExplanation ? status.text : "")
         .enigmaTestMarker("Route status \(status.text)")

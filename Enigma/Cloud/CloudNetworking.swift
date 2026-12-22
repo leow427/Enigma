@@ -72,9 +72,10 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
   func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
+        let sent = SentBytes()
         do {
           try await self.tracked {
-            let (bytes, response) = try await self.session.bytes(for: request)
+            let (bytes, response) = try await self.session.bytes(for: request, delegate: sent)
             guard let httpResponse = response as? HTTPURLResponse else {
               throw CloudProviderError.invalidResponse
             }
@@ -103,9 +104,10 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
           }
           continuation.finish()
         } catch {
-          // As it is, so the caller can tell a dropped connection from being offline.
+          // As it is, so the caller can tell a dropped connection from being offline. Once some of the
+          // request has gone out, being offline is a dropped connection too.
           continuation.finish(throwing: error is CancellationError || (error as? URLError)?.code == .cancelled
-            ? CancellationError() : error)
+            ? CancellationError() : sent.any ? laterNetworkError(error) : error)
         }
       }
       continuation.onTermination = { @Sendable _ in
@@ -113,6 +115,23 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
       }
     }
   }
+}
+
+/// Whether any of a request's body has been sent.
+private final class SentBytes: NSObject, URLSessionTaskDelegate, Sendable {
+  private let task = Mutex<URLSessionTask?>(nil)
+  var any: Bool { task.withLock { ($0?.countOfBytesSent ?? 0) > 0 } }
+
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    self.task.withLock { $0 = task }
+  }
+}
+
+/// `error` from a request that was partly sent: one that says the provider can't be reached lost it on the way.
+func laterNetworkError(_ error: any Error) -> any Error {
+  guard let code = (error as? URLError)?.code,
+        [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(code) else { return error }
+  return URLError(.networkConnectionLost)
 }
 
 /// The disk cache behind `URLSession.shared`. Versions up to 0.13.3 sent API-key chats through it,

@@ -19,8 +19,7 @@ struct AssistantActivityView: View {
   /// The status line's glyph: busy while the request runs, then how it ended.
   static func status(of phase: AssistantActivity.Phase) -> EnigmaStatusLine.Status {
     switch phase {
-    case .completed: .on
-    case .cancelled: .off
+    case .completed, .cancelled: .on
     case .failed: .problem
     default: .busy
     }
