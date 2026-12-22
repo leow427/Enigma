@@ -22,12 +22,16 @@ struct AutoRouter: Sendable {
 
   enum Limitation: Equatable, Sendable {
     case noLocalModel
+    /// The chat used files on this Mac, so Auto won't pick the cloud, and there is no local model.
+    case localFilesStay
     case unavailableCapability(Capability)
 
     var message: String {
       switch self {
       case .noLocalModel:
         "Choose a local model or connect Cloud before using Auto."
+      case .localFilesStay:
+        AutoRouter.localFilesStayNotice
       case .unavailableCapability(.webSearch):
         "Use /search in your message to look this up on the web."
       case .unavailableCapability(.coding):
@@ -39,6 +43,8 @@ struct AutoRouter: Sendable {
       }
     }
   }
+
+  static let localFilesStayNotice = "Kept on this Mac because this chat used your files. Choose Cloud to send it."
 
   enum ReasoningLevel: Int, Comparable, Sendable {
     case basic
@@ -88,12 +94,16 @@ struct AutoRouter: Sendable {
   struct Request: Equatable, Sendable {
     let selectedMode: ChatMode
     let webSearchEnabled: Bool
+    /// What is sent, attached context included: it decides whether the message fits.
     let prompt: String
-    let webSearchPrompt: String
+    /// What the user typed: it alone decides what the message asks for.
+    let question: String
     let contextMessages: [ChatMessage]
     let localModel: LocalModel?
     let localCapabilities: ModelCapabilities
     let additionalInputTokens: Int
+    /// The room the local route really has for messages, when its tools take some of the window.
+    let localInputTokens: Int?
     let cloud: CloudConfiguration?
     /// The model searches for itself with its tools (F32), so a lookup never blocks or reroutes.
     let modelChoosesSearch: Bool
@@ -104,11 +114,12 @@ struct AutoRouter: Sendable {
       selectedMode: ChatMode,
       webSearchEnabled: Bool = false,
       prompt: String,
-      webSearchPrompt: String? = nil,
+      question: String? = nil,
       contextMessages: [ChatMessage],
       localModel: LocalModel?,
       localCapabilities: ModelCapabilities? = nil,
       additionalInputTokens: Int = 0,
+      localInputTokens: Int? = nil,
       cloud: CloudConfiguration?,
       modelChoosesSearch: Bool = false,
       summary: String? = nil
@@ -117,10 +128,11 @@ struct AutoRouter: Sendable {
       self.selectedMode = selectedMode
       self.webSearchEnabled = webSearchEnabled
       self.prompt = prompt
-      self.webSearchPrompt = webSearchPrompt ?? prompt
+      self.question = question ?? prompt
       self.contextMessages = contextMessages
       self.localModel = localModel
       self.additionalInputTokens = max(0, min(additionalInputTokens, 1_000_000))
+      self.localInputTokens = localInputTokens
       // An installed catalogue package keeps its capabilities on the runtime it
       // was installed with, even after the catalogue moves to a newer one.
       let isCataloguePackage = localModel?.catalogDescriptor?.projector != nil && localModel?.supportsVision == true
@@ -139,6 +151,15 @@ struct AutoRouter: Sendable {
     let modelDisplayName: String?
     let reason: Reason
     let limitation: Limitation?
+  }
+
+  /// Counted for each message's role and template.
+  private static let messageTokens = 8
+  static let localFitFraction = 0.85
+
+  /// The cloud Auto may pick now: none while offline when a local model can answer instead.
+  static func reachableCloud(_ cloud: CloudConfiguration?, isOffline: Bool, localModel: LocalModel?) -> CloudConfiguration? {
+    isOffline && localModel != nil ? nil : cloud
   }
 
   /// The app uses this gate so prompt classification is skipped when Auto cannot use Cloud.
@@ -205,10 +226,10 @@ struct AutoRouter: Sendable {
     for request: Request,
     cloud: CloudConfiguration
   ) -> Decision {
-    let prompt = request.prompt.lowercased()
+    // Attached text counts toward the size, but its words can't ask for search, code or reasoning.
+    let question = request.question.lowercased()
 
-    // Attachment content still counts toward routing capacity, but cannot demand search.
-    if !request.modelChoosesSearch, requiresWebSearch(request.webSearchPrompt.lowercased()), !request.webSearchEnabled {
+    if !request.modelChoosesSearch, requiresWebSearch(question), !request.webSearchEnabled {
       guard cloud.capabilities.supportsWebSearch else {
         return Decision(
           route: nil,
@@ -230,14 +251,16 @@ struct AutoRouter: Sendable {
     let compacted = (summary.map(ChatCompactor.summaryTurn) ?? []) + turns.suffix(1).joined()
       + [ChatMessage(role: .user, content: request.prompt)]
     let whole = (request.summary.map(ChatCompactor.summaryTurn) ?? []) + candidateMessages
-    let localBudget = ContextBudget(
+    let localInputTokens = request.localInputTokens ?? ContextBudget(
       contextWindow: request.localCapabilities.maximumContextTokens,
       outputTokens: ModelContextPolicy.localOutputTokens, overheadTokens: 256
-    )
-    // This is a cheap conservative routing estimate. Local acceptance uses the
-    // selected GGUF's real template/tokenizer and effective runtime context.
-    let localInputCount = [whole, compacted].map { $0.reduce(request.additionalInputTokens) { $0 + $1.content.utf8.count + 32 } }.min()!
-    if localInputCount > localBudget.availableInputTokens {
+    ).availableInputTokens
+    // A quick estimate, counted as local requests are; the send itself uses the model's tokenizer.
+    // It can run low on digits and non-Latin text, so part of the room is held back.
+    let localInputCount = [whole, compacted].map {
+      $0.reduce(request.additionalInputTokens) { $0 + ContextEstimate.tokens($1.content) + messageTokens }
+    }.min()!
+    if Double(localInputCount) > Double(localInputTokens) * localFitFraction {
       var cloudBudget = ModelContextPolicy.cloud(provider: cloud.provider, modelID: cloud.modelID,
         promptTokens: CloudContext.promptTokens(provider: cloud.provider, toolbox: nil))
       cloudBudget = ContextBudget(
@@ -261,7 +284,7 @@ struct AutoRouter: Sendable {
       return cloudDecision(for: cloud, reason: .exceedsLocalContext)
     }
 
-    if requiresCoding(prompt) {
+    if requiresCoding(question) {
       guard cloud.capabilities.supportsCoding else {
         if request.localCapabilities.supportsCoding, let localModel = request.localModel {
           return localDecision(for: localModel, reason: .localPreferred)
@@ -276,7 +299,7 @@ struct AutoRouter: Sendable {
       return cloudDecision(for: cloud, reason: .requiresCoding)
     }
 
-    if requiresAdvancedReasoning(prompt) {
+    if requiresAdvancedReasoning(question) {
       guard cloud.capabilities.reasoningLevel >= .advanced else {
         if request.localCapabilities.reasoningLevel >= .advanced,
            let localModel = request.localModel {
@@ -336,9 +359,12 @@ struct AutoRouter: Sendable {
   }
 
   private static func requiresCoding(_ prompt: String) -> Bool {
-    containsAny(prompt, [
-      "write code", "write a function", "implement ", "debug ", "stack trace",
-      "swift", "python", "javascript", "typescript", "sql query", "regular expression",
+    // Whole words, so "swiftly" isn't Swift.
+    let words = " " + prompt.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
+    return containsAny(words, [
+      " write code ", " write a function ", " implement ", " debug ", " stack trace ", " stack traces ",
+      " swift ", " swiftui ", " python ", " python3 ", " javascript ", " typescript ",
+      " sql query ", " sql queries ", " regular expression ", " regular expressions ",
     ])
   }
 

@@ -16,6 +16,9 @@ final class ToolStepBudget: Sendable {
   /// What a tool turn's history leaves free: one full-size result and the room the next step needs.
   static func reserve(cap: Int) -> Int { cap + 2 * smallestResult }
 
+  /// What `ChatContextPreparer.prepare(reserving:)` keeps free of a local tool turn's `room`.
+  static func historyReserve(of room: Int) -> Int { min(reserve(cap: localEvidenceTokens), room / 2) }
+
   private let state = Mutex<(budget: ContextBudget, used: Int)?>(nil)
 
   /// Records the request as it stands: `usedTokens` of `budget`'s input.

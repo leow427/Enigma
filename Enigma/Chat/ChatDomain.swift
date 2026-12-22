@@ -142,6 +142,9 @@ struct ChatSession: Codable, Sendable, Equatable, Identifiable {
   /// Message text from Messages entered this chat (F32), so a capable model's web searches
   /// ask first, after a relaunch too. Only this flag is saved, never the text or any grant.
   var holdsMessageText: Bool? = nil
+  /// A File Mode task ran on this Mac in this chat, so a reply may quote those files and Auto keeps
+  /// the chat here. Nil in chats saved before this was recorded, and in chats without file tasks.
+  var usedLocalFiles: Bool? = nil
   /// The earlier turns' summary (F35), reused in every request until the chat is compacted again.
   var summary: ChatSummary? = nil
 
@@ -158,6 +161,9 @@ struct ChatSession: Codable, Sendable, Equatable, Identifiable {
     self.createdAt = createdAt
     self.lastActivityAt = lastActivityAt
   }
+
+  /// A chat from before `usedLocalFiles` that had files attached counts as one.
+  var mayHoldLocalFileText: Bool { usedLocalFiles ?? messages.contains { $0.attachments?.isEmpty == false } }
 
   mutating func append(_ message: ChatMessage, at date: Date = .now) {
     messages.append(message)

@@ -798,6 +798,10 @@ final class LocalChatViewModel: ObservableObject {
     contextNotice = nil
     autoRouteDecision = nil
     screenRouteDecision = nil
+    // Before the message lands, whose attachments would make an unmarked chat count as one that did.
+    if let index = sessions.firstIndex(where: { $0.id == sessionID }) {
+      sessions[index].usedLocalFiles = local || sessions[index].mayHoldLocalFileText
+    }
     append(history.last!, to: sessionID)
     files.consumeSelection(for: fileTools.workspace)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
@@ -1604,6 +1608,35 @@ final class LocalChatViewModel: ObservableObject {
     return toolPermissions.store.messageTextAllowed(session: session, destination: destination)
   }
 
+  /// Whether Auto must keep the selected chat on this Mac instead of sending it on `route`, its own
+  /// pick: a reply about files read here may quote them. Choosing Cloud still sends the chat.
+  func localFilesStay(from route: Route) -> Bool {
+    route.mode == .cloud && route.isAuto && selectedSession?.mayHoldLocalFileText == true
+  }
+
+  /// Whether Auto may send the selected chat, earlier messages included, on `route`.
+  func autoMayUse(_ route: Route) -> Bool {
+    messageTextMayGo(to: route) && !localFilesStay(from: route)
+  }
+
+  /// The room a flagged local turn has for messages beside its system prompt and tools, or nil for
+  /// a model without tools. With earlier turns or a summary to keep it is smaller, because
+  /// `LocalToolAgent.prepare` drops those first to leave room for tool results; a message on its
+  /// own may use it all.
+  func localToolInputTokens(for prompt: String) -> Int? {
+    guard nativeToolsEnabled, let model = installedModel else { return nil }
+    let route = Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false)
+    guard NativeTools.isCapable(route: route, localModel: model), let destination = ToolDestination(route: route) else { return nil }
+    // Built as the turn builds it; its tools never run.
+    let toolbox = nativeToolbox(plan: nativeToolPlan(for: ComposerCommands(prompt)), destination: destination, sessionID: UUID(),
+                                responseID: UUID(), requestID: UUID(), evidenceTokens: ToolStepBudget.localEvidenceTokens)
+    let message = ThinkCommand.message(prompt)
+    let room = LocalToolAgent.budget([message], model: model, toolbox: toolbox).availableInputTokens
+    // The turns before the current message, which `turnRanges` leaves out.
+    let isAlone = appliedSummary == nil && ChatContextPreparer.turnRanges(autoRoutingContextMessages + [message]).isEmpty
+    return isAlone ? room : room - ToolStepBudget.historyReserve(of: room)
+  }
+
   /// Marks that a chat holds message text allowed for `destination`, in memory and with the saved chat.
   private func markMessageText(in sessionID: UUID, destination: ToolDestination) {
     toolPermissions.store.markMessageText(session: sessionID, destination: destination)
@@ -2152,17 +2185,28 @@ final class LocalChatViewModel: ObservableObject {
       ? AutoRouter.decide(AutoRouter.Request(
         selectedMode: .auto, webSearchEnabled: searchEnabled,
         prompt: ConversationContextPrompt.expand(contextualMessage(prompt, responseInstructions: false)).content,
-        webSearchPrompt: prompt, contextMessages: autoRoutingContextMessages,
-        localModel: installedModel, cloud: cloud, modelChoosesSearch: localFlagged,
+        question: prompt, contextMessages: autoRoutingContextMessages,
+        localModel: installedModel, localInputTokens: localToolInputTokens(for: (searchEnabled ? "/search " : "") + prompt),
+        cloud: cloud, modelChoosesSearch: localFlagged,
         summary: appliedSummary.map(ChatCompactor.rendered)
       ))
       : AutoRouter.localFallback(localModel: installedModel)
     // A chat holding message text stays where that text was allowed, as Auto /messages stays on this Mac.
-    if let route = decision.route, !messageTextMayGo(to: route) {
+    // So does one that used files on this Mac; that one says so.
+    if let route = decision.route, !autoMayUse(route) {
       decision = AutoRouter.localFallback(localModel: installedModel)
+      if localFilesStay(from: route) {
+        if decision.route == nil {
+          decision = AutoRouter.Decision(route: nil, modelDisplayName: nil, reason: decision.reason, limitation: .localFilesStay)
+        } else {
+          nextReplyNotice = AutoRouter.localFilesStayNotice
+        }
+      }
     }
     autoRouteDecision = decision
     guard let route = decision.route else { return }
+    // A send that never started, such as one waiting for a permission, leaves no reply to label.
+    defer { if activeRequest == nil { nextReplyNotice = nil } }
     // Owner, 2026-11-03: say why a long chat left this Mac.
     if decision.reason == .exceedsLocalContext, route.mode == .cloud { nextReplyNotice = Self.longContextNotice }
     if nativeToolsEnabled, NativeTools.isCapable(route: route, localModel: installedModel) {
@@ -2890,9 +2934,14 @@ final class LocalChatViewModel: ObservableObject {
       contextNotice = Self.nothingToSummarize
       return
     }
-    // As on every send: a chat holding message text goes only where that was allowed.
+    // As on every send: a chat holding message text goes only where that was allowed, and Auto
+    // sends no chat that used files on this Mac.
     guard messageTextMayGo(to: route) else {
       state = .failed(NativeToolsError.messageTextStays.localizedDescription)
+      return
+    }
+    guard !localFilesStay(from: route) else {
+      state = .failed(AutoRouter.localFilesStayNotice)
       return
     }
     let localModel = route.mode == .local ? installedModel : nil

@@ -404,7 +404,7 @@ final class ChatCompactionSendTests: XCTestCase {
   func testAutoSaysWhyALongChatWentToTheCloud() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     var session = ChatSession(title: "Long")
-    session.append(ChatMessage(role: .user, content: "Question " + String(repeating: "q", count: 5_000)))
+    session.append(ChatMessage(role: .user, content: "Question " + String(repeating: "q", count: 12_000)))
     session.append(ChatMessage(role: .assistant, content: "Answer"))
     try store.save([session])
     let provider = SummaryProvider()
@@ -421,7 +421,7 @@ final class ChatCompactionSendTests: XCTestCase {
     XCTAssertTrue(engine.requests.isEmpty)
     XCTAssertEqual(chat.messages.last?.activity?.notice, LocalChatViewModel.longContextNotice)
     // Anthropic can't take this tool turn, so it fails before starting; its notice mustn't label a later reply.
-    chat.submitAuto("Again? " + String(repeating: "q", count: 5_000),
+    chat.submitAuto("Again? " + String(repeating: "q", count: 12_000),
                     cloud: AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6"))
     try await waitUntil { if case .failed = chat.state { true } else { false } }
     XCTAssertNil(chat.nextReplyNotice)

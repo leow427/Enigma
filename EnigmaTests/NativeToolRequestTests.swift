@@ -2220,6 +2220,58 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .local)
   }
 
+  /// The owner's rule: the latest exchange stays whole. A local tool turn sets room aside for tool
+  /// results before it keeps earlier turns, so Auto measures an exchange against what is left.
+  func testAutoSizesAnExchangeAgainstTheRoomALocalToolTurnKeepsForIt() async throws {
+    var model = Self.flaggedModel
+    model.runtimeContextWindow = 8_192
+    let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
+    // An exchange that fits the whole room, and not what is left once tool results have theirs.
+    let probe = makeChat(model: model, inference: NativeScriptedInference(steps: []))
+    await probe.refreshInstalledModel()
+    let room = try XCTUnwrap(probe.localToolInputTokens(for: "Shorten it."))
+    let wanted = Int(Double(room - ToolStepBudget.historyReserve(of: room) / 2) * AutoRouter.localFitFraction)
+    var text = ""
+    while ContextEstimate.tokens(text) < wanted { text += "The quarterly report covers revenue. " }
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    let old = ChatSession(title: "Report", messages: [ChatMessage(role: .user, content: "Write the report"),
+                                                      ChatMessage(role: .assistant, content: text)])
+    try sessionStore.save([old])
+    let provider = NativeToolProvider(steps: [[.token("Shorter.")]])
+    let inference = NativeScriptedInference(steps: [.text("Local.")])
+    let chat = makeChat(model: model, inference: inference, cloud: provider, sessionStore: sessionStore)
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: old.id)
+    chat.submitAuto("Shorten it.", cloud: cloud)
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.autoRouteDecision?.reason, .exceedsLocalContext)
+    XCTAssertEqual(chat.messages.last?.content, "Shorter.")
+    // The same text on its own may use the whole room.
+    chat.newChat()
+    chat.submitAuto("Shorten it: " + text, cloud: cloud)
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .local)
+    XCTAssertEqual(chat.messages.last?.content, "Local.")
+  }
+
+  /// A send that waits for Full Disk Access starts nothing, so its notice mustn't label a later reply.
+  func testANoticeIsDroppedWhenTheSendNeverStarts() async throws {
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    var files = ChatSession(title: "Files", messages: [ChatMessage(role: .user, content: "Read notes.txt"),
+                                                       ChatMessage(role: .assistant, content: "It lists dates.")])
+    files.usedLocalFiles = true
+    try sessionStore.save([files])
+    let chat = makeChat(inference: NativeScriptedInference(steps: [.text("Hello.")]), sessionStore: sessionStore,
+                        hasFullDiskAccess: false)
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: files.id)
+    chat.submitAuto("/messages debug the Swift thread",
+                    cloud: AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6"))
+    XCTAssertNil(chat.activeRequest)
+    XCTAssertNil(chat.nextReplyNotice)
+    XCTAssertEqual(chat.messages.count, 2)
+  }
+
   func testAutoSendsFlaggedCloudRouteToSubmitNativeWithShownChipsAsTyped() async throws {
     let provider = NativeToolProvider(steps: [[.token("Cloud native.")]])
     let chat = makeChat(model: Self.unflaggedModel, cloud: provider)
