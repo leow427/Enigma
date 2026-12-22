@@ -119,6 +119,31 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertFalse(screen.isEnabled)
   }
 
+  func testANewChatSetsTheDraftAsideAndRestoringLosesNothing() async {
+    let screen = ScreenComposerCoordinator(captureService: CaptureStub())
+    screen.clearDraft()
+    XCTAssertNil(screen.heldDraft, "Nothing to set aside")
+    _ = await screen.capture()
+    screen.draft = "A long question"
+    let id = screen.attachment?.id
+    XCTAssertNotNil(id)
+    screen.clearDraft()
+    XCTAssertEqual(screen.draft, "")
+    XCTAssertNil(screen.attachment)
+    screen.clearDraft()
+    XCTAssertEqual(screen.heldDraft?.text, "A long question", "An empty composer leaves it set aside")
+
+    screen.draft = "Typed since"
+    screen.restoreHeldDraft()
+    XCTAssertEqual(screen.draft, "A long question")
+    XCTAssertEqual(screen.attachment?.id, id)
+    XCTAssertEqual(screen.heldDraft?.text, "Typed since")
+    XCTAssertNil(screen.heldDraft?.attachment)
+    screen.forgetHeldDraft()
+    screen.clearDraft(holding: false)
+    XCTAssertNil(screen.heldDraft, "The tour's own typing is never kept")
+  }
+
   func testCaptureKeepsSearchVisibleUntilThisTurnIsAcceptedOrEdited() async {
     let screen = ScreenComposerCoordinator(captureService: CaptureStub())
     for draft in ["/screen /search explain this", "/search /snapshot explain this", "/SCREEN /SEARCH explain this"] {
@@ -268,6 +293,29 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertEqual(screen.draft, "replacement draft")
     XCTAssertFalse(screen.isBusy)
     XCTAssertFalse(screen.isEnabled)
+  }
+
+  func testAScreenshotSetAsideWhileItsTextIsReadIsReadAgainWhenRestored() async throws {
+    let ocr = SuspendedPanelOCR()
+    let screen = ScreenComposerCoordinator(captureService: CaptureStub(), ocrService: ocr, ocrTimeout: .seconds(60))
+    screen.draft = "explain this"
+    let task = Task { await screen.capture() }
+    await fulfillment(of: [ocr.started], timeout: 3)
+    screen.clearDraft()
+    await ocr.complete()
+    _ = await task.value
+    XCTAssertFalse(screen.isBusy)
+
+    screen.restoreHeldDraft()
+    XCTAssertTrue(screen.isReading)
+    for _ in 0..<1_000 where ocr.callCount < 2 { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(20))
+    await ocr.complete()
+    for _ in 0..<200 where screen.isReading { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertFalse(screen.isBusy)
+    XCTAssertEqual(screen.draft, "explain this")
+    XCTAssertNotEqual(screen.attachment?.status, .reading)
+    XCTAssertEqual(screen.attachment?.ocrText, "late extracted text")
   }
 
   func testAttachingAnImageReadsItLocallyLikeACapture() async throws {

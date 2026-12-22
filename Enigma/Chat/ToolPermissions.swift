@@ -141,7 +141,7 @@ final class ToolGrantStore: ObservableObject {
   init(defaults: UserDefaults) {
     self.defaults = defaults
     alwaysGrants = defaults.data(forKey: Self.defaultsKey)
-      .flatMap { try? JSONDecoder().decode([ToolAlwaysGrant].self, from: $0) } ?? []
+      .flatMap { try? JSONDecoder().decode([Lossy<ToolAlwaysGrant>].self, from: $0) }?.compactMap(\.value) ?? []
   }
 
   func isGranted(_ permission: ToolPermission, destination: ToolDestination, session: UUID) -> Bool {

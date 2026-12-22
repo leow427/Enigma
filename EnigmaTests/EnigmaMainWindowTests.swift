@@ -758,6 +758,82 @@ final class EnigmaMainWindowTests: XCTestCase {
   }
 
   @MainActor
+  func testRestoreDraftBringsBackWhatANewChatClearedUntilTheNextSend() async throws {
+    let saved = Fixture.savedSession("Tides")
+    let fixture = try await Fixture(test: self, sessions: [saved], capture: DraftTestCapture())
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    XCTAssertFalse(host.shows("Restore draft"))
+    _ = await fixture.screen.capture()
+    fixture.screen.draft = "A long unsent question"
+    let screenshot = try XCTUnwrap(fixture.screen.attachment)
+    fixture.chat.selectSession(id: saved.id)
+    try await waitForUI("the other chat", in: host.view) { fixture.chat.selectedSessionID == saved.id }
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(fixture.screen.attachment?.id, screenshot.id, "It stays with the draft when switching chats")
+
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    try await waitForUI("the offer", in: host.view) { fixture.screen.draft.isEmpty && host.shows("Restore draft") }
+    XCTAssertNil(fixture.screen.attachment)
+    try await clickTestControl("Restore draft", in: host.view)
+    try await waitForUI("the draft back", in: host.view) {
+      fixture.screen.draft == "A long unsent question" && !host.shows("Restore draft")
+    }
+    XCTAssertEqual(fixture.screen.attachment?.id, screenshot.id)
+
+    fixture.screen.removeAttachment()
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    try await waitForUI("the offer again", in: host.view) { host.shows("Restore draft") }
+    fixture.screen.draft = "Another question"
+    try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "Another question" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("the send ends the offer", in: host.view) {
+      fixture.engine.requestCount == 1 && fixture.screen.heldDraft == nil && !host.shows("Restore draft")
+    }
+  }
+
+  /// Owner decision, December 2026: a selection's chat sets the draft aside and leaves it for
+  /// the window, even after its own question and with words of its own left unsent.
+  @MainActor
+  func testADraftOutlastsASelectionChatAndTheGhostButtonKeepsOneToo() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "A long unsent question"
+    try await clickTestControl(TemporaryChatButton.markerName, in: host.view)
+    try await waitForUI("the ghost chat", in: host.view) { fixture.chat.isTemporaryChat && host.shows("Restore draft") }
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "A long unsent question")
+    fixture.screen.restoreHeldDraft()
+
+    let context = ConversationContext(sourceName: "Test editor", text: "Selected passage")
+    NotificationCenter.default.post(name: .selectionContextRequested, object: context)
+    try await waitForUI("the selection chat", in: host.view) { fixture.chat.isSelectionChat && fixture.screen.draft.isEmpty }
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "A long unsent question")
+    fixture.screen.draft = "a few words"
+    NotificationCenter.default.post(name: .selectionContextRequested, object: context)
+    try await waitForUI("the next selection", in: host.view) { fixture.screen.draft.isEmpty }
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "A long unsent question", "The first draft is the one kept")
+
+    fixture.screen.draft = "What does it mean?"
+    try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "What does it mean?" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("the question sent", in: host.view) { fixture.engine.requestCount == 1 && fixture.screen.draft.isEmpty }
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "A long unsent question", "A selection's question leaves it")
+  }
+
+  @MainActor
+  func testACaptureThatFoundNothingSaysSoInTheChatItKept() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "Unsent"
+    NotificationCenter.default.post(name: .selectionNotCaptured, object: SelectionCaptureNotice.chatKept)
+    try await waitForUI("the line", in: host.view) { fixture.chat.contextNotice == SelectionCaptureNotice.chatKept }
+    XCTAssertEqual(fixture.screen.draft, "Unsent")
+    XCTAssertTrue(SelectionCaptureNotice.keptChat(fixture.chat.contextNotice))
+  }
+
+  @MainActor
   func testSendStartsARequestAndStopEndsIt() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
@@ -2138,7 +2214,7 @@ extension EnigmaMainWindowTests {
     let chat: LocalChatViewModel
     let files: FileModeCoordinator
     let picker: MainWindowTestPicker
-    let screen = ScreenComposerCoordinator()
+    let screen: ScreenComposerCoordinator
     let cloud: CloudSettingsModel
     let search: WebSearchSettings
     let advisor: LocalModelAdvisor
@@ -2179,7 +2255,8 @@ extension EnigmaMainWindowTests {
                                                            fileURL: URL(fileURLWithPath: "/tmp/enigma-main-fixture.gguf")),
          sessions: [ChatSession] = [], messagesAccess: (@Sendable () throws -> Void)? = nil,
          nativeToolsEnabled: Bool = false, toolInference: (any LocalToolInference)? = nil,
-         searchKey: String? = nil) async throws {
+         searchKey: String? = nil, capture: any ScreenCapturing = ScreenCaptureService()) async throws {
+      screen = ScreenComposerCoordinator(captureService: capture)
       let name = "EnigmaMainWindowTests-\(UUID())"
       defaults = try XCTUnwrap(UserDefaults(suiteName: name))
       root = FileManager.default.temporaryDirectory.appending(path: name)
@@ -2664,4 +2741,15 @@ extension EnigmaMainWindowTests {
     XCTAssertNil(example.argument, "The example line is just /compact")
     XCTAssertTrue(SlashCommandExample.order.contains(.compact))
   }
+}
+
+@MainActor
+private struct DraftTestCapture: ScreenCapturing {
+  func capture() async throws -> NSImage? {
+    let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    return context?.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: 64, height: 64)) }
+  }
+
+  func captureDesktop() async throws -> NSImage? { try await capture() }
 }

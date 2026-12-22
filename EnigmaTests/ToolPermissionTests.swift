@@ -54,6 +54,17 @@ final class ToolPermissionTests: XCTestCase {
                                                            chatName: "Mom", destination: .anthropic)])
   }
 
+  func testOneUnreadableGrantKeepsTheOthers() throws {
+    store().record(.always, for: mom, destination: .anthropic, session: sessionA)
+    let data = try XCTUnwrap(defaults.data(forKey: ToolGrantStore.defaultsKey))
+    var grants = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+    var unknown = grants[0]
+    unknown["kind"] = "fromALaterVersion"
+    grants.insert(unknown, at: 0)
+    defaults.set(try JSONSerialization.data(withJSONObject: grants), forKey: ToolGrantStore.defaultsKey)
+    XCTAssertEqual(store().alwaysGrants.map(\.chatName), ["Mom"])
+  }
+
   func testAlwaysIsKeyedPerDestination() {
     let store = store()
     store.record(.always, for: mom, destination: .thisMac, session: sessionA)

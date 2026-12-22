@@ -186,7 +186,7 @@ final class ShortcutStore: ObservableObject {
   init(defaults: UserDefaults) {
     self.defaults = defaults
     overrides = defaults.data(forKey: Self.overridesKey)
-      .flatMap { try? JSONDecoder().decode([String: KeyBinding?].self, from: $0) } ?? [:]
+      .flatMap { try? JSONDecoder().decode([String: Lossy<KeyBinding?>].self, from: $0) }?.compactMapValues(\.value) ?? [:]
     selectionSameAsSummon = defaults.bool(forKey: Self.sameAsSummonKey)
   }
 

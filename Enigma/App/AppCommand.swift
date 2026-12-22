@@ -29,6 +29,8 @@ extension Notification.Name {
   static let selectionComposerHeightChanged = Notification.Name("enigma.selectionComposerHeightChanged")
   /// The compact panel was placed; the object is the room under it on screen.
   static let selectionPanelPlaced = Notification.Name("enigma.selectionPanelPlaced")
+  /// The selection shortcut found nothing and left the open chat alone; the object is the line that says so.
+  static let selectionNotCaptured = Notification.Name("enigma.selectionNotCaptured")
   static let selectionContextRequested = Notification.Name("enigma.selectionContextRequested")
   static let sidebarToggleRequested = Notification.Name("aiSpotlight.sidebarToggleRequested")
   static let fileModeRequested = Notification.Name("aiSpotlight.fileModeRequested")

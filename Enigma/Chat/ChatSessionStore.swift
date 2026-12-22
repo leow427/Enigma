@@ -1,22 +1,68 @@
 import Foundation
+import Synchronization
+
+/// An entry that can't be read costs only itself, not the list it is in.
+struct Lossy<Value: Decodable>: Decodable {
+  let value: Value?
+
+  init(from decoder: any Decoder) {
+    do { value = .some(try Value(from: decoder)) } catch { value = nil }
+  }
+}
 
 struct ChatSessionStore: Sendable {
   static let maximumRetainedSessions = 10
+  /// How long the copy of a history that couldn't be fully read is kept.
+  static let unreadableCopyLifetime: TimeInterval = 7 * 24 * 60 * 60
 
   private let fileURL: URL
+  /// The one copy of a history that couldn't be fully read, since the next save replaces the file.
+  let unreadableCopyURL: URL
+  /// Tests that use the installed app's folder only read it.
+  private let keepsCopies: Bool
 
   init(applicationSupportDirectory: URL? = nil) {
     let directory = applicationSupportDirectory ?? EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight", directoryHint: .isDirectory)
     fileURL = directory.appending(path: "chats.json")
+    unreadableCopyURL = directory.appending(path: "chats-unreadable.json")
+    keepsCopies = applicationSupportDirectory != nil || !TestHost.isActive
   }
 
-  func load() -> [ChatSession] {
-    guard let data = try? Data(contentsOf: fileURL),
-          let sessions = try? decoder.decode([ChatSession].self, from: data) else {
+  func load(now: Date = .now) -> [ChatSession] {
+    removeExpiredCopy(now: now)
+    do {
+      let entries = try decoder.decode([Lossy<ChatSession>].self, from: Data(contentsOf: fileURL))
+      let sessions = entries.compactMap(\.value)
+      if sessions.count < entries.count {
+        EnigmaLog.event("Chat history: \(entries.count - sessions.count) of \(entries.count) chats could not be read")
+        keepUnreadableCopy(now: now)
+      }
+      return normalized(sessions)
+    } catch CocoaError.fileReadNoSuchFile {
+      return []
+    } catch {
+      EnigmaLog.event("Chat history could not be read", error: error)
+      keepUnreadableCopy(now: now)
       return []
     }
-    return normalized(sessions)
+  }
+
+  private func keepUnreadableCopy(now: Date) {
+    guard keepsCopies else { return }
+    let files = FileManager.default
+    try? files.removeItem(at: unreadableCopyURL)
+    // A second link to the same file needs no disk space or permission to read it, and a save
+    // replaces `chats.json` without touching it. The file itself stays: the next launch may read it.
+    do { try files.linkItem(at: fileURL, to: unreadableCopyURL) } catch { try? files.copyItem(at: fileURL, to: unreadableCopyURL) }
+    // Its age counts from here, not from the last save.
+    try? files.setAttributes([.modificationDate: now], ofItemAtPath: unreadableCopyURL.path)
+  }
+
+  private func removeExpiredCopy(now: Date) {
+    guard keepsCopies, let kept = (try? FileManager.default.attributesOfItem(atPath: unreadableCopyURL.path))?[.modificationDate] as? Date,
+          now.timeIntervalSince(kept) > Self.unreadableCopyLifetime else { return }
+    try? FileManager.default.removeItem(at: unreadableCopyURL)
   }
 
   func save(_ sessions: [ChatSession]) throws {
@@ -52,8 +98,9 @@ struct ChatSessionStore: Sendable {
 final class ChatSessionWriter {
   typealias Snapshot = @MainActor () -> [ChatSession]?
   typealias Sleep = @Sendable (Duration) async throws -> Void
+  typealias Log = @Sendable (String, (any Error)?) -> Void
 
-  private let write: @Sendable ([ChatSession]) throws -> Void
+  private let archive: Archive
   private let sleep: Sleep
   private let queue = DispatchQueue(label: "Enigma.chat-history", qos: .utility)
   private var pendingSnapshot: Snapshot?
@@ -62,10 +109,35 @@ final class ChatSessionWriter {
 
   init(
     sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+    log: @escaping Log = { message, error in
+      if let error { EnigmaLog.event(message, error: error) } else { EnigmaLog.event(message) }
+    },
     write: @escaping @Sendable ([ChatSession]) throws -> Void
   ) {
     self.sleep = sleep
-    self.write = write
+    archive = Archive(write: write, log: log)
+  }
+
+  /// Writes on the queue. A failed temporary-history save must not change a live request's
+  /// state, so it's only logged: the first of a run of failures, and the save that ends it.
+  private final class Archive: Sendable {
+    private let write: @Sendable ([ChatSession]) throws -> Void
+    private let log: Log
+    private let isFailing = Mutex(false)
+
+    init(write: @escaping @Sendable ([ChatSession]) throws -> Void, log: @escaping Log) {
+      self.write = write
+      self.log = log
+    }
+
+    func save(_ sessions: [ChatSession]) {
+      do {
+        try write(sessions)
+        if isFailing.withLock({ let was = $0; $0 = false; return was }) { log("Chat history is saving again", nil) }
+      } catch {
+        if !isFailing.withLock({ let was = $0; $0 = true; return was }) { log("Chat history could not be saved", error) }
+      }
+    }
   }
 
   func schedule(immediately: Bool = false, snapshot: @escaping Snapshot) {
@@ -87,19 +159,31 @@ final class ChatSessionWriter {
     guard writeTask == nil, let snapshot = pendingSnapshot else { return }
     pendingSnapshot = nil
     guard let sessions = snapshot() else { return }
-    writeTask = Task { [weak self, queue, write] in
-      await withCheckedContinuation { continuation in
-        queue.async {
-          // Encoding and atomic replacement both run off the UI thread. A failed
-          // temporary-history save must not change a live request's state.
-          try? write(sessions)
-          continuation.resume()
-        }
-      }
+    // Queued here, not in the task: a quit in this same turn still finds it on the queue.
+    // Encoding and atomic replacement both run off the UI thread.
+    let (written, continuation) = AsyncStream<Void>.makeStream()
+    queue.async { [archive] in
+      archive.save(sessions)
+      continuation.finish()
+    }
+    writeTask = Task { [weak self] in
+      for await _ in written {}
       guard let self else { return }
       self.writeTask = nil
       // Never start a newer write until the previous replacement has finished.
       if self.delayedSave == nil { self.flush() }
+    }
+  }
+
+  /// Writes everything pending before returning, for a quit: waits for a write in progress,
+  /// then saves the newest state.
+  func flushSynchronously() {
+    delayedSave?.cancel()
+    delayedSave = nil
+    let latest = pendingSnapshot?()
+    pendingSnapshot = nil
+    queue.sync { [archive] in
+      if let latest { archive.save(latest) }
     }
   }
 

@@ -575,6 +575,15 @@ final class AppCommandTests: XCTestCase {
     let reloaded = ShortcutStore(defaults: defaults)
     XCTAssertEqual(reloaded.binding(.command(.think)), think)
     XCTAssertNil(reloaded.binding(.panel(.newChat)))
+    // One shortcut this version can't read costs only itself: a removed one stays removed.
+    var stored = try XCTUnwrap(JSONSerialization.jsonObject(
+      with: XCTUnwrap(defaults.data(forKey: ShortcutStore.overridesKey))) as? [String: Any])
+    stored[ShortcutAction.panel(.settings).id] = ["fromALaterVersion": true]
+    defaults.set(try JSONSerialization.data(withJSONObject: stored), forKey: ShortcutStore.overridesKey)
+    let partly = ShortcutStore(defaults: defaults)
+    XCTAssertEqual(partly.binding(.command(.think)), think)
+    XCTAssertNil(partly.binding(.panel(.newChat)))
+    XCTAssertNotNil(partly.binding(.panel(.settings)), "Back to its default")
     reloaded.reset(.panel(.newChat))
     XCTAssertEqual(reloaded.action(for: try key(45, .command)), .panel(.newChat))
     reloaded.selectionSameAsSummon = true

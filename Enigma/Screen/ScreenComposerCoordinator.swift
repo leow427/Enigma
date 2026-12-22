@@ -5,6 +5,7 @@ import Synchronization
 @MainActor
 final class ScreenComposerCoordinator: ObservableObject {
   @Published var draft = ""
+  @Published private(set) var heldDraft: HeldDraft?
   @Published private(set) var attachment: ScreenAttachment?
   var isEnabled: Bool { attachment != nil }
   @Published private(set) var isCapturing = false
@@ -168,10 +169,42 @@ final class ScreenComposerCoordinator: ObservableObject {
     needsScreenRecordingSettings = false
   }
 
-  func clearDraft() {
+  /// Text and a screenshot a new chat took out of the composer: in memory only, until the next send.
+  struct HeldDraft: Equatable {
+    let text: String
+    let attachment: ScreenAttachment?
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text && lhs.attachment?.id == rhs.attachment?.id }
+  }
+
+  /// Empties the composer for a new chat, setting aside what was in it. An empty one leaves the
+  /// draft already set aside.
+  func clearDraft(holding: Bool = true) {
+    if holding, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachment != nil {
+      heldDraft = HeldDraft(text: draft, attachment: attachment)
+    }
     removeAttachment()
     draft = ""
   }
+
+  /// Puts the held draft back. Anything in the composer now is set aside in its place.
+  func restoreHeldDraft() {
+    guard !isBusy, let held = heldDraft else { return }
+    heldDraft = nil
+    clearDraft()
+    draft = held.text
+    attachment = held.attachment
+    // Set aside while its text was being read, which stopped that read: read it again.
+    guard let held = held.attachment, held.status == .reading else { return }
+    let operation = UUID()
+    revision = operation
+    isReading = true
+    Task {
+      defer { isReading = false }
+      _ = await readText(of: held.originalImage, operation: operation)
+    }
+  }
+
+  func forgetHeldDraft() { heldDraft = nil }
 }
 
 /// Delivers whichever outcome arrives first; later ones are ignored.

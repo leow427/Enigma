@@ -97,8 +97,8 @@ route can run). The empty page and the compact panel don't show it.
     (for example while being prepared) goes back to the front of the held
     queue. Sending from the field while the queue is held sends that message
     directly and leaves the queue held.
-  - The queue lives in memory only and is never saved. **⌘N**, the selection
-    shortcut and opening another chat erase it; a held queue keeps the chat
+  - The queue lives in memory only and is never saved. **⌘N**, a captured
+    selection and opening another chat erase it; a held queue keeps the chat
     open when you return after 5 minutes, like a draft.
   - The compact panel has no queue: its question moves to the window as soon
     as its request starts.
@@ -335,7 +335,16 @@ model gets it. See [Messages](Messages.md#permission-cards).
   work, or a model install, delete or performance check holds it. A model
   download alone doesn't.
 - You can't switch chats while a request is running; **New chat** stops it
-  first. Opening another chat erases any held queued messages.
+  first. Opening another chat erases any held queued messages. Unsent text and an
+  attached screenshot stay in the composer when you switch; a chat with files
+  attached drops the screenshot, as attaching files does.
+- **Restore draft.** **New chat**, the ghost button and a captured selection start
+  with an empty composer. Unsent text and a screenshot are set aside, and
+  **Restore draft** over the composer puts them back; anything typed since is set
+  aside in their place. One draft is held at a time, so a newer one replaces it,
+  except that words left in a selection chat never replace a draft already set
+  aside. It is held in memory only, until the next message is sent outside a
+  selection chat, or Enigma quits.
 - **Temporary chats.** A chat started from selected text in the compact panel is
   temporary: it's marked **temporary · not saved** and nothing of it is written
   to disk. Sending its first question, or ⌘O, moves it to the main window and
@@ -357,7 +366,8 @@ model gets it. See [Messages](Messages.md#permission-cards).
 Chats are stored on this Mac in `~/Library/Application Support/AI Spotlight/chats.json`.
 Each chat saves its title, timestamps, and messages: text, the web sources a
 reply used, and the names (not contents) of files and folders sent with a
-message. A chat also remembers files attached but not yet sent, so they're still
+message. If that file can't be fully read, a copy with the same contents is kept
+beside it for about a week (see [Limitations](#limitations)). A chat also remembers files attached but not yet sent, so they're still
 attached when you come back to it.
 
 These are never saved: screenshot pixels, selected text from other apps, request
@@ -596,14 +606,17 @@ no activity line.
 `ChatMessage` encodes only `id`, `role`, `content`, `searchSources`, `createdAt`
 and `attachments`; everything else is session-only. `ChatSessionStore`
 (`Enigma/Chat/ChatSessionStore.swift`) loads and atomically writes `chats.json`,
-sorted by last activity and capped at `maximumRetainedSessions` (10).
+sorted by last activity and capped at `maximumRetainedSessions` (10), always
+keeping the open chat. A chat it can't read costs only itself; the file as it was
+is then copied to `chats-unreadable.json`.
 
 `ChatSessionWriter` keeps saves off the main thread: one write at a time on a
 utility queue, and one replaceable pending snapshot so an older save can never
 overwrite a newer one. Streamed fragments are coalesced into a save every 500 ms.
 A chat's first message, later accepted messages, and attachment changes on a
 chat with messages save right away; Stop, completion, failure and the app
-becoming inactive flush pending changes. A temporary chat is filtered out of
+becoming inactive flush pending changes. Quitting waits for them
+(`saveBeforeQuit`), so a normal quit keeps the reply so far. A temporary chat is filtered out of
 every snapshot. While a reply is regenerated, or a message edited, the chat is
 saved as it was until the new reply's first token (`PendingResend.saved`).
 
@@ -844,8 +857,11 @@ only.
 ## Limitations
 
 - History is best effort. There are no backups or retries, a failed save shows no
-  warning, and a crash or forced quit can lose the last moments of a reply. If
-  `chats.json` can't be read, the app starts with an empty history.
+  warning (the event log notes it, without any chat text), and a crash or forced
+  quit can lose the last moments of a reply. Chats in `chats.json` that can't be
+  read are left out, and the unreadable file is kept beside it as
+  `chats-unreadable.json`, replacing any earlier copy, until the first launch
+  more than 7 days later.
 - Only the 10 most recently active chats are kept. Chats can't be renamed,
   deleted individually, or searched.
 - Queued messages can't be edited, can't carry attachments or captures, and

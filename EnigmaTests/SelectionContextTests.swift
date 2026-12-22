@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -90,6 +91,24 @@ final class SelectionContextTests: XCTestCase {
       XCTAssertEqual(Set(chat.selectionRevisions.keys), [revisionID])
     }
     XCTAssertEqual(provider.requests.count, 3, "Read-only follow-ups do not run recovery")
+  }
+
+  /// The card's text, prepared by a second request after the answer, is what the file ends up with.
+  func testARecoveredRevisionIsSaved() async throws {
+    let store = ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    let provider = SelectionTestCloud(output: "Here is a better version.",
+                                      recovery: "{\"operation\":\"replace_selection\",\"text\":\"Recovered text\"}")
+    let chat = LocalChatViewModel(engine: SelectionTestEngine(), selectionEditingSettings: revisionSettings(),
+      replaceSelection: { _, _, _ in true },
+      cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
+      sessionStore: store)
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Editor", text: "original"))
+    chat.openTemporaryChatInWindow()
+    await completeRevisionRequest(chat, cloud: true)
+    let reply = try XCTUnwrap(chat.messages.last)
+    XCTAssertEqual(chat.selectionRevisions[reply.id]?.text, "Recovered text")
+    for _ in 0..<200 where store.load().first?.messages.last?.content != reply.content { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(store.load().first?.messages.last?.content, reply.content)
   }
 
   /// A revision whose paste failed still shows its card, so it keeps the
@@ -980,6 +999,55 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertTrue(isClose(window.frame, PanelSizeStore.centeredFrame(size: settled.size, in: visible)))
   }
 
+  /// The shortcut replaces a chat with something unsent or running only for a captured selection.
+  func testSelectionShortcutKeepsAChatInUseUnlessItCapturedSomething() async throws {
+    let context = ConversationContext(sourceName: "Test editor", text: "Selected passage")
+    let idle = ChatReturnState(), unsent = ChatReturnState(hasUnsentWork: true), busy = ChatReturnState(isBusy: true)
+    let cases: [(capture: SelectionCapture, chat: ChatReturnState, opens: Bool, shows: Bool, notice: String?)] = [
+      (.attached(context), idle, true, true, nil), (.attached(context), unsent, true, true, nil),
+      (.attached(context), busy, true, true, nil), (.nothing("Nothing found"), idle, true, true, nil),
+      (.nothing("Nothing found"), unsent, false, true, "Nothing found"), (.nothing("Nothing found"), busy, false, true, "Nothing found"),
+      (.cancelled, idle, false, false, nil), (.cancelled, unsent, false, false, nil), (.cancelled, busy, false, false, nil),
+      (.ownWindow, idle, false, false, nil), (.ownWindow, unsent, false, false, nil), (.ownWindow, busy, false, false, nil),
+    ]
+    for (capture, chat, opens, shows, notice) in cases {
+      let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true },
+                                                chatState: { chat }, captureSelection: { capture })
+      defer { controller.hide() }
+      let seen = Mutex<(requested: Int, notice: String?)>((0, nil))
+      let observers = [
+        NotificationCenter.default.addObserver(forName: .selectionContextRequested, object: nil, queue: nil) { _ in
+          seen.withLock { $0.requested += 1 }
+        },
+        NotificationCenter.default.addObserver(forName: .selectionNotCaptured, object: nil, queue: nil) { note in
+          let text = note.object as? String
+          seen.withLock { $0.notice = text }
+        },
+      ]
+      defer { observers.forEach(NotificationCenter.default.removeObserver) }
+      controller.summonSelectionContext()
+      for _ in 0..<20 { await Task.yield() }
+      let name = "\(capture) \(chat)"
+      XCTAssertEqual(seen.withLock { $0.requested }, opens ? 1 : 0, name)
+      XCTAssertEqual(controller.isSelectionComposer, opens, name)
+      XCTAssertEqual(controller.isVisible, shows, name)
+      XCTAssertEqual(seen.withLock { $0.notice }, notice, name)
+    }
+  }
+
+  /// With "Same as summon", the summon shortcut opens the window whenever there's no selection.
+  func testSummonFallsBackToTheWindowWithoutASelection() async throws {
+    for capture in [SelectionCapture.nothing("Nothing found"), .cancelled, .ownWindow] {
+      let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true },
+                                                chatState: { ChatReturnState(hasUnsentWork: true) }, captureSelection: { capture })
+      defer { controller.hide() }
+      controller.summonOrSelect()
+      for _ in 0..<20 { await Task.yield() }
+      XCTAssertTrue(controller.isVisible, "\(capture)")
+      XCTAssertFalse(controller.isSelectionComposer, "\(capture)")
+    }
+  }
+
   func testReducedMotionOpensInTheWindowImmediatelyAndOnlyOnce() throws {
     let field = NSTextField(string: "Draft")
     let controller = SpotlightPanelController(contentView: field, reduceMotion: { true })
@@ -1191,6 +1259,23 @@ final class SelectionContextTests: XCTestCase {
     let sent = await service.replace(with: "", contextID: context.id, automatic: true)
     XCTAssertFalse(sent)
     XCTAssertEqual(ends, [SelectionReplacementEnd(automatic: true, sent: false)])
+  }
+
+  func testACaptureThatAttachedNothingLeavesReplaceTextWorking() async throws {
+    let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true })
+    defer { controller.hide() }
+    controller.show()
+    // Never read or copy from whatever app the person is using.
+    guard NSApp.keyWindow?.isKeyWindow == true else { throw XCTSkip("no key window") }
+    let service = SelectionContextService()
+    service.remember(ConversationContext(sourceName: "Test editor", text: "send report now"), from: .current)
+    let result = await service.capture()
+    XCTAssertEqual(result, .ownWindow)
+    XCTAssertTrue(service.canReplace)
+    XCTAssertNil(service.notice)
+    service.beginWithoutSelection()
+    XCTAssertFalse(service.canReplace)
+    XCTAssertNotNil(service.notice, "The empty panel says why")
   }
 
   func testAccessibilityRequestOpensSettingsEvenWhenSystemPromptDoesNotGrantAccess() {

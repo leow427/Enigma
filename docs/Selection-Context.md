@@ -17,7 +17,15 @@ your selection.
 
 The panel opens beside the selection, on the side that doesn't cover it and
 closest to the pointer. It starts in the mode set under **Start mode** in
-**Settings → General → New chats**. Each invocation starts a fresh temporary chat.
+**Settings → General → New chats**. Each captured selection starts a fresh temporary
+chat; what was unsent in the composer is set aside for **Restore draft** (see
+[Chat](Chat.md)).
+
+When nothing was selected, the panel still opens, empty, unless the open chat has
+something unsent, queued or running: then Enigma's window comes forward with that chat
+unchanged and a line saying so. A cancelled capture, or the shortcut pressed in one of
+Enigma's own windows, does nothing. With **Same as summon**, the summon shortcut opens
+the window in all these cases.
 
 The shortcut settings are in **Help** (in the main window's sidebar, or the **?**
 button when the sidebar is hidden), under **Anywhere on your Mac**:
@@ -301,8 +309,9 @@ and add the app you're running.
 ### Temporary chats and what is saved
 
 While the chat is in the panel it lives only in memory: nothing is written to
-disk and it doesn't count toward saved chats. It's discarded when you invoke the
-selection shortcut again, start a new chat, switch to another chat, or quit.
+disk and it doesn't count toward saved chats. It's discarded when you capture
+another selection, press the shortcut with nothing selected and nothing unsent in the
+chat, start a new chat, switch to another chat, or quit.
 Closing the panel before sending saves nothing. Once the chat moves to the
 window it's listed at the top of Recents and written once its first question
 lands, unless **Keep selection chats private** is on. A private chat kept in the
