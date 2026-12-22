@@ -62,6 +62,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
     EnigmaLog.event("Enigma \(AppUpdater.versionText(info: Bundle.main.infoDictionary ?? [:])) launched")
+    // Before the updater or anything else uses the network.
+    NetworkDiskCache.turnOffAndClear()
     Task.detached(priority: .utility) { OrphanedServers.reap() }
     NSApp.setActivationPolicy(.accessory)
     SystemSettingsWindowOrder.shared.start()

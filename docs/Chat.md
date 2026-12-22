@@ -365,6 +365,12 @@ activity, the **/think** flag, and the model and route shown in the meta line.
 After a relaunch, older replies show only what was saved, for example a meta line
 with just the time.
 
+Requests to the OpenAI, Anthropic, Gemini and free-model APIs use a session with no
+disk cache, cookies or stored credentials, and refuse redirects, so a prompt, reply
+or API key is never cached on disk. Versions up to 0.13.3 could leave them in
+`~/Library/Caches/<bundle ID>/`; Enigma turns that cache off and deletes it at every
+launch, before anything uses the network.
+
 Where a message is sent depends on the mode: **Local** stays on this Mac, **Cloud**
 sends the conversation context to the chosen provider, and **Auto** decides per
 request. See [Local-Model-Selection.md](Local-Model-Selection.md) and

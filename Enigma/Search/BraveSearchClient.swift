@@ -20,7 +20,7 @@ struct BraveSearchClient: WebSearchProvider {
   // Search queries and credentials must not enter the shared disk cache or be
   // forwarded to a redirect destination through a custom authentication header.
   static let liveTransport: any CloudNetworkTransport = URLSessionCloudTransport(
-    session: URLSession(configuration: .ephemeral, delegate: BraveRedirectBlocker(), delegateQueue: nil)
+    privateConfiguration: .ephemeral
   )
 
   static func query(from prompt: String) -> String {
@@ -118,15 +118,5 @@ struct BraveSearchClient: WebSearchProvider {
       let title: String?
       let snippets: [String]?
     }
-  }
-}
-
-private final class BraveRedirectBlocker: NSObject, URLSessionTaskDelegate, Sendable {
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping @Sendable (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
   }
 }
