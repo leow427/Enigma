@@ -104,13 +104,16 @@ struct SlashSuggestionsFrame: PreferenceKey {
 
 /// The command list: an opaque `menu` surface with a
 /// `border` edge, each command in monospace `accentText` beside its
-/// description, and the chosen one on a `hover` fill.
+/// description, and the one Return picks with the model picker's edge.
 private struct EnigmaSlashSuggestions: View {
   static let cornerRadius: CGFloat = 10
 
   @ObservedObject var completion: CommandCompletionModel
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.enigmaTourDemo) private var isTourDemo
+  /// Where the pointer was when the rows last moved under it: resting there doesn't choose a row.
+  @State private var restingPointer = NSEvent.mouseLocation
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -138,11 +141,15 @@ private struct EnigmaSlashSuggestions: View {
           .padding(.vertical, 6)
           .contentShape(Rectangle())
           .background {
-            if isSelected { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.hover.color) }
+            if isSelected {
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(EnigmaEdge.control.color(in: palette, increasedContrast: contrast == .increased).color, lineWidth: 1.5)
+            }
           }
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .onHover { if $0, NSEvent.mouseLocation != restingPointer { completion.selected = index } }
         .accessibilityLabel(command.token + ", " + command.description)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .enigmaTestMarker("Slash command \(command.token)")
@@ -154,6 +161,7 @@ private struct EnigmaSlashSuggestions: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Slash commands")
     // The field keeps the focus, so VoiceOver is told which command Return would pick.
+    .onChange(of: completion.commands) { restingPointer = NSEvent.mouseLocation }
     .onChange(of: spokenSelection, initial: true) { _, text in if !isTourDemo { SpokenStatus.announce(text) } }
     .frame(width: 400)
     .fixedSize(horizontal: false, vertical: true)

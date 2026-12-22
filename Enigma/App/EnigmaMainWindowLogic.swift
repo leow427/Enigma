@@ -423,8 +423,9 @@ struct SlashCommandExample: Equatable, Identifiable {
 
   var id: SlashCommand { command }
 
-  /// The order the main page lists commands in, most useful first.
-  static let order: [SlashCommand] = [.screen, .search, .edit, .translate, .think, .snapshot, .messages, .maps, .compact]
+  /// The order the main page lists commands in, most useful first. /edit and /compact are last: a new
+  /// chat has no selected text and nothing to shorten.
+  static let order: [SlashCommand] = [.screen, .search, .translate, .think, .snapshot, .messages, .maps, .edit, .compact]
 
   static func example(for command: SlashCommand) -> SlashCommandExample {
     switch command {
@@ -441,7 +442,7 @@ struct SlashCommandExample: Equatable, Identifiable {
   }
 
   /// Examples for the commands that are available, in `order`, at most `limit`.
-  static func examples(available: [SlashCommand], limit: Int = 4) -> [SlashCommandExample] {
+  static func examples(available: [SlashCommand], limit: Int = 3) -> [SlashCommandExample] {
     Array(order.filter(available.contains).prefix(max(0, limit)).map(example(for:)))
   }
 }
@@ -552,17 +553,11 @@ enum KeyboardShortcutsHelp {
   static func selectionChat(_ store: ShortcutStore) -> Shortcut {
     let binding = store.selectionBinding
     let keys = binding.map { $0.kind == .doubleTap ? "\($0.keycaps[0]) twice" : $0.display }
-    return Shortcut("New temporary chat with selection", keys ?? "None")
+    return Shortcut(ShortcutAction.selection.title, keys ?? "None")
   }
 
-  static let selectionBackup = Shortcut("Selection chat backup", "⌥⇧Space")
-  static let selectionNote = "Highlight text in another app, then use this shortcut. Context stays in a temporary chat and follows your selected model and web search settings. Use /edit with your instructions to get a revised-text card with Edit and Replace text. Questions stay read-only. Use /translate to translate to English, or name another language. Settings → Selection offers automatic replacement without a preview. Replacement pastes into the selection currently active in the source app. Your clipboard is preserved. Password fields are excluded."
-
-  static func accessibilityNote(appName: String) -> String {
-    "System Settings → Privacy & Security → Accessibility. Enable \(appName) (Enigma). If it is missing, use + to add the app you are running."
-  }
-
-  static let showOrHideNote = "Press these keys together, then release them, on their own. Using them with another key or modifier does nothing here. Accessibility permission lets this shortcut work while another app is active."
+  static let selectionBackup = Shortcut("Backup for selected text", "⌥⇧Space")
+  static let showOrHideNote = "Press and release the keys together, on their own."
 
   /// The window's shortcuts as set in Settings → Shortcuts, after Esc.
   @MainActor
@@ -571,10 +566,10 @@ enum KeyboardShortcutsHelp {
       + ShortcutAction.window.map { Shortcut($0.title, store.binding($0)?.display ?? "None") }
   }
 
-  /// Show or hide Enigma, as set in Settings → Shortcuts.
+  /// Open or hide Enigma, as set in Settings → Shortcuts.
   @MainActor
   static func summon(_ store: ShortcutStore) -> Shortcut {
-    Shortcut("Show or hide Enigma", store.binding(.summon)?.display ?? "None")
+    Shortcut(ShortcutAction.summon.title, store.binding(.summon)?.display ?? "None")
   }
 
   /// Keys in the message field, which stay as they are.
@@ -589,7 +584,7 @@ enum KeyboardShortcutsHelp {
 
   static let search = Shortcut("Search for this message only", "/search")
   static let maps = Shortcut("Find places with Apple Maps", "/maps")
-  static let searchNote = "/search applies to one answer. Delete it before sending to cancel explicit search. Automatic search is controlled in Settings → Search and maps."
+  static let searchNote = "/search is for one answer. Settings → Search and maps has automatic search."
 
   static let commands: [Shortcut] = [
     Shortcut("Capture the full desktop", "/screen"),
@@ -599,7 +594,7 @@ enum KeyboardShortcutsHelp {
 
   /// Commands are highlighted in `accentText` as they're typed.
   static func commandsNote() -> String {
-    "/screen captures all displays; /snapshot selects a region. Add a question to capture and send, or use the command alone to attach. /think applies to one answer. Commands can appear anywhere in your message and remain highlighted in the input. Put literal command examples in quotes or backticks."
+    "/screen takes every display, /snapshot a region. A command can go anywhere in the message."
   }
 
   static let editing: [Shortcut] = [

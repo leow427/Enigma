@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Help: every shortcut, as hairline rows with monospace keys, the
-/// selection shortcut settings, and the tour's stops one at a time.
+/// Help: every shortcut, as hairline rows with monospace keys, and the tour's stops one at a time.
 struct KeyboardShortcutsHelpView: View {
   /// Off while the tour would take something with it: a draft, a running reply or a temporary chat.
   var canShowStops = true
@@ -88,12 +87,10 @@ struct KeyboardShortcutsHelpView: View {
   }
 }
 
-/// Every shortcut and the selection shortcut's settings: in Help, and on
-/// Settings → Shortcuts.
+/// Every shortcut, as Help lists them. Settings → Shortcuts changes them.
 struct KeyboardShortcutsList: View {
   @ObservedObject private var selectionAccess = SelectionAccessibilityAccess.shared
   @ObservedObject private var shortcuts = ShortcutStore.shared
-  @AppStorage(SelectionShortcutMonitor.intervalKey, store: EnigmaStorage.defaults) private var doubleTapInterval = 0.35
   @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
@@ -109,28 +106,21 @@ struct KeyboardShortcutsList: View {
   private var anywhere: some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaSectionHeader("Anywhere on your Mac")
+      row(KeyboardShortcutsHelp.summon(shortcuts))
       row(KeyboardShortcutsHelp.selectionChat(shortcuts))
       row(KeyboardShortcutsHelp.selectionBackup)
-      EnigmaRow("Double-tap interval") {
-        EnigmaMenu("Double-tap interval", selection: $doubleTapInterval,
-                   options: KeyboardShortcutsHelp.intervals.map { EnigmaOption($0.seconds, $0.title) })
-      }
       EnigmaHairline()
       EnigmaNote("Change any shortcut in Settings → Shortcuts.").padding(.top, 10)
-      EnigmaNote(KeyboardShortcutsHelp.selectionNote).padding(.top, 6)
-      VStack(alignment: .leading, spacing: 8) {
-        EnigmaStatusLine(selectionAccess.isGranted ? .on : .attention,
-                         selectionAccess.isGranted ? "accessibility enabled" : "accessibility permission required")
-        EnigmaNote(KeyboardShortcutsHelp.accessibilityNote(appName: SelectionAccessibilityAccess.appName))
-        Button("Open Accessibility Settings…") { selectionAccess.requestAccess() }
-          .enigmaButtonStyle(.secondary)
-      }
-      .padding(.top, 12)
-      .padding(.bottom, 4)
-      row(KeyboardShortcutsHelp.summon(shortcuts))
-      EnigmaHairline()
       if shortcuts.binding(.summon)?.kind == .chord {
-        EnigmaNote(KeyboardShortcutsHelp.showOrHideNote).padding(.vertical, 10)
+        EnigmaNote(KeyboardShortcutsHelp.showOrHideNote).padding(.top, 6)
+      }
+      if !selectionAccess.isGranted {
+        VStack(alignment: .leading, spacing: 8) {
+          EnigmaStatusLine(.attention, "These need Accessibility, which is off.")
+          MacPermissionRows.turnOnButton(.accessibility)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
       }
     }
   }

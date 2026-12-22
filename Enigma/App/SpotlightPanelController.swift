@@ -4,7 +4,8 @@ import QuartzCore
 import SwiftUI
 
 struct PanelSizeStore {
-  static let defaultSize = NSSize(width: 1200, height: 780)
+  /// Room for the sidebar, the chat at its widest and the corner's buttons, without the top bar.
+  static let defaultSize = NSSize(width: 1050, height: 700)
   static let minimumSize = NSSize(width: 640, height: 420)
 
   private enum Key {
@@ -348,16 +349,16 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   }
 
   @objc private func endSelectionReplacement(_ notification: Notification) {
-    // After an automatic paste the window stays hidden, the same as Escape
-    // hides it: summoning Enigma again shows the same chat. The start of the
-    // paste ordered it out, so a visible window here was summoned again
-    // during the paste, and stays.
-    if (notification.object as? SelectionReplacementEnd)?.keepsWindowHidden == true {
-      if !panel.isVisible { hide() }
-      return
-    }
+    // The tour's pretend paste always comes back, to its card.
     if GuidedTour.shared.stop == .selection {
       fadeIn()
+    } else if (notification.object as? SelectionReplacementEnd)?.keepsWindowHidden == true {
+      // After a paste the window stays hidden, the same as Escape hides it:
+      // summoning Enigma again shows the same chat. The start of the paste
+      // ordered it out, so a visible window here was summoned again during
+      // the paste, and stays.
+      if !panel.isVisible { hide() }
+      return
     } else {
       hiddenAt = nil
       panel.orderFrontRegardless()
@@ -942,7 +943,21 @@ private final class SpotlightPanel: NSPanel {
     default:
       break
     }
+    if returnsToTheEnd(event) {
+      NotificationCenter.default.post(name: .chatEndRequested, object: nil)
+      return true
+    }
     return super.performKeyEquivalent(with: event)
+  }
+}
+
+extension SpotlightPanel {
+  /// ⌘↓ goes back to the end of the chat, except in a field with text, where it moves the caret.
+  private func returnsToTheEnd(_ event: NSEvent) -> Bool {
+    guard event.keyCode == 125,
+          event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return false }
+    guard let editor = firstResponder as? NSTextView, editor.isEditable else { return true }
+    return editor.string.isEmpty
   }
 }
 

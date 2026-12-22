@@ -155,8 +155,8 @@ closes an open menu or, with none open, hides the window.
   tags are shown as written. Images aren't shown, only their description, or
   "Image". VoiceOver can jump between a reply's headings, and reads a list
   marker with its item. Reply and message text can be selected and copied.
-- **Copy buttons.** Each code block has a header with its language on the left
-  and a **Copy code** icon on the right that turns into a check mark for a
+- **Copy buttons.** Each code block that names a language has a header with it on the left
+  and a **Copy code** icon on the right (without a language, only the icon, in its corner) that turns into a check mark for a
   moment. In a terminal block (`bash`, `sh`, `zsh`, `shell` or `console`) where
   some lines start with a `$ ` or `% ` prompt, Copy keeps only those commands,
   without the prompt, and the lines their trailing `\` continues; the rest is
@@ -191,7 +191,9 @@ closes an open menu or, with none open, hides the window.
   even if you had scrolled up, and the chat follows the reply again; a reply
   taller than the window scrolls the message off the top as the chat follows
   the end. Scroll up and it stops following, so you can read earlier messages
-  while a reply streams; scroll back to the bottom and it follows again.
+  while a reply streams; scroll back to the bottom and it follows again. Well
+  above the end, a round **↓** button goes back there, and so does **⌘↓** while the
+  message field is empty.
 
 **/think** asks for a more careful answer for that one message. It adds checking
 guidance to the request and gives the model more room: local models reserve
@@ -290,8 +292,7 @@ turn. See
 Click it to see the steps. A searched reply's web sources sit under it,
 collapsed: a **Sources** bubble on its meta line, led by the first sites' letter
 badges (each site's initial, like **W** for Wikipedia, on a colour that site keeps),
-which VoiceOver reads as "3 sources, collapsed". Click it to open the list: each row shows the page title, the site, whether its excerpt was **Included in
-context**, and the address, and opens the page in your browser. The list scrolls
+which VoiceOver reads as "3 sources, collapsed". Click it to open the list: each row shows the page title, the site and, for one the answer was written without, **not used in the answer**, and opens the page in your browser; its address is the tooltip. The list scrolls
 when it's long. Only excerpts that fit in the model's context are listed; a
 listed source means its excerpt was sent, not that the full page was read.
 
@@ -360,7 +361,9 @@ model gets it. See [Messages](Messages.md#permission-cards).
 
 ### Chat history
 
-- **Recents** lists your chats, newest activity first. A chat is titled with the
+- **Waiting reply.** A reply that ends, or a question that comes up, while Enigma is hidden
+  puts a small dot low on the menu bar icon until you open Enigma. It never says what the reply is.
+- **Recents** lists your chats, newest activity first. Point at one for its whole title and when it was last used. A chat is titled with the
   first 48 characters of its first message ("New Chat" until then).
 - **Short titles.** Once a chat's first reply finishes (a failed or stopped
   first try doesn't count), the chat's own model

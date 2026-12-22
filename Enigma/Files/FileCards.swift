@@ -67,6 +67,8 @@ struct FileAttachmentCard: View {
                 .enigmaTestMarker("Use Codex")
             }
           }
+        } else {
+          note("Notes and text change at once. Code asks first.")
         }
       }
       if let notice = files.notice { note(notice) }
@@ -146,7 +148,7 @@ struct FileChangeSummary: View {
 }
 
 /// The files a task changed, before and after, with Undo, as in
-/// `FileChangesReview`. Undo Changes is the sheet's one `accent` button.
+/// `FileChangesReview`. Done is the sheet's one `accent` button, since most changes look right.
 struct FileChangesReview: View {
   let changeSet: WorkspaceChangeSet
   /// Why Undo didn't work, said here since the sheet covers everything else.
@@ -164,26 +166,21 @@ struct FileChangesReview: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack(alignment: .top) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text("\(changeSet.summary.countText) changed")
-            .font(EnigmaTypography.ui(19, weight: .semibold))
-            .tracking(-0.3)
-            .foregroundStyle(palette.textPrimary.color)
-            .accessibilityAddTraits(.isHeader)
-          Text(changeSet.selection.displayName)
-            .font(EnigmaTypography.mono(11.5))
-            .foregroundStyle(palette.textSecondary.color)
-        }
-        Spacer()
-        Button("Done") { dismiss() }
-          .enigmaButtonStyle(.secondary)
-          .enigmaTestMarker("Done reviewing")
+      VStack(alignment: .leading, spacing: 4) {
+        Text("\(changeSet.summary.countText) changed")
+          .font(EnigmaTypography.ui(19, weight: .semibold))
+          .tracking(-0.3)
+          .foregroundStyle(palette.textPrimary.color)
+          .accessibilityAddTraits(.isHeader)
+        Text(changeSet.selection.displayName)
+          .font(EnigmaTypography.mono(11.5))
+          .foregroundStyle(palette.textSecondary.color)
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          ForEach(changeSet.changes.filter { $0.before != $0.after }) { change in
-            FileChangeRow(change: change)
+          let changes = changeSet.changes.filter { $0.before != $0.after }
+          ForEach(changes) { change in
+            FileChangeRow(change: change, startsOpen: change.id == changes.first?.id)
           }
         }
         .overlay(alignment: .bottom) { EnigmaHairline() }
@@ -201,9 +198,18 @@ struct FileChangesReview: View {
             .enigmaTestMarker("Delete Copies")
         }
         Button("Undo Changes", action: undo)
-          .enigmaButtonStyle(.primary)
+          .enigmaButtonStyle(.secondary)
           .disabled(isWorking)
           .enigmaTestMarker("Undo Changes")
+        Button { dismiss() } label: {
+          HStack(spacing: 10) {
+            Text("Done")
+            EnigmaKeycap("↵")
+          }
+        }
+        .enigmaButtonStyle(.primary)
+        .keyboardShortcut(.defaultAction)
+        .enigmaTestMarker("Done reviewing")
       }
     }
     .padding(24)
@@ -227,13 +233,14 @@ private struct FileChangeRow: View {
   }
 
   let change: WorkspaceChange
+  var startsOpen = false
   @State private var preview: Preview?
   @State private var saveError: String?
   @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      EnigmaDisclosure("\(change.kind) · \(change.path)") {
+      EnigmaDisclosure("\(change.kind) · \(change.path)", isExpanded: startsOpen) {
         VStack(alignment: .leading, spacing: 10) {
           switch preview {
           case .lines(let diff):

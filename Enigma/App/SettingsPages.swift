@@ -29,6 +29,77 @@ struct SettingsLink: View {
 extension EnvironmentValues {
   /// Set when Settings was asked for a page with its Advanced open.
   @Entry var settingsOpensAdvanced = false
+  /// The row Settings' search landed on.
+  @Entry var settingsLanding: SettingsLanding? = nil
+}
+
+/// One choice of a row in Settings' search. A new one for each, so choosing the same row lights it again.
+struct SettingsLanding: Equatable {
+  let title: String
+  let id = UUID()
+  static func == (one: Self, other: Self) -> Bool { one.id == other.id }
+}
+
+extension Notification.Name {
+  /// The row a search landed on is on the page now; the object is its `SettingsLanding.id`.
+  static let settingsRowLanded = Notification.Name("settingsRowLanded")
+}
+
+/// Shows which row a search landed on: the `hover` fill, then a short fade.
+struct SettingsLandingFill: View {
+  let landing: SettingsLanding
+  static let hold = Duration.seconds(0.8)
+  static let fade = 0.2
+  @State private var isShown = true
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: 8, style: .continuous)
+      .fill(palette.hover.color)
+      .padding(.horizontal, -8)
+      .opacity(isShown ? 1 : 0)
+      .accessibilityHidden(true)
+      .background { if isShown { Color.clear.enigmaTestMarker("Landed on \(landing.title)") } }
+      .id(landing.id)
+      .onAppear { NotificationCenter.default.post(name: .settingsRowLanded, object: landing.id) }
+      .task(id: landing.id) {
+        isShown = true
+        try? await Task.sleep(for: Self.hold)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: Self.fade)) { isShown = false }
+      }
+  }
+}
+
+/// A permission on the page that needs it: on, or off with Turn on… Permissions lists them all.
+struct SettingsPermissionRow: View {
+  let permission: MacPermission
+  let subtitle: String
+  @State private var isOn: Bool?
+  @State private var hasAsked = false
+
+  init(_ permission: MacPermission, subtitle: String) {
+    self.permission = permission
+    self.subtitle = subtitle
+  }
+
+  var body: some View {
+    EnigmaRow(permission.title, subtitle: hasAsked && isOn == false ? permission.nextStep ?? subtitle : subtitle) {
+      HStack(spacing: 12) {
+        if let isOn {
+          let status = MacPermissionRows.status(isEnabled: isOn)
+          EnigmaStatusLine(status.0, status.1)
+          if !isOn { MacPermissionRows.turnOnButton(permission) { hasAsked = true } }
+        }
+      }
+    }
+    .onAppear(perform: refresh)
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    .onReceive(NotificationCenter.default.publisher(for: .macPermissionChanged)) { _ in refresh() }
+    .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in refresh() }
+  }
+
+  private func refresh() { isOn = permission.isGranted }
 }
 
 /// A page's "› Advanced" disclosure, closed until opened.
@@ -36,6 +107,7 @@ struct SettingsAdvanced<Content: View>: View {
   @ViewBuilder var content: () -> Content
   @State private var isOpen = false
   @Environment(\.settingsOpensAdvanced) private var opensAdvanced
+  @Environment(\.settingsLanding) private var landing
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -63,6 +135,8 @@ struct SettingsAdvanced<Content: View>: View {
     }
     .onAppear { if opensAdvanced { isOpen = true } }
     .onChange(of: opensAdvanced) { _, opens in if opens { isOpen = true } }
+    // Another row in here was chosen after it was closed by hand.
+    .onChange(of: landing) { _, landing in if landing != nil, opensAdvanced { isOpen = true } }
   }
 }
 
@@ -176,7 +250,7 @@ struct SelectionSettingsPage: View {
                 info: SelectionEditingSettings.privateChatsSubtitle(isOn: selectionEditing.keepsChatsPrivate, openKeys: openInWindowKeys)) {
         EnigmaSwitch(SelectionEditingSettings.privateChatsTitle, isOn: $selectionEditing.keepsChatsPrivate)
       }
-      SettingsLink("Accessibility", subtitle: "Needed to read and replace text in other apps.", to: .permissions)
+      SettingsPermissionRow(.accessibility, subtitle: "Needed to read and replace text in other apps.")
       SettingsLink("Selection shortcut", subtitle: selectionKeys ?? "None", to: .shortcuts)
       EnigmaHairline()
     }

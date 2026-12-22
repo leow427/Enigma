@@ -88,7 +88,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
         } else if layout.header != .hidden {
           header(layout.header)
             .frame(maxWidth: .infinity)
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -30)))
+            .transition(Self.leavingPage(reduceMotion))
         }
         VStack(spacing: MainPageLayout.accessoriesSpacing) {
           accessoriesArea(limit: layout.accessoriesLimit, hidesHeader: !docked && layout.header == .hidden)
@@ -103,7 +103,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
           examples(layout.exampleCount)
             .frame(width: max(0, columnWidth - 12), alignment: .leading)
             .padding(.top, layout.exampleCount > 0 ? MainPageLayout.examplesTopPadding : 0)
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 40)))
+            .transition(Self.leavingPage(reduceMotion))
           Spacer(minLength: 0)
         }
       }
@@ -128,6 +128,11 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
     }
     .scrollBounceBehavior(.basedOnSize)
     .frame(height: min(accessoriesHeight, limit))
+  }
+
+  /// The greeting and the examples only fade, so the composer is the one thing that moves.
+  private static func leavingPage(_ reduceMotion: Bool) -> AnyTransition {
+    reduceMotion ? .opacity : .opacity.animation(.easeOut(duration: 0.12))
   }
 
   private func dock(_ value: Bool) {
@@ -326,8 +331,11 @@ struct EnigmaRouteStatusLine: View {
 /// command in the composer.
 struct EnigmaCommandExamples: View {
   let examples: [SlashCommandExample]
+  /// The keys that ask about selected text, for a last line that teaches them, or nil when they can't be used.
+  let selectionKeys: String?
   let isEnabled: Bool
   let insert: (SlashCommand) -> Void
+  @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -335,9 +343,29 @@ struct EnigmaCommandExamples: View {
         EnigmaCommandExampleRow(example: example) { insert(example.command) }
           .disabled(!isEnabled)
       }
+      if let selectionKeys { selectionLine(selectionKeys) }
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Command examples")
+  }
+
+  /// Not a command, and nothing to click: it works in every other app.
+  private func selectionLine(_ keys: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Text("›").foregroundStyle(palette.textTertiary.color)
+      Text(keys).fontWeight(.medium).foregroundStyle(palette.accentText.color)
+      Text("select text in any app").foregroundStyle(palette.textTertiary.color)
+      Text("→").foregroundStyle(palette.textTertiary.color)
+      Text("ask about it or rewrite it").foregroundStyle(palette.textSecondary.color).truncationMode(.tail)
+      Spacer(minLength: 0)
+    }
+    .font(EnigmaTypography.mono(12))
+    .lineLimit(1)
+    .padding(.horizontal, 8)
+    .frame(height: MainPageLayout.exampleLineHeight)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Select text in any app and press \(keys) to ask about it or rewrite it")
+    .enigmaTestMarker("Example selection")
   }
 }
 

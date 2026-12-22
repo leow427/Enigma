@@ -137,6 +137,47 @@ struct SettingsView: View {
       }
     }
 
+    /// The page's rows, by the titles they show, for search to land on. `inAdvanced` are under its "› Advanced".
+    @MainActor
+    var rows: [(title: String, inAdvanced: Bool)] {
+      func rows(_ titles: [String], advanced: [String] = []) -> [(title: String, inAdvanced: Bool)] {
+        titles.map { ($0, false) } + advanced.map { ($0, true) }
+      }
+      return switch self {
+      case .general:
+        rows(["Appearance", "Start mode", "Show sidebar", "Recognize commands from your wording", "Welcome and tour"])
+      case .shortcuts:
+        rows([ShortcutAction.summon.title, ShortcutAction.selection.title, "Same as summon", "Backup for selected text",
+              "Double-tap speed"] + ShortcutAction.window.map(\.title))
+      case .local: []
+      case .cloud:
+        rows(["ChatGPT", "Claude", "Free models"],
+             advanced: ["Preferred provider", "Preferred model", "Manual model ID", "Model list", "OpenAI API", "Anthropic API", "Gemini API"])
+      case .search:
+        rows([WebSearchSettingsSection.statusTitle, "Search automatically", "Use location for nearby questions"],
+             advanced: [WebSearchSettingsSection.braveTitle, WebSearchSettingsSection.blockedTitle])
+      case .selection:
+        rows(["Automatically replace selected text", SelectionEditingSettings.privateChatsTitle, MacPermission.accessibility.title])
+      case .screen: rows(["Allow screenshots to be sent to cloud models", MacPermission.screenRecording.title])
+      case .files: rows(["Attach", "Changes"])
+      case .messages: rows([MacPermission.fullDiskAccess.title, MacPermission.contacts.title, "Always allowed"])
+      case .permissions: rows(MacPermission.allCases.map(\.title) + ["Location"])
+      case .approvals: []
+      case .about: rows(["Version", "Check for updates automatically", "Install updates automatically", "Report a bug"])
+      }
+    }
+
+    /// Up to three of the page's rows whose titles match, for the list under it.
+    @MainActor
+    func matchingRows(_ query: String) -> [(title: String, inAdvanced: Bool)] {
+      let words = Self.words(query)
+      guard !words.isEmpty else { return [] }
+      return Array(rows.filter { row in
+        let own = Self.words(row.title)
+        return words.allSatisfy { word in own.contains { $0.hasPrefix(word) } }
+      }.prefix(3))
+    }
+
     /// What Return in the search field opens: the page whose own words match best.
     static func firstMatch(_ query: String) -> SettingsDestination? {
       allCases.filter { $0.matches(query) }.max { $0.score(query) < $1.score(query) }
@@ -186,8 +227,11 @@ struct SettingsView: View {
   @State private var query = ""
   /// The page asked for opens its Advanced; any other navigation closes it again.
   @State private var opensAdvanced = false
+  /// The row the search was last sent to.
+  @State private var landing: SettingsLanding?
+  /// The landing whose row is on the page and lit.
+  @State private var landed: UUID?
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
 
@@ -228,7 +272,9 @@ struct SettingsView: View {
       page
     }
     .environment(\.enigmaSettingsStyle, true)
-    .frame(width: size.width, height: size.height)
+    // As tall as the window, which grows downward only.
+    .frame(width: size.width)
+    .frame(minHeight: size.height, idealHeight: size.height, maxHeight: .infinity)
     .background(palette.background.color)
     .tint(palette.accent.color)
     .enigmaMenuHost()
@@ -240,10 +286,11 @@ struct SettingsView: View {
     }
   }
 
-  private func select(_ item: SettingsDestination) {
-    opensAdvanced = false
-    guard item != destination else { return }
-    withAnimation(reduceMotion ? nil : EnigmaMotion.pageChange.animation) { destination = item }
+  /// At once, as Mac settings do.
+  private func select(_ item: SettingsDestination, row: (title: String, inAdvanced: Bool)? = nil) {
+    destination = item
+    opensAdvanced = row?.inAdvanced == true
+    landing = row.map { SettingsLanding(title: $0.title) }
   }
 
   // MARK: Navigation
@@ -252,42 +299,55 @@ struct SettingsView: View {
     VStack(alignment: .leading, spacing: 2) {
       // Finds a page by its name or what's on it; Return opens the first match.
       EnigmaTextField("Search", text: $query, accessibilityLabel: "Search Settings", onSubmit: {
-        if let first = SettingsDestination.firstMatch(query) { select(first) }
+        if let first = SettingsDestination.firstMatch(query) {
+          select(first)
+        } else if let page = SettingsDestination.allCases.first(where: { !$0.matchingRows(query).isEmpty }) {
+          select(page, row: page.matchingRows(query).first)
+        }
       })
-      .padding(.horizontal, 2)
+      .padding(.horizontal, 12)
       .padding(.bottom, 6)
       .enigmaTestMarker("Search Settings")
-      ForEach(Array(SettingsDestination.groups.enumerated()), id: \.offset) { _, group in
-        let items = group.items.filter { $0.matches(query) }
-        if !items.isEmpty {
-          if let title = group.title {
-            Text(title)
-              .font(EnigmaTypography.ui(12, weight: .semibold))
-              .foregroundStyle(palette.textSecondary.color)
-              .padding(.horizontal, 4)
-              .padding(.top, 14)
-              .padding(.bottom, 3)
-              .accessibilityAddTraits(.isHeader)
-          } else {
-            Spacer().frame(height: 10)
+      // What's found can be taller than the window.
+      ScrollView {
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(Array(SettingsDestination.groups.enumerated()), id: \.offset) { _, group in
+            let items = group.items.filter { $0.matches(query) || !$0.matchingRows(query).isEmpty }
+            if !items.isEmpty {
+              if let title = group.title {
+                Text(title)
+                  .font(EnigmaTypography.ui(12, weight: .semibold))
+                  .foregroundStyle(palette.textSecondary.color)
+                  .padding(.horizontal, 4)
+                  .padding(.top, 14)
+                  .padding(.bottom, 3)
+                  .accessibilityAddTraits(.isHeader)
+              } else {
+                Spacer().frame(height: 10)
+              }
+              ForEach(items) { item in
+                SettingsNavigationItem(item: item, isSelected: destination == item) { select(item) }
+                ForEach(item.matchingRows(query), id: \.title) { row in
+                  SettingsFoundRow(title: row.title) { select(item, row: row) }
+                }
+              }
+            }
           }
-          ForEach(items) { item in
-            SettingsNavigationItem(item: item, isSelected: destination == item) { select(item) }
+          if SettingsDestination.allCases.allSatisfy({ !$0.matches(query) && $0.matchingRows(query).isEmpty }) {
+            Text("No matches")
+              .font(EnigmaTypography.ui(12.5))
+              .foregroundStyle(palette.textTertiary.color)
+              .padding(.horizontal, 4)
+              .padding(.top, 8)
           }
         }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      if SettingsDestination.allCases.allSatisfy({ !$0.matches(query) }) {
-        Text("No matches")
-          .font(EnigmaTypography.ui(12.5))
-          .foregroundStyle(palette.textTertiary.color)
-          .padding(.horizontal, 4)
-          .padding(.top, 8)
-      }
-      Spacer(minLength: 0)
+      .scrollBounceBehavior(.basedOnSize)
     }
     .padding(.top, 14)
-    .padding(.horizontal, 10)
-    .padding(.bottom, 12)
     .frame(width: Self.navigationWidth)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(palette.sidebar.color)
@@ -305,6 +365,23 @@ struct SettingsView: View {
   // MARK: Page
 
   private var page: some View {
+    ScrollViewReader { scroll in
+      pageScroll
+        .onReceive(NotificationCenter.default.publisher(for: .settingsRowLanded)) { notification in
+          guard let landing, notification.object as? UUID == landing.id else { return }
+          scroll.scrollTo(landing.id, anchor: .center)
+          landed = landing.id
+        }
+        // Over once it has shown, so opening Advanced by hand later doesn't go back to it.
+        .task(id: landed) {
+          guard let landed else { return }
+          try? await Task.sleep(for: SettingsLandingFill.hold + .seconds(SettingsLandingFill.fade * 2))
+          if !Task.isCancelled, landing?.id == landed { landing = nil }
+        }
+    }
+  }
+
+  private var pageScroll: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         SettingsPageHeader(destination: destination)
@@ -319,11 +396,10 @@ struct SettingsView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .scrollBounceBehavior(.basedOnSize)
-    // Each page gets its own scroll position, and pages cross-fade with a
-    // small rise. Reduce Motion keeps only the fade.
     .environment(\.settingsOpensAdvanced, opensAdvanced)
+    .environment(\.settingsLanding, landing)
+    // Each page gets its own scroll position.
     .id(destination)
-    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
   }
 
   @ViewBuilder private var pageContent: some View {
@@ -342,14 +418,15 @@ struct SettingsView: View {
       SelectionSettingsPage(selectionEditing: selectionEditing)
     case .screen:
       ScreenSettingsSection(settings: screen)
-      SettingsLink("Screen Recording", subtitle: "Needed for /screen and /snapshot.", to: .permissions)
+      SettingsPermissionRow(.screenRecording, subtitle: "Needed for /screen and /snapshot.")
       // Closes the links' card.
       EnigmaHairline()
     case .files:
       FilesSettingsPage()
     case .messages:
       MessagesSettingsSection(part: .about)
-      SettingsLink("Full Disk Access and Contacts", subtitle: "Needed to read your chats.", to: .permissions)
+      SettingsPermissionRow(.fullDiskAccess, subtitle: "Needed to read your chats.")
+      SettingsPermissionRow(.contacts, subtitle: "Needed to show names instead of numbers.")
       SettingsLink("Always allowed", subtitle: "Chats you let Enigma read without asking.", to: .approvals)
       EnigmaHairline()
     case .permissions:
@@ -400,6 +477,37 @@ private struct SettingsNavigationItem: View {
     .accessibilityLabel(item.title)
     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     .enigmaTestMarker("Settings section \(item.title)")
+  }
+}
+
+/// A row the search found, under its page.
+private struct SettingsFoundRow: View {
+  let title: String
+  let action: () -> Void
+  @Environment(\.enigmaPalette) private var palette
+  @FocusState private var isFocused: Bool
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      Text(title)
+        .font(EnigmaTypography.ui(12))
+        .foregroundStyle((isHovered ? palette.textPrimary : palette.textSecondary).color)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.leading, 30)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focused($isFocused)
+    .focusEffectDisabled()
+    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 6, outset: 0)
+    .onHover { isHovered = $0 }
+    .help(title)
+    .enigmaTestMarker("Found \(title)")
   }
 }
 

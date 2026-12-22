@@ -293,7 +293,7 @@ final class AppUpdaterTests: XCTestCase {
   func testStatusIconCarriesABadgeWhileAnUpdateWaits() throws {
     let (updater, controller, _) = makeMenu(FakeUpdaterBackend())
     let button = NSButton()
-    controller.followPendingUpdate(on: button)
+    controller.followStatus(on: button)
     let plain = try XCTUnwrap(button.image?.tiffRepresentation)
     XCTAssertEqual(button.toolTip, "Enigma")
     XCTAssertEqual(button.accessibilityLabel(), "Enigma")
@@ -315,6 +315,47 @@ final class AppUpdaterTests: XCTestCase {
     updater.performPendingUpdate()
     XCTAssertEqual(installs, 1)
     XCTAssertEqual(button.accessibilityLabel(), "Enigma", "The badge goes once the update does")
+  }
+
+  /// A reply that ends with Enigma hidden shows on the menu bar until Enigma is next shown.
+  func testStatusIconCarriesADotWhileAReplyWaits() throws {
+    let moments = PassthroughSubject<Void, Never>()
+    var isShown = true
+    let waiting = WaitingReply(moments: moments.eraseToAnyPublisher(), isShown: { isShown })
+    let updater = AppUpdater(backend: FakeUpdaterBackend())
+    let controller = MenuBarController(panelController: SpotlightPanelController(contentView: NSView()), updater: updater,
+                                       waitingReply: waiting)
+    let button = NSButton()
+    controller.followStatus(on: button)
+    let plain = try XCTUnwrap(button.image?.tiffRepresentation)
+    moments.send()
+    XCTAssertEqual(button.toolTip, "Enigma", "Seen as it ended")
+
+    isShown = false
+    moments.send()
+    let dotted = try XCTUnwrap(button.image)
+    XCTAssertTrue(dotted.isTemplate)
+    XCTAssertNotEqual(dotted.tiffRepresentation, plain)
+    XCTAssertEqual(button.toolTip, "Enigma, reply ready")
+    XCTAssertEqual(button.accessibilityLabel(), "Enigma, reply ready")
+    updater.backendUpdateAvailable(version: "0.10.1")
+    XCTAssertEqual(button.toolTip, "Enigma, reply ready, update available")
+    XCTAssertNotEqual(button.image?.tiffRepresentation, dotted.tiffRepresentation, "Both dots")
+
+    NotificationCenter.default.post(name: .panelPresented, object: nil)
+    XCTAssertEqual(button.toolTip, "Enigma, update available")
+  }
+
+  /// The menu shows the shortcuts Settings has now.
+  func testMenuShowsTheShortcutsItsItemsHave() throws {
+    let (_, controller, menu) = makeMenu(FakeUpdaterBackend())
+    let open = try XCTUnwrap(menu.items.first { $0.identifier == MenuBarController.openID })
+    XCTAssertEqual(open.badge?.stringValue, ShortcutStore.shared.binding(.summon)?.display)
+    let settings = try XCTUnwrap(menu.items.first { $0.identifier == MenuBarController.settingsID })
+    let keys = try XCTUnwrap(ShortcutStore.shared.binding(.panel(.settings)))
+    XCTAssertEqual(settings.keyEquivalent, keys.key)
+    XCTAssertEqual(settings.keyEquivalentModifierMask, keys.flags)
+    _ = controller
   }
 
   func testMenuDropsAnAvailableUpdateWhenTheSessionEnds() throws {

@@ -165,7 +165,8 @@ Open Settings with **⌘,** while Enigma is active, the menu bar item's
 hidden), or **Manage models…** in the mode and model menu (**⌘K**), which opens
 **On this Mac**, or in Cloud mode **Cloud** with **Advanced** open. Connection buttons elsewhere in the app open **Cloud**.
 
-The Settings window is 820 × 680 points. It follows the appearance setting,
+The Settings window is 820 points wide and 680 tall, and can be made taller; it opens
+at the height it was left at. It follows the appearance setting,
 floats at the same level as the chat window, and, like the chat window, asks
 macOS to leave it out of screen captures and sharing (best effort). System
 Settings is the one app allowed in front of them: while it's the active app,
@@ -177,8 +178,9 @@ The sidebar groups the pages: **Enigma** (General, Shortcuts), **Models** (On
 this Mac, Cloud), **Abilities** (Search and maps, Selection, Screen, Files,
 Messages), **Privacy** (Permissions, Approvals), and **About**. The search
 field above it filters the pages word by word, by their names and the settings
-on them, including Advanced ones and the old page names; Return opens the best
-match.
+on them, including Advanced ones and the old page names, with up to three matching
+settings listed under each page. Choosing one opens its page, and Advanced if it's
+there, scrolls to the row and lights it for a moment. Return opens the best match.
 
 Each section's rows sit on a card under a bold heading. Rows keep to a title
 and at most one short subtitle; a row's longer explanation is behind its ⓘ.
@@ -200,7 +202,7 @@ Rarely needed settings are under a page's **› Advanced**.
   **Saved file changes**), **Advanced: Import text GGUF…**, and this Mac in one line with **Check again**. See
   [Local-Model-Selection.md](Local-Model-Selection.md).
 - **Cloud:** one row each for **ChatGPT**, **Claude** and **Free models**, with
-  their status and one button. **› Advanced** has the preferred provider and model, a manual
+  their status and one button; checks and other ways to connect are under **Having trouble?**. **› Advanced** has the preferred provider and model, a manual
   model ID, ChatGPT's thinking capacity or Claude's effort, the model list,
   and **API keys** for OpenAI, Anthropic and Gemini. See
   [Cloud-Model-Selection.md](Cloud-Model-Selection.md).
@@ -208,13 +210,13 @@ Rarely needed settings are under a page's **› Advanced**.
   **Use location for nearby questions**. **› Advanced** has the optional Brave
   Search key and **Blocked sites**. See [Web-Search.md](Web-Search.md).
 - **Selection:** **Automatically replace selected text** for `/edit`, **Keep
-  selection chats private**, and links to Accessibility and the selection
+  selection chats private**, whether Accessibility is on, with **Turn on…** when it isn't, and a link to the selection
   shortcut. See [Selection-Context.md](Selection-Context.md).
-- **Screen:** sending screenshots to the cloud, and a link to Screen Recording.
+- **Screen:** sending screenshots to the cloud, and whether Screen Recording is on, with **Turn on…** when it isn't.
   See [Screen-Skill.md](Screen-Skill.md).
 - **Files:** how attaching and changes work. See [File-Mode.md](File-Mode.md).
-- **Messages:** where your texts go, with links to its permissions and to
-  **Approvals**. See [Messages.md](Messages.md).
+- **Messages:** where your texts go, whether Full Disk Access and Contacts are on, with **Turn on…** when
+  they aren't, and a link to **Approvals**. See [Messages.md](Messages.md).
 - **Permissions:** every macOS permission Enigma uses, with its status and,
   while it's off, **Turn on…**: Accessibility and Screen Recording; Full Disk
   Access, Contacts and Automation for Messages; and Location. Turn on… first

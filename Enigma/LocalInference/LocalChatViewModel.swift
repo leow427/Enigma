@@ -493,6 +493,15 @@ final class LocalChatViewModel: ObservableObject {
   let appleMessages: MessagesCoordinator
   /// The open permission card for tools a capable model calls on its own (F32).
   let toolPermissions: ToolPermissionCoordinator
+  /// Fires when something starts to wait for the person: a request ended, or a card asks. For the menu bar's dot.
+  var waitingMoments: AnyPublisher<Void, Never> {
+    let ended = $activeRequest.map { $0 != nil }.removeDuplicates().dropFirst().filter { !$0 }.map { _ in }
+    let asks = [appleMessages.$pendingSend.map { $0 != nil }.eraseToAnyPublisher(),
+                appleMessages.$pendingChoice.map { $0 != nil }.eraseToAnyPublisher(),
+                toolPermissions.$pending.map { $0 != nil }.eraseToAnyPublisher(),
+                files.$confirmation.map { $0 != nil }.eraseToAnyPublisher()]
+    return Publishers.MergeMany(asks).filter { $0 }.map { _ in }.merge(with: ended).eraseToAnyPublisher()
+  }
   /// F32's switch for this chat: flagged routes take `submitNative` only while it's on.
   let nativeToolsEnabled: Bool
   /// F38's model-written titles. Off in the test host unless a test asks, so other tests' stub engines see only their own requests.

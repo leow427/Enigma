@@ -1158,7 +1158,7 @@ final class WebSearchTests: XCTestCase {
       let editor = try composer.editor()
       let completion = try XCTUnwrap(editor.completion)
       try await editComposer(editor, text: "/", in: composer)
-      XCTAssertEqual(completion.commands, SlashCommand.allCases)
+      XCTAssertEqual(completion.commands, SlashCommand.available(hasSelection: compact, hasChat: false))
       try await editComposer(editor, text: "/se", in: composer)
       XCTAssertEqual(completion.commands, [.search])
 

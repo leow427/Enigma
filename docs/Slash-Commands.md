@@ -9,15 +9,15 @@ work anywhere in a message and are highlighted as you type.
 
 | Command | Shown description | What it does |
 | --- | --- | --- |
-| `/search` | Search the web for this answer | Searches the web for this message, even when automatic search wouldn't. Needs no key: search runs on this Mac (on Brave instead while a Brave key is saved). On ChatGPT or Claude Code, models that choose their own tools use the provider's own search. See [Web Search](Web-Search.md). |
-| `/maps` | Find places with Apple Maps | Looks up places near you, or in a named area, with Apple Maps, and shows them on a map card under the reply. Wins over `/search`; can't be combined with attached files, `/messages` or a screenshot. See [Web Search](Web-Search.md#places-and-weather). |
-| `/screen` | Capture all displays | Captures every display, then asks about it. See [Screen](Screen-Skill.md). |
-| `/snapshot` | Select a screen region to capture | Lets you drag out a region of the screen, then asks about it. |
-| `/think` | Think more deeply for this answer | Asks the model to reason more carefully for this answer, with a larger answer allowance on local models and a higher reasoning effort on cloud models that support it. Works with File Mode and `/messages` too. |
-| `/edit` | Revise selected text with your instructions | With Selection Context attached, returns one revised version of the selected text in a card you can edit and use to replace the selection. See [Selection Context](Selection-Context.md). |
-| `/translate` | Translate to English or a language you name | Translates the text you give, or the selected text when you give none. English unless you name another language, as in `/translate this to Spanish`. Always read-only. |
-| `/messages` | Read, search, and send your Messages | Gives the model the Messages tools for this message only. Sending still needs your approval. See [Messages](Messages.md). |
-| `/compact` | Summarize earlier messages to free up context | Summarizes every turn of the chat with the selected model, whatever the chat's usage, and sends nothing else. Shows "Summarizing earlier messages…" while it runs, then "Earlier messages summarized" in the chat. With no complete turn it says "Nothing to summarize yet.", and if the summary fails, "Couldn't summarize earlier messages. Try again." In Auto it uses this Mac's model, or Auto's cloud model when there's none; a chat that used your files stays on this Mac, so with no local model it isn't summarized. In Cloud with every free model out of usage it uses this Mac's model too. See [Chat](Chat.md#compaction). |
+| `/search` | Search the web | Searches the web for this message, even when automatic search wouldn't. Needs no key: search runs on this Mac (on Brave instead while a Brave key is saved). On ChatGPT or Claude Code, models that choose their own tools use the provider's own search. See [Web Search](Web-Search.md). |
+| `/maps` | Find places in Apple Maps | Looks up places near you, or in a named area, with Apple Maps, and shows them on a map card under the reply. Wins over `/search`; can't be combined with attached files, `/messages` or a screenshot. See [Web Search](Web-Search.md#places-and-weather). |
+| `/screen` | Ask about your whole screen | Captures every display, then asks about it. See [Screen](Screen-Skill.md). |
+| `/snapshot` | Ask about part of your screen | Lets you drag out a region of the screen, then asks about it. |
+| `/think` | Take longer, answer more carefully | Asks the model to reason more carefully for this answer, with a larger answer allowance on local models and a higher reasoning effort on cloud models that support it. Works with File Mode and `/messages` too. |
+| `/edit` | Rewrite the selected text | With Selection Context attached, returns one revised version of the selected text in a card you can edit and use to replace the selection. See [Selection Context](Selection-Context.md). |
+| `/translate` | Translate, into English by default | Translates the text you give, or the selected text when you give none. English unless you name another language, as in `/translate this to Spanish`. Always read-only. |
+| `/messages` | Read, search and send Messages | Gives the model the Messages tools for this message only. Sending still needs your approval. See [Messages](Messages.md). |
+| `/compact` | Shorten this chat to free up room | Summarizes every turn of the chat with the selected model, whatever the chat's usage, and sends nothing else. Shows "Summarizing earlier messages…" while it runs, then "Earlier messages summarized" in the chat. With no complete turn it says "Nothing to summarize yet.", and if the summary fails, "Couldn't summarize earlier messages. Try again." In Auto it uses this Mac's model, or Auto's cloud model when there's none; a chat that used your files stays on this Mac, so with no local model it isn't summarized. In Cloud with every free model out of usage it uses this Mac's model too. See [Chat](Chat.md#compaction). |
 
 Every command applies to the message it's in. The next message goes back to
 normal behavior, including the automatic-search setting.
@@ -36,7 +36,10 @@ from the wording of your message and shows them as chips before you send. See
 
 Type `/` at the start of the message or after a space, or click the **/** button
 in the composer, to open the list of commands. The list filters as you type,
-ignoring case, and shows each command in monospace next to its description.
+ignoring case, and shows each command in monospace next to its description. With
+selected text attached, `/edit` and `/translate` come first; without any, `/edit`
+comes last. `/compact` is listed once the chat has messages. A command the list
+leaves out still works when typed.
 
 - **↑** and **↓** choose a command.
 - **Tab** or **Return** completes it. Clicking a command does the same.
@@ -55,7 +58,7 @@ too close to the bottom of the screen.
 
 ![The command list in the compact selection panel](design/ui-revamp/screenshots/phase-8/panel-commands-paper.png)
 
-An empty chat also shows up to four example lines under the composer, such as
+An empty chat also shows up to three example lines under the composer, such as
 `/translate "Bạn khỏe không?" → "How are you?"`. Clicking one puts the command
 into the message field. The welcome tour lists the available commands, and
 **Help** lists the screen, search and thinking commands.

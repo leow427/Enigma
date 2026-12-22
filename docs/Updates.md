@@ -25,7 +25,8 @@ a release with one script, `scripts/release.sh`. The design is in
 - **Update available.** While an update waits (either menu item above), the
   menu bar icon carries a small dot, drawn into its template image so it
   follows the menu bar's light and dark appearance, and its tooltip and
-  VoiceOver label say "Enigma, update available". In the main window, a quiet
+  VoiceOver label say "Enigma, update available". (A second dot, lower on the
+  icon, says a reply or a question waits in the hidden window; see [Chat](Chat.md).) In the main window, a quiet
   **Update available** item (secondary text with a small accent dot) sits at
   the top right, beside the sidebar too, and does what the menu item does
   (`AppUpdater.performPendingUpdate`). For a downloaded update it reads

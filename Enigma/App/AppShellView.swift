@@ -14,6 +14,7 @@ struct AppShellView: View {
   /// here but not observed: the stage redraws it, and nothing here reads it.
   @State private var character: EnigmaCharacterController
   @ObservedObject private var selectionAccess: SelectionAccessibilityAccess
+  @ObservedObject private var shortcuts = ShortcutStore.shared
   @ObservedObject private var selectionContext: SelectionContextService
   @ObservedObject private var cloudSettings: CloudSettingsModel
   @StateObject private var localChat: LocalChatViewModel
@@ -192,21 +193,13 @@ struct AppShellView: View {
           if work.confirmsRestart(forUpdate: false) { AppRelaunch.restart() }
         }
       }
-      // Only the panel has the card; the window shows the selection as a bubble once sent (B22).
-      ForEach(shell.isSelectionComposer ? localChat.attachedContexts : []) { context in
-        SelectionContextCard(context: context, isBusy: localChat.isBusy || selectionContext.isWorking) {
-          localChat.removeContext(id: context.id)
-        }
-      }
       if let notice = selectionContext.notice, localChat.isSelectionChat {
         EnigmaChatNote(notice, mark: .attention)
       }
       if showsScreenshot, let attachment = screen.attachment, localChat.pendingUserMessage == nil {
         screenshotAttachment(attachment)
       }
-      // The decision is the last send's, so not once uploads are on or the picture stays here anyway.
-      if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage),
-         !screenshotsMayGo {
+      if asksAboutUploads {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
       }
@@ -564,7 +557,10 @@ struct AppShellView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .sidebarToggleRequested)) { _ in
       guard !welcomeSetup.isPresented, !guidedTour.isActive else { return }
-      shell.isSidebarVisible.toggle()
+      // From the keyboard it's there at once; a click slides it.
+      var atOnce = Transaction()
+      atOnce.disablesAnimations = true
+      withTransaction(atOnce) { shell.isSidebarVisible.toggle() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .fileModeRequested)) { _ in
       guard !welcomeSetup.isPresented, !guidedTour.isActive else { return }
@@ -700,6 +696,10 @@ struct AppShellView: View {
     // Its files were removed, so the next ones attached aren't what it asked about.
     .onChange(of: files.codexSelection == nil) { _, isGone in
       if isGone { isFileCloudConsentPresented = false }
+    }
+    // Nothing left to see: the last card was answered, or Accessibility is on now.
+    .onChange(of: detailsHoldSomething) { _, holds in
+      if !holds { shell.isSelectionDetailsPresented = false }
     }
     // In the panel the cards are in the details, and a question no one can see must not hold the field.
     .onChange(of: shell.isSelectionDetailsPresented) { _, isPresented in
@@ -893,7 +893,7 @@ struct AppShellView: View {
             .transaction(value: shell.isSidebarVisible) { if reduceMotion { $0.animation = nil } }
         }
         .frame(width: page)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : EnigmaMotion.screenChange.animation,
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : EnigmaMotion.sidebar.animation,
                    value: shell.isSidebarVisible)
         // The tour's card sits in a rail beside the page. The
         // window's edge uncovers it as the window grows, and covers it again.
@@ -961,11 +961,12 @@ struct AppShellView: View {
   }
 
   private func mainColumn(mainWidth: CGFloat) -> some View {
-    let examples = SlashCommandExample.examples(available: availableCommands)
+    let examples = SlashCommandExample.examples(available: SlashCommand.available())
+    let selectionKeys = selectionAccess.isGranted ? shortcuts.selectionBinding?.display : nil
     return EnigmaMainColumn(
       isEmpty: isChatEmpty,
       showsTopBar: showsTopBar(mainWidth: mainWidth),
-      availableExamples: examples.count,
+      availableExamples: examples.count + (selectionKeys == nil ? 0 : 1),
       topBar: { topBar.allowsHitTesting(!guidedTour.isActive) },
       header: { style in
         EnigmaMainPageHeader(style: style, greeting: MainPageGreeting.text(at: .now), status: routeStatusSummary,
@@ -996,7 +997,8 @@ struct AppShellView: View {
         .allowsHitTesting(!guidedTour.isActive)
       },
       examples: { count in
-        EnigmaCommandExamples(examples: Array(examples.prefix(count)), isEnabled: composerCanType) { command in
+        EnigmaCommandExamples(examples: Array(examples.prefix(count)), selectionKeys: count > examples.count ? selectionKeys : nil,
+                              isEnabled: composerCanType) { command in
           shell.isComposerFocused = true
           composerInsertion = SlashCommandInsertion(text: command.token + " ")
         }
@@ -1013,7 +1015,7 @@ struct AppShellView: View {
     // The button fades out as the notes open, or goes at once under Reduce Motion.
     let openWhatsNew: () -> Void = {
       shell.isWhatsNewPresented = true
-      withAnimation(reduceMotion ? nil : EnigmaMotion.screenChange.animation) { whatsNew.open() }
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { whatsNew.open() }
     }
     let reportBug: (() -> Void)? = guidedTour.isActive ? nil : { openBugReport() }
     let temporaryChat: (isOn: Bool, toggle: () -> Void)? = guidedTour.isActive ? nil
@@ -1213,8 +1215,7 @@ struct AppShellView: View {
           EnigmaCompactSelectionLine(
             contexts: localChat.attachedContexts,
             isBusy: localChat.isBusy || selectionContext.isWorking,
-            statusNeedsAttention: CompactPanelCharacter.statusNeedsAttention(
-              notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive),
+            statusNeedsAttention: detailsHoldSomething,
             isStatusPresented: shell.isSelectionDetailsPresented,
             toggleStatus: { shell.isSelectionDetailsPresented.toggle() },
             remove: { localChat.removeContext(id: $0) },
@@ -1261,6 +1262,18 @@ struct AppShellView: View {
       isResponding: localChat.activeRequest != nil, canSend: canSendDraft,
       send: { submitDraft() }, stop: { localChat.stopStreaming() },
       inferredCommands: recognizedCommands, dismissInferred: dismissRecognizedCommand)
+  }
+
+  /// Whether the panel's details would show anything: the cards and notes `composerAccessories` holds.
+  /// The selection isn't one, since the panel's first line shows it. The tour's demo takes no clicks.
+  private var detailsHoldSomething: Bool {
+    guard !guidedTour.isActive else { return false }
+    return CompactPanelCharacter.statusNeedsAttention(notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted)
+      || routeStatusSummary != nil || (shownFailure != nil && !isFailureInReply)
+      || localChat.contextNotice != nil || screen.heldDraft != nil
+      || localChat.screenRouteDecision != nil || screen.error != nil
+      || asksAboutUploads || openAsk != nil || messages.issue != nil
+      || files.selection != nil || files.error != nil || files.protectedWrite != nil || !files.visibleChanges.isEmpty
   }
 
   /// The context ring's usage: hidden on the empty page and in the tour (F35).
@@ -1502,12 +1515,16 @@ struct AppShellView: View {
                                      hasAttachments: screen.attachment != nil || files.selection != nil)
   }
 
-  private var availableCommands: [SlashCommand] { SlashCommand.available() }
+  private var hasSelectedText: Bool { localChat.attachedContexts.contains { $0.kind == .selectedText } }
+
+  private var availableCommands: [SlashCommand] {
+    SlashCommand.available(hasSelection: hasSelectedText, hasChat: !localChat.presentationMessages.isEmpty)
+  }
 
   /// Send is available for a draft the selected route can take.
   private var canSendDraft: Bool {
     !(!canSubmit || asksBeforeSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || screen.isBusy || files.isWorking || files.isPicking)
+      || SlashCommand.isUnfinished(draft) || screen.isBusy || files.isWorking || files.isPicking)
   }
 
   /// Nothing has been sent in this chat, and nothing is on its way or
@@ -1762,7 +1779,7 @@ struct AppShellView: View {
   private func intentContext(draft: String, hasFileSelection: Bool, hasScreenshot: Bool,
                              dismissed: Set<SlashCommand>) -> ComposerIntent.Context {
     var context = ComposerIntent.Context(
-      draft: draft, hasSelection: localChat.attachedContexts.contains { $0.kind == .selectedText },
+      draft: draft, hasSelection: hasSelectedText,
       hasFileSelection: hasFileSelection, hasScreenshot: hasScreenshot,
       previousTurnUsedMessages: localChat.previousTurnUsedMessages, infersCommands: infersCommands,
       searchesAutomatically: searchSettings.canSearchAutomatically, dismissed: dismissed)
@@ -1806,7 +1823,8 @@ struct AppShellView: View {
   }
 
   private func submitDraft(recognizesCommands: Bool = true) {
-    guard !welcomeSetup.isPresented, !asksBeforeSending else { return }
+    // Return after Esc closed the command list: "/" alone is no message.
+    guard !welcomeSetup.isPresented, !asksBeforeSending, !SlashCommand.isUnfinished(draft) else { return }
     // During the tour a send plays a scripted reply.
     if guidedTour.isActive {
       advanceTour()
@@ -1992,6 +2010,12 @@ struct AppShellView: View {
   /// A screenshot stays here in Local, or may go to a provider.
   private var screenshotsMayGo: Bool {
     shell.selectedMode == .local || (screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission)
+  }
+
+  /// The decision is the last send's, so not once uploads are on or the picture stays here anyway.
+  private var asksAboutUploads: Bool {
+    guard !screenshotsMayGo, let decision = screen.attachment?.routingDecision else { return false }
+    return decision == .needsCloudPermission || decision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage)
   }
 
   private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."

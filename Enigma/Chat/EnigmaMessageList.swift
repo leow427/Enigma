@@ -50,6 +50,7 @@ struct EnigmaMessageList<Revision: View>: View {
   /// The /edit revision card under a reply, if it has one.
   @ViewBuilder let revision: (ChatMessage) -> Revision
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @StateObject private var end = ChatEnd()
 
   /// Between one exchange and the next, and between a message and its reply.
   static var exchangeSpacing: CGFloat { 22 }
@@ -88,14 +89,24 @@ struct EnigmaMessageList<Revision: View>: View {
         .padding(.bottom, 14)
         // Messages gather by the composer, as in the mockups.
         .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .bottom)
-        .background(ConversationScrollObserver(contentRevision: scrollRevision, sendRevision: sendRevision).allowsHitTesting(false))
+        .background(ConversationScrollObserver(contentRevision: scrollRevision, sendRevision: sendRevision, end: end)
+          .allowsHitTesting(false))
         .animation(reduceMotion ? .easeOut(duration: 0.2) : EnigmaMotion.rowEnter.animation,
                    value: transcript.rows.map(\.id))
         .animation(reduceMotion ? .easeOut(duration: 0.2) : EnigmaMotion.rowEnter.animation, value: queued.map(\.id))
       }
       .defaultScrollAnchor(.bottom, for: .initialOffset)
       .defaultScrollAnchor(.top, for: .alignment)
+      .overlay(alignment: .bottom) {
+        if end.isAway && !isTourDemo {
+          ChatEndButton(action: end.goBack)
+            .padding(.bottom, 12)
+            .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.12)),
+                                    removal: .opacity.animation(.easeOut(duration: 0.08))))
+        }
+      }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .chatEndRequested)) { _ in if !isTourDemo { end.goBack() } }
   }
 
   private func spacing(before row: ConversationTranscript.Row) -> CGFloat {
@@ -134,10 +145,8 @@ struct EnigmaMessageList<Revision: View>: View {
   private func transition(for row: ConversationTranscript.Row) -> AnyTransition {
     guard !reduceMotion else { return .opacity }
     switch row {
-    case .message: return .opacity.combined(with: .offset(y: 18))
+    case .message, .reply: return .opacity.combined(with: .offset(y: 8))
     case .summaryMarker: return .opacity
-    // The reply follows its question a moment later, as in the mockup.
-    case .reply: return .opacity.combined(with: .offset(y: 8)).animation(EnigmaMotion.rowEnter.animation.delay(0.14))
     }
   }
 }
@@ -781,13 +790,47 @@ struct EnigmaChatNote: View {
 
 // MARK: Following the end of the chat
 
+/// Whether the reader has scrolled away from the end of the chat, and the way back.
+@MainActor
+final class ChatEnd: ObservableObject {
+  @Published fileprivate(set) var isAway = false
+  fileprivate weak var observer: ConversationScrollObserver.ObserverView?
+
+  /// At once, however far it is, and follows the reply again.
+  func goBack() { observer?.returnToTheEnd() }
+}
+
+private struct ChatEndButton: View {
+  let action: () -> Void
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: "arrow.down")
+        .font(EnigmaTypography.symbol(12))
+        .foregroundStyle(palette.textSecondary.color)
+        .frame(width: 28, height: 28)
+        .background(palette.surface.color, in: Circle())
+        .enigmaEdge(Circle())
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .help("Go to the end · ⌘↓")
+    .accessibilityLabel("Go to the end of the chat")
+    .enigmaTestMarker("Go to the end")
+  }
+}
+
 /// Follow new layout only while the reader remains at the end of the chat, or
 /// has just sent a message.
 struct ConversationScrollObserver: NSViewRepresentable {
   var contentRevision = ""
   var sendRevision = ""
+  var end: ChatEnd?
   func makeNSView(context: Context) -> ObserverView { ObserverView() }
   func updateNSView(_ view: ObserverView, context: Context) {
+    view.end = end
+    end?.observer = view
     view.sendChanged(sendRevision)
     view.contentChanged(contentRevision)
   }
@@ -823,6 +866,9 @@ struct ConversationScrollObserver: NSViewRepresentable {
     private var isLiveScrolling = false
     private var hasPositionedInitially = false
     private(set) var followsLatest = true
+    weak var end: ChatEnd?
+    /// How far from the end the reader was during this scroll, or before this step of it.
+    private var farthestFromEnd: CGFloat = 0
 
     override func setFrameSize(_ newSize: NSSize) {
       let changed = frame.size != newSize
@@ -872,15 +918,40 @@ struct ConversationScrollObserver: NSViewRepresentable {
       isLiveScrolling = false
     }
 
-    private var isAtBottom: Bool {
-      guard let scroll = observedScroll, let document = scroll.documentView else { return false }
+    /// How much of the chat is below the visible part, or nil before there's a chat to measure.
+    private var distanceFromEnd: CGFloat? {
+      guard let scroll = observedScroll, let document = scroll.documentView else { return nil }
       let visible = scroll.contentView.bounds
-      let distance = document.isFlipped
-        ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
-      return distance <= 2
+      return document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
     }
 
+    /// The least scroll away leaves the end. On the way back, 24 pt from it is close enough.
+    private var isAtBottom: Bool {
+      guard let distance = distanceFromEnd else { return false }
+      return distance <= 2 || (distance <= 24 && distance < farthestFromEnd - 2)
+    }
+
+    func returnToTheEnd() {
+      followsLatest = true
+      isLiveScrolling = false
+      scrollToBottomIfFollowing()
+    }
+
+    /// Tells the button after the layout that led here, never during it.
+    private func reportWhetherAway() {
+      guard let end, end.isAway != isAway else { return }
+      Task { [weak self] in
+        guard let self, end.isAway != isAway else { return }
+        end.isAway = isAway
+      }
+    }
+
+    private var isAway: Bool { !followsLatest && (distanceFromEnd ?? 0) > 120 }
+
     private func rememberGeometry() {
+      defer { reportWhetherAway() }
+      let distance = distanceFromEnd ?? 0
+      farthestFromEnd = isLiveScrolling ? max(farthestFromEnd, distance) : distance
       previousClipBounds = observedScroll?.contentView.bounds ?? .zero
       previousDocumentSize = observedScroll?.documentView?.bounds.size ?? .zero
     }
@@ -894,14 +965,15 @@ struct ConversationScrollObserver: NSViewRepresentable {
 
     @objc private func beginScrolling() {
       isLiveScrolling = true
+      farthestFromEnd = distanceFromEnd ?? 0
       followsLatest = false
       pendingScroll?.cancel()
       pendingScroll = nil
     }
 
     @objc private func endScrolling() {
-      isLiveScrolling = false
       followsLatest = isAtBottom
+      isLiveScrolling = false
       rememberGeometry()
       if followsLatest { scheduleScroll() }
     }

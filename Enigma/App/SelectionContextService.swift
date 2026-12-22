@@ -301,8 +301,8 @@ final class SelectionContextService: ObservableObject {
 
   /// Paste once into the remembered app's current selection, without restoring
   /// or inspecting the originally captured field, document, text, or range.
-  /// `automatic` is an /edit revision pasted without Replace text: once it's
-  /// sent, Enigma stays out of the way rather than coming back to the front.
+  /// Once it's sent, Enigma stays out of the way rather than coming back to the
+  /// front. `automatic` is an /edit revision pasted without Replace text.
   func replace(with text: String, contextID: UUID, automatic: Bool = false) async -> Bool {
     // The tour's selection goes back into its pretend document.
     if contextID == TourScene.context.id, GuidedTour.shared.stop == .selection {
@@ -1092,7 +1092,7 @@ struct SelectionReplacementEnd: Equatable, Sendable {
   let automatic: Bool
   let sent: Bool
 
-  /// A sent automatic paste leaves the person in their app, looking at the
-  /// edited text. A manual one, or any paste that failed, brings Enigma back.
-  var keepsWindowHidden: Bool { automatic && sent }
+  /// A sent paste leaves the person in their app, looking at the edited text.
+  /// One that failed brings Enigma back to say why.
+  var keepsWindowHidden: Bool { sent }
 }

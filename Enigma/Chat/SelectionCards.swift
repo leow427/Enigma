@@ -217,42 +217,6 @@ struct SelectionChangeMarks: Equatable, Sendable {
   }
 }
 
-/// Selected text attached to the chat: where it came from, a preview, and a
-/// button to remove it. Once it has gone with the first message, a note says
-/// new questions don't carry it and /edit still revises it.
-struct SelectionContextCard: View {
-  let context: ConversationContext
-  var isBusy = false
-  let remove: () -> Void
-  @Environment(\.enigmaPalette) private var palette
-
-  var body: some View {
-    HStack(alignment: .top, spacing: 8) {
-      Text("›")
-        .font(EnigmaTypography.mono(12))
-        .foregroundStyle(palette.textTertiary.color)
-        .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(context.title)
-          .font(EnigmaTypography.mono(11.5, weight: .medium))
-          .foregroundStyle(palette.accentText.color)
-        Text(context.preview)
-          .font(EnigmaTypography.ui(12))
-          .foregroundStyle(palette.textSecondary.color)
-          .lineLimit(2)
-      }
-      Spacer(minLength: 0)
-      Button(action: remove) { Image(systemName: "xmark").font(EnigmaTypography.smallIconButtonSymbol) }
-        .enigmaIconButtonStyle(size: CGSize(width: 24, height: 22))
-        .help("Remove selected text")
-        .accessibilityLabel("Remove selected text")
-        .disabled(isBusy)
-        .enigmaTestMarker("Remove selected text")
-    }
-    .enigmaCard(padding: 10)
-  }
-}
-
 /// Selection Context needs Accessibility, and it isn't allowed yet.
 struct AccessibilityNeededCard: View {
   let appName: String

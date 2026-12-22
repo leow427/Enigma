@@ -1851,10 +1851,10 @@ final class EnigmaConversationTests: XCTestCase {
   func testSelectionCardsCallTheSameActions() async throws {
     var calls: [String] = []
     let context = ConversationContext(sourceName: "Notes", text: "Could you please send the report today?")
-    let card = CardHost(SelectionContextCard(context: context) { calls.append("remove") }, test: self)
-    try await clickTestControl("Remove selected text", in: card.view)
-    let busy = CardHost(SelectionContextCard(context: context, isBusy: true) { calls.append("busy") }, test: self)
-    try await clickTestControl("Remove selected text", in: busy.view)
+    let card = CardHost(EnigmaCompactSelectionLine(contexts: [context]) { _ in calls.append("remove") }, test: self)
+    try await clickTestControl("Remove selection", in: card.view)
+    let busy = CardHost(EnigmaCompactSelectionLine(contexts: [context], isBusy: true) { _ in calls.append("busy") }, test: self)
+    try await clickTestControl("Remove selection", in: busy.view)
     let access = CardHost(AccessibilityNeededCard(appName: "Enigma") { calls.append("settings") }, test: self)
     try await clickTestControl("Open Accessibility Settings…", in: access.view)
     XCTAssertEqual(calls, ["remove", "settings"])
@@ -2042,8 +2042,6 @@ final class EnigmaConversationTests: XCTestCase {
       VStack(alignment: .leading, spacing: 12) {
         SelectionRevisionCard(revision: revision, disabled: false, appName: "Mail",
           original: "We're moving launch to the 24th so the guide ships too.", takesKey: true, update: { _ in }, replace: {})
-        SelectionContextCard(context: ConversationContext(sourceName: "Mail",
-          text: "Sorry for the delay! We need to push the launch, hopefully not too far.")) {}
         AccessibilityNeededCard(appName: "Enigma") {}
         MessagesSendApprovalCard(approval: approval) { _ in }
         MessagesIssueCard(issue: MessagesIssue(message: "Enigma needs Full Disk Access to read Messages.",

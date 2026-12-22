@@ -184,6 +184,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testHeightIsReportedAndMakesRoomForTheDetailsCommandsAndMenu() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self)
     host.present("Please send the report today.")
     try await host.waitForComposer()
@@ -196,7 +198,7 @@ final class EnigmaCompactPanelTests: XCTestCase {
       host.shows("Selection details panel") && host.window.frame.height > resting.height + 40
     }
     XCTAssertEqual(host.window.frame.maxY, resting.maxY, accuracy: 1, "It grows downward")
-    XCTAssertTrue(host.shows("Remove selected text"), "The details hold the selected text's card")
+    XCTAssertFalse(host.shows("Remove selected text"), "The panel's first line shows the selected text")
     try await clickTestControl("Selection details", in: host.view)
     try await waitForUI("the details closed", in: host.view) {
       !host.shows("Selection details panel") && abs(host.window.frame.height - resting.height) < 1.5
@@ -226,6 +228,40 @@ final class EnigmaCompactPanelTests: XCTestCase {
     }
   }
 
+  /// The button that opens the details shows only while they hold something, and they close by
+  /// themselves once they don't.
+  @MainActor
+  func testTheDetailsButtonShowsOnlyWhileTheyHoldSomething() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self)
+    host.present("Please send the report today.")
+    try await host.waitForComposer()
+    XCTAssertFalse(host.shows("Selection details"), "Nothing to show")
+    fixture.selectionContext.notice = "No selected text could be read."
+    try await waitForUI("the button", in: host.view) { host.shows("Selection details needs attention") }
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the details", in: host.view) { host.shows("Selection details panel") }
+    fixture.selectionContext.notice = nil
+    try await waitForUI("the details and their button gone", in: host.view) {
+      !host.shows("Selection details panel") && !host.shows("Selection details")
+    }
+  }
+
+  /// A click on the selected line opens more of it in place, and the panel makes room.
+  @MainActor
+  func testTheSelectedLineOpensToSixLinesAndBack() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self)
+    host.present(Array(repeating: "Please send the report today.", count: 40).joined(separator: " "))
+    try await host.waitForComposer()
+    let resting = host.window.frame.height
+    try await clickTestControl("Selected text", in: host.view)
+    try await waitForUI("more of the selection", in: host.view) { host.window.frame.height > resting + 50 }
+    XCTAssertLessThan(host.window.frame.height, resting + 160, "Six lines at most")
+    try await clickTestControl("Selected text", in: host.view)
+    try await waitForUI("one line again", in: host.view) { abs(host.window.frame.height - resting) < 1.5 }
+  }
+
   /// Return with no model used to do nothing: the details now say what's missing and offer it.
   @MainActor
   func testReturnWithNoModelOpensTheDetailsOnWhatIsMissing() async throws {
@@ -246,6 +282,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testEscapeClosesTheDetailsFirstAndThePanelStays() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self)
     host.present("Please send the report today.")
     try await host.waitForComposer()
@@ -270,6 +308,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testAQuestionInTheDetailsTakesEscapeFirstAndGoesWithThem() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self)
     let messages = fixture.chat.appleMessages
     host.present("Please send the report today.")
@@ -308,6 +348,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testLowOnTheScreenListsOpenAboveAndThePanelReturnsToItsPlace() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self)
     host.present("Please send the report today.", cursor: NSPoint(x: host.visible.midX, y: host.visible.minY + 8))
     try await host.waitForComposer()
@@ -351,8 +393,25 @@ final class EnigmaCompactPanelTests: XCTestCase {
   }
 
   @MainActor
+  func testAnOpenedSelectionDoesNotMakeTheNextPanelTaller() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self)
+    let long = String(repeating: "A long selection that takes several lines to read. ", count: 12)
+    host.present(long)
+    try await host.waitForComposer()
+    let resting = host.window.frame.height
+    try await clickTestControl("Selected text", in: host.view)
+    try await waitForUI("the selection opened", in: host.view) { host.window.frame.height > resting + 20 }
+    XCTAssertEqual(try XCTUnwrap(host.controller.selectionComposer).restingHeight, resting, accuracy: 1.5)
+    try await clickTestControl("Selected text", in: host.view)
+    try await waitForUI("the selection closed", in: host.view) { abs(host.window.frame.height - resting) < 1.5 }
+  }
+
+  @MainActor
   func testPanelReopensAtItsRestingHeightWithTheDetailsClosed() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self)
     host.present("Please send the report today.")
     try await host.waitForComposer()
@@ -1321,6 +1380,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testDraggedPanelKeepsItsPlaceThroughAutomaticResizing() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let screen = Self.testScreen
     let host = try await CompactPanelHost(fixture, test: self, visible: screen)
     let cursor = NSPoint(x: 640, y: 120)
@@ -1455,6 +1516,8 @@ final class EnigmaCompactPanelTests: XCTestCase {
   @MainActor
   func testClickingTheBackgroundDoesNotMoveOrResetThePanel() async throws {
     let fixture = try await Fixture(test: self)
+    // The details have something to show: Accessibility is off.
+    fixture.selectionAccess = SelectionAccessibilityAccess(checkTrust: { false }, prompt: {}, openSettings: { _ in })
     let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen)
     host.present("Please send the report today.", cursor: NSPoint(x: 640, y: 700))
     try await host.waitForComposer()
@@ -1574,9 +1637,11 @@ final class EnigmaCompactPanelTests: XCTestCase {
     editor.completion?.dismiss()
     editor.insertText("", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
 
+    fixture.selectionContext.notice = "No selected text could be read."
     try await clickTestControl("Selection details", in: host.view)
     try await snapshot("panel-details", host, fixture) { host.shows("Selection details panel") }
-    try await clickTestControl("Selection details", in: host.view)
+    fixture.selectionContext.notice = nil
+    try await waitForUI("the details closed with nothing left in them", in: host.view) { !host.shows("Selection details panel") }
 
     host.present(nil)
     try await host.waitForComposer()

@@ -717,7 +717,7 @@ extension EnigmaWelcomeTests {
     fixture.setup.replay()
     fixture.setup.step = .connections
     let host = Host(fixture, test: self)
-    try await waitForUI("the Terminal steps disclosure", in: host.view) { host.shows("Terminal steps") }
+    try await waitForUI("help with the connections", in: host.view) { host.shows("Having trouble?") }
     XCTAssertFalse(host.shows("Anthropic API key note"))
   }
 
