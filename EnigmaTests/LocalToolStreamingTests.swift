@@ -259,40 +259,27 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertNotNil(pid, "A server that answered stays loaded")
   }
 
-  func testUnusableAnswersFailInChatWordingAndKeepTheServer() async throws {
-    let cases: [(fixture: String, finishReason: (String, String)?, raw: String?)] = [
-      ("call", ("tool_calls", "length"), nil),  // the limit cut a call
-      ("text", nil, """
-        data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}
-
-        data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}
-
-        data: [DONE]
-
-        """),  // an empty answer
-    ]
-    for item in cases {
-      let model = try stubModel(serving: item.fixture, finishReason: item.finishReason, raw: item.raw)
-      let runtime = LlamaServerVisionEngine()
-      _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
-        image: nil, model: model), maximumBytes: 100)
-      let before = await runtime.runtimeProcessIdentifier()
-      var events: [LocalToolStreamEvent] = []
-      do {
-        for try await event in runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil) {
-          events.append(event)
-        }
-        XCTFail("\(item.fixture): an unusable answer must fail")
-      } catch {
-        guard case .invalidResponse = error as? AgentToolError else { XCTFail("\(item.fixture): \(error)"); continue }
-        XCTAssertFalse(error.localizedDescription.contains("Review"), "Chat wording, not File Mode's")
+  func testACallCutByTheLimitFailsInChatWordingAndKeepsTheServer() async throws {
+    let model = try stubModel(serving: "call", finishReason: ("tool_calls", "length"))
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
+      image: nil, model: model), maximumBytes: 100)
+    let before = await runtime.runtimeProcessIdentifier()
+    var events: [LocalToolStreamEvent] = []
+    do {
+      for try await event in runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil) {
+        events.append(event)
       }
-      XCTAssertTrue(events.messages.isEmpty, "\(item.fixture): no call runs")
-      let after = await runtime.runtimeProcessIdentifier()
-      XCTAssertNotNil(after)
-      XCTAssertEqual(after, before, "\(item.fixture): the server answered, so it stays loaded")
-      await runtime.unload()
+      XCTFail("An unusable answer must fail")
+    } catch {
+      guard case .invalidResponse = error as? AgentToolError else { return XCTFail("\(error)") }
+      XCTAssertFalse(error.localizedDescription.contains("Review"), "Chat wording, not File Mode's")
     }
+    XCTAssertTrue(events.messages.isEmpty, "No call runs")
+    let after = await runtime.runtimeProcessIdentifier()
+    XCTAssertNotNil(after)
+    XCTAssertEqual(after, before, "The server answered, so it stays loaded")
   }
 
   // MARK: Helpers
@@ -342,6 +329,73 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(completions.count, 1, "A loaded server isn't sent a warm-up")
     await deadline.expire(1)
     try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
+  }
+
+  /// A step with neither text nor a call ends the turn: whether the whole reply is empty is the chat's to say.
+  func testAStepWithoutTextOrACallIsAnEmptyMessage() async throws {
+    let model = try stubModel(serving: "text", finishReason: nil, raw: """
+      data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}
+
+      data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}
+
+      data: [DONE]
+
+      """)
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let events = try await collectToolEvents(runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil))
+    XCTAssertEqual(events.messages.count, 1)
+    XCTAssertTrue(events.messages.first?.content?.isEmpty ?? true)
+    XCTAssertTrue(events.messages.first?.toolCalls?.isEmpty ?? true)
+  }
+
+  /// V1-15: a turn stopped while it waits for a warm-up leaves the server to the turn after it,
+  /// whichever of the two goes on first once the warm-up ends.
+  func testATurnStoppedDuringAWarmUpDoesNotTakeTheNextTurnsServer() async throws {
+    let model = try stubModel(serving: "text")
+    try Data("hold-warm".utf8).write(to: directory.appending(path: "mode"))
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let started = directory.appending(path: "warm-started")
+    let hello = [ChatMessage(role: .user, content: "Hello")]
+    let requests: [(String, @Sendable () async throws -> Void)] = [
+      ("prepare", { _ = try await runtime.prepare(messages: hello, image: nil, model: model) }),
+      ("a plain turn", {
+        _ = try await ScreenSearchContext.collect(runtime.stream(messages: hello, image: nil, model: model), maximumBytes: 100)
+      }),
+      ("File Mode", { _ = try await runtime.completeTools(messages: heldMessages, tools: [heldTool], model: model) }),
+      ("a tool turn", {
+        for try await _ in runtime.streamTools(messages: heldMessages, tools: [heldTool], model: model, requiredTool: nil) {}
+      }),
+    ]
+    for (name, request) in requests {
+      for stoppedFirst in [true, false] {
+        await runtime.unload()
+        try? FileManager.default.removeItem(at: started)
+        let warming = Task { await runtime.warmTools(messages: heldMessages, tools: [heldTool], model: model) }
+        try await waitFor { FileManager.default.fileExists(atPath: started.path) }
+        @Sendable func next() async throws -> Int {
+          try await collectToolEvents(runtime.streamTools(messages: heldMessages, tools: [heldTool], model: model,
+                                                          requiredTool: nil)).messages.count
+        }
+        let stopped: Task<Void, any Error>, after: Task<Int, any Error>
+        if stoppedFirst {
+          stopped = Task { try await request() }
+          try await Task.sleep(for: .milliseconds(50))
+          after = Task { try await next() }
+        } else {
+          after = Task { try await next() }
+          try await Task.sleep(for: .milliseconds(50))
+          stopped = Task { try await request() }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        stopped.cancel()
+        _ = try? await stopped.value
+        let answers = try? await after.value
+        _ = await warming.value
+        XCTAssertEqual(answers, 1, "\(name), stopped \(stoppedFirst ? "before" : "after") the next turn began waiting")
+      }
+    }
   }
 
   func testATurnSentDuringAWarmUpWaitsForItInsteadOfRestartingTheServer() async throws {

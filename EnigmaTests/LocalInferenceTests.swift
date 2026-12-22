@@ -686,7 +686,7 @@ private final class MockLocalModelEngine: LocalModelEngine, @unchecked Sendable 
   init(
     installedModel: LocalModel? = nil,
     stream: @escaping StreamFactory = { _ in
-      AsyncThrowingStream { $0.finish() }
+      AsyncThrowingStream { $0.yield("Reply."); $0.finish() }
     }
   ) {
     storedModel = installedModel

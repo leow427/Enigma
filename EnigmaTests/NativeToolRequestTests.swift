@@ -1846,6 +1846,123 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertFalse(chat.messages.contains { $0.id == question.id })
     XCTAssertEqual(chat.messages.first?.turnKind, .messages)
     XCTAssertNil(chat.returnedEdit, "Nothing to send again")
+    XCTAssertEqual(chat.state, .idle, "The message went out: \"Try again\" would send it twice")
+  }
+
+  /// The same for a typed /messages turn, on its own path.
+  func testATypedMessagesTurnThatSentWithoutTextIsNotAFailure() async throws {
+    let runner = RecordingRunner()
+    let inference = NativeScriptedInference(steps: [
+      .call("send_message", #"{"recipient":"\#(MessagesFixture.aliceChat)","text":"hi"}"#), .text("")])
+    let chat = makeChat(inference: inference, messagesDatabase: MessagesDatabase(url: try MessagesFixture(directory: root).url),
+                        sendRunner: runner)
+    await chat.refreshInstalledModel()
+    chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+    try await waitUntil { chat.appleMessages.pendingSend != nil }
+    chat.appleMessages.answer(true)
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(runner.invocations.count, 1)
+    XCTAssertEqual(chat.state, .idle)
+  }
+
+  /// V1-5: Stop leaves the local server to the next request, and declines the open card at once.
+  func testStoppingAMessagesTurnKeepsTheServer() async throws {
+    let inference = NativeScriptedInference(steps: [
+      .call("send_message", #"{"recipient":"\#(MessagesFixture.aliceChat)","text":"hi"}"#)])
+    let chat = makeChat(inference: inference, messagesDatabase: MessagesDatabase(url: try MessagesFixture(directory: root).url),
+                        sendRunner: RecordingRunner())
+    await chat.refreshInstalledModel()
+    chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+    try await waitUntil { chat.appleMessages.pendingSend != nil }
+    let task = chat.stopStreaming()
+    XCTAssertNil(chat.appleMessages.pendingSend, "Stop declines at once")
+    await task?.value
+    let unloads = await inference.unloads
+    XCTAssertEqual(unloads, 0)
+  }
+
+  /// V1-14 on the native path: a stopped turn's cleanup leaves the next request's card open.
+  func testAStoppedNativeTurnsCleanupLeavesTheNextSendCardOpen() async throws {
+    let inference = NativeScriptedInference(steps: [.hang])
+    let chat = makeChat(inference: inference)
+    await chat.refreshInstalledModel()
+    chat.submitNative("Hi", route: Self.localRoute, plan: plan("Hi", chat: chat))
+    var requests = 0
+    while requests == 0 { requests = await inference.requests.count; try await Task.sleep(for: .milliseconds(5)) }
+    let approval = MessagesSendApproval(conversationName: nil, recipients: [.init(name: "Alice", handle: "+15550100")],
+                                        service: "iMessage", text: "hi", target: .iMessage("+15550100"))
+    let next = Task { await chat.appleMessages.confirm(approval) }
+    await chat.stopStreaming()?.value
+    XCTAssertNotNil(chat.appleMessages.pendingSend, "The next request's card stays")
+    chat.appleMessages.answer(true)
+    let approved = await next.value
+    XCTAssertTrue(approved)
+  }
+
+  /// V2-15: a weather card is an answer, so it isn't an error and a regenerated one replaces the old reply.
+  func testAReplyThatIsOnlyACardIsAnAnswer() async throws {
+    let weather = NativeScriptedInference.Step.call("get_weather", #"{"place":"Chicago","start_date":"2026-10-28"}"#)
+    let chat = makeChat(inference: NativeScriptedInference(steps: [weather, .text("Dry and mild."), weather, .text("")]))
+    chat.weatherLookup = FakeWeather()
+    chat.weatherGeocoder = FakeGeocoder((PlacesAndWeatherFixtures.chicago, "Chicago, Illinois, United States"))
+    await chat.refreshInstalledModel()
+    let prompt = "/search weather in Chicago tomorrow"
+    try await send(prompt, to: chat)
+    let old = try XCTUnwrap(chat.messages.last)
+    chat.resend(fromUserMessage: try XCTUnwrap(chat.messages.first?.id), send: { text, _ in
+      chat.submitNative(text, route: Self.localRoute, plan: self.plan(prompt, chat: chat))
+    })
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.state, .idle)
+    XCTAssertEqual(chat.messages.count, 2)
+    let new = try XCTUnwrap(chat.messages.last)
+    XCTAssertNotEqual(new.id, old.id, "The old reply isn't brought back")
+    XCTAssertEqual(new.weatherCards?.count, 1)
+  }
+
+  /// V1-4: a regenerated reply that only proposes an edit replaces the old one, even if it then fails.
+  func testRegeneratingIntoOnlyAProposalKeepsTheNewReply() async throws {
+    for last in [NativeScriptedInference.Step.text(""), .fail] {
+      let chat = makeChat(inference: NativeScriptedInference(steps: [
+        .call("propose_edit", #"{"text":"the fox"}"#), .text("Fixed."), .call("propose_edit", #"{"text":"The fox."}"#), last]))
+      await chat.refreshInstalledModel()
+      chat.startTemporaryChat(context: ConversationContext(sourceName: "Notes", text: "teh fox"))
+      try await send("fix this", to: chat)
+      let old = try XCTUnwrap(chat.messages.last?.id)
+      XCTAssertEqual(chat.selectionRevisions[old]?.text, "the fox")
+      chat.resend(fromUserMessage: try XCTUnwrap(chat.messages.first?.id), send: { text, _ in
+        chat.submitNative(text, route: Self.localRoute, plan: self.plan(text, chat: chat))
+      })
+      try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+      let new = try XCTUnwrap(chat.messages.last)
+      XCTAssertNotEqual(new.id, old, "\(last)")
+      XCTAssertEqual(chat.selectionRevisions[new.id]?.text, "The fox.", "\(last)")
+      XCTAssertEqual(chat.messages.count, 2, "\(last)")
+    }
+  }
+
+  func testTextAfterATranslationStartsANewParagraph() async throws {
+    let provider = NativeToolProvider(steps: [[.call("propose_translation", #"{"text":"hello","language":"English"}"#),
+                                               .token("\n"), .token("Note: informal.")]])
+    let chat = makeChat(cloud: provider)
+    await chat.refreshInstalledModel()
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Notes", text: "hola"))
+    try await send("/translate", to: chat, route: Self.cloudRoute)
+    XCTAssertEqual(chat.messages.last?.content, "hello\n\nNote: informal.")
+  }
+
+  /// V2-15: a File Mode turn that wrote nothing and changed nothing has no answer to show.
+  func testAFileTurnWithNeitherTextNorChangesFails() async throws {
+    let project = root.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    try Data("Hello".utf8).write(to: project.appendingPathComponent("hello.txt"))
+    let files = FileModeCoordinator(picker: NativeTestPicker(urls: [project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let chat = makeChat(files: files, fileCodex: CodexSubscriptionClient(transport: SilentCodexTransport()))
+    await chat.refreshInstalledModel()
+    await files.activate(from: .menu)
+    chat.submitFiles("What does hello.txt say?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-5.6-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.state, .failed(ReplyEndingError.empty.localizedDescription))
   }
 
   func testRestartIsNotShownAsStop() async throws {
@@ -2171,11 +2288,82 @@ final class NativeToolRequestTests: XCTestCase {
     try await send("/translate", to: chat)
     let reply = try XCTUnwrap(chat.messages.last)
     XCTAssertNil(chat.selectionRevisions[reply.id])
-    XCTAssertEqual(reply.content, "Here it is in English:\n\nhello")
+    XCTAssertEqual(reply.content, "hello\n\nHere it is in English:")
     let requests = await inference.requests
     XCTAssertFalse(requests[0].tools.contains("propose_edit"))
     let required = await inference.requiredTools
     XCTAssertEqual(required.first, "propose_translation")
+  }
+
+  /// The model's next step can take as long as the translation did.
+  func testTranslationShowsBeforeTheModelsNextStep() async throws {
+    let inference = NativeScriptedInference(steps: [.call("propose_translation", #"{"text":"hello","language":"English"}"#), .hang])
+    let chat = makeChat(inference: inference)
+    await chat.refreshInstalledModel()
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Notes", text: "hola"))
+    chat.submitNative("/translate", route: Self.localRoute, plan: plan("/translate", chat: chat))
+    try await waitUntil { chat.messages.last?.content == "hello" }
+    XCTAssertNotNil(chat.activeRequest, "Still running")
+    await chat.stopStreaming()?.value
+    XCTAssertEqual(chat.messages.last?.content, "hello")
+  }
+
+  func testAReplyThatIsOnlyAProposalIsAnAnswer() async throws {
+    for (call, arguments, shown) in [("propose_edit", #"{"text":"the fox"}"#, "Revision ready."),
+                                     ("propose_translation", #"{"text":"the fox","language":"English"}"#, "the fox")] {
+      let inference = NativeScriptedInference(steps: [.call(call, arguments), .text(" \n")])
+      let chat = makeChat(inference: inference)
+      await chat.refreshInstalledModel()
+      chat.startTemporaryChat(context: ConversationContext(sourceName: "Notes", text: "teh fox"))
+      try await send("fix this", to: chat)
+      let reply = try XCTUnwrap(chat.messages.last)
+      XCTAssertEqual(chat.state, .idle, call)
+      XCTAssertEqual(chat.selectionDisplayMessage(reply).content, shown, call)
+      XCTAssertEqual(reply.activity?.phase, .completed, call)
+    }
+  }
+
+  /// A failure after the proposal keeps it, but nobody is looking at the selection now.
+  func testAProposalSurvivesALaterErrorAndDoesNotPasteItself() async throws {
+    let pastes = LockedStrings()
+    let inference = NativeScriptedInference(steps: [.call("propose_edit", #"{"text":"the fox"}"#), .fail])
+    let chat = makeChat(inference: inference, replace: { pastes.append($0) })
+    chat.selectionEditingSettings.automaticallyReplace = true
+    await chat.refreshInstalledModel()
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Notes", text: "teh fox"))
+    try await send("/edit fix the typo", to: chat)
+    guard case .failed = chat.state else { return XCTFail("The error shows") }
+    let revision = try XCTUnwrap(chat.selectionRevisions[try XCTUnwrap(chat.messages.last?.id)])
+    XCTAssertEqual(revision.text, "the fox")
+    XCTAssertFalse(revision.automatic)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(pastes.values.isEmpty)
+  }
+
+  func testAnEmptyReplyFailsOnLocalAndCloudRoutesAndPutsTheOldOneBack() async throws {
+    let inference = NativeScriptedInference(steps: [.text("Old."), .text("")])
+    let provider = NativeToolProvider(steps: [[.token("  ")]])
+    let chat = makeChat(inference: inference, cloud: provider)
+    await chat.refreshInstalledModel()
+    try await send("Hi", to: chat)
+    let old = chat.messages
+    let empty = LocalChatViewModel.State.failed(ReplyEndingError.empty.localizedDescription)
+    for route in [Self.localRoute, Self.cloudRoute] {
+      chat.resend(fromUserMessage: try XCTUnwrap(chat.messages.first?.id), send: { prompt, _ in
+        chat.submitNative(prompt, route: route, plan: self.plan(prompt, chat: chat))
+      })
+      try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+      XCTAssertEqual(chat.state, empty, route.providerID)
+      XCTAssertEqual(chat.messages, old, route.providerID)
+    }
+  }
+
+  /// The local server went to other work: the user didn't stop this reply, so it says so.
+  func testACancellationNobodyAskedForIsAFailure() async throws {
+    let chat = makeChat(inference: NativeScriptedInference(steps: [.cancelled]))
+    await chat.refreshInstalledModel()
+    try await send("Hi", to: chat)
+    XCTAssertEqual(chat.state, .failed(ReplyEndingError.interrupted.localizedDescription))
   }
 
   func testLongLocalHistoryIsTrimmedBeforeTheLoop() async throws {
@@ -2452,8 +2640,8 @@ actor NativeTestEngine: LocalModelEngine {
 
 /// A local tool runtime that answers each streamed step from a script, shared across requests.
 actor NativeScriptedInference: LocalToolInference {
-  /// `hang` waits until the request is stopped.
-  enum Step: Sendable { case text(String), call(String, String), hang }
+  /// `hang` waits until the request is stopped; `cancelled` ends as if the server had gone to other work.
+  enum Step: Sendable { case text(String), call(String, String), hang, fail, cancelled }
   struct Request: Sendable { let messages: [AgentInferenceMessage]; let tools: [String] }
 
   private var steps: [Step]
@@ -2528,6 +2716,8 @@ actor NativeScriptedInference: LocalToolInference {
     switch steps.removeFirst() {
     case .text(let text): return AgentInferenceMessage(role: "assistant", content: text)
     case .hang: return AgentInferenceMessage(role: "assistant", content: nil)
+    case .fail: throw AgentToolError.invalidResponse("The model failed.")
+    case .cancelled: throw CancellationError()
     case .call(let name, let arguments):
       return AgentInferenceMessage(role: "assistant", content: nil,
         toolCalls: [AgentToolCall(id: "c", function: .init(name: name, arguments: arguments))])
@@ -2632,5 +2822,34 @@ final class BraveLikeProvider: WebSearchProvider, @unchecked Sendable {
   func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] {
     sizes.append(request.maximumTokens)
     return WebSearchExcerpts.fitted(results, maximumTokens: max(BraveSearchClient.minimumTokens, request.maximumTokens))
+  }
+}
+
+/// A Codex turn that completes without a word.
+private actor SilentCodexTransport: CodexRPCTransport {
+  private var observers: [AsyncThrowingStream<CodexNotification, Error>.Continuation] = []
+  func request(_ method: String, params: CodexValue) async throws -> CodexValue {
+    switch method {
+    case "account/read": return .object(["account": .object(["type": .string("chatgpt"), "planType": .string("plus")])])
+    case "thread/start": return .object(["thread": .object(["id": .string("thread-one")])])
+    case "turn/start":
+      Task {
+        try? await Task.sleep(for: .milliseconds(50))
+        for o in observers {
+          o.yield(CodexNotification(method: "turn/completed", params: .object(["threadId": .string("thread-one"),
+            "turn": .object(["id": .string("turn-one"), "status": .string("completed")])])))
+        }
+      }
+      return .object(["turn": .object(["id": .string("turn-one")])])
+    default: return .object([:])
+    }
+  }
+  func prepareFileMode() async throws {}
+  func setFileHandler(threadID: String, handler: CodexServerRequestHandler?) async throws {}
+  func disconnect() async {}
+  func notifications() async throws -> CodexNotificationSubscription {
+    let (stream, continuation) = AsyncThrowingStream<CodexNotification, Error>.makeStream()
+    observers.append(continuation)
+    return CodexNotificationSubscription(stream: stream) { continuation.finish() }
   }
 }

@@ -95,7 +95,8 @@ struct LocalToolStreamAssembler {
 
   /// The finished message. A stream that never finished (cut, or still mid-call) throws.
   /// As on plain turns, an answer that reaches the output limit simply ends there; a call
-  /// it cut off never runs.
+  /// it cut off never runs. One with neither text nor a call can still end a turn that proposed a
+  /// revision; whether the whole reply is empty is the chat's to say (`finishGeneration`).
   func finish() throws -> AgentInferenceMessage {
     guard let finishReason else { throw CloudProviderError.streamEndedUnexpectedly }
     guard ["stop", "tool_calls", "length"].contains(finishReason) else {
@@ -110,9 +111,6 @@ struct LocalToolStreamAssembler {
         throw AgentToolError.invalidResponse("The local model sent a tool call without a name. Nothing from that reply was run.")
       }
       return AgentToolCall(id: call.id ?? "call\(index)", function: .init(name: call.name, arguments: call.arguments))
-    }
-    guard !content.isEmpty || !toolCalls.isEmpty else {
-      throw AgentToolError.invalidResponse("The local model returned an empty reply. Try again.")
     }
     return AgentInferenceMessage(role: "assistant", content: content.isEmpty ? nil : content,
                                  toolCalls: toolCalls.isEmpty ? nil : toolCalls)

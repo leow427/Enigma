@@ -17,6 +17,8 @@ final class MessagesCoordinator: ObservableObject {
   @Published private(set) var cloudDisclosure: CloudProviderID?
   private var disclosedPrompt: String?
   private var continuation: CheckedContinuation<Bool, Never>?
+  /// The open question, so a late cancellation can't answer the next one.
+  private var questionID: UUID?
   private let defaults: UserDefaults
   private static let disclosedProvidersKey = "messages.cloudDisclosedProviders"
 
@@ -25,17 +27,24 @@ final class MessagesCoordinator: ObservableObject {
   /// Suspends the tool call until the user answers. Stop, a new chat, or cancellation declines.
   func confirm(_ approval: MessagesSendApproval) async -> Bool {
     guard continuation == nil, !Task.isCancelled else { return false }
+    let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         pendingSend = approval
         self.continuation = continuation
+        questionID = id
       }
-    } onCancel: { Task { @MainActor [weak self] in self?.answer(false) } }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        if self?.questionID == id { self?.answer(false) }
+      }
+    }
   }
 
   func answer(_ approved: Bool) {
     let continuation = continuation
     self.continuation = nil
+    questionID = nil
     pendingSend = nil
     continuation?.resume(returning: approved)
   }

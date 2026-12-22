@@ -1172,6 +1172,24 @@ final class MessagesCoordinatorTests: XCTestCase {
       text: "Hi", target: .chat("c"))
   }
 
+  /// V1-14: a cancellation that lands late must not decline the next request's card.
+  func testALateCancellationLeavesTheNextCardOpen() async {
+    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let first = Task { await coordinator.confirm(approval()) }
+    while coordinator.pendingSend == nil { await Task.yield() }
+    // Queued before the cancellation's own answer, so its card opens first.
+    let second = Task { await coordinator.confirm(approval()) }
+    coordinator.answer(false)
+    first.cancel()
+    let declined = await first.value
+    XCTAssertFalse(declined)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertNotNil(coordinator.pendingSend, "The next request's card stays")
+    coordinator.answer(true)
+    let approved = await second.value
+    XCTAssertTrue(approved)
+  }
+
   func testApprovalResolvesOnlyFromTheUsersAnswer() async {
     let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
     let pending = Task { await coordinator.confirm(approval()) }
