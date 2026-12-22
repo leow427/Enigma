@@ -44,7 +44,9 @@ notes.md" or "Summarize what this project does".
   **/messages**. Attaching files removes **/search** from the draft and any
   attached screenshot. **/think** works as usual, and **/translate** makes the
   request read-only. See [Slash commands](Slash-Commands.md).
-- File Mode never searches the web.
+- File Mode never searches the web. In a chat that used your files on this Mac, the
+  first web search, places lookup or weather check in a later message asks before
+  it goes out; **Allow** covers the rest of that chat.
 
 ## Local, Auto and Cloud
 

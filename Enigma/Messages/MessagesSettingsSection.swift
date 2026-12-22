@@ -25,7 +25,9 @@ struct MessagesSettingsSection: View {
     case .weatherAfterMessages: "Check the weather after reading messages"
     case .shareMessageText: "Send text from your messages · \(destination)"
     case .shareLocation: "Share your location with web search · \(grant.provider?.shortName ?? "")"
-    case .providerSearchAfterMessages: "Let \(grant.provider?.shortName ?? "a provider") search the web after reading messages"
+    case .providerSearchAfterMessages: "Let \(grant.provider?.shortName ?? "a provider") search the web in chats with your messages, contacts or files"
+    // Never saved: its card offers no Always.
+    case .lookUpAfterFiles: "Look things up after using files"
     }
   }
 

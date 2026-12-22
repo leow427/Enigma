@@ -170,9 +170,128 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       input: nil, interactive: true)
     for await _ in process.output {}
     try await process.waitForExit()
-    XCTAssertThrowsError(try process.send(.object(["type": .string("user")]))) {
-      XCTAssertEqual($0 as? ClaudeCodeError, .exited(3, "bad flag"), "Not a file-saving error: \($0)")
+    await assertThrows(.exited(3, "bad flag")) { try await process.send(.object(["type": .string("user")])) }
+  }
+
+  /// The program chosen as Claude Code may never answer, such as an app that just opens.
+  func testAHungSignInCheckTimesOutAndCanBeCancelled() async throws {
+    let root = try temporaryDirectory()
+    let script = """
+      #!/bin/sh
+      trap '' TERM
+      /bin/sleep 8
+      """
+    let slow = try client(root: root, name: "slow", statusTimeout: .milliseconds(200), script: script)
+    let start = ContinuousClock.now
+    await assertThrows(.timedOut) { _ = try await slow.account() }
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+
+    let patient = try client(root: root, name: "patient", script: script)
+    let check = Task { try await patient.account() }
+    try await Task.sleep(for: .milliseconds(200))
+    let cancelled = ContinuousClock.now
+    check.cancel()
+    let result = await check.result
+    XCTAssertThrowsError(try result.get())
+    XCTAssertLessThan(ContinuousClock.now - cancelled, .seconds(3))
+  }
+
+  func testStopEndsAWriteTheCLIIsNotReading() async throws {
+    let root = try temporaryDirectory()
+    let process = try ClaudeCodeProcess(executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["10"],
+      environment: [:], currentDirectory: root, input: nil, interactive: true)
+    let write = Task { try await process.send(.object(["text": .string(String(repeating: "a", count: 1_000_000))])) }
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertTrue(process.isRunning)
+    let start = ContinuousClock.now
+    write.cancel()
+    let result = await write.result
+    XCTAssertThrowsError(try result.get())
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+    let deadline = start.advanced(by: .seconds(4))
+    while process.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(process.isRunning)
+  }
+
+  /// "Reconnecting…" ends as the next response starts, though the model may think for a while first.
+  func testReconnectingEndsBeforeTheModelsNextThinking() async throws {
+    let lines = [
+      #"{"type":"system","subtype":"init","tools":[]}"#,
+      #"{"type":"system","subtype":"api_retry","attempt":1}"#,
+      #"{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fine."}}}"#,
+      #"{"type":"result","subtype":"success","is_error":false,"result":"Fine."}"#,
+    ]
+    let client = try client(root: try temporaryDirectory(), script: """
+      #!/bin/sh
+      \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
+      exec /bin/sleep 10
+      """)
+    let expected: [ChatEvent] = [.activity(.phase(.reconnecting)), .activity(.phase(.thinking)), .token("Fine."), .completed]
+    let plain = try await events(client.stream(request()))
+    XCTAssertEqual(plain, expected)
+    let tools = try await events(client.stream(request(), toolbox: SampleToolbox()))
+    XCTAssertEqual(tools, expected)
+  }
+
+  /// Claude's own search is a break too: what comes after it is a new paragraph.
+  func testTextAroundClaudesOwnSearchIsSeparateParagraphs() async throws {
+    let lines = [
+      #"{"type":"system","subtype":"init","tools":["WebSearch","mcp__enigma__lookup"]}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"See https://a.example/page"}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu-1","name":"WebSearch","input":{}}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"More follows."}}}"#,
+      #"{"type":"result","subtype":"success","is_error":false,"result":"More follows."}"#,
+    ]
+    let client = try client(root: try temporaryDirectory(), script: """
+      #!/bin/sh
+      \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
+      exec /bin/sleep 10
+      """)
+    let received = try await events(client.stream(searchRequest(), toolbox: RecordingToolbox()))
+    let reply = received.compactMap { if case .token(let text) = $0 { text } else { nil } }.joined()
+    XCTAssertEqual(reply, "See https://a.example/page\n\nMore follows.")
+  }
+
+  func testAChildThatIgnoresTerminationIsKilled() async throws {
+    let root = try temporaryDirectory()
+    let ready = root.appending(path: "ready")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "trap '' TERM; echo $$ > '\(ready.path)'; i=0; while [ $i -lt 100 ]; do /bin/sleep 0.1; i=$((i + 1)); done"]
+    try process.run()
+    _ = try await waitForPID(at: ready)
+    process.terminateThenKill(after: .milliseconds(300))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+    while process.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(process.isRunning)
+  }
+
+  func testTextAroundAToolCallIsSeparateParagraphsAndARetryShows() async throws {
+    let root = try temporaryDirectory()
+    func text(_ value: String) -> String {
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\#(value)"}}}"#
     }
+    let lines = [
+      text("Let me "), text("check."),
+      #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"mcp__enigma__lookup","input":{}}}}"#,
+      #"{"type":"system","subtype":"api_retry","attempt":1}"#,
+      text("The weather"), text(" is fine."),
+      #"{"type":"result","subtype":"success","is_error":false,"result":"The weather is fine."}"#,
+    ]
+    let output = root.appending(path: "output.jsonl")
+    try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: output)
+    let client = try client(root: root, script: """
+      #!/bin/sh
+      /bin/cat '\(output.path)'
+      exec /bin/sleep 10
+      """)
+    let received = try await events(client.stream(request(), toolbox: SampleToolbox()))
+    let reply = received.compactMap { if case .token(let text) = $0 { text } else { nil } }.joined()
+    XCTAssertEqual(reply, "Let me check.\n\nThe weather is fine.")
+    let retry = try XCTUnwrap(received.firstIndex(of: .activity(.phase(.reconnecting))))
+    XCTAssertEqual(received[retry + 1], .activity(.phase(.generating)), "The next text ends it")
   }
 
   func testClosedInputReportsTheCLIsExitWhenItFollows() async throws {
@@ -182,7 +301,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       currentDirectory: root, input: nil, interactive: true)
     var sendError: ClaudeCodeError?
     for _ in 0..<50 where sendError == nil {
-      do { try process.send(.object(["type": .string("user")])) } catch { sendError = error as? ClaudeCodeError }
+      do { try await process.send(.object(["type": .string("user")])) } catch { sendError = error as? ClaudeCodeError }
       if sendError == nil { try await Task.sleep(for: .milliseconds(10)) }
     }
     XCTAssertEqual(sendError, .inputClosed, "Still running when the write fails")
@@ -657,13 +776,14 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   // MARK: - Helpers
 
   private func client(
-    root: URL, name: String = "fake-claude", effort: ClaudeCodeEffort = .automatic, script: String
+    root: URL, name: String = "fake-claude", effort: ClaudeCodeEffort = .automatic, statusTimeout: Duration = .seconds(10),
+    script: String
   ) throws -> ClaudeCodeSubscriptionClient {
     let executable = root.appending(path: name)
     try Data(script.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     let runtime = ClaudeCodeRuntime(directory: root.appending(path: "runtime-\(name)"), executable: { executable })
-    return ClaudeCodeSubscriptionClient(runtime: runtime, effort: { effort }, statusTimeout: .seconds(10))
+    return ClaudeCodeSubscriptionClient(runtime: runtime, effort: { effort }, statusTimeout: statusTimeout)
   }
 
   private func request(modelID: String = "sonnet", latest: String = "Latest question") -> ChatRequest {
@@ -872,6 +992,7 @@ extension ClaudeCodeSubscriptionTests {
         WebSearchSource(title: "untitled.example", url: URL(string: "https://untitled.example/page")!),
       ]),
       .searchResults([]),
+      .toolStarted,
     ])
   }
 
@@ -1014,7 +1135,7 @@ extension ClaudeCodeSubscriptionTests {
     }
     let found = [WebSearchSource(title: "Found", url: URL(string: "https://example.com/found")!)]
     XCTAssertEqual(received, [
-      .activity(.phase(.searching)), .activity(.sourcesDiscovered(found)), .token("Partly "),
+      .activity(.phase(.searching)), .activity(.sourcesDiscovered(found)), .token("Partly"),
       .activity(.sourcesSelected(found)),
     ])
   }
@@ -1056,7 +1177,8 @@ extension ClaudeCodeSubscriptionTests {
       exec /bin/sleep 10
       """)
     let received = try await events(client.stream(searchRequest(), toolbox: RecordingToolbox()))
-    XCTAssertEqual(received, [.token("Hello "), .token("there"), .completed])
+    // Trailing space waits for the text after it, as on the API-key routes.
+    XCTAssertEqual(received, [.token("Hello"), .token(" there"), .completed])
   }
 
   private func searchRequest() -> ChatRequest {

@@ -221,12 +221,13 @@ struct WeatherTool: AgentToolbox {
   }
 
   /// What the model reads beside the forecast: the card already shows the figures.
-  static func cardNote(_ card: WeatherCardModel?, forecast: WeatherForecast) -> String {
+  static func cardNote(_ card: WeatherCardModel?, days: WeatherDays, forecast: WeatherForecast) -> String {
+    let dates = forecast.daily.time
     guard let card else {
-      let dates = forecast.daily.time
       return "No weather card is shown: those dates are outside the forecast, which covers \(dates.first ?? "") to \(dates.last ?? "")."
     }
-    return "A weather card above your reply already shows the figures for \(card.place), \(card.caption.replacingOccurrences(of: " · ", with: ", ")). Write a short, friendly description under it: what it's like, and what to bring or plan for. Don't recite every figure."
+    let end = days.runPast(dates) ? " The forecast ends on \(dates.last ?? ""), so the later days asked about aren't known: say so." : ""
+    return "A weather card above your reply already shows the figures for \(card.fullPlace), \(card.caption.replacingOccurrences(of: " · ", with: ", ")). Write a short, friendly description under it: what it's like, and what to bring or plan for. Don't recite every figure." + end
   }
 
   private struct Answer: Encodable {
@@ -270,10 +271,10 @@ struct WeatherTool: AgentToolbox {
       try Task.checkCancellation()
       await onSources([WeatherLookup.source])
       let moment = now()
-      let card = WeatherCardModel(forecast: forecast, placeName: placeName, days: days, now: moment)
+      let card = WeatherCardModel(forecast: forecast, placeName: placeName, isNamed: near == nil, days: days, now: moment)
       if let card { await onCard(card) }
       let report = WeatherLookup.report(forecast, placeName: placeName, now: moment)
-      return AgentToolResult(text: PlacesAndWeatherTools.json(Answer(card: Self.cardNote(card, forecast: forecast),
+      return AgentToolResult(text: PlacesAndWeatherTools.json(Answer(card: Self.cardNote(card, days: days, forecast: forecast),
                                                                      forecast: report)), success: true)
     } catch is CancellationError {
       return PlacesAndWeatherTools.stopped

@@ -191,10 +191,13 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       try Task.checkCancellation()
       let moment = now()
       var result = WeatherLookup.excerpt(forecast, placeName: name, now: moment)
-      if let card = WeatherCardModel(forecast: forecast, placeName: name, days: request.weatherDays, now: moment) {
-        // As get_weather tells capable models: the card shows the figures, so the reply needn't recite them.
+      let card = WeatherCardModel(forecast: forecast, placeName: name, isNamed: request.coordinate == nil, days: request.weatherDays,
+                                  now: moment)
+      if card != nil || request.weatherDays.runPast(forecast.daily.time) {
+        // As get_weather tells capable models: the card shows the figures, so the reply needn't recite
+        // them, or the days asked for are past the forecast.
         var lines = result.snippets.joined(separator: "\n").components(separatedBy: "\n")
-        lines.insert(WeatherTool.cardNote(card, forecast: forecast), at: min(1, lines.count))
+        lines.insert(WeatherTool.cardNote(card, days: request.weatherDays, forecast: forecast), at: min(1, lines.count))
         result = WebSearchResult(source: result.source, snippets: [lines.joined(separator: "\n")], site: result.site,
                                  kind: result.kind, weatherCard: card)
       }

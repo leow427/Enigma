@@ -255,7 +255,8 @@ leaves the chat exactly as it was.
 Each reply has a monospace status line that opens into its activity. While a
 request runs it shows the current step, such as **Analyzing query…**,
 **Searching…**, **Reading sources (3)…**, **Thinking…** or **Generating
-response…**. When it ends it reads **Activity**, **Stopped** or **Request
+response…**, or **Reconnecting…** while ChatGPT or Claude Code tries a lost
+connection again. When it ends it reads **Activity**, **Stopped** or **Request
 failed**, with the source count if web search was used.
 
 On a model that chooses its own tools, the status line also shows each tool as
@@ -287,8 +288,8 @@ listed source means its excerpt was sent, not that the full page was read.
 
 On a model that chooses its own tools, a reply can pause on a card in the chat
 before a tool reads private data: **Allow reading your chat with ‹name›?**,
-**Search all your messages for “‹query›”?**, or, once message text is in the
-chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
+**Search all your messages for “‹query›”?**, or, once message text, names or
+numbers of people you know, or your files on this Mac are in the chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
 you?** or **Check the weather for ‹place›?**, or **Let ‹provider› search the web
 in this chat?** (ChatGPT's or Claude Code's own search). The detail line says
 where the data goes (**It stays on this Mac.**, **It will be sent to ‹company›.**,
