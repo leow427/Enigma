@@ -367,14 +367,6 @@ final class ChatTitleTests: XCTestCase {
     return chat
   }
 
-  private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(5))
-    }
-  }
-
   private func reply(_ chat: LocalChatViewModel, _ prompt: String) async throws {
     let count = chat.messages.count
     chat.submit(prompt)

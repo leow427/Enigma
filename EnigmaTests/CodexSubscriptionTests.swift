@@ -1070,15 +1070,6 @@ final class CodexSubscriptionTests: XCTestCase {
     )
   }
 
-  @MainActor
-  private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
   private func request(modelID: String = "model-one") -> ChatRequest {
     ChatRequest(sessionID: UUID(), messages: [
       ChatMessage(role: .user, content: "Previous question"),

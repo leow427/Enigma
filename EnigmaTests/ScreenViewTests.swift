@@ -31,7 +31,6 @@ final class ScreenViewTests: XCTestCase {
     let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: bitmap)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Slash-Commands.png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = "Slash command suggestions"
     attachment.lifetime = .keepAlways
@@ -73,7 +72,6 @@ final class ScreenViewTests: XCTestCase {
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-      try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Markdown-\(appearance == .ink ? "dark" : "light").png"))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
       attachment.name = "Markdown response"
       attachment.lifetime = .keepAlways
@@ -109,7 +107,6 @@ final class ScreenViewTests: XCTestCase {
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-      try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Settings-\(destination.rawValue).png"))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
       attachment.name = "Settings · \(destination.title)"
       attachment.lifetime = .keepAlways
@@ -136,7 +133,6 @@ final class ScreenViewTests: XCTestCase {
     let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: bitmap)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Bubbles.png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = "Chat bubbles and sent attachments"
     attachment.lifetime = .keepAlways
@@ -369,7 +365,6 @@ final class ScreenViewTests: XCTestCase {
     renderer.scale = 2
     let image = try XCTUnwrap(renderer.cgImage)
     let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Sent-Image-Previews.png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = "Sent image thumbnails above message text"
     attachment.lifetime = .keepAlways
@@ -528,8 +523,6 @@ final class ScreenViewTests: XCTestCase {
       try await verifyActivityExpansion(in: view, chat: chat)
     }
     if searchEnabled {
-      let png = try Data(contentsOf: URL(fileURLWithPath: "/tmp/AI-Spotlight-Panel-reply.png"))
-      try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Screen-Search.png"))
       // The chat's own list: the scroll view whose content follows the end of the chat.
       let scroll = try XCTUnwrap(descendants(view).compactMap { $0 as? NSScrollView }
         .first { descendants($0).contains { $0 is ConversationScrollObserver.ObserverView } })
@@ -642,7 +635,6 @@ final class ScreenViewTests: XCTestCase {
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-      try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Window-\(Int(size.width)).png"))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
       attachment.name = "Main window \(Int(size.width))"
       attachment.lifetime = .keepAlways
@@ -676,7 +668,6 @@ final class ScreenViewTests: XCTestCase {
         menuPNG = try XCTUnwrap(menuBitmap.representation(using: .png, properties: [:]))
       } while !menuText.contains("search the web") && ContinuousClock.now < deadline
       XCTAssertTrue(menuText.contains("search the web"), "Suggestions must be visibly rendered, search first, with no key: \(menuText)")
-      try menuPNG.write(to: URL(fileURLWithPath: "/tmp/Enigma-Slash-Commands-\(Int(size.width)).png"))
       let menuAttachment = XCTAttachment(data: menuPNG, uniformTypeIdentifier: "public.png")
       menuAttachment.name = "Enigma slash commands \(Int(size.width))"
       menuAttachment.lifetime = .keepAlways
@@ -704,7 +695,6 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertEqual(screen.draft, "Preserve this draft while toggling history")
     XCTAssertEqual(chat.selectedSessionID, session)
     let hiddenPNG = try XCTUnwrap(hiddenBitmap.representation(using: .png, properties: [:]))
-    try hiddenPNG.write(to: URL(fileURLWithPath: "/tmp/Enigma-Hidden-Sidebar.png"))
     let hiddenAttachment = XCTAttachment(data: hiddenPNG, uniformTypeIdentifier: "public.png")
     hiddenAttachment.name = "Hidden history with accessible Help"
     hiddenAttachment.lifetime = .keepAlways
@@ -822,7 +812,6 @@ final class ScreenViewTests: XCTestCase {
     } while !expectedLabels.allSatisfy(text.contains) && ContinuousClock.now < deadline
     for label in expectedLabels { XCTAssertTrue(text.contains(label), "Expected \(label): \(text)") }
     XCTAssertEqual(chat.messages.last?.activity?.sources, [PanelSearch.source])
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Activity-App.png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = "Live activity in the app"
     attachment.lifetime = .keepAlways
@@ -912,7 +901,6 @@ final class ScreenViewTests: XCTestCase {
     if state == "loading" || state == "reply" {
       XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Stop response", in: view), "Stop is offered during \(state)")
     }
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Panel-\(state).png"))
     let rendered = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     rendered.name = "Screen panel · \(state)"
     rendered.lifetime = .keepAlways
@@ -1682,7 +1670,6 @@ final class ScreenViewTests: XCTestCase {
     view.cacheDisplay(in: view.bounds, to: bitmap)
     if let name {
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-      try png.write(to: URL(fileURLWithPath: "/tmp/Enigma-\(name).png"))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
       attachment.name = name
       attachment.lifetime = .keepAlways

@@ -980,7 +980,6 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertLessThan(host.frame.height, 440)
     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)
-    try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/selection-revision-card.png"))
   }
 
   func testChangedWordsAreMarkedUntilMostOfThemChanged() {
@@ -2452,7 +2451,6 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertLessThan(host.frame.height, 160)
     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)
-    try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/selection-context-card.png"))
   }
 }
 

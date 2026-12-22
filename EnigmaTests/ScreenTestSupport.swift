@@ -69,29 +69,3 @@ final class ScreenTestTransport: CloudNetworkTransport, @unchecked Sendable {
     return operation()
   }
 }
-
-private final class CloudCancellationProbe: @unchecked Sendable {
-  private let lock = NSLock()
-  private var recorded = false
-
-  var wasRecorded: Bool { access { recorded } }
-
-  func record() {
-    access { recorded = true }
-  }
-
-  private func access<T>(_ operation: () -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return operation()
-  }
-}
-
-private struct ContextCompletionProvider: ChatProvider {
-  let onRequest: @Sendable (ChatRequest) -> Void
-
-  func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
-    onRequest(request)
-    return AsyncThrowingStream { $0.yield(.completed); $0.finish() }
-  }
-}

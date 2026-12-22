@@ -1555,7 +1555,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     tour.press()
     try await waitForUI("the line selected", in: view) { tour.scene.phase == .selected && tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the real panel under the selection", in: view) {
       controller.isSelectionComposer && window.isVisible && window.frame.height < 200
@@ -1577,9 +1577,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(300))
     XCTAssertTrue(controller.isSelectionComposer, "⌘O doesn't move the tour's chat early")
     let editor = try XCTUnwrap(composerEditor(in: view))
-    // With Reduce Motion on (as on CI) the panel and typing are instant, so
-    // wait out the tour's 0.25 s between presses or it drops this Return.
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
       isARepeat: false, keyCode: 36)))
@@ -1607,7 +1605,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       tour.scene.phase == .replaced && window.isVisible && tour.beat == .finished
         && fixture.chat.selectionRevisions.values.first?.status == .sent
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the next stop back in the window", in: view) { tour.stop == .permissions && window.isVisible }
   }
@@ -1624,7 +1622,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     addTeardownBlock { @MainActor in tour.end() }
     tour.go(.ask)
     try await waitForUI("the first question typed", in: host.view, timeout: .seconds(10)) { tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the reply playing", in: host.view, timeout: .seconds(5)) {
       tour.beat == .playing && fixture.chat.isBusy
@@ -1646,7 +1644,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     tour.go(try XCTUnwrap(GuidedTour.Stop.allCases.first { $0.steps.last?.kind == .approve }))
     while let step = tour.currentStep, step.kind != .approve { tour.stepFinished() }
     XCTAssertEqual(tour.beat, .ready)
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the stop finished", in: host.view) { tour.beat == .finished }
   }
@@ -1661,7 +1659,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     addTeardownBlock { @MainActor in tour.end() }
     tour.go(.code)
     try await waitForUI("the coding question typed", in: host.view, timeout: .seconds(10)) { tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the one-phase reply thinking", in: host.view, timeout: .seconds(5)) {
       tour.beat == .playing && fixture.chat.isBusy
@@ -1719,7 +1717,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let before = fixture.chat.historySessions.map(\.id)
     tour.go(.ask)
     try await waitForUI("the first question typed", in: host.view, timeout: .seconds(10)) { tour.beat == .ready }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the first demo answered", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 1 && !fixture.chat.isBusy
@@ -1799,12 +1797,12 @@ final class EnigmaMainWindowTests: XCTestCase {
     let button = try XCTUnwrap(host.marker("Tour next"))
     let frame = button.convert(button.bounds, to: nil)
     XCTAssertGreaterThanOrEqual(frame.minX, size.width - GuidedTourPlacement.railWidth, "The card is in the rail")
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     try await clickTestControl("Tour next", in: host.view)
     try await waitForUI("the button took the first step", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 1 && tour.beat == .ready
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     let editor = try XCTUnwrap(composerEditor(in: host.view))
     editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
@@ -1894,12 +1892,12 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the second question typed", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 1 && tour.beat == .ready
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     tour.press()
     try await waitForUI("the approval card, waiting", in: host.view, timeout: .seconds(10)) {
       host.shows("Send") && host.shows("Don't Send") && tour.currentStep?.kind == .approve && tour.beat == .ready
     }
-    try await Task.sleep(for: .milliseconds(300))
+    tour.letTheNextPressCount()
     let editor = try XCTUnwrap(composerEditor(in: host.view))
     editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",

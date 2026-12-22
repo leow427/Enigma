@@ -67,6 +67,25 @@ func waitForOpenMenuToTakeFocus(in hostingView: NSView, file: StaticString = #fi
   }
 }
 
+/// Waits for something that no view shows; for a view, `waitForUI` lays it out as well.
+@MainActor
+func waitUntil(_ condition: @MainActor () -> Bool, timeout: Duration = .seconds(10),
+               file: StaticString = #filePath, line: UInt = #line) async throws {
+  let deadline = ContinuousClock.now + timeout
+  while !condition() {
+    guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+}
+
+extension GuidedTour {
+  /// Moves the tour's clock past the quarter second in which it ignores a second press.
+  func letTheNextPressCount() {
+    let before = now
+    now = { before().addingTimeInterval(0.3) }
+  }
+}
+
 /// Whether a click on test control `name` would reach it rather than a view
 /// drawn over it, such as the composer while the chat list scrolls to its end.
 @MainActor
