@@ -1681,6 +1681,7 @@ final class EnigmaConversationTests: XCTestCase {
     try await clickTestControl("Use Codex", in: card.view)
     XCTAssertEqual(codex, 1)
     try await clickTestControl("Review file changes", in: card.view)
+    try await waitForUI("the review", in: card.view) { files.review != nil }
     XCTAssertEqual(files.review?.id, files.visibleChanges.first?.id)
     try await clickTestControl("Undo file changes", in: card.view)
     try await waitForUI("the undo", in: card.view) { files.changes.isEmpty && !files.isWorking }
@@ -1720,6 +1721,30 @@ final class EnigmaConversationTests: XCTestCase {
   }
 
   @MainActor
+  func testReviewFromTheChatSaysWhyAnUndoFailed() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    await fixture.files.activate(from: .menu)
+    let tools = try fixture.files.begin(access: .readWrite, isTemporary: true)
+    try await tools.workspace.apply([.write(path: "hello.txt", content: "Updated")])
+    await fixture.files.finish(workspace: tools.workspace)
+    try await waitForUI("when Undo ends", in: host.view) { host.shows("Undo ends with this chat") }
+    try Data("Edited since".utf8).write(to: fixture.root.appending(path: "Project/hello.txt"))
+    try await clickTestControl("Review file changes", in: host.view)
+    try await waitForUI("the review sheet", in: host.view) { host.window.attachedSheet != nil }
+    let sheet = try XCTUnwrap(host.window.attachedSheet?.contentView)
+    try await waitForUI("its controls", in: sheet) { Host.marker("Undo Changes", in: sheet) != nil }
+    XCTAssertNil(Host.marker("Delete Copies", in: sheet), "Only in Settings")
+    try await clickTestControl("Undo Changes", in: sheet)
+    try await waitForUI("the reason", in: sheet) {
+      fixture.files.error.map { Host.marker($0, in: sheet) != nil } == true && !fixture.files.isWorking
+    }
+    try await clickTestControl("Done reviewing", in: sheet)
+    try await waitForUI("no sheet", in: host.view) { host.window.attachedSheet == nil }
+  }
+
+  @MainActor
   func testRecoverySheetClosesOnDoneAndAfterAnUndoAndShowsAFailedUndo() async throws {
     func open(_ row: CardHost, _ files: FileModeCoordinator) async throws -> NSView {
       let change = try XCTUnwrap(files.changes.first)
@@ -1748,6 +1773,8 @@ final class EnigmaConversationTests: XCTestCase {
     try FileManager.default.removeItem(at: failingRoot.appending(path: "Project"))
     let failingRow = CardHost(FileRecoveryRow(files: failing), test: self)
     let sheet = try await open(failingRow, failing)
+    XCTAssertNotNil(Host.marker("Delete Copies", in: sheet))
+    XCTAssertNotNil(Host.marker("Delete all saved file changes", in: failingRow.view))
     try await clickTestControl("Undo Changes", in: sheet)
     try await waitForUI("the undo error", in: sheet) {
       guard let error = failing.error, !failing.isWorking else { return false }
@@ -1854,7 +1881,9 @@ final class EnigmaConversationTests: XCTestCase {
       .padding(24)
       .frame(width: 600, alignment: .topLeading)
     }
-    let change = try XCTUnwrap(files.visibleChanges.first)
+    let id = try XCTUnwrap(files.visibleChanges.first?.id)
+    let loaded = await files.load(id)
+    let change = try XCTUnwrap(loaded)
     try EnigmaSnapshot.save("file-review", size: FileChangesReview.size) {
       FileChangesReview(changeSet: change, undo: {})
     }
