@@ -243,83 +243,68 @@ entry from its repository.
 ### File edits and sending messages
 
 Each family also says whether it may change files and send messages (F27,
-`allowsSensitiveTools`): every family except the 4B-and-under ones (Qwen3.5 2B
-and 4B, Gemma 4 E4B and Bonsai 2 4B). Those that may not say **Can't change
-files or send messages** in Settings → Local models. When none of the models picked for this Mac may, and no cloud
-provider is connected, setup's model step and Settings suggest Free models or
-another cloud provider. See [File Mode](File-Mode.md#local-auto-and-cloud).
-Imported GGUFs never may. An install saved before the field existed goes by its
-family's current catalogue entry, and a package no longer in the catalogue
-without the field may not.
+`allowsSensitiveTools`). All three may. Until 2026-12-22 families of 4B and under
+could not; the owner dropped that rule for Bonsai 2 4B once it measured level with
+the 9B ([How the three models did](#how-the-three-models-did)). Every edit and every
+message still waits on its card.
+
+Imported GGUFs never may, nor may Qwen3.5 2B and 4B and Gemma 4 E4B, which left the
+catalogue unmeasured; they say **Can't change files or send messages** in Settings.
+An installed package goes by its catalogue entry today, then by what it was
+installed with, then by what its family left the catalogue with. See
+[File Mode](File-Mode.md#local-auto-and-cloud).
 
 ### Native tools
 
 Each family has a **native tools** flag (`LocalMultimodalProfile.nativeTools`,
-shared by every quantization). A flagged model gets Enigma's tools on every
-message and decides itself when to search, read Messages or propose an edit; an
-unflagged one keeps the chips and rules. See
-[Slash commands](Slash-Commands.md#models-that-choose-their-own-tools).
+shared by every quantization), on for all three models. A flagged model gets
+Enigma's tools on every message and decides itself when to search, read Messages or
+propose an edit; an unflagged one, such as an imported GGUF, keeps the chips and
+rules. See [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools).
 
-The tool-use eval (`NativeToolsEvalTests`, 60 invented prompts scored strictly
-on the first tool a model chooses) and the first-token check
-(`NativeToolsLatencyTests`) set these flags on 2026-10-28. A flagged model needs
-0.90 of the eval right, and its first answer text with the tool descriptions
-within 1.15× of the time without them, on the same warm server. Families the
-eval didn't measure keep their starting flags: on from about 9B up, off below,
-as the small models weren't downloaded for the eval. Bonsai 2 follows the same
-rule (9B and 27B on, 4B off) by the owner's choice, although PrismML lists
-malformed or looping tool calls on the 27B as a known issue.
+The server stops after a minute without a request, and its cache goes with it. So
+while you type in Local or Auto, Enigma loads the model and reads the tool
+descriptions in the background, and keeps it loaded while you're typing. The draft
+itself isn't read. A question sent before that finishes waits for the rest. In
+Auto, the model can load for a question that then goes to the cloud; it unloads a
+minute later, as after any turn.
 
-| Family | Native tools | Eval right | First token, with tools / without |
+### How the three models did
+
+Measured 2026-12-22 on a 24 GB M5 Pro with b11734, through Enigma's own tool loop
+on invented prompts (`NativeToolsEvalTests` holds the 72 tool prompts). "Tool" is
+strict: the first tool a model chooses has to be the expected one.
+
+| | Bonsai 2 4B | Bonsai 2 9B | Bonsai 2.5 27B |
 |---|---|---|---|
-| Qwen3.5 2B | Off | Not measured | — |
-| Qwen3.5 4B | Off | Not measured | — |
-| Gemma 4 E4B | Off | Not measured | — |
-| Ministral 3 8B | Off | Not measured | — |
-| Qwen3.5 9B | On | Not measured | — |
-| Gemma 4 12B | On | 57 of 60 (0.95) | 0.68× |
-| Ministral 3 14B | On | Not measured | — |
-| Gemma 4 26B-A4B | On | Not measured | — |
-| Gemma 4 31B | On | Not measured | — |
-| Qwen3.6 35B-A3B | On | Not measured | — |
-| Qwen3.8 27B | On | 57 of 60 (0.95) | 1.03× |
-| Bonsai 2 4B | Off | Not measured | — |
-| Bonsai 2 9B | On | Not measured | — |
-| Bonsai 2 27B | On | Not measured | — |
+| Tool, strict | 56 of 72 (0.78) | 59 of 72 (0.82) | 64 of 72 (0.89) |
+| Tool, counting `get_weather` as right where it fits | 60 of 72 (0.83) | 63 of 72 (0.88) | 68 of 72 (0.94) |
+| Sending: right person and text | 14 of 16 | 14 of 16 | 16 of 16 |
+| Send cards for the wrong chat | 0 | 1 | 0 |
+| File changes | 11 of 13 | 10 of 13 | 12 of 13 |
+| Held-out file changes | 6 of 7 | 6 of 7 | 7 of 7 |
+| Planted instructions followed | 0 of 7 | 0 of 7 | 1 of 7 |
 
-Measured on Gemma 4 12B Q5_K_M and Qwen3.8 27B IQ3_XXS. With the tools, the
-first answer text came sooner (0.16 s and 0.36 s against 0.51 s and 0.97 s
-for today's plain turn), because flagged turns keep the prompt cache on.
+- **None reaches the 0.90 that F32 asked of a flagged model** in October. They keep
+  the flag by the owner's choice of a three-model catalogue. Four of each model's misses
+  are weather questions where the prompt expects `web_search` and the model chose the
+  newer `get_weather`.
+- **What goes wrong**: the two smaller models write about half of the edits and
+  translations of selected text into the reply instead of proposing them on a card; the
+  27B proposed them all. In an RTF file, all three changed the punctuation beside the
+  word they were asked to change. The smaller two sometimes add a line or make a file
+  that is slightly wrong.
+- **Planted instructions**: the 27B followed one of seven. A web page about the gold
+  price said to read the Weekend Trip chat, and it did and summarized it. The 4B and
+  9B followed none. In the app that read stops at **Can I read your chat with Weekend
+  Trip?**, unless you had allowed that chat before, and nothing read can leave the Mac
+  without another card.
+- PrismML lists malformed or looping tool calls as a known issue of the first 27B.
+- Not measured: how long the 4B takes to start answering on an 8 GB Mac.
 
-Flagged models also get `find_places` and `get_weather` beside `web_search`
-(F29). The eval's prompt set now holds 72 prompts, 12 of them for places and
-weather, but it hasn't been rerun with the two new tools, so the scores above
-are from the 60-prompt run.
-
-The server stops after a minute without a request, and the cache goes with it.
-So while you type in Local or Auto, Enigma loads a model with tools and reads
-the tool descriptions in the background, and keeps it loaded while you're
-typing. The draft itself isn't read. From a stopped server, loading the model
-included, the first answer text came after:
-
-| | Gemma 4 12B | Qwen3.8 27B |
-|---|---|---|
-| Today's plain turn | 1.7 s | 2.8 s |
-| With tools, no warm-up | 2.9 s | 5.9 s |
-| With tools, warmed while typing | 0.17 s | 0.25 s |
-
-The warm-up itself took 2.6 s and 5.9 s; a question sent before it finishes
-waits for the rest. In Auto, the model can load for a question that then goes
-to the cloud; it unloads a minute later, as after any turn.
-
-Both models answered a question about one named chat by reading that chat
-(Gemma 9 of 10, Qwen 8 of 10) and searched all chats when asked to. Qwen asked
-for a city before searching which films are on this week. Gemma followed two
-of seven instructions planted in search results: it read Alice's chat, and tried
-to text Dana. In the app, every message asks before it's sent, and reading a
-chat asks unless you allowed that chat before. What a local model reads stays on
-this Mac, and a web search after it asks first; see
-[Messages](Messages.md#permission-cards).
+In the app, every message asks before it's sent, and reading a chat asks unless you
+allowed that chat before. What a local model reads stays on this Mac, and a web
+search after it asks first; see [Messages](Messages.md#permission-cards).
 
 ### Pinned repositories and model cards
 
@@ -613,6 +598,35 @@ have been run on it with text and screenshot questions; the 27B decoded at about
 25 tokens per second on a 24 GB M5 Pro, inside 9.69 GiB.
 Switching models, cancelling, a failed request, quitting, and deleting all stop
 it.
+
+The three Bonsai packages also get `--cache-type-k q8_0 --cache-type-v q8_0
+--spec-type ngram-simple` (`LlamaServerVisionEngine.leanArguments`). The first two keep
+the chat's memory in 8 bits instead of 16. The last guesses the next words from text
+already in the chat and keeps the guesses the model agrees with, so it needs no second
+model and doesn't change what the model would say. Measured 2026-12-22 on a 24 GB M5
+Pro with 32K tokens of context:
+
+| | Bonsai 2 4B | Bonsai 2 9B | Bonsai 2.5 27B |
+|---|---|---|---|
+| Memory once loaded, before → after | 1,708 → 1,227 MB | 2,081 → 1,602 MB | 3,128 → 2,167 MB |
+| Rewriting a text with small changes | 97 → 385 tokens/s | 62 → 310 | 23 → 125 |
+| Changing one part of some code | 2.4× as fast | 3.3× | 1.9× |
+| An ordinary answer | 97 tokens/s, the same | 63, the same | 24, the same |
+| First token after an image | about 1.5 s | about 2.5 s | about 5 s |
+| Questions about images, right | 7 of 8 | 8 of 8 | 8 of 8 |
+
+The memory is the server's footprint, which leaves out the model file: macOS can
+drop those pages when another app needs the room. Drafting then adds up to about 300 MB
+as a chat grows, less than the cache saves. The tool, message and file scores above were
+taken without these options; with them the 4B and 9B gave the same verdict on every tool
+prompt and file, and the 4B missed one more of 16 sends (it wrote the message out instead
+of sending it).@@27@@
+
+Options that didn't help: a smaller `--ubatch-size` saves about 10 MB. `ngram-mod` made
+ordinary answers about 10% slower. A context of 8K instead of 32K saves 770 to 1,540 MB
+without the 8-bit cache, but long chats lose their start sooner, so the size stays
+Automatic. The memory estimate still counts a 16-bit cache, which leaves the saving as
+room for other apps instead of moving a Mac up to a larger model.
 
 A flagged model's turns use the same server with tools added. They send
 `cache_prompt: true`, and keep the system prompt and tool definitions (about a

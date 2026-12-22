@@ -118,9 +118,11 @@ It prints the largest tensor and `context_length`, `block_count`, `attention.hea
 - Within one model line, a larger model of the same generation never scores
   below a smaller one; correct the score and say so in the comment.
 
-- Set `allowsSensitiveTools` (F27): `false` only for a family of about 4B or
-  under (such as Qwen3.5 4B or Gemma 4 E4B), `true` otherwise. The script
-  prints `false`; `LocalModelCatalogueTests` lists the blocked families.
+- Set `allowsSensitiveTools` (F27) from a measurement, not from the size: `true`
+  for a family that does about as well as today's three on the tool, send and file
+  prompts, and whose planted-instruction results are no worse. The script prints `false`,
+  which is right for a family nobody has measured. See
+  [How the three models did](Local-Model-Selection.md#how-the-three-models-did).
 
 ## 6. Test
 

@@ -205,10 +205,10 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--alias", "--ctx-size", "--parallel",
       "--offline", "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "--reasoning-budget", "--fit",
-      "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints"]
-    for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] {
+      "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints", "--cache-type-k", "--cache-type-v", "--spec-type"]
+    for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] + LocalModelManifest.bundled.models.map(\.id) {
       var model = try fixture(in: directory)
-      model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
+      model.catalogDescriptor = try XCTUnwrap((LocalModelManifest.bundled.models + WiderCatalogue.models).first { $0.id == id })
       let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
       XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2", id)
       for (index, argument) in args.enumerated() where argument.hasPrefix("-") {
@@ -217,6 +217,20 @@ final class LocalVisionTests: XCTestCase {
       }
       for removed in ["--mmap", "--no-mmap", "--mlock", "-dio"] { XCTAssertFalse(args.contains(removed)) }
     }
+  }
+
+  /// The smaller cache and drafting from the chat's own text: only on what was measured with them.
+  func testOnlyBonsaiPackagesUseTheSmallerCacheAndDrafting() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let lean = ["--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--spec-type", "ngram-simple"]
+    var model = try fixture(in: directory)
+    for package in LocalModelManifest.bundled.models {
+      model.catalogDescriptor = package
+      XCTAssertEqual(Array(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").suffix(6)), lean, package.id)
+    }
+    model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    XCTAssertFalse(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").contains("--spec-type"))
   }
 
   /// Text models reach the server by another list of arguments.
@@ -1210,7 +1224,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     for (id, tokens) in [("gemma-4-12b-q5_k_m", 1_024), ("qwen3.5-4b-q5_k_m", 4_096)] {
       var model = try fixture(in: directory)
-      model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
+      model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == id })
       XCTAssertEqual(LlamaServerVisionEngine.imageTokens(for: model), tokens, id)
       let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
       let messages = [ChatMessage(role: .user, content: "What is this?")]

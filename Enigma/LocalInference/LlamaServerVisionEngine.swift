@@ -165,7 +165,16 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
             "--ctx-size", String(model.contextWindow), "--parallel", "1", "--offline", "--no-webui",
             "--jinja", "--no-context-shift", "--cache-ram", "0",
             "--ctx-checkpoints", String(LocalFileRuntime.contextCheckpoints), "--reasoning-budget", "-1",
-            "--fit", "off"] + imageArguments(for: imageProfile(model))
+            "--fit", "off"] + imageArguments(for: imageProfile(model)) + leanArguments(for: model)
+  }
+
+  /// Halves the chat's memory (`q8_0` cache) and drafts from text already in the chat, which makes
+  /// edits and quotes faster and needs no second model. Only for the packages measured with them
+  /// (docs/Local-Model-Selection.md, Runtimes), on a runtime that knows the options.
+  private static func leanArguments(for model: LocalModel) -> [String] {
+    guard let package = model.catalogDescriptor, (package.runtimeBuild ?? 0) >= 11_734,
+          package.resolvedProfile?.isTernary == true else { return [] }
+    return ["--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--spec-type", "ngram-simple"]
   }
 
   /// Installs still on a runtime before the image-batch cap keep its defaults.
