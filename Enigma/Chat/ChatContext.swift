@@ -64,6 +64,11 @@ enum ModelContextPolicy {
   static let cloudInputLimit = 65_536
   /// Every cloud model is assumed to have at least this window (owner, 2026-11-03), reviewed or not.
   static let cloudMinimumContextWindow = 262_144
+  /// The longest reply asked of a reviewed API model, thinking included (owner, 2026-12-21).
+  static let cloudReplyLimit = 32_000
+  /// What an API reply sets aside when deciding how much of the chat fits, and the limit of a
+  /// model whose own isn't known.
+  static let cloudReplyReserve = 4_096
   /// Text each CLI adds that Enigma never sees, measured 2026-11-03 (Codex 0.164.0: 2,855
   /// tokens; Claude Code 2.1.312: 836), rounded up to the next 1,024, plus 25%.
   static let codexReserve = 3_840
@@ -90,10 +95,17 @@ enum ModelContextPolicy {
     }
     return ContextBudget(
       contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-      outputTokens: min(4_096, metadata?.maximumOutputTokens ?? 4_096),
+      outputTokens: min(cloudReplyReserve, metadata?.maximumOutputTokens ?? cloudReplyReserve),
       overheadTokens: 512,
       inputLimit: cloudInputLimit, promptTokens: promptTokens
     )
+  }
+
+  /// The limit an API request sends. The budget reserves less: input is capped far enough below
+  /// every reviewed window to leave room for all of it.
+  static func replyLimit(provider: CloudProviderID, modelID: String) -> Int {
+    CloudModelCapabilities.metadata(provider: provider, modelID: modelID)
+      .map { min(cloudReplyLimit, $0.maximumOutputTokens) } ?? cloudReplyReserve
   }
 }
 

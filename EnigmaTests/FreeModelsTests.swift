@@ -162,6 +162,17 @@ final class FreeModelsTests: XCTestCase {
     XCTAssertEqual(switches.items, [], "Busy isn't a daily limit, so the choice stays")
   }
 
+  /// A reply has one notice, so it says both why the model changed and that the answer was cut off.
+  func testACutOffReplyKeepsTheReasonTheModelChanged() async throws {
+    let fake = ScriptedFreeProvider(["gemini-3.8-flash": .fail(CloudProviderError.requestFailed(statusCode: 503, message: "overloaded")),
+                                     "apple-pcc": .tokenThenCutOff("Half", "This reply reached its length limit.")])
+    let all = try await events(pool(fake, usage: FreeModelUsage()).stream(request("gemini-3.8-flash")))
+    XCTAssertEqual(all.suffix(3), [.token("Half"), .activity(.cutOff("This reply reached its length limit.")), .completed])
+    var activity = AssistantActivity(id: UUID())
+    for case .activity(let event) in all { activity.apply(event) }
+    XCTAssertEqual(activity.notice, "Answered with Apple's cloud model: Gemini 3.8 Flash is busy right now. This reply reached its length limit.")
+  }
+
   func testAModelThatSaysNothingStepsDownAtTheDeadline() async throws {
     let fake = ScriptedFreeProvider(["gemini-3.8-flash": .silent])
     let all = try await events(pool(fake, usage: FreeModelUsage(), firstEventDeadline: .milliseconds(100))
@@ -346,12 +357,12 @@ final class FreeModelsTests: XCTestCase {
   // MARK: - Task 5: Auto and the all-out route
 
   @MainActor
-  private func freeSettings(geminiKey: Bool = true) throws -> CloudSettingsModel {
+  private func freeSettings(geminiKey: Bool = true, transport: any CloudNetworkTransport = OfflineTransport()) throws -> CloudSettingsModel {
     let credentials = MemoryCredentials()
     if geminiKey { try credentials.setAPIKey("test-only-key", for: .gemini) }
     let settings = CloudSettingsModel(
       credentialStore: credentials,
-      catalog: CloudModelCatalog(credentialStore: credentials, transport: OfflineTransport(),
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: transport,
                                  cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "FreeModels-\(UUID())")),
       preferences: CloudPreferencesStore(defaults: UserDefaults(suiteName: "FreeModels-\(UUID())")!), codexAvailable: { false })
     settings.preferredProvider = .free
@@ -540,16 +551,61 @@ final class FreeModelsTests: XCTestCase {
 
   @MainActor
   func testPastingAKeySavesSelectsAndListsFreeModels() async throws {
-    let settings = try freeSettings(geminiKey: false)
+    let list = #"{"models":[{"name":"models/gemini-3.6-flash","supportedGenerationMethods":["generateContent"]}]}"#
+    let settings = try freeSettings(geminiKey: false, transport: ListTransport(statusCode: 200, body: list))
     settings.preferredProvider = .chatGPT
     var key = "  test-only-key  "
-    let error = await FreeModelsConnectionControls.connect(&key, in: settings)
-    XCTAssertNil(error)
+    XCTAssertNil(FreeModelsConnectionControls.save(&key, in: settings))
     XCTAssertEqual(key, "")
+    let error = await FreeModelsConnectionControls.check(in: settings)
+    XCTAssertNil(error)
     XCTAssertTrue(settings.hasAPIKey(for: .gemini))
     XCTAssertEqual(settings.preferredProvider, .free)
     XCTAssertEqual(settings.models.map(\.id), ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"])
     XCTAssertEqual(settings.preferredModelID, "gemini-3.6-flash")
+  }
+
+  @MainActor
+  func testARejectedKeyIsSavedButShownAsAProblem() async throws {
+    let rejected = #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid.","details":[{"reason":"API_KEY_INVALID"}]}}"#
+    let settings = try freeSettings(geminiKey: false, transport: ListTransport(statusCode: 400, body: rejected))
+    var key = "wrong"
+    XCTAssertNil(FreeModelsConnectionControls.save(&key, in: settings))
+    let error = await FreeModelsConnectionControls.check(in: settings)
+    XCTAssertEqual(error, CloudProviderError.authenticationFailed(.gemini).localizedDescription)
+    XCTAssertTrue(settings.hasAPIKey(for: .gemini), "The network may be at fault, so the key stays")
+    XCTAssertEqual(FreeModelsConnectionControls.failure(in: settings), error)
+    let status = FreeModelsConnectionControls.status(hasAccess: true, isSelected: true, testFailed: true)
+    XCTAssertEqual(status.0, .problem)
+    XCTAssertEqual(status.1, "last check failed")
+  }
+
+  @MainActor
+  func testAKeyThatCannotBeSavedStaysInTheField() throws {
+    struct FullKeychain: CloudCredentialStore {
+      struct Failure: Error {}
+      func apiKey(for provider: CloudProviderID) throws -> String? { nil }
+      func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws { throw Failure() }
+      func removeAPIKey(for provider: CloudProviderID) throws {}
+    }
+    let settings = CloudSettingsModel(credentialStore: FullKeychain(),
+      catalog: CloudModelCatalog(credentialStore: FullKeychain(), transport: OfflineTransport(),
+                                 cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "FreeModels-\(UUID())")),
+      preferences: CloudPreferencesStore(defaults: UserDefaults(suiteName: "FreeModels-\(UUID())")!), codexAvailable: { false })
+    var key = "pasted"
+    XCTAssertNotNil(FreeModelsConnectionControls.save(&key, in: settings))
+    XCTAssertEqual(key, "pasted")
+  }
+
+  /// The pool moves on at once; the same busy model on the user's own Gemini route is tried again.
+  func testThePoolTriesEachModelOnce() async throws {
+    let transport = ListTransport(statusCode: 503, body: "{}")
+    let credentials = MemoryCredentials()
+    try credentials.setAPIKey("test-only-key", for: .gemini)
+    var client = GeminiContentClient(credentialStore: credentials, transport: transport)
+    client.retryDelays = [.milliseconds(1), .milliseconds(1)]
+    do { _ = try await events(FreeModelPool.live(gemini: client, credentialStore: credentials).stream(request("gemini-3.8-flash"))) } catch {}
+    XCTAssertEqual(transport.count, FreeModelCatalog.available(hasGeminiKey: true, appleAvailable: false).count)
   }
 
   func testMenuMarksAFreeModelOutOfUsage() {
@@ -587,7 +643,7 @@ final class SwitchLog: @unchecked Sendable {
 /// Answers every free model with one token naming it, unless scripted otherwise. Records each call
 /// as "<route provider>:<model>".
 final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
-  enum Script { case fail(Error), tokenThenFail(String, Error), activityThenFail(Error), silent, tokenThenPause(String, Duration), pauseThenToken(Duration, String) }
+  enum Script { case fail(Error), tokenThenCutOff(String, String), tokenThenFail(String, Error), activityThenFail(Error), silent, tokenThenPause(String, Duration), pauseThenToken(Duration, String) }
   private let lock = NSLock()
   private let scripts: [String: Script]
   private var stored: [String] = []
@@ -600,6 +656,9 @@ final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchec
     return AsyncThrowingStream { continuation in
       switch scripts[model] {
       case .fail(let error)?: continuation.finish(throwing: error)
+      case .tokenThenCutOff(let text, let notice)?:
+        continuation.yield(.token(text)); continuation.yield(.activity(.cutOff(notice)))
+        continuation.yield(.completed); continuation.finish()
       case .tokenThenFail(let text, let error)?: continuation.yield(.token(text)); continuation.finish(throwing: error)
       case .activityThenFail(let error)?: continuation.yield(.activity(.phase(.searching))); continuation.finish(throwing: error)
       case .silent?:
@@ -630,6 +689,26 @@ final class MemoryCredentials: CloudCredentialStore, @unchecked Sendable {
   func apiKey(for provider: CloudProviderID) throws -> String? { lock.withLock { keys[provider] } }
   func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws { lock.withLock { keys[provider] = apiKey } }
   func removeAPIKey(for provider: CloudProviderID) throws { _ = lock.withLock { keys.removeValue(forKey: provider) } }
+}
+
+/// Answers every request the same, and counts them.
+final class ListTransport: CloudNetworkTransport, @unchecked Sendable {
+  private let lock = NSLock()
+  private var requests = 0
+  let statusCode: Int
+  let body: String
+  var count: Int { lock.withLock { requests } }
+  init(statusCode: Int, body: String) { (self.statusCode, self.body) = (statusCode, body) }
+  func data(for request: URLRequest) async throws -> CloudDataResponse {
+    lock.withLock { requests += 1 }
+    return CloudDataResponse(data: Data(body.utf8), statusCode: statusCode)
+  }
+  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
+    lock.withLock { requests += 1 }
+    return AsyncThrowingStream {
+      $0.yield(.response(statusCode: statusCode)); $0.yield(.data(Data(body.utf8))); $0.finish()
+    }
+  }
 }
 
 /// Every request fails as offline, so no test reaches the network.

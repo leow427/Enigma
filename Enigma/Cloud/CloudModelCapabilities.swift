@@ -68,14 +68,14 @@ enum CloudModelCapabilities {
     Metadata(ids: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
                    "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5", "claude-fable-5",
                    "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6"],
-             contextWindow: 1_000_000, maximumOutputTokens: 4_096),
+             contextWindow: 1_000_000, maximumOutputTokens: 128_000),
     Metadata(ids: ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-opus-4-5", "claude-opus-4-5-20251101"],
-             contextWindow: 200_000, maximumOutputTokens: 4_096),
+             contextWindow: 200_000, maximumOutputTokens: 64_000),
   ]
 
   private static let geminiTextModels = Metadata(
     ids: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"],
-    contextWindow: 1_048_576, maximumOutputTokens: 4_096)
+    contextWindow: 1_048_576, maximumOutputTokens: 65_536)
 
   // These specialized families require other endpoints/modalities. This is only
   // a negative classification; unrecognized names remain unverified and usable.
@@ -134,7 +134,7 @@ enum CloudModelCapabilities {
     }
   }
 
-  // Gemini variants that generate content but take no function declarations, and the
+  // Gemini variants for images and speech, which take no function declarations, and the
   // aliases Gemini keeps pointed at its current text models.
   private static let geminiWithoutTools = ["-image", "-tts", "-audio", "-live"]
   private static let geminiLatestAliases: Set = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"]
@@ -216,6 +216,8 @@ enum CloudModelCapabilities {
       $0.provider == provider && !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         && seen.insert($0.id).inserted
     }
+    // Gemini's list also has models for images and speech, which can't hold a text chat.
+    if provider == .gemini { return unique.filter { model in !geminiWithoutTools.contains { model.id.contains($0) } } }
     guard provider == .openAI else {
       // Anthropic Messages and Codex advertise their own chat models. Keep the
       // provider's order; OpenAI's general-purpose Models API needs our allowlist.

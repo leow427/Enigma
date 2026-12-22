@@ -42,7 +42,7 @@ final class CloudStreamingTransportTests: XCTestCase {
   }
 
   func testDirectProvidersDeliverFragmentedSmallEventsIncrementally() async throws {
-    for provider in [CloudProviderID.openAI, .anthropic] {
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
       let fixture = StreamingSessionFixture()
       defer { fixture.close() }
       let texts = ["Hello", " café 🦊 漢字", " last"]
@@ -59,6 +59,7 @@ final class CloudStreamingTransportTests: XCTestCase {
       defer { consumer.cancel() }
       await fulfillment(of: [fixture.source.started], timeout: 2)
       fixture.source.respond()
+      fixture.source.send(opening(provider))
       for (index, text) in texts.enumerated() {
         // One-byte source writes split every Unicode scalar and CRLF delimiter.
         fixture.source.send(token(text, provider: provider, newline: "\r\n"), bytewise: true)
@@ -120,6 +121,20 @@ final class CloudStreamingTransportTests: XCTestCase {
     XCTAssertTrue(parser.finish().isEmpty)
   }
 
+  func testParserDropsAnEventCutOffByTheEnd() {
+    func parse(_ text: String) -> [ServerSentEvent] {
+      var parser = ServerSentEventParser()
+      return parser.append(Data(text.utf8)) + parser.finish()
+    }
+    XCTAssertEqual(parse("event: delta\ndata: {\"type\":\"a"), [])
+    XCTAssertEqual(parse("event: delta\ndata"), [])
+    XCTAssertEqual(parse("event: delta"), [], "An event has data")
+    XCTAssertEqual(parse("event: ping\n\ndata: {}\n\n"), [ServerSentEvent(event: nil, data: "{}")])
+    // Some servers leave out the last blank line.
+    XCTAssertEqual(parse("event: end\ndata: {\"type\":\"a\"}"), [ServerSentEvent(event: "end", data: #"{"type":"a"}"#)])
+    XCTAssertEqual(parse("data: [DONE]"), [ServerSentEvent(event: nil, data: "[DONE]")])
+  }
+
   func testEOFForwardsTrailingBytesForErrorBodies() async throws {
     let fixture = StreamingSessionFixture()
     defer { fixture.close() }
@@ -139,7 +154,7 @@ final class CloudStreamingTransportTests: XCTestCase {
   }
 
   func testDirectProvidersRetainPartialOutputWhenURLSessionFailsOrEndsEarly() async throws {
-    for provider in [CloudProviderID.openAI, .anthropic] {
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
       for networkFailure in [false, true] {
         let fixture = StreamingSessionFixture()
         defer { fixture.close() }
@@ -158,10 +173,11 @@ final class CloudStreamingTransportTests: XCTestCase {
         defer { consumer.cancel() }
         await fulfillment(of: [fixture.source.started], timeout: 2)
         fixture.source.respond()
+        fixture.source.send(opening(provider))
         fixture.source.send(token("Partial 🦊", provider: provider))
         await fulfillment(of: [received], timeout: 2)
-        // An incomplete next event must never turn into a token on failure.
-        if networkFailure { fixture.source.send(Data("data: {\"type\":".utf8)) }
+        // An incomplete next event must never turn into a token, or hide why the stream ended.
+        fixture.source.send(Data("data: {\"type\":".utf8))
         fixture.source.finish(error: networkFailure ? URLError(.networkConnectionLost) : nil)
         let error = await consumer.value
         XCTAssertEqual(error, networkFailure ? .offline : .streamEndedUnexpectedly)
@@ -201,7 +217,7 @@ final class CloudStreamingTransportTests: XCTestCase {
   }
 
   private func verifyViewModelEnding(stop: Bool) async throws {
-    for provider in [CloudProviderID.openAI, .anthropic] {
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
       let fixture = StreamingSessionFixture()
       defer { fixture.close() }
       let root = FileManager.default.temporaryDirectory.appending(path: "CloudStreamingTests-\(UUID())")
@@ -223,6 +239,7 @@ final class CloudStreamingTransportTests: XCTestCase {
       defer { observation.cancel() }
       await fulfillment(of: [fixture.source.started], timeout: 2)
       fixture.source.respond()
+      fixture.source.send(opening(provider))
       fixture.source.send(token("Saved partial 🦊", provider: provider))
       await fulfillment(of: [received], timeout: 2)
       XCTAssertTrue(viewModel.isBusy)
@@ -252,16 +269,27 @@ final class CloudStreamingTransportTests: XCTestCase {
   }
 
   private func token(_ text: String, provider: CloudProviderID, newline: String = "\n") -> Data {
-    let payload: [String: Any] = provider == .openAI
-      ? ["type": "response.output_text.delta", "delta": text]
-      : ["type": "content_block_delta", "delta": ["type": "text_delta", "text": text]]
+    let payload: [String: Any] = switch provider {
+    case .openAI: ["type": "response.output_text.delta", "delta": text]
+    case .gemini: ["candidates": [["content": ["role": "model", "parts": [["text": text]]]]]]
+    default: ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": text]]
+    }
     let json = String(decoding: try! JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
     return Data("data: \(json)\(newline)\(newline)".utf8)
   }
 
+  /// What comes before the first text: Anthropic announces each block.
+  private func opening(_ provider: CloudProviderID) -> Data {
+    guard provider == .anthropic else { return Data() }
+    return Data("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n".utf8)
+  }
+
   private func completion(_ provider: CloudProviderID) -> Data {
-    let type = provider == .openAI ? "response.completed" : "message_stop"
-    return Data("data: {\"type\":\"\(type)\"}\n\n".utf8)
+    switch provider {
+    case .openAI: Data("data: {\"type\":\"response.completed\"}\n\n".utf8)
+    case .gemini: Data("data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n".utf8)
+    default: Data("data: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_stop\"}\n\n".utf8)
+    }
   }
 }
 

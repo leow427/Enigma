@@ -130,13 +130,18 @@ enum ScreenSearchContext {
 }
 
 extension ChatProvider {
-  func textStream(_ request: ChatRequest, onActivity: @escaping AssistantActivitySink = { _ in }) -> AsyncThrowingStream<String, Error> {
+  /// The reply's text. Without `onActivity` nobody sees that a reply was cut off, so that fails it:
+  /// half a summary must not stand for a whole chat.
+  func textStream(_ request: ChatRequest, onActivity: AssistantActivitySink? = nil) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
           for try await event in stream(request) {
             try Task.checkCancellation()
-            if case .activity(let activity) = event { await onActivity(activity) }
+            if case .activity(let activity) = event {
+              if let onActivity { await onActivity(activity) }
+              else if case .cutOff(let reason) = activity { throw CloudProviderError.providerMessage(reason) }
+            }
             if case .token(let text) = event { continuation.yield(text) }
           }
           continuation.finish()
