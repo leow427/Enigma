@@ -32,6 +32,10 @@ struct EnigmaMessageList<Revision: View>: View {
   var canRegenerate = false
   /// Sends a message again with new text (F9), dropping what came after; nil draws no pencil.
   var edit: ((UUID, String) -> Void)? = nil
+  /// Where the running request goes, for its reply's status line.
+  var runsIn: ChatMode? = nil
+  /// The reply copied from the keyboard last.
+  var copied: CopiedReply? = nil
   /// An edit whose reply never started, which reopens that message's editor, and how to take it.
   var returnedEdit: LocalChatViewModel.ReturnedEdit? = nil
   var takeReturnedEdit: (UUID) -> Void = { _ in }
@@ -105,6 +109,8 @@ struct EnigmaMessageList<Revision: View>: View {
       let binding = activityExpansion(reply.activity?.id ?? reply.id)
       key.isActivityExpanded = binding.wrappedValue
       key.revision = reply.message.flatMap(revisionState)
+      key.runsIn = reply.isInProgress ? runsIn : nil
+      key.keyboardCopies = copied.flatMap { $0.messageID == reply.message?.id ? $0.count : nil } ?? 0
       expansion = binding
     case .summaryMarker: break
     }
@@ -134,6 +140,8 @@ struct EnigmaMessageRowKey: Equatable, Sendable {
   var editKeepsActions = false
   var returnedText: String?
   var isActivityExpanded = false
+  var runsIn: ChatMode?
+  var keyboardCopies = 0
   var revision: SelectionRevisionState?
 }
 
@@ -168,7 +176,8 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
       EnigmaFootnote(text: ConversationTranscript.summaryMarkerText)
     case .reply(let reply):
       EnigmaReplyView(reply: reply, expandedActivity: expandedActivity,
-                      regenerate: regenerate, canRegenerate: key.canRegenerate) {
+                      regenerate: regenerate, canRegenerate: key.canRegenerate,
+                      runsIn: key.runsIn, keyboardCopies: key.keyboardCopies) {
         if let message = reply.message { revision(message) }
       }
     }
@@ -190,6 +199,12 @@ struct EnigmaFootnote: View {
 }
 
 // MARK: The person's message
+
+/// Whether any sent message is open in its editor.
+struct EditsMessage: PreferenceKey {
+  static let defaultValue = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
 
 /// Something the person sent: a `userBubble` on the right, with any attached
 /// files, sent image and the selection it carried above it.
@@ -266,15 +281,18 @@ struct EnigmaUserMessage: View {
           .background(palette.userBubble.color, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
           .accessibilityLabel("You: " + message.content)
           .enigmaTestMarker("Your message")
-        if edit != nil {
-          // Under the bubble's right edge, bolder than the other chat icons so it's easy to find.
-          ChatIconButton(symbol: "pencil", label: Self.editLabel, isEmphasized: isHovered, size: 13, weight: .bold) {
-            focusesEditor = true
-            editedText = message.content
+          // In the bubble's left margin, as a queued message's x is, so a message is no taller for it.
+          .overlay(alignment: .leading) {
+            if edit != nil {
+              ChatIconButton(symbol: "pencil", label: Self.editLabel, isEmphasized: isHovered && canEdit,
+                             size: 13, weight: .bold, height: 24, isHiddenAtRest: true) {
+                focusesEditor = true
+                editedText = message.content
+              }
+              .disabled(!canEdit)
+              .offset(x: -30)
+            }
           }
-          .disabled(!canEdit)
-          .padding(.trailing, 4)
-        }
       }
     }
     .frame(maxWidth: Self.maximumWidth, alignment: .trailing)
@@ -289,6 +307,7 @@ struct EnigmaUserMessage: View {
       editedText = text
       takeReturnedText()
     }
+    .preference(key: EditsMessage.self, value: editedText != nil)
     // A message that stops being editable, such as one a summary now covers, closes its editor.
     .onChange(of: edit == nil) { _, gone in if gone { editedText = nil } }
   }
@@ -436,6 +455,8 @@ struct EnigmaReplyView<Revision: View>: View {
   var expandedActivity: Binding<Bool>?
   var regenerate: ((UUID) -> Void)?
   var canRegenerate = false
+  var runsIn: ChatMode?
+  var keyboardCopies = 0
   @ViewBuilder var revision: () -> Revision
   @Environment(\.enigmaPalette) private var palette
   /// Whether the pointer is over the reply, which brightens its copy and regenerate buttons.
@@ -444,11 +465,14 @@ struct EnigmaReplyView<Revision: View>: View {
 
   init(reply: ConversationTranscript.Reply, expandedActivity: Binding<Bool>? = nil,
        regenerate: ((UUID) -> Void)? = nil, canRegenerate: Bool = false,
+       runsIn: ChatMode? = nil, keyboardCopies: Int = 0,
        @ViewBuilder revision: @escaping () -> Revision) {
     self.reply = reply
     self.expandedActivity = expandedActivity
     self.regenerate = regenerate
     self.canRegenerate = canRegenerate
+    self.runsIn = runsIn
+    self.keyboardCopies = keyboardCopies
     self.revision = revision
   }
 
@@ -457,11 +481,11 @@ struct EnigmaReplyView<Revision: View>: View {
       // The slot's column; the slot itself rides in the overlay, which spans the reply's height.
       Color.clear.frame(width: ConversationTranscript.slotSize, height: 1)
       VStack(alignment: .leading, spacing: 8) {
-        // A saved reply's activity is only its sources, which open from the meta line instead.
-        if let activity = reply.activity, !activity.phases.isEmpty || activity.notice != nil {
-          AssistantActivityView(activity: activity, expanded: expandedActivity)
-        } else if reply.showsThinking {
-          EnigmaThinkingLine()
+        if let notice = reply.activity?.notice {
+          Text(notice)
+            .font(EnigmaTypography.mono(11))
+            .foregroundStyle(palette.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
         }
         // Above the text, from the moment the forecast arrives; the description streams in under it.
         ForEach(reply.weatherCards) { card in
@@ -477,10 +501,22 @@ struct EnigmaReplyView<Revision: View>: View {
         if let pins = reply.mapPins {
           MapCardView(pins: pins)
         }
+        // Under the text, where the meta line goes once the reply is done, so nothing above it moves.
+        if let activity = reply.activity, activity.showsStatus {
+          AssistantActivityView(activity: activity, runsIn: runsIn, expanded: expandedActivity)
+        } else if reply.showsThinking {
+          EnigmaThinkingLine()
+        }
         if !reply.isInProgress, let message = reply.message {
           HStack(spacing: 8) {
             // Right under the reply, at the start of its meta line (owner, 2026-11-04): a row of its
             // own made every reply taller.
+            if !reply.content.allSatisfy(\.isWhitespace) {
+              ChatCopyButton(label: "Copy reply", isEmphasized: isHovered, size: CGSize(width: 24, height: 18),
+                             keyboardCopies: keyboardCopies) {
+                .reply(reply.content)
+              }
+            }
             if let regenerate, let question = reply.regeneratesFrom {
               ChatRegenerateButton(removesLaterMessages: !reply.isLatest, isEmphasized: isHovered) { regenerate(question) }
                 .disabled(!canRegenerate)
@@ -500,11 +536,6 @@ struct EnigmaReplyView<Revision: View>: View {
               ReplySourcesButton(activity: activity, isExpanded: $sourcesExpanded)
             }
             Spacer(minLength: 0)
-            if !reply.content.allSatisfy(\.isWhitespace) {
-              ChatCopyButton(label: "Copy reply", isEmphasized: isHovered, size: CGSize(width: 24, height: 18)) {
-                .reply(reply.content)
-              }
-            }
           }
           .padding(.top, 2)
           if sourcesExpanded, let activity = reply.activity, !activity.sources.isEmpty {
@@ -542,8 +573,13 @@ struct ChatIconButton: View {
   var isEmphasized = true
   var size: CGFloat = 11.5
   var weight: Font.Weight = .regular
+  var height: CGFloat = 18
+  /// Shown only while emphasized or focused, rather than dimmed.
+  var isHiddenAtRest = false
   let action: () -> Void
-  private static let frame = CGSize(width: 24, height: 18)
+  private var frame: CGSize { CGSize(width: 24, height: height) }
+  /// Too faint to see. At zero it couldn't be clicked and would leave the accessibility tree.
+  private static let hidden = 0.01
   @FocusState private var isFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -553,11 +589,12 @@ struct ChatIconButton: View {
         .font(EnigmaTypography.symbol(size))
         .fontWeight(weight)
     }
-    .buttonStyle(EnigmaIconButtonStyle(size: Self.frame, isFocused: isFocused))
-    .enigmaIconHitArea(Self.frame)
+    .buttonStyle(EnigmaIconButtonStyle(size: frame, isFocused: isFocused))
+    .enigmaIconHitArea(frame)
     .focused($isFocused)
     .focusEffectDisabled()
-    .opacity(ChatCopyButton.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: false))
+    .opacity(isHiddenAtRest && !isEmphasized && !isFocused ? Self.hidden
+             : ChatCopyButton.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: false))
     .animation(reduceMotion ? nil : EnigmaMotion.menu.animation, value: isEmphasized)
     .help(label)
     .accessibilityLabel(label)

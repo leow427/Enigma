@@ -26,30 +26,27 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   // MARK: Route status
 
-  func testLocalStatusCoversEveryLocalState() {
-    func status(_ state: LocalChatViewModel.State, model: String? = "Qwen3 8B") -> ChatRouteStatus {
+  func testLocalStatusSpeaksUpOnlyWhenThereIsSomethingToSay() {
+    func status(_ state: LocalChatViewModel.State, model: String? = "Qwen3 8B") -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, localModelName: model))
     }
-    XCTAssertEqual(status(.idle), ChatRouteStatus(kind: .ready, text: "Qwen3 8B is ready · on this Mac"))
+    for state in [LocalChatViewModel.State.idle, .preparing, .refiningSearch, .searching, .streaming] {
+      XCTAssertNil(status(state), "\(state): the composer and the reply already say it")
+    }
     XCTAssertEqual(status(.idle, model: nil),
                    ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel))
-    func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus {
+    XCTAssertEqual(status(.failed("The model stopped.")), ChatRouteStatus(kind: .problem, text: "The model stopped."))
+    func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, modelOperation: operation, localModelName: "Qwen3 8B"))
     }
-    XCTAssertEqual(operation(.benchmarking).text, "Checking model performance…")
-    XCTAssertEqual(operation(.installing).text, "Installing local model…")
-    XCTAssertEqual(operation(.deleting).text, "Deleting local model…")
+    XCTAssertEqual(operation(.benchmarking), ChatRouteStatus(kind: .modelWork, text: "Checking model performance…"))
+    XCTAssertEqual(operation(.installing)?.text, "Installing local model…")
+    XCTAssertEqual(operation(.deleting)?.text, "Deleting local model…")
     let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
-    XCTAssertEqual(operation(download).text, "Downloading 42%")
-    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork))).text,
+    XCTAssertEqual(operation(download)?.text, "Downloading 42%")
+    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork)))?.text,
                    "Download waiting to try again…")
-    XCTAssertEqual(operation(download, state: .streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"),
-                   "A reply during a download shows the reply")
-    for state in [LocalChatViewModel.State.preparing, .refiningSearch, .searching] {
-      XCTAssertEqual(status(state), ChatRouteStatus(kind: .busy, text: "Loading local model…"))
-    }
-    XCTAssertEqual(status(.streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"))
-    XCTAssertEqual(status(.failed("The model stopped.")), ChatRouteStatus(kind: .problem, text: "The model stopped."))
+    XCTAssertNil(operation(download, state: .streaming), "A reply during a download shows the reply")
   }
 
   func testCloudStatusNamesWhatIsMissingAndOffersSettings() {
@@ -57,30 +54,27 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
       text: "Sign in with ChatGPT to use your Codex allowance.", action: .openSettings))
     context.cloudProvider = .claudeCode
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Sign in to Claude Code to use your Claude plan.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Sign in to Claude Code to use your Claude plan.")
     context.cloudProvider = .anthropic
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .limit,
       text: CloudModelCompatibility.unsupported.message, action: .openModelSettings))
     context.isCloudConfigured = true
     context.cloudCompatibility = .unverified
-    context.cloudModelName = "claude-x"
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready,
-      text: "\(CloudProviderID.anthropic.displayName) · claude-x · unverified · in the cloud"))
-    context.state = .preparing
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .busy)
-    context.state = .streaming
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Streaming from \(CloudProviderID.anthropic.displayName)")
+    for state in [LocalChatViewModel.State.idle, .preparing, .streaming] {
+      context.state = state
+      XCTAssertNil(ChatRouteStatus.make(context), "\(state)")
+    }
     context.state = .idle
     context.modelOperation = .installing
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Finish the local model task before using Cloud mode.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Finish the local model task before using Cloud mode.")
     context.modelOperation = .downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .ready, "Cloud stays usable while a model downloads")
+    XCTAssertNil(ChatRouteStatus.make(context), "Cloud stays usable while a model downloads")
     context.modelOperation = nil
     context.state = .failed("Rate limited.")
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .problem)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .problem)
   }
 
   func testAutoStatusAndRunningRequests() {
@@ -88,21 +82,20 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
       text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel))
     context.localModelName = "Qwen3 8B"
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Cloud isn’t connected; Auto stays local · Qwen3 8B")
+    XCTAssertNil(ChatRouteStatus.make(context), "Either route is enough")
     context.hasAutoCloud = true
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Auto chooses the lowest-latency capable model.")
+    XCTAssertNil(ChatRouteStatus.make(context))
     context.autoDecision = AutoRouter.Decision(
       route: Route(mode: .local, providerID: "local", modelID: "qwen", usesNetwork: false),
       modelDisplayName: "Qwen3 8B", reason: .cloudUnavailable, limitation: nil)
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready, text: "Auto · Local · Qwen3 8B"))
+    XCTAssertNil(ChatRouteStatus.make(context), "The reply says where Auto went")
     context.autoDecision = AutoRouter.localFallback(localModel: nil)
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .limit)
-    XCTAssertEqual(ChatRouteStatus.make(context).lineStatus, .attention, "A limit isn't a failure")
-    XCTAssertEqual(ChatRouteStatus.make(context).lineLimit, 6)
-    XCTAssertEqual(ChatRouteStatus.make(context).action, .chooseModel, "Nothing could answer, so it offers a model")
-    context.request = .init(phase: "Preparing…", name: "Local · Qwen3 8B")
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .busy, text: "Preparing… · Local · Qwen3 8B"),
-                   "A running request is described first, as before")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .limit)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.lineStatus, .attention, "A limit isn't a failure")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.lineLimit, 6)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.action, .chooseModel, "Nothing could answer, so it offers a model")
+    context.hasActiveRequest = true
+    XCTAssertNil(ChatRouteStatus.make(context), "A running request has its reply's line")
   }
 
   @MainActor
@@ -184,7 +177,7 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   func testAFailureHasRoomForItsWholeExplanation() {
     XCTAssertEqual(ChatRouteStatus(kind: .problem, text: "Long").lineLimit, 6)
-    XCTAssertEqual(ChatRouteStatus(kind: .ready, text: "Short").lineLimit, 2)
+    XCTAssertEqual(ChatRouteStatus(kind: .missing, text: "Short").lineLimit, 2)
   }
 
   /// The first model is usually still downloading when the first question is typed, in Auto.
@@ -192,21 +185,21 @@ final class EnigmaMainWindowTests: XCTestCase {
     var context = ChatRouteStatus.Context(mode: .auto)
     let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
     context.modelOperation = download
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Downloading 42%")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%")
     context.state = .failed("No model is ready.")
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Downloading 42%", "The download is what a question waits for")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%", "The download is what a question waits for")
     context.hasAutoCloud = true
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "No model is ready.", "The cloud's own error stays readable")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "No model is ready.", "The cloud's own error stays readable")
     context.state = .streaming
-    XCTAssertNotEqual(ChatRouteStatus.make(context).text, "Downloading 42%", "A reply during a download shows the reply")
+    XCTAssertNil(ChatRouteStatus.make(context), "A reply during a download shows the reply")
 
     context = ChatRouteStatus.Context(mode: .auto)
     context.modelFailure = "The download stopped."
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .problem, text: "The download stopped.", action: .chooseModel))
     context.hasAutoCloud = true
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .ready, "The cloud can answer")
+    XCTAssertNil(ChatRouteStatus.make(context), "The cloud can answer")
     context.mode = .local
-    XCTAssertEqual(ChatRouteStatus.make(context).action, .chooseModel)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.action, .chooseModel)
   }
 
   func testRouteIndicatorShowsWhereTheNextRequestRuns() {
@@ -341,6 +334,11 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(sections[0].items.map(\.isSelected), [false, true, false])
     XCTAssertEqual(sections[1].items.map(\.detail), ["text only", "text + images"])
     XCTAssertEqual(sections[1].items.map(\.isSelected), [true, false])
+    XCTAssertEqual(sections[0].items[0].detail, "on this Mac, cloud only when needed")
+    menu.hasAutoCloud = false
+    XCTAssertEqual(menu.sections(actions)[0].items[0].detail, "on this Mac, cloud isn’t connected")
+    XCTAssertEqual(ModeAndModelMenu.CloudChoice(id: "x", name: "X", supportsVision: true, isUnverified: true).detail,
+                   "typed by hand · unverified")
     XCTAssertEqual(sections[2].items.map(\.title),
                    ["Find a model for this Mac…", "Import a text GGUF…", "Manage models in Settings…"])
     sections[0].items[2].action()
@@ -2949,7 +2947,9 @@ extension EnigmaMainWindowTests {
     try await send("/compact ", in: host, editor: editor, fixture: fixture)
     try await waitForUI("summarizing", in: host.view) {
       fixture.chat.activity?.status == "Summarizing earlier messages…" && fixture.engine.requestCount == 1
+        && host.shows("Route status Summarizing earlier messages… · on this Mac")
     }
+    XCTAssertTrue(host.shows("Reply meta"), "The last reply isn't the one being written")
     XCTAssertEqual(fixture.screen.draft, "", "The command is used up")
     let request = try XCTUnwrap(fixture.engine.lastRequest)
     XCTAssertEqual(request.messages.count, 1)

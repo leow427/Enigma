@@ -247,7 +247,11 @@ struct CodexSubscriptionClient: ChatProvider {
                   continuation.yield(.activity(.phase(toolbox.phase(for: name))))
                 }
                 defer { continuation.yield(.activity(.phase(.thinking))) }
-                return await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
+                let response = await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
+                if response["success"].bool == true, let name = params["tool"].string {
+                  continuation.yield(.activity(.used(toolbox.phase(for: name))))
+                }
+                return response
               }
               // A permission stop ends the notification loop below, which throws its error and
               // interrupts the turn, so the model doesn't continue.

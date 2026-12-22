@@ -23,14 +23,13 @@ enum MainPageGreeting {
 
 // MARK: Route status
 
-/// What the window says about the selected route: a short monospace line, and
-/// an action when something is missing.
+/// What the window says about the selected route when there is something to say: a short monospace
+/// line, and an action when something is missing. A route that is ready, or running a request, has
+/// none: the composer's ● or ○ says where a message goes, and the reply's own line how it's going.
 struct ChatRouteStatus: Equatable {
   enum Kind: Equatable {
-    /// Ready to answer.
-    case ready
-    /// Waiting on a model task or a request.
-    case busy
+    /// A model is being downloaded, installed, checked or deleted.
+    case modelWork
     /// Something needed is missing, like a model or a sign-in.
     case missing
     /// The route can't run as chosen: a limit, not a failure.
@@ -55,54 +54,49 @@ struct ChatRouteStatus: Equatable {
   var isExplanation: Bool { kind == .problem || kind == .limit }
   var lineLimit: Int { isExplanation ? 6 : 2 }
 
-  /// A running request: its phase, like `Preparing…`, and its name, like `Local · Qwen`.
-  struct Request: Equatable {
-    let phase: String
-    let name: String
-  }
-
   /// The route's state, from the chat, the cloud settings, and Auto's decision.
   struct Context: Equatable {
     var mode: ChatMode
     var state: LocalChatViewModel.State = .idle
     var modelOperation: LocalChatViewModel.ModelOperation?
     var modelFailure: String?
-    var request: Request?
+    var hasActiveRequest = false
+    /// What `/compact` is doing: it has no reply whose own line could say so.
+    var compacting: String?
     var localModelName: String?
     var cloudProvider: CloudProviderID = .chatGPT
     var hasCloudAccess = false
     var isCloudConfigured = false
     var cloudCompatibility: CloudModelCompatibility = .unselected
-    var cloudModelName = ""
     var autoDecision: AutoRouter.Decision?
     /// Auto has a configured cloud model to fall back on.
     var hasAutoCloud = false
   }
 
-  static func make(_ context: Context) -> ChatRouteStatus {
-    if let request = context.request {
-      return ChatRouteStatus(kind: .busy, text: "\(request.phase) · \(request.name)")
-    }
-    switch context.mode {
-    case .local: return local(context)
-    case .cloud: return cloud(context)
-    case .auto: return auto(context)
+  static func make(_ context: Context) -> ChatRouteStatus? {
+    if let compacting = context.compacting { return ChatRouteStatus(kind: .modelWork, text: compacting) }
+    if context.hasActiveRequest { return nil }
+    return switch context.mode {
+    case .local: local(context)
+    case .cloud: cloud(context)
+    case .auto: auto(context)
     }
   }
 
   private static func modelOperation(_ operation: LocalChatViewModel.ModelOperation) -> ChatRouteStatus {
-    switch operation {
-    case .benchmarking: ChatRouteStatus(kind: .busy, text: "Checking model performance…")
-    case .installing: ChatRouteStatus(kind: .busy, text: "Installing local model…")
-    case .deleting: ChatRouteStatus(kind: .busy, text: "Deleting local model…")
+    let text = switch operation {
+    case .benchmarking: "Checking model performance…"
+    case .installing: "Installing local model…"
+    case .deleting: "Deleting local model…"
     case .downloading(let progress):
-      ChatRouteStatus(kind: .busy, text: progress.phase == .waitingForNetwork ? "Download waiting to try again…"
-        : "Downloading \(Int((progress.fractionCompleted * 100).rounded()))%")
-    case .waitingToInstall: ChatRouteStatus(kind: .busy, text: "Installing after this reply…")
+      progress.phase == .waitingForNetwork ? "Download waiting to try again…"
+        : "Downloading \(Int((progress.fractionCompleted * 100).rounded()))%"
+    case .waitingToInstall: "Installing after this reply…"
     }
+    return ChatRouteStatus(kind: .modelWork, text: text)
   }
 
-  private static func local(_ context: Context) -> ChatRouteStatus {
+  private static func local(_ context: Context) -> ChatRouteStatus? {
     // A download shows its progress between replies; work that holds the chat
     // shows over an earlier reply's error.
     if let operation = context.modelOperation {
@@ -114,20 +108,12 @@ struct ChatRouteStatus: Equatable {
     if let failure = context.modelFailure, context.state == .idle {
       return ChatRouteStatus(kind: .problem, text: failure, action: .chooseModel)
     }
-    return switch context.state {
-    case .preparing, .refiningSearch, .searching: ChatRouteStatus(kind: .busy, text: "Loading local model…")
-    case .streaming: ChatRouteStatus(kind: .busy, text: "Generating locally")
-    case .failed(let message): ChatRouteStatus(kind: .problem, text: message)
-    case .idle:
-      if let name = context.localModelName {
-        ChatRouteStatus(kind: .ready, text: "\(name) is ready · on this Mac")
-      } else {
-        ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel)
-      }
-    }
+    if case .failed(let message) = context.state { return ChatRouteStatus(kind: .problem, text: message) }
+    guard context.state == .idle, context.localModelName == nil else { return nil }
+    return ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel)
   }
 
-  private static func cloud(_ context: Context) -> ChatRouteStatus {
+  private static func cloud(_ context: Context) -> ChatRouteStatus? {
     let provider = context.cloudProvider
     guard context.hasCloudAccess else {
       let text = switch provider {
@@ -141,23 +127,14 @@ struct ChatRouteStatus: Equatable {
     guard context.isCloudConfigured else {
       return ChatRouteStatus(kind: .limit, text: context.cloudCompatibility.message, action: .openModelSettings)
     }
-    switch context.state {
-    case .preparing, .refiningSearch, .searching:
-      return ChatRouteStatus(kind: .busy, text: "Connecting to \(provider.displayName)…")
-    case .streaming:
-      return ChatRouteStatus(kind: .busy, text: "Streaming from \(provider.displayName)")
-    case .failed(let message):
-      return ChatRouteStatus(kind: .problem, text: message)
-    case .idle:
-      if context.modelOperation?.blocksChat == true {
-        return ChatRouteStatus(kind: .busy, text: "Finish the local model task before using Cloud mode.")
-      }
-      let unverified = context.cloudCompatibility == .unverified ? " · unverified" : ""
-      return ChatRouteStatus(kind: .ready, text: "\(provider.displayName) · \(context.cloudModelName)\(unverified) · in the cloud")
+    if case .failed(let message) = context.state { return ChatRouteStatus(kind: .problem, text: message) }
+    if context.state == .idle, context.modelOperation?.blocksChat == true {
+      return ChatRouteStatus(kind: .modelWork, text: "Finish the local model task before using Cloud mode.")
     }
+    return nil
   }
 
-  private static func auto(_ context: Context) -> ChatRouteStatus {
+  private static func auto(_ context: Context) -> ChatRouteStatus? {
     let hasRoute = context.localModelName != nil || context.hasAutoCloud
     var failure: String?
     if case .failed(let message) = context.state { failure = message }
@@ -166,22 +143,11 @@ struct ChatRouteStatus: Equatable {
       return modelOperation(operation)
     }
     if let failure { return ChatRouteStatus(kind: .problem, text: failure) }
-    if let decision = context.autoDecision {
-      if let route = decision.route {
-        let working = context.state == .preparing || context.state == .streaming
-        return ChatRouteStatus(kind: working ? .busy : .ready,
-                               text: "Auto · \(route.mode.displayName) · \(decision.modelDisplayName ?? route.modelID)")
-      }
-      if let limitation = decision.limitation {
-        return ChatRouteStatus(kind: .limit, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
-      }
+    if let decision = context.autoDecision, decision.route != nil { return nil }
+    if let limitation = context.autoDecision?.limitation {
+      return ChatRouteStatus(kind: .limit, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
     }
-    if let name = context.localModelName, !context.hasAutoCloud {
-      return ChatRouteStatus(kind: .ready, text: "Cloud isn’t connected; Auto stays local · \(name)")
-    }
-    if hasRoute {
-      return ChatRouteStatus(kind: .ready, text: "Auto chooses the lowest-latency capable model.")
-    }
+    if hasRoute { return nil }
     // The model that was to be the first one didn't arrive.
     if let failure = context.modelFailure { return ChatRouteStatus(kind: .problem, text: failure, action: .chooseModel) }
     return ChatRouteStatus(kind: .missing, text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel)
@@ -189,8 +155,7 @@ struct ChatRouteStatus: Equatable {
 
   var lineStatus: EnigmaStatusLine.Status {
     switch kind {
-    case .ready: .on
-    case .busy: .busy
+    case .modelWork: .busy
     case .missing: .off
     case .limit: .attention
     case .problem: .problem
@@ -297,6 +262,12 @@ struct ModeAndModelMenu {
     let supportsVision: Bool
     /// A free model out of usage until then (F34).
     var outUntil: Date? = nil
+    var isUnverified = false
+
+    var detail: String {
+      if let outUntil { return "out until \(outUntil.formatted(date: .omitted, time: .shortened))" }
+      return isUnverified ? "typed by hand · unverified" : supportsVision ? "text + images" : "text only"
+    }
   }
 
   struct Actions {
@@ -306,6 +277,21 @@ struct ModeAndModelMenu {
     var findModel: () -> Void
     var importModel: () -> Void
     var openSettings: () -> Void
+  }
+
+  /// The provider's models, then the chosen one when its ID was typed and isn't listed.
+  @MainActor
+  static func cloudChoices(in settings: CloudSettingsModel, now: Date = Date()) -> [CloudChoice] {
+    let id = settings.preferredModelID
+    var choices = settings.models.map {
+      CloudChoice(id: $0.id, name: $0.displayName, supportsVision: $0.supportsVision,
+                  outUntil: $0.provider == .free && FreeModelUsage.shared.isExhausted($0.id, now: now)
+                    ? FreeModelUsage.shared.resetTime($0.id) : nil)
+    }
+    if settings.selectedModelCompatibility == .unverified, !choices.contains(where: { $0.id == id }) {
+      choices.append(CloudChoice(id: id, name: id, supportsVision: false, isUnverified: true))
+    }
+    return choices
   }
 
   var mode: ChatMode
@@ -319,10 +305,12 @@ struct ModeAndModelMenu {
   var cloudProvider: CloudProviderID
   var cloudModels: [CloudChoice]
   var selectedCloudID: String
+  /// Whether Auto has a cloud model to use.
+  var hasAutoCloud = true
 
-  static func modeDetail(_ mode: ChatMode, provider: CloudProviderID) -> String {
+  static func modeDetail(_ mode: ChatMode, provider: CloudProviderID, hasAutoCloud: Bool = true) -> String {
     switch mode {
-    case .auto: "on this Mac, cloud only when needed"
+    case .auto: hasAutoCloud ? "on this Mac, cloud only when needed" : "on this Mac, cloud isn’t connected"
     case .local: "stays on this Mac"
     case .cloud: "sent to \(provider.recipientName)"
     }
@@ -342,7 +330,7 @@ struct ModeAndModelMenu {
   func sections(_ actions: Actions) -> [EnigmaMenuSection] {
     var sections = [EnigmaMenuSection(modeSectionTitle, items: ChatMode.allCases.map { option in
       EnigmaMenuItem(id: AnyHashable("mode.\(option.rawValue)"), title: option.displayName,
-                     detail: Self.modeDetail(option, provider: cloudProvider), isSelected: option == mode) {
+                     detail: Self.modeDetail(option, provider: cloudProvider, hasAutoCloud: hasAutoCloud), isSelected: option == mode) {
         actions.chooseMode(option)
       }
     })]
@@ -365,8 +353,7 @@ struct ModeAndModelMenu {
         ? [EnigmaMenuItem(id: AnyHashable("cloud.none"), title: "No discovered models", isEnabled: false) {}]
         : cloudModels.map { model in
           EnigmaMenuItem(id: AnyHashable("cloud.\(model.id)"), title: model.name,
-                         detail: model.outUntil.map { "out until \($0.formatted(date: .omitted, time: .shortened))" }
-                           ?? (model.supportsVision ? "text + images" : "text only"),
+                         detail: model.detail,
                          isSelected: model.id == selectedCloudID) {
             actions.selectCloudModel(model.id)
             actions.chooseMode(.cloud)

@@ -38,6 +38,11 @@ struct AppShellView: View {
     nonmutating set { screen.draft = newValue }
   }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// The reply ⇧⌘C copied last, whose Copy button shows the tick.
+  @State private var copiedReply: CopiedReply?
+  /// A sent message is open in its editor.
+  @State private var isEditingMessage = false
+  @Environment(\.enigmaPasteboard) private var pasteboard
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
   @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
   @ObservedObject private var searchSettings: WebSearchSettings
@@ -105,12 +110,11 @@ struct AppShellView: View {
   /// screenshot's consent sheet has one home.
   private func composerAccessories(showsScreenshot: Bool = true) -> some View {
     VStack(alignment: .trailing, spacing: 8) {
-      // The empty page shows the status under its greeting instead. The
-      // panel has no page, so its details show what keeps a question from
-      // starting: a problem, a missing model or work on one.
-      if !isChatEmpty || (shell.isSelectionComposer && routeStatusSummary.kind != .ready) {
-        EnigmaRouteStatusLine(status: routeStatusSummary, isActionEnabled: !localChat.isBusy,
+      // The empty page shows the status under its greeting instead. The panel has no page.
+      if !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
+        EnigmaRouteStatusLine(status: status, isActionEnabled: !localChat.isBusy,
                               performAction: performRouteAction)
+          .transition(.opacity)
       }
       if let notice = localChat.contextNotice {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -196,6 +200,7 @@ struct AppShellView: View {
     }
     // Notices fade in and out; Reduce Motion keeps them still.
     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: localChat.contextNotice)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: routeStatusSummary == nil)
     .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 1), value: openAsk)
   }
 
@@ -446,6 +451,8 @@ struct AppShellView: View {
     .onReceive(NotificationCenter.default.publisher(for: .stopStreamingRequested)) { _ in
       localChat.stopStreaming()
     }
+    .onReceive(NotificationCenter.default.publisher(for: .copyReplyRequested)) { _ in copyNewestReply() }
+    .onReceive(NotificationCenter.default.publisher(for: .regenerateReplyRequested)) { _ in regenerateNewestReply() }
     .onReceive(NotificationCenter.default.publisher(for: .recentChatCycleRequested)) { _ in
       guard !welcomeSetup.isPresented, !guidedTour.isActive else { return }
       // The panel stays while the chat can't switch, as when a request or the
@@ -900,12 +907,14 @@ struct AppShellView: View {
       inferredCommands: recognizedCommands, dismissInferred: dismissRecognizedCommand, contextUsage: ringUsage)
   }
 
-  /// The selected route's state, for the status line on the main page and above the composer.
-  private var routeStatusSummary: ChatRouteStatus {
+  /// What the selected route is missing or waiting for, for the main page and above the composer.
+  private var routeStatusSummary: ChatRouteStatus? {
     let mode = shell.selectedMode
     var context = ChatRouteStatus.Context(mode: mode, state: localChat.state, modelOperation: localChat.modelOperation,
       modelFailure: localChat.modelFailure,
-      request: localChat.activeRequest.map { ChatRouteStatus.Request(phase: requestPhase, name: $0.displayName) },
+      hasActiveRequest: localChat.activeRequest != nil,
+      compacting: localChat.isCompactRequest
+        ? localChat.activity.map { AssistantActivityView.text($0, runsIn: localChat.activeRequest?.route.mode) } : nil,
       localModelName: localChat.installedModel?.displayName)
     // Cloud checks run only for the modes that use the cloud.
     if mode != .local, localChat.activeRequest == nil {
@@ -915,7 +924,6 @@ struct AppShellView: View {
         context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
         context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
         context.cloudCompatibility = cloudSettings.selectedModelCompatibility
-        context.cloudModelName = cloudSettings.modelName(cloudSettings.preferredModelID)
       } else {
         context.hasAutoCloud = autoCloudConfiguration != nil
       }
@@ -947,12 +955,8 @@ struct AppShellView: View {
       },
       selectedLocalID: localChat.pendingModelID ?? localChat.installedModel?.id,
       cloudProvider: cloudSettings.preferredProvider,
-      cloudModels: cloudSettings.models.map {
-        ModeAndModelMenu.CloudChoice(id: $0.id, name: $0.displayName, supportsVision: $0.supportsVision,
-          outUntil: $0.provider == .free && FreeModelUsage.shared.isExhausted($0.id, now: Date())
-            ? FreeModelUsage.shared.resetTime($0.id) : nil)
-      },
-      selectedCloudID: cloudSettings.preferredModelID)
+      cloudModels: ModeAndModelMenu.cloudChoices(in: cloudSettings),
+      selectedCloudID: cloudSettings.preferredModelID, hasAutoCloud: autoCloudConfiguration != nil)
   }
 
   private var modeAndModelActions: ModeAndModelMenu.Actions {
@@ -1279,12 +1283,14 @@ struct AppShellView: View {
                       footnote: openedSelectionChatNote,
                       regenerate: regenerateAction, canRegenerate: canRegenerate,
                       edit: guidedTour.isActive ? nil : { resend(from: $0, text: $1) },
+                      runsIn: localChat.activeRequest?.route.mode, copied: copiedReply,
                       returnedEdit: localChat.returnedEdit,
                       takeReturnedEdit: { _ = localChat.takeReturnedEdit(for: $0) },
                       revisionState: revisionState) {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
+    .onPreferenceChange(EditsMessage.self) { isEditingMessage = $0 }
     .environment(\.characterIsAsking, isCharacterAsking && !shell.isSelectionComposer)
   }
 
@@ -1311,15 +1317,14 @@ struct AppShellView: View {
 
   private var conversationTranscript: ConversationTranscript {
     ConversationTranscript(messages: localChat.presentationMessages.map(localChat.selectionDisplayMessage),
-                           activity: localChat.activity, isResponding: localChat.activeRequest != nil,
+                           activity: localChat.activity,
+                           isResponding: localChat.activeRequest != nil && !localChat.isCompactRequest,
                            summarizedThrough: localChat.selectedSession?.summary?.throughMessageID)
   }
 
   private func activityExpansion(_ id: UUID) -> Binding<Bool> {
     Binding(get: { shell.isActivityExpanded(id) }, set: { shell.setActivity(id, expanded: $0) })
   }
-
-  private var requestPhase: String { localChat.activity?.status ?? "Preparing…" }
 
   private var canSubmit: Bool {
     ComposerSubmission.canSubmit(mode: shell.selectedMode, hasLocalModel: localChat.installedModel != nil,
@@ -1329,6 +1334,27 @@ struct AppShellView: View {
   /// Regenerate waits for the route, a running reply and anything queued (F3).
   private var canRegenerate: Bool {
     canSubmit && localChat.messageQueue.isEmpty && !screen.isBusy && !files.isWorking && !files.isPicking
+  }
+
+  /// ⇧⌘C: the newest finished reply, as its Copy button copies it.
+  private func copyNewestReply() {
+    guard !shell.isSelectionComposer, !guidedTour.isActive, !welcomeSetup.isPresented else { return }
+    let newest = conversationTranscript.rows.lazy.reversed().compactMap { row -> ChatMessage? in
+      guard case .reply(let reply) = row, !reply.isInProgress, !reply.content.allSatisfy(\.isWhitespace) else { return nil }
+      return reply.message
+    }.first
+    guard let reply = newest,
+          ChatCopy.write(.reply(reply.content), to: pasteboard) else { return }
+    copiedReply = CopiedReply(messageID: reply.id, count: (copiedReply?.count ?? 0) + 1)
+    SpokenStatus.announce("Reply copied")
+  }
+
+  /// ⌘R: the chat's last reply again, when its Regenerate button could. A key is pressed by
+  /// accident, so it does nothing over an edit in progress or a card's question.
+  private func regenerateNewestReply() {
+    guard !shell.isSelectionComposer, !welcomeSetup.isPresented, !isEditingMessage, !asksBeforeSending, let regenerateAction,
+          case .reply(let reply)? = conversationTranscript.rows.last, let question = reply.regeneratesFrom else { return }
+    regenerateAction(question)
   }
 
   /// None during the tour: its demo replies are never sent again.

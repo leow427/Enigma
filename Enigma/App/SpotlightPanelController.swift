@@ -52,14 +52,14 @@ struct PanelSizeStore {
 
 /// How the compact panel moves into the window once its chat opens there:
 /// from wherever the panel is to the window's normal frame, on the
-/// `EnigmaMotion.screenChange` spring.
+/// `EnigmaMotion.panelToWindow` spring.
 enum SelectionPanelMotion {
   /// The panel's size when it opens, before its content reports its height.
   static let composerSize = NSSize(width: 720, height: 92)
 
   /// A spring's progress from 0 to 1 after `time` seconds, starting at rest,
   /// in the response and damping terms SwiftUI uses.
-  static func springProgress(at time: Double, spring: EnigmaSpring = EnigmaMotion.screenChange) -> Double {
+  static func springProgress(at time: Double, spring: EnigmaSpring = EnigmaMotion.panelToWindow) -> Double {
     guard time > 0 else { return 0 }
     let stiffness = 2 * Double.pi / spring.response
     let damping = min(spring.dampingFraction, 0.999)
@@ -70,7 +70,7 @@ enum SelectionPanelMotion {
 
   /// How long the spring takes to come, and stay, within a thousandth of
   /// its target, so the jump to the target at the end can't be seen.
-  static func settlingDuration(_ spring: EnigmaSpring = EnigmaMotion.screenChange) -> Double {
+  static func settlingDuration(_ spring: EnigmaSpring = EnigmaMotion.panelToWindow) -> Double {
     let step = 0.001
     var time = 0.0
     var settled = 0.0
@@ -265,7 +265,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     panel.isFloatingPanel = true
     panel.level = .floating
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-    panel.animationBehavior = .utilityWindow
+    // It opens and hides at once: a key pressed many times a day shouldn't wait for the system's animation.
+    panel.animationBehavior = .none
     panel.backgroundColor = .clear
     panel.isOpaque = false
     panel.hasShadow = true
@@ -581,10 +582,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     let reduce = reduceMotion()
     if !panel.isVisible { panel.alphaValue = reduce ? 1 : 0 }
     hiddenAt = nil
-    let behavior = panel.animationBehavior
-    panel.animationBehavior = .none
     panel.orderFrontRegardless()
-    panel.animationBehavior = behavior
     panel.makeKey()
     NSAnimationContext.runAnimationGroup { context in
       context.duration = reduce ? 0 : duration
@@ -603,12 +601,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     }
   }
 
-  /// Off the screen without the system's own animation, back at full opacity for next time.
+  /// Off the screen, back at full opacity for next time.
   private func orderOutQuietly() {
-    let behavior = panel.animationBehavior
-    panel.animationBehavior = .none
     panel.orderOut(nil)
-    panel.animationBehavior = behavior
     panel.alphaValue = 1
   }
 
@@ -750,7 +745,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       // On a screen too narrow for the page and its rail, the page narrows
       // on the window's spring instead of at once.
       if animates, let current = tour.pageWidth, abs(current - page) > 0.5 {
-        withAnimation(EnigmaMotion.screenChange.animation) { tour.pageWidth = page }
+        withAnimation(EnigmaMotion.panelToWindow.animation) { tour.pageWidth = page }
       } else {
         tour.pageWidth = page
       }
@@ -823,6 +818,10 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     case .newChat: name = .newChatRequested
     case .modePalette: name = .modePaletteRequested
     case .stopStreaming: name = .stopStreamingRequested
+    // Under a reply in the window; the selection panel has neither button's shortcut.
+    case .copyReply, .regenerateReply:
+      guard selectionNormalFrame == nil else { return false }
+      name = shortcut == .copyReply ? .copyReplyRequested : .regenerateReplyRequested
     case .cycleRecentChat: name = .recentChatCycleRequested
     case .settings: name = .settingsRequested
     }

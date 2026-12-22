@@ -123,7 +123,8 @@ glyph is Stop, on the solid Send button.
   `background` backings while the chat column leaves the corner free, and the
   bar comes back to hold them when it doesn't.
 - **Main page.** The character centered, a time-of-day greeting, a monospace
-  status line built from the real route state, the Auto / Local / Cloud text
+  status line only when the route is missing something or a model is being set up,
+  the Auto / Local / Cloud text
   control, the composer, and the slash commands as monospace example lines.
   On short windows the examples drop first, then the character.
 - **Composer.** One rounded opaque `surface` box with the message field,
@@ -135,15 +136,17 @@ glyph is Stop, on the solid Send button.
   After the first send it springs to the bottom. `⌘K` opens the mode and
   model menu. Docked, it has a centered 11 pt `textSecondary` notice under
   it saying replies can be wrong, worded for the route.
-- **Chat.** The person's messages are right-aligned `userBubble` bubbles.
+- **Chat.** The person's messages are right-aligned `userBubble` bubbles, with
+  an edit pencil in the left margin that shows on hover or focus.
   Replies are serif text with the character in a 30 pt slot to their left and
   a monospace meta line under them: `model · where it ran · time`, with a
-  dimmed copy icon at its right that brightens when the pointer is over the
-  reply. A code block has a header with its language and a Copy icon, and its code
+  dimmed copy and regenerate icons at its start that brighten when the pointer
+  is over the reply. A code block has a header with its language and a Copy icon, and its code
   is coloured with the `code…` tokens; a terminal block's header has a
   terminal glyph. Earlier
   replies keep the outline mark where the character stood. Request activity
-  is a monospace line that opens to show the steps. A searched reply's meta
+  is a monospace line under the reply that opens to show the steps; it goes when
+  the reply is done, unless a tool, Stop or a failure is worth saying. A searched reply's meta
   line ends with a `userBubble` capsule (hairline edge, `hover` on hover or
   while open) reading "Sources" in monospace, led by up to three distinct sites'
   14 pt letter badges overlapping by 4 pt, which opens the sources under it.
@@ -212,7 +215,8 @@ it can be interrupted. The values are in `EnigmaMotion`.
 
 | Motion | `EnigmaMotion` | Response | Damping |
 | --- | --- | --- | --- |
-| Screen changes: welcome out, empty state to chat, compact panel into the window | `screenChange` | 0.5 | 1.0 |
+| Screen changes: welcome out, empty state to chat | `screenChange` | 0.5 | 1.0 |
+| Window changing size: the compact panel growing into the window, the welcome and the tour | `panelToWindow` | 0.34 | 1.0 |
 | Menus opening from their trigger | `menu` | 0.28 | 1.0 |
 | Settings page change | `pageChange` | 0.3 | 1.0 |
 | Composer moving to the bottom | `composerDock` | 0.5 | 0.86 |
@@ -221,7 +225,8 @@ it can be interrupted. The values are in `EnigmaMotion`.
 | Character following its slot | `characterFollow` | 0.5 | 0.8 |
 | Character squash and stretch | `characterSquash` | 0.34 | 0.32 |
 
-Screen changes, menus, and page changes never overshoot. Things that travel
+Enigma's window itself opens and hides at once, with no animation. Screen
+changes, menus, and page changes never overshoot. Things that travel
 into place settle with a barely visible overshoot. A real bounce is only for
 physical moments: a switch flipping, or the character landing, being thrown,
 or being poked.
@@ -268,8 +273,8 @@ Swift code. Regenerate the committed icons with `scripts/generate-app-icons.sh`.
   drawn as `textSecondary`.
 - **VoiceOver:** the character is one element labeled "Enigma" that announces
   its state. It is never a control. `SpokenStatus` says what happens away from
-  VoiceOver's focus: a reply ending or failing, a card waiting for an answer,
-  and the highlighted row in the command list and menus. It never says a
+  VoiceOver's focus: a reply ending or failing, a reply copied with its
+  shortcut, a card waiting for an answer, and the highlighted row in the command list and menus. It never says a
   message's or a reply's text.
 - **Keyboard:** every clickable row is reachable with Tab, with an `accent`
   focus ring.

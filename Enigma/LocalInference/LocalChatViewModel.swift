@@ -3246,6 +3246,9 @@ final class LocalChatViewModel: ObservableObject {
   static let nothingToSummarize = "Nothing to summarize yet."
   static let summaryFailed = "Couldn't summarize earlier messages. Try again."
 
+  /// The running request is `/compact`, which writes no reply.
+  var isCompactRequest: Bool { activeRequest != nil && trace?.isCompact == true }
+
   /// `/compact`: summarizes the selected chat's turns on `route`, whatever its usage. Nothing is sent to the model but the summary request.
   func compactNow(route: Route) async {
     guard !isBusy else { return }

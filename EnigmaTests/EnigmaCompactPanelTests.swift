@@ -98,9 +98,9 @@ final class EnigmaCompactPanelTests: XCTestCase {
     // The spring starts still and settles without overshooting.
     XCTAssertEqual(SelectionPanelMotion.springProgress(at: 0), 0)
     let settle = SelectionPanelMotion.settlingDuration()
-    XCTAssertEqual(settle, SelectionPanelMotion.settlingDuration(EnigmaMotion.screenChange))
+    XCTAssertEqual(settle, SelectionPanelMotion.settlingDuration(EnigmaMotion.panelToWindow))
     XCTAssertGreaterThan(settle, 0.3)
-    XCTAssertLessThan(settle, 1)
+    XCTAssertLessThan(settle, 0.55, "The question's reply is waiting for it")
     XCTAssertEqual(SelectionPanelMotion.springProgress(at: settle), 1, accuracy: 0.002)
     let samples = stride(from: 0.0, through: settle, by: 0.01).map { SelectionPanelMotion.springProgress(at: $0) }
     XCTAssertLessThan(samples.max() ?? 2, 1.001, "A screen change never overshoots")

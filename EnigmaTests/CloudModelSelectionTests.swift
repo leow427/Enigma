@@ -307,6 +307,12 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertEqual(preferences.preferredModel(for: .openAI), "my-manual-model")
     XCTAssertEqual(settings.selectedModelCompatibility, .unverified)
     XCTAssertTrue(settings.isConfigured)
+    // The model menu has a row for it, though the provider doesn't list it.
+    let choices = ModeAndModelMenu.cloudChoices(in: settings)
+    XCTAssertEqual(choices.last?.id, "my-manual-model")
+    XCTAssertEqual(choices.last?.detail, "typed by hand · unverified")
+    XCTAssertEqual(choices.map(\.id).dropLast(), settings.models.map(\.id)[...])
+    XCTAssertFalse(choices.dropLast().contains(where: \.isUnverified))
   }
 
   func testProviderChangeDuringDiscoveryDoesNotReplaceOtherProvidersPreference() async {

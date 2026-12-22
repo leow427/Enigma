@@ -385,7 +385,7 @@ turns are unchanged.
 While a search runs, the reply's activity line moves through **Preparing search
 query…** (only when the query is written from attached text, below),
 **Searching…**, **Reading sources…**, **Finding places…** and **Checking the
-weather…**. When the answer is done, the line reads **Activity · N sources**.
+weather…**. When the answer is done, the line goes.
 Once the reply finishes, its sources sit under it, collapsed: a **Sources** bubble
 on its meta line, led by up to three sites' letter badges (the site's initial on a
 colour that site keeps), labelled "3 sources, collapsed" for VoiceOver.

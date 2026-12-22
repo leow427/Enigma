@@ -104,6 +104,7 @@ enum CloudToolLoop {
         try Task.checkCancellation()
         // A terminal result ends the request; the model never sees it or makes another call.
         if let error = result.stopError { throw error }
+        if result.success { emit(.activity(.used(toolbox.phase(for: call.name)))) }
         // A later call in the same step is sized after this result (F35).
         steps.add(ContextEstimate.tokens(result.text))
         results.append((call, result))
@@ -770,7 +771,7 @@ enum ClaudeCodeToolMode {
   /// Answers one MCP JSON-RPC message for Enigma's in-process server. A terminal tool
   /// result throws its stop error instead of being answered.
   static func respond(to message: CodexValue, toolbox: any AgentToolbox,
-                      onCall: (String) -> Void = { _ in }) async throws -> CodexValue {
+                      onCall: (String) -> Void = { _ in }, onUse: (String) -> Void = { _ in }) async throws -> CodexValue {
     let id = message["id"]
     func result(_ value: CodexValue) -> CodexValue {
       .object(["jsonrpc": .string("2.0"), "id": id, "result": value])
@@ -804,6 +805,7 @@ enum ClaudeCodeToolMode {
       toolbox.stepBudget?.add(ContextEstimate.tokens(output.text))
       // Thrown rather than answered, so the caller ends the process before the model continues.
       if let error = output.stopError { throw error }
+      if output.success { onUse(name) }
       return result(.object(["content": .array([.object(["type": .string("text"), "text": .string(output.text)])]),
         "isError": .bool(!output.success)]))
     default:
@@ -815,14 +817,14 @@ enum ClaudeCodeToolMode {
 
   /// Replies to a CLI control request. Only MCP messages for Enigma's server are served.
   static func controlResponse(id: String, request: CodexValue, toolbox: any AgentToolbox,
-                              onCall: (String) -> Void = { _ in }) async throws -> CodexValue {
+                              onCall: (String) -> Void = { _ in }, onUse: (String) -> Void = { _ in }) async throws -> CodexValue {
     func success(_ value: CodexValue) -> CodexValue {
       .object(["type": .string("control_response"), "response": .object([
         "subtype": .string("success"), "request_id": .string(id), "response": value])])
     }
     switch request["subtype"].string {
     case "mcp_message" where request["server_name"].string == server:
-      return success(.object(["mcp_response": try await respond(to: request["message"], toolbox: toolbox, onCall: onCall)]))
+      return success(.object(["mcp_response": try await respond(to: request["message"], toolbox: toolbox, onCall: onCall, onUse: onUse)]))
     case "can_use_tool":
       return success(.object(["behavior": .string("deny"), "message": .string("Only Enigma tools are available.")]))
     default:
@@ -902,9 +904,10 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
                 sources.discovered(found)
                 if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
               case .controlRequest(let id, let controlRequest):
-                let response = try await ClaudeCodeToolMode.controlResponse(id: id, request: controlRequest, toolbox: toolbox) { name in
-                  continuation.yield(.activity(.phase(toolbox.phase(for: name))))
-                }
+                let response = try await ClaudeCodeToolMode.controlResponse(
+                  id: id, request: controlRequest, toolbox: toolbox,
+                  onCall: { continuation.yield(.activity(.phase(toolbox.phase(for: $0)))) },
+                  onUse: { continuation.yield(.activity(.used(toolbox.phase(for: $0)))) })
                 try Task.checkCancellation()
                 if controlRequest["subtype"].string == "mcp_message" { continuation.yield(.activity(.phase(.thinking))) }
                 try await running.send(response)

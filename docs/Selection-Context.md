@@ -434,7 +434,7 @@ selection may shape the query.
   `.selectionChatOpenedInWindow`, which switches the shell to the window layout
   and calls `LocalChatViewModel.openTemporaryChatInWindow()`, then moves the
   panel to the window's normal frame with `SelectionPanelMotion` on
-  `EnigmaMotion.screenChange`. `.selectionPanelSettled` restores the window
+  `EnigmaMotion.panelToWindow`. `.selectionPanelSettled` restores the window
   layout's minimum height once it arrives; a drag or a live resize settles the
   move first. Dragging uses `enigmaWindowDragArea`
   (`Enigma/App/EnigmaControls.swift`).

@@ -263,6 +263,8 @@ struct EnigmaSpring: Equatable, Sendable {
 
 enum EnigmaMotion {
   static let screenChange = EnigmaSpring(response: 0.5, dampingFraction: 1)
+  /// The compact panel growing into the window: quicker, since every question about a selection waits for it.
+  static let panelToWindow = EnigmaSpring(response: 0.34, dampingFraction: 1)
   static let composerDock = EnigmaSpring(response: 0.5, dampingFraction: 0.86)
   static let menu = EnigmaSpring(response: 0.28, dampingFraction: 1)
   static let pageChange = EnigmaSpring(response: 0.3, dampingFraction: 1)

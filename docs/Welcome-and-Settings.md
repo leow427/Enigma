@@ -87,7 +87,7 @@ Everything is scripted: questions type themselves into the message box, and
 **Return** or the card's **Next** button takes each step. Replies are examples, played
 in a temporary chat that never reaches Recents, and nothing is sent anywhere.
 The chat is only a demo: it scrolls, but the message box takes no typing,
-its buttons and the chat's shortcuts (⇧⌘A, ⌘K, ⌃Tab, ⌃⌘S, ⌘O) do nothing, and it never asks for
+its buttons and the chat's shortcuts (⇧⌘A, ⌘K, ⌃Tab, ⌃⌘S, ⌘O, ⇧⌘C, ⌘R) do nothing, and it never asks for
 Accessibility; that waits for the Permissions stop and real chats. ⌘N and Esc
 still leave the tour.
 
@@ -273,8 +273,10 @@ it, and **Reset** or **Restore Defaults** brings back the default.
   **Double-tap speed** is Fast, Normal, or Relaxed.
 - **In Enigma:** New chat (⌘N), Choose a mode (⌘K), Stop a reply (⌘.), Next
   recent chat (⌃ Tab), Settings (⌘,), Show or hide the sidebar (⌃⌘S), Open a
-  selection chat in the window (⌘O), and Attach files (⇧⌘A). These need ⌘, ⌃
-  or ⌥, so typing never sets them off.
+  selection chat in the window (⌘O), Attach files (⇧⌘A), Copy the last reply
+  (⇧⌘C), and Regenerate the last reply (⌘R). These need ⌘, ⌃
+  or ⌥, so typing never sets them off. If you had already given one of these keys
+  to something else, it stays yours, and the newer action starts without a shortcut.
 - **Commands:** any slash command can have its own shortcut, which starts it
   in the message box.
 

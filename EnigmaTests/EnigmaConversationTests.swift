@@ -421,6 +421,79 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(steps(.thinking, .searching, .thinking, .failed), ["✓ analyzing", "✕ thinking", "✓ searching"])
   }
 
+  func testAFinishedRequestsLineStaysOnlyWithSomethingToSay() {
+    func line(_ phases: AssistantActivity.Phase..., used: [AssistantActivity.Phase] = [], sources: [WebSearchSource] = [],
+              runsIn: ChatMode? = nil) -> String? {
+      var activity = AssistantActivity(id: UUID())
+      used.forEach { activity.apply(.used($0)) }
+      for phase in phases {
+        if phase.isTerminal, !sources.isEmpty { activity.apply(.sourcesSelected(sources)) }
+        activity.apply(.phase(phase))
+      }
+      return activity.showsStatus ? AssistantActivityView.text(activity, runsIn: runsIn) : nil
+    }
+    XCTAssertNil(line(.thinking, .generating, .completed), "The meta line says the rest")
+    XCTAssertNil(line(.searching, .findingPlaces, .checkingWeather, .completed, used: [.searching, .findingPlaces, .checkingWeather],
+                      sources: Self.sources), "The sources have their button")
+    XCTAssertEqual(line(.searching, .generating, .completed, used: [.searching]), "Searched the web")
+    XCTAssertEqual(line(.readingMessages, .awaitingApproval, .generating, .completed, used: [.readingMessages, .awaitingApproval]),
+                   "Checked Messages")
+    XCTAssertEqual(line(.readingMessages, .searching, .completed, used: [.readingMessages, .readingMessages, .searching], sources: Self.sources),
+                   "Checked Messages")
+    XCTAssertEqual(line(.findingPlaces, .checkingWeather, .completed, used: [.findingPlaces, .checkingWeather]),
+                   "Looked up places, checked the weather")
+    XCTAssertNil(line(.readingMessages, .searching, .generating, .completed), "Refused, so nothing was checked")
+    XCTAssertEqual(line(.thinking, .failed), "Request failed")
+    XCTAssertEqual(line(.thinking, .cancelled), "Stopped")
+    XCTAssertEqual(line(.thinking, runsIn: .cloud), "Thinking… · in the cloud")
+    XCTAssertEqual(line(.thinking, runsIn: .local), "Thinking… · on this Mac")
+    XCTAssertEqual(line(.readingMessages, .completed, used: [.readingMessages], runsIn: .cloud), "Checked Messages")
+    XCTAssertEqual(line(.searching, runsIn: .local), "Searching…", "A search leaves this Mac")
+    XCTAssertEqual(line(.readingMessages, runsIn: .cloud), "Reading Messages…", "Messages are read here")
+    XCTAssertFalse(AssistantActivity.savedSources(Self.sources, messageID: UUID()).showsStatus)
+  }
+
+  /// ⇧⌘C and ⌘R do what the buttons under the last reply do.
+  @MainActor
+  func testTheLastReplyIsCopiedAndRegeneratedFromTheKeyboard() async throws {
+    let board = NSPasteboard(name: .init("EnigmaKeyboardCopy-\(UUID())"))
+    addTeardownBlock { @MainActor in board.releaseGlobally() }
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self,
+                    root: AnyView(fixture.shell().environment(\.enigmaPasteboard, board)))
+    func press(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    press(.copyReplyRequested)
+    XCTAssertNil(board.string(forType: .string), "An empty chat has nothing to copy")
+    try await send("Explain actors", in: host, fixture)
+    try await waitForUI("the reply's stream", in: host.view) { fixture.engine.requestCount == 1 }
+    fixture.engine.send("They protect **state**.")
+    try await waitForUI("the reply", in: host.view) { host.shows("Reply") }
+    press(.copyReplyRequested)
+    press(.regenerateReplyRequested)
+    XCTAssertNil(board.string(forType: .string), "Not while it's being written")
+    fixture.engine.finish()
+    try await waitForUI("the finished reply", in: host.view) { host.shows("Copy reply") && fixture.chat.activeRequest == nil }
+    XCTAssertEqual(fixture.engine.requestCount, 1, "⌘R did nothing while the reply was written")
+    press(.copyReplyRequested)
+    try await waitForUI("the check mark on its button", in: host.view) { host.shows("Copied") }
+    XCTAssertEqual(board.string(forType: .string), "They protect state.")
+
+    // With the question open in its editor, the key would throw the typed edit away.
+    try await waitForControlToSettle("Edit message", in: host.view)
+    try await clickTestControl("Edit message", in: host.view)
+    try await waitForUI("the editor", in: host.view) { host.shows("Cancel edit") }
+    press(.regenerateReplyRequested)
+    XCTAssertNil(fixture.chat.activeRequest)
+    try await waitForControlToSettle("Cancel edit", in: host.view)
+    try await clickTestControl("Cancel edit", in: host.view)
+    try await waitForUI("the message as sent", in: host.view) { !host.shows("Cancel edit") }
+    press(.regenerateReplyRequested)
+    try await waitForUI("the question asked again", in: host.view) { fixture.engine.requestCount == 2 }
+    XCTAssertEqual(fixture.chat.messages.filter { $0.role == .user }.map(\.content), ["Explain actors"])
+    fixture.engine.finish()
+  }
+
   // MARK: The character in the chat
 
   @MainActor
@@ -1080,6 +1153,7 @@ final class EnigmaConversationTests: XCTestCase {
       EnigmaMessageRowKey(row: reply(), canRegenerate: true), EnigmaMessageRowKey(row: reply(), regenerates: true),
       EnigmaMessageRowKey(row: reply(), edits: true), EnigmaMessageRowKey(row: reply(), editKeepsActions: true),
       EnigmaMessageRowKey(row: reply(), returnedText: "Back"), EnigmaMessageRowKey(row: reply(), isActivityExpanded: true), card,
+      EnigmaMessageRowKey(row: reply(), runsIn: .cloud), EnigmaMessageRowKey(row: reply(), keyboardCopies: 1),
     ]
     for key in different { XCTAssertNotEqual(key, base) }
     XCTAssertNotEqual(card, EnigmaMessageRowKey(row: reply(), revision: .init(revision: revision, isDisabled: true)))
@@ -1738,6 +1812,10 @@ final class EnigmaConversationTests: XCTestCase {
     let editor = try XCTUnwrap(composerEditor(in: host.view))
     editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
     try await waitForUI("the draft", in: host.view) { fixture.screen.draft == text }
+    try await waitForUI("Send ready", in: host.view) {
+      (host.marker("Send message") as? TestControlMarker.Marker)?.isEnabled == true && testControlIsUncovered("Send message", in: host.view)
+    }
+    try await waitForControlToSettle("Send message", in: host.view)
     try await clickTestControl("Send message", in: host.view)
     try await waitForUI("the request (state \(fixture.chat.state), draft \"\(fixture.screen.draft)\")", in: host.view) {
       fixture.chat.activeRequest != nil
