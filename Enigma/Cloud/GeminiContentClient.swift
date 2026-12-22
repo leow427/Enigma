@@ -2,14 +2,20 @@ import Foundation
 
 struct GeminiContentClient: ChatProvider {
   /// Gemini 3 thinks at medium unless told otherwise, which held free replies for up to 40 s,
-  /// so it gets low (the lowest every 3.x Flash accepts) and high only for /think.
+  /// so it gets low (the lowest every 3.x Flash accepts) and high only for /think. 3.5 Flash-Lite
+  /// gets minimal, Google's own default for it (owner, 2026-12-21).
   static func thinkingConfig(model: String, thinks: Bool) -> [String: Any]? {
-    if model.hasPrefix("gemini-3") { return ["thinkingLevel": thinks ? "high" : "low"] }
+    if model.hasPrefix("gemini-3") {
+      return ["thinkingLevel": thinks ? "high" : model.hasPrefix("gemini-3.5-flash-lite") ? "minimal" : "low"]
+    }
     return thinks ? ["thinkingBudget": 2_048] : nil
   }
 
   let credentialStore: any CloudCredentialStore
   let transport: any CloudNetworkTransport
+
+  /// Gemini says nothing while it thinks, which can take longer than the usual 60 seconds.
+  static let silenceLimit: TimeInterval = 300
 
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
@@ -22,6 +28,7 @@ struct GeminiContentClient: ChatProvider {
           guard model.range(of: #"^[a-zA-Z0-9._-]+$"#, options: .regularExpression) != nil else { throw CloudProviderError.invalidResponse }
           var wire = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse")!)
           wire.httpMethod = "POST"
+          wire.timeoutInterval = Self.silenceLimit
           wire.setValue(key, forHTTPHeaderField: "x-goog-api-key")
           wire.setValue("application/json", forHTTPHeaderField: "Content-Type")
           var generationConfig: [String: Any] = ["maxOutputTokens": prepared.budget.outputTokens]

@@ -140,6 +140,7 @@ enum CloudToolLoop {
     -> AsyncThrowingStream<ServerSentEvent, Error> {
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
+    if provider == .gemini { request.timeoutInterval = GeminiContentClient.silenceLimit }
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
     let encoded = Result { try JSONSerialization.data(withJSONObject: body) }
@@ -257,7 +258,9 @@ extension OpenAIResponsesClient: ToolCallingChatProvider {
           "input": input, "tools": tools, "parallel_tool_calls": false, "store": false,
           "max_output_tokens": prepared.budget.outputTokens, "stream": true,
         ]
-        if ThinkCommand.enabled(in: prepared.messages) { body["reasoning"] = ["effort": "high"] }
+        if ThinkCommand.enabled(in: prepared.messages), CloudModelCapabilities.reasons(openAIModel: request.route.modelID) {
+          body["reasoning"] = ["effort": "high"]
+        }
         // Withdrawn tools stay defined, so the calls already in `input` stay valid.
         if !offersTools { body["tool_choice"] = "none" }
         else if isFirst, let required = toolbox.offeredRequiredTool { body["tool_choice"] = ["type": "function", "name": required] }

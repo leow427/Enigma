@@ -161,6 +161,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
       "The cloud provider could not be reached. Check your internet connection."
     case .authenticationFailed(let provider):
       "\(provider.displayName) rejected the API key. Check it in Settings → Cloud."
+    case .rateLimited(.free):
+      "The free models are busy right now. Try again in a moment."
     case .rateLimited(let provider):
       "\(provider.displayName) is rate limiting this account. Please try again shortly."
     case .quotaExhausted(.free, let resetsAt):
@@ -248,16 +250,17 @@ func cloudHTTPError(
   }
 }
 
-/// For Google's per-day quota failures: the reset time from `RetryInfo`, or `.some(nil)` without one.
-/// Nil for every other body, so per-minute limits and unreadable errors stay `rateLimited`.
-private func dailyQuotaReset(in data: Data, now: Date) -> Date?? {
+/// When Google's daily limits reset, if the body reports one: midnight Pacific time, as Google
+/// documents. `retryDelay` can say one second for a daily limit, so it isn't read. Nil for every
+/// other body, so per-minute limits and unreadable errors stay `rateLimited`.
+private func dailyQuotaReset(in data: Data, now: Date) -> Date? {
   guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
         let details = (object["error"] as? [String: Any])?["details"] as? [[String: Any]] else { return nil }
   let quotaIDs = details.flatMap { ($0["violations"] as? [[String: Any]] ?? []).compactMap { $0["quotaId"] as? String } }
-  guard quotaIDs.contains(where: { $0.contains("PerDay") }) else { return nil }
-  let delay = details.lazy.compactMap { $0["retryDelay"] as? String }.first
-    .flatMap { TimeInterval($0.hasSuffix("s") ? String($0.dropLast()) : $0) }
-  return .some(delay.map { now.addingTimeInterval($0) })
+  guard quotaIDs.contains(where: { $0.contains("PerDay") }), let pacific = TimeZone(identifier: "America/Los_Angeles") else { return nil }
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = pacific
+  return calendar.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
 }
 
 private func providerErrorMessage(in data: Data) -> String? {

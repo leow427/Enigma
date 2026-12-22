@@ -646,7 +646,10 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     let manual = ModelContextPolicy.cloud(provider: .claudeCode, modelID: "claude-future-model")
     XCTAssertEqual(manual.contextWindow, 262_144, "An unlisted model gets the 256K minimum")
     XCTAssertEqual(manual.availableInputTokens, 65_536, "The input cap")
-    XCTAssertEqual(CloudModelCapabilities.visionModelIDs(for: .claudeCode), ["sonnet", "opus", "fable", "haiku"])
+    for alias in ["sonnet", "opus", "fable", "haiku"] {
+      XCTAssertTrue(CloudModelCapabilities.takesImages(provider: .claudeCode, modelID: alias), alias)
+    }
+    XCTAssertFalse(CloudModelCapabilities.takesImages(provider: .claudeCode, modelID: "claude-unlisted"))
     XCTAssertFalse(CloudModel(id: "claude-future-model", displayName: "x", provider: .claudeCode).supportsVision,
                    "Full model names typed in stay text-only")
   }
