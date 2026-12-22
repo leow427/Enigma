@@ -32,7 +32,7 @@ final class WelcomeSetup: ObservableObject {
     guard !wasCompletedBeforeLaunch else { return }
     // Existing users can opt in through Replay; interrupted new setup resumes.
     if defaults.object(forKey: Self.progressKey) == nil,
-       hasInstalledModels || defaults.bool(forKey: "localModelOnboardingDismissed") {
+       hasInstalledModels || defaults.bool(forKey: LocalModelAdvisor.onboardingDismissedKey) {
       defaults.set(true, forKey: Self.completedKey)
       wasCompletedBeforeLaunch = true
       return
@@ -50,7 +50,7 @@ final class WelcomeSetup: ObservableObject {
   func finish(takeTour: Bool) {
     defaults.set(true, forKey: Self.completedKey)
     defaults.removeObject(forKey: Self.progressKey)
-    defaults.set(true, forKey: "localModelOnboardingDismissed")
+    defaults.set(true, forKey: LocalModelAdvisor.onboardingDismissedKey)
     // Someone who just finished setup has been offered the tour.
     defaults.set(true, forKey: GuidedTour.inviteKey)
     // The tour starts first, so the window goes straight from the welcome's size to the tour's.
@@ -181,13 +181,6 @@ extension WelcomeSetup {
   /// installing or updating takes a click or Space.
   static func returnPressesModelAction(_ action: ModelAction?) -> Bool {
     action != .install && action != .update
-  }
-
-  /// The selection shortcut as the welcome shows it, like `⌥⌥`, or nil when it's off.
-  static func selectionShortcut(modifier: String, isEnabled: Bool) -> String? {
-    guard isEnabled else { return nil }
-    let symbol = (SelectionModifier(rawValue: modifier) ?? .option).symbol
-    return symbol + symbol
   }
 }
 

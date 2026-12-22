@@ -34,9 +34,6 @@ struct AgentToolResult: Sendable, Equatable {
   }
 }
 
-/// Reserved capability slots document the future extension point; command execution is not exposed.
-enum AgentCapability: Sendable { case readFiles, editFiles, runCommand, runTests }
-
 struct AgentFileTools: Sendable {
   let workspace: WorkspaceService
   let confirmDeletion: @Sendable (String) async -> Bool

@@ -243,7 +243,7 @@ in a tool result can't answer a card. `/search` sends a query to the search site
 
 - `Enigma/App/SlashCommand.swift`: `SlashCommand` is the one catalog of commands,
   their descriptions, and the parsing used for highlighting, completion and
-  execution. `available(hasSearchKey:)` hides `/search` without a key.
+  execution. `available()` lists every command.
   `tokens(in:)` and `removing(_:from:)` find and strip commands;
   `completion(in:selection:availableCommands:)` finds the command at the caret.
 - `Enigma/App/SlashCommandComposer.swift`: `SlashCommandComposer` wraps an

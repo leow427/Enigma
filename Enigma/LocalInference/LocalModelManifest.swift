@@ -524,7 +524,6 @@ struct LocalVisionModelDescriptor: Sendable, Equatable, Identifiable {
   var downloadByteCount: Int64 {
     model.expectedByteCount + projector.expectedByteCount + LocalVisionRuntime.bundled.archive.expectedByteCount
   }
-  var modelCardURL: URL { model.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
 
   var packageRevision: String { model.url.deletingLastPathComponent().lastPathComponent }
 

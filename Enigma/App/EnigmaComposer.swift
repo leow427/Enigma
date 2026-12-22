@@ -43,6 +43,7 @@ struct EnigmaComposer: View {
   var contextUsage: ContextUsage?
 
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.fileMode)) private var attachKeys
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
   @Environment(\.composerDropTargeted) private var isDropTargeted
@@ -103,7 +104,7 @@ struct EnigmaComposer: View {
       .disabled(isAttachDisabled)
       .accessibilityLabel("Attach files")
       .accessibilityValue(files.selection == nil ? "Off" : "On")
-      .help("Attach a file or folder · ⇧⌘A")
+      .help(ShortcutKeys.tip("Attach a file or folder", attachKeys))
       .tourTarget(.files)
       .enigmaTestMarker("Attach files")
 

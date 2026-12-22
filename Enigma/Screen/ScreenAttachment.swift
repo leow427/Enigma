@@ -83,16 +83,6 @@ struct ScreenAttachment: Identifiable {
   }
 }
 
-enum ScreenCommand {
-  static func remainder(in prompt: String) -> String? {
-    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard text.lowercased().hasPrefix("/screen") else { return nil }
-    let remainder = text.dropFirst(7)
-    guard remainder.isEmpty || remainder.first?.isWhitespace == true else { return nil }
-    return remainder.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-}
-
 /// Resolve recognized commands anywhere in the draft, once, at submission.
 struct ComposerCommands: Equatable {
   let prompt: String

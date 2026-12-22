@@ -501,20 +501,22 @@ enum KeyboardShortcutsHelp {
     }
   }
 
-  static func selectionChat(modifier: SelectionModifier) -> Shortcut {
-    Shortcut("New temporary chat with selection", "\(modifier.symbol) twice")
+  /// Asking about a selection, as set in Settings → Shortcuts.
+  @MainActor
+  static func selectionChat(_ store: ShortcutStore) -> Shortcut {
+    let binding = store.selectionBinding
+    let keys = binding.map { $0.kind == .doubleTap ? "\($0.keycaps[0]) twice" : $0.display }
+    return Shortcut("New temporary chat with selection", keys ?? "None")
   }
 
-  static let selectionKeyNote = "Option is the default. Double-tapping Command can clash with a Dictation shortcut. Double-tapping Shift is Search Everywhere in JetBrains apps."
-  static let selectionBackup = Shortcut("Selection chat backup", "⇧ ⌥ Space")
-  static let selectionNote = "Highlight text in another app, then tap the chosen key twice by itself (Option by default). Context stays in a temporary chat and follows your selected model and web search settings. Use /edit with your instructions to get a revised-text card with Edit and Replace text. Questions stay read-only. Use /translate to translate to English, or name another language. Settings → Selection offers automatic replacement without a preview. Replacement pastes into the selection currently active in the source app. Your clipboard is preserved. Password fields are excluded."
+  static let selectionBackup = Shortcut("Selection chat backup", "⌥⇧Space")
+  static let selectionNote = "Highlight text in another app, then use this shortcut. Context stays in a temporary chat and follows your selected model and web search settings. Use /edit with your instructions to get a revised-text card with Edit and Replace text. Questions stay read-only. Use /translate to translate to English, or name another language. Settings → Selection offers automatic replacement without a preview. Replacement pastes into the selection currently active in the source app. Your clipboard is preserved. Password fields are excluded."
 
   static func accessibilityNote(appName: String) -> String {
     "System Settings → Privacy & Security → Accessibility. Enable \(appName) (Enigma). If it is missing, use + to add the app you are running."
   }
 
-  static let showOrHide = Shortcut("Show or hide Enigma", "⌥ ⌃")
-  static let showOrHideNote = "Press Option and Control together, then release them, on their own. Using them with another key or modifier does nothing here. Accessibility permission lets this shortcut work while another app is active."
+  static let showOrHideNote = "Press these keys together, then release them, on their own. Using them with another key or modifier does nothing here. Accessibility permission lets this shortcut work while another app is active."
 
   /// The window's shortcuts as set in Settings → Shortcuts, after Esc.
   @MainActor
@@ -526,19 +528,11 @@ enum KeyboardShortcutsHelp {
   /// Show or hide Enigma, as set in Settings → Shortcuts.
   @MainActor
   static func summon(_ store: ShortcutStore) -> Shortcut {
-    Shortcut(showOrHide.title, store.binding(.summon)?.display ?? "None")
+    Shortcut("Show or hide Enigma", store.binding(.summon)?.display ?? "None")
   }
 
-  static let panel: [Shortcut] = [
-    Shortcut("Hide the panel", "Esc"),
-    Shortcut("New chat", "⌘ N"),
-    Shortcut("Open or close Mode & Model", "⌘ K"),
-    Shortcut("Stop the response", "⌘ ."),
-    Shortcut("Next recent chat", "⌃ Tab"),
-    Shortcut("Show or hide chat history", "⌃ ⌘ S"),
-    Shortcut("Open the selection panel's chat in the window", "⌘ O"),
-    Shortcut("Attach files or a folder", "⇧ ⌘ A"),
-    Shortcut("Open Settings", "⌘ ,"),
+  /// Keys in the message field, which stay as they are.
+  static let field: [Shortcut] = [
     Shortcut("Send from the message field", "Return"),
     Shortcut("Complete a slash command", "Tab / Return"),
     Shortcut("Choose a command suggestion", "↑ / ↓"),

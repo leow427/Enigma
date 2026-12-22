@@ -46,15 +46,6 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertNotNil(image)
   }
 
-  func testCommandParsing() {
-    XCTAssertEqual(ScreenCommand.remainder(in: "/screen what is the answer?"), "what is the answer?")
-    XCTAssertEqual(ScreenCommand.remainder(in: " /SCREEN\ncode? "), "code?")
-    XCTAssertEqual(ScreenCommand.remainder(in: "/screen"), "")
-    XCTAssertNil(ScreenCommand.remainder(in: "/screenshots"))
-    XCTAssertNil(ScreenCommand.remainder(in: "explain /screen"))
-    XCTAssertNil(ScreenCommand.remainder(in: "`/screen`"))
-  }
-
   func testPermissionFailureDoesNotHideThePanel() async {
     let probe = CaptureNotificationProbe()
     NotificationCenter.default.addObserver(probe, selector: #selector(CaptureNotificationProbe.began),

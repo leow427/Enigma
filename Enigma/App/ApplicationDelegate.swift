@@ -4,11 +4,11 @@ import AppKit
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   private var menuBarController: MenuBarController?
   private var panelController: SpotlightPanelController?
-  private var globalHotKeyMonitors: [GlobalHotKeyMonitor] = []
   private var panelShortcut: PanelShortcutMonitor?
   private var selectionShortcut: SelectionShortcutMonitor?
   /// The other kinds each action can be set to in Settings → Shortcuts.
-  private var otherShortcuts: [Any] = []
+  private var selectionChord: PanelShortcutMonitor?
+  private var summonDoubleTap: SelectionShortcutMonitor?
   private var shortcutHotKeys: ShortcutHotKeys?
   private var settingsWindowController: SettingsWindowController?
   private var bugReportWindowController: SettingsWindowController?
@@ -125,25 +125,23 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     selectionChord.start()
     let summonDoubleTap = SelectionShortcutMonitor(action: .summon, handler: summon)
     summonDoubleTap.start()
-    otherShortcuts = [selectionChord, summonDoubleTap]
+    self.selectionChord = selectionChord
+    self.summonDoubleTap = summonDoubleTap
     let shortcutHotKeys = ShortcutHotKeys(handlers: [.summon: summon, .selection: select])
     shortcutHotKeys.start()
     self.shortcutHotKeys = shortcutHotKeys
-    let selectionBackup = GlobalHotKeyMonitor(hotKey: .selectionContext) { [weak self] in
-      self?.selectionShortcut?.reset()
-      panelController.summonSelectionContext()
-    }
-    do {
-      try selectionBackup.start()
-      globalHotKeyMonitors.append(selectionBackup)
-    } catch {
-      EnigmaLog.event("Unable to register Selection Context shortcut", error: error)
-    }
 
     self.panelController = panelController
     self.menuBarController = menuBarController
 
     panelController.show()
+  }
+
+  /// Opening Enigma again from Finder, Spotlight or Launchpad: with no Dock icon, and a menu bar icon
+  /// a notch can hide, it's the way back. No panel yet means launch is still asking about Applications.
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    panelController?.show()
+    return false
   }
 
   func applicationWillTerminate(_ notification: Notification) {
@@ -155,11 +153,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     subscriptionRefreshTask?.cancel()
     panelShortcut?.stop()
     selectionShortcut?.stop()
-    (otherShortcuts.first as? PanelShortcutMonitor)?.stop()
-    (otherShortcuts.last as? SelectionShortcutMonitor)?.stop()
+    selectionChord?.stop()
+    summonDoubleTap?.stop()
     shortcutHotKeys?.stop()
-    globalHotKeyMonitors.forEach { $0.stop() }
-    globalHotKeyMonitors.removeAll()
     // Without this line, the last launch in the log ended some other way.
     EnigmaLog.event("Enigma quit")
     EnigmaLog.shared.flush()

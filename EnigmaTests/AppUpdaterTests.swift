@@ -136,6 +136,21 @@ final class AppUpdaterTests: XCTestCase {
     menu.performActionForItem(at: menu.index(of: item))
   }
 
+  /// macOS hides modifier keys from Enigma while an app takes secure input, so the menu says why.
+  func testMenuSaysWhenSecureInputPausesShortcuts() throws {
+    var isOn = false
+    let controller = MenuBarController(panelController: SpotlightPanelController(contentView: NSView()),
+                                       updater: AppUpdater(backend: FakeUpdaterBackend()), isSecureInputOn: { isOn })
+    let menu = controller.makeMenu()
+    let line = try XCTUnwrap(menu.items.first { $0.identifier == MenuBarController.secureInputID })
+    controller.menuNeedsUpdate(menu)
+    XCTAssertTrue(line.isHidden)
+    isOn = true
+    controller.menuNeedsUpdate(menu)
+    XCTAssertFalse(line.isHidden)
+    XCTAssertFalse(line.isEnabled)
+  }
+
   func testMenuHidesTheUpdateItemUntilOneIsPending() throws {
     let fake = FakeUpdaterBackend()
     let (updater, controller, menu) = makeMenu(fake)
