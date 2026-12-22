@@ -295,7 +295,7 @@ final class ComposerIntentResolveTests: XCTestCase {
 
   func testMapsIsACommand() {
     XCTAssertEqual(SlashCommand.maps.token, "/maps")
-    XCTAssertEqual(SlashCommand.maps.description, "Find places with Apple Maps")
+    XCTAssertEqual(SlashCommand.maps.description, "Find places in Apple Maps")
     XCTAssertTrue(ComposerCommands("/maps bookshops").maps)
     XCTAssertEqual(ComposerCommands("/maps bookshops").prompt, "bookshops")
     let intent = resolve("/maps bookshops")
