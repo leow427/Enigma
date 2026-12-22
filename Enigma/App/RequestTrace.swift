@@ -100,6 +100,7 @@ extension EnigmaLog {
     case .missingAPIKey: "missingAPIKey"
     case .unsupportedModel: "unsupportedModel"
     case .offline: "offline"
+    case .connectionLost: "connectionLost"
     case .timedOut: "timedOut"
     case .outOfCredit: "outOfCredit"
     case .authenticationFailed: "authenticationFailed"

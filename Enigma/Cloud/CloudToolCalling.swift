@@ -85,11 +85,14 @@ enum CloudToolLoop {
       // The last step answers with what the tools found, rather than losing it to the limit.
       if index == maximumSteps - 1 { offersTools = false }
       let text = StepText(afterEarlierText: emittedText)
-      let turn = try await withoutActuallyEscaping(emit) { emit in
-        try await step(index == 0, offersTools) { delta in
-          if let shown = text.append(delta) { emit(.token(shown)) }
+      let turn: Turn
+      do {
+        turn = try await withoutActuallyEscaping(emit) { emit in
+          try await step(index == 0, offersTools) { delta in
+            if let shown = text.append(delta) { emit(.token(shown)) }
+          }
         }
-      }
+      } catch { throw index > 0 ? laterCloudError(error) : error }
       emittedText = emittedText || text.started
       try Task.checkCancellation()
       // Calls of a turn that was cut off may be cut off too, even when they look whole.
@@ -201,7 +204,8 @@ enum CloudToolLoop {
             } catch {
               guard !hasStarted, attempt < retryDelays.count,
                     let wait = retryWait(after: error, usually: retryDelays[attempt]) else {
-                throw (error as? HTTPFailure)?.error ?? error
+                let error = (error as? HTTPFailure)?.error ?? error
+                throw attempt > 0 ? laterCloudError(error) : error
               }
               try await Task.sleep(for: wait)
             }

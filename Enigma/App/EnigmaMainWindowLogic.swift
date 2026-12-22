@@ -34,7 +34,7 @@ struct ChatRouteStatus: Equatable {
     case missing
     /// The route can't run as chosen: a limit, not a failure.
     case limit
-    /// The last request failed.
+    /// A model couldn't be loaded. A failed request has its own card.
     case problem
   }
 
@@ -108,7 +108,6 @@ struct ChatRouteStatus: Equatable {
     if let failure = context.modelFailure, context.state == .idle {
       return ChatRouteStatus(kind: .problem, text: failure, action: .chooseModel)
     }
-    if case .failed(let message) = context.state { return ChatRouteStatus(kind: .problem, text: message) }
     guard context.state == .idle, context.localModelName == nil else { return nil }
     return ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel)
   }
@@ -127,7 +126,6 @@ struct ChatRouteStatus: Equatable {
     guard context.isCloudConfigured else {
       return ChatRouteStatus(kind: .limit, text: context.cloudCompatibility.message, action: .openModelSettings)
     }
-    if case .failed(let message) = context.state { return ChatRouteStatus(kind: .problem, text: message) }
     if context.state == .idle, context.modelOperation?.blocksChat == true {
       return ChatRouteStatus(kind: .modelWork, text: "Finish the local model task before using Cloud mode.")
     }
@@ -136,13 +134,10 @@ struct ChatRouteStatus: Equatable {
 
   private static func auto(_ context: Context) -> ChatRouteStatus? {
     let hasRoute = context.localModelName != nil || context.hasAutoCloud
-    var failure: String?
-    if case .failed(let message) = context.state { failure = message }
-    // As in Local mode, but a download leaves a cloud reply's error in view.
-    if let operation = context.modelOperation, context.state == .idle || failure != nil && (operation.blocksChat || !hasRoute) {
-      return modelOperation(operation)
-    }
-    if let failure { return ChatRouteStatus(kind: .problem, text: failure) }
+    var hasFailed = false
+    if case .failed = context.state { hasFailed = true }
+    if let operation = context.modelOperation, context.state == .idle || hasFailed { return modelOperation(operation) }
+    if hasFailed { return nil }
     if let decision = context.autoDecision, decision.route != nil { return nil }
     if let limitation = context.autoDecision?.limitation {
       return ChatRouteStatus(kind: .limit, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
@@ -218,6 +213,8 @@ enum MainWindowCharacter {
   static let composerTarget: EnigmaCharacterTargetID = "main.composer"
   /// The ledge of a card that asks.
   static let askSlot: EnigmaCharacterSlotID = "main.ask"
+  /// The ledge of a failed request's card.
+  static let failureSlot: EnigmaCharacterSlotID = "main.failure"
 
   struct Inputs: Equatable {
     /// A request is preparing or searching, or a capture, file pick, or model task is running.
@@ -631,10 +628,11 @@ extension SensitiveTools {
 enum SpokenStatus {
   /// Nil when nothing worth interrupting for happened, such as a reply starting.
   /// `phase` is the open chat's last reply's: leaving a chat mid-reply says nothing.
+  /// `failure` is what a failed request's card says.
   static func reply(from old: LocalChatViewModel.State, to new: LocalChatViewModel.State,
-                    phase: AssistantActivity.Phase?) -> String? {
+                    phase: AssistantActivity.Phase?, failure: ReplyFailure? = nil) -> String? {
     switch (new, phase) {
-    case (.failed(let message), _): old == new ? nil : message
+    case (.failed(let message), _): old == new ? nil : failure?.spoken ?? message
     case (.idle, .completed): old == .streaming ? "Reply finished" : nil
     case (.idle, .cancelled): old == .streaming ? "Reply stopped" : nil
     default: nil

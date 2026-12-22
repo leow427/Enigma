@@ -108,12 +108,16 @@ struct AppShellView: View {
   /// details leave out the screenshot that sits under its input, so the
   /// screenshot's consent sheet has one home.
   private func composerAccessories(showsScreenshot: Bool = true) -> some View {
-    VStack(alignment: .trailing, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       // The empty page shows the status under its greeting instead. The panel has no page.
       if !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
         EnigmaRouteStatusLine(status: status, isActionEnabled: !localChat.isBusy,
                               performAction: performRouteAction)
           .transition(.opacity)
+      }
+      if let failure = shownFailure, !isFailureInReply {
+        EnigmaFailureCard(failure: failure, slot: failureSlot, isEnabled: canAnswerFailure, answer: answerFailure)
+          .transition(askTransition)
       }
       if let notice = localChat.contextNotice {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -142,12 +146,12 @@ struct AppShellView: View {
         .transition(.opacity)
       }
       if let decision = localChat.screenRouteDecision {
-        EnigmaChatNote(decision.status + (decision.sendsImage ? "" : " · Image not sent"), monospaced: true)
+        EnigmaChatNote(decision.status + (decision.sendsImage ? "" : " · Image not sent"), isLive: localChat.activeRequest != nil)
       }
       // A private selection chat in the window says it's temporary for as long
       // as it's open, where the panel's chat says it: in the panel, its hint row.
       if localChat.isTemporaryChat && !shell.isSelectionComposer {
-        EnigmaChatNote(CompactPanelHints.temporaryTag, monospaced: true)
+        EnigmaChatNote(CompactPanelHints.temporaryTag)
           .enigmaTestMarker("Window tag \(CompactPanelHints.temporaryTag)")
       }
       // The selection's chat, in the panel or kept in the window, needs
@@ -163,7 +167,7 @@ struct AppShellView: View {
         }
       }
       if let notice = selectionContext.notice, localChat.isSelectionChat {
-        EnigmaChatNote(notice)
+        EnigmaChatNote(notice, mark: .attention)
       }
       if showsScreenshot, let attachment = screen.attachment, localChat.pendingUserMessage == nil {
         screenshotAttachment(attachment)
@@ -228,6 +232,81 @@ struct AppShellView: View {
   private var askTransition: AnyTransition {
     .asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)),
                 removal: .opacity.animation(.easeOut(duration: 0.12)))
+  }
+
+  /// The last request's failure, with the answers that would do something now.
+  private var shownFailure: ReplyFailure? {
+    guard !guidedTour.isActive, let failure = localChat.failure else { return nil }
+    var shown = failure
+    shown.answers = failure.answers.filter { offers($0, for: failure) }
+    return shown
+  }
+
+  private func offers(_ answer: ReplyFailure.Answer, for failure: ReplyFailure) -> Bool {
+    switch answer {
+    case .onThisMac:
+      guard localChat.installedModel != nil, shell.selectedMode != .local, localChat.messageQueue.isEmpty else { return false }
+      return failure.questionID.map(canResend) ?? (draftChatMessage != nil)
+    case .tryAgain: return failure.questionID.map { canResend($0) && canRegenerate } ?? canSendDraft
+    case .continueWithLocal: return localChat.installedModel != nil && shell.selectedMode != .local
+    // The panel's chat has its own way to start again.
+    case .newChat: return !shell.isSelectionComposer
+    case .openSettings, .openModelSettings, .chooseModel: return true
+    }
+  }
+
+  private func canResend(_ question: UUID) -> Bool {
+    conversationTranscript.rows.contains { if case .reply(let reply) = $0 { reply.regeneratesFrom == question } else { false } }
+  }
+
+  /// The draft as a plain chat message, or nil when it needs its own route, as files and screenshots do.
+  private var draftChatMessage: (prompt: String, searches: Bool)? {
+    guard files.selection == nil, screen.attachment == nil,
+          case .chat(let prompt, let searches) = ComposerSubmission.plan(composerIntent, hasFileSelection: false,
+            hasScreenshot: false, canSubmit: true) else { return nil }
+    return (prompt, searches)
+  }
+
+  private var canAnswerFailure: Bool {
+    !localChat.isBusy && !screen.isBusy && !files.isWorking && !files.isPicking && !asksBeforeSending
+  }
+
+  /// The failure's card is in the reply that failed. The panel shows no replies.
+  private var isFailureInReply: Bool {
+    guard !shell.isSelectionComposer, let id = localChat.failure?.replyID else { return false }
+    return localChat.presentationMessages.last?.id == id
+  }
+
+  /// Where the character stands on a failure's card. Beside a reply with no text it is already there.
+  private var failureSlot: EnigmaCharacterSlotID? {
+    guard shownFailure != nil, !isCharacterAsking, askSlot != nil else { return nil }
+    if isFailureInReply, localChat.presentationMessages.last?.content.allSatisfy(\.isWhitespace) != false { return nil }
+    return MainWindowCharacter.failureSlot
+  }
+
+  private func answerFailure(_ answer: ReplyFailure.Answer) {
+    guard canAnswerFailure, let failure = shownFailure, failure.answers.contains(answer) else { return }
+    switch answer {
+    case .onThisMac:
+      if let question = failure.questionID {
+        resend(from: question, text: nil, on: .local)
+      } else if let message = draftChatMessage {
+        let sent = draft
+        submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
+        rememberSentDraft(sent)
+        finishSendFromPanel()
+      }
+    case .tryAgain:
+      if let question = failure.questionID { resend(from: question, text: nil) } else { submitDraft() }
+    case .openSettings: performRouteAction(.openSettings)
+    case .openModelSettings: performRouteAction(.openModelSettings)
+    case .chooseModel: performRouteAction(.chooseModel)
+    case .newChat: NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    case .continueWithLocal:
+      shell.selectedMode = .local
+      localChat.dismissFailure()
+      shell.isComposerFocused = true
+    }
   }
 
   /// What the open card asks, for its motion and VoiceOver. Nil when nothing waits.
@@ -473,7 +552,7 @@ struct AppShellView: View {
     .onChange(of: localChat.state) { old, state in
       if shell.isSelectionComposer, case .failed = state { shell.revealSelectionProblem() }
       SpokenStatus.announce(SpokenStatus.reply(from: old, to: state,
-        phase: localChat.presentationMessages.last?.activity?.phase))
+        phase: localChat.presentationMessages.last?.activity?.phase, failure: localChat.failure))
     }
     // A request waits on these cards, wherever VoiceOver is.
     .onChange(of: openAsk) { _, ask in
@@ -542,7 +621,7 @@ struct AppShellView: View {
       // newer one. Opening another chat, saved or new, puts it there at once.
       guard !welcomeSetup.isPresented, old.slot != new.slot else { return }
       // To and from a question it always glides: a hop would be too playful for one.
-      if [old.slot, new.slot].contains(MainWindowCharacter.askSlot), old.session == new.session {
+      if [old.slot, new.slot].contains(where: { [MainWindowCharacter.askSlot, MainWindowCharacter.failureSlot].contains($0) }), old.session == new.session {
         character.move(to: new.slot, .glide)
         return
       }
@@ -919,7 +998,11 @@ struct AppShellView: View {
         context.hasAutoCloud = autoCloudConfiguration != nil
       }
     }
-    return ChatRouteStatus.make(context)
+    let status = ChatRouteStatus.make(context)
+    // A failure's card already offers the settings the route is missing.
+    if let status, [.missing, .limit].contains(status.kind), status.action != nil,
+       shownFailure?.answers.contains(where: { [.openSettings, .openModelSettings, .chooseModel].contains($0) }) == true { return nil }
+    return status
   }
 
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
@@ -1056,7 +1139,7 @@ struct AppShellView: View {
         isCloudConfigured: cloudSettings.isConfigured, hasAutoCloud: autoCloudConfiguration != nil, isBusy: false),
       hasProblem: hasRouteProblem || hasSelectionProblem,
       isTyping: isTypingInComposer,
-      isAsking: isCharacterAsking))
+      isAsking: isCharacterAsking || shownFailure?.isProblem == false))
   }
 
   /// In the compact panel, the selection couldn't be read or Accessibility is missing.
@@ -1070,7 +1153,7 @@ struct AppShellView: View {
   /// The last request failed, or Auto can't take the next one. A route that's
   /// missing something is covered by `routeCanRun`.
   private var hasRouteProblem: Bool {
-    if case .failed = localChat.state { return true }
+    if case .failed = localChat.state { return localChat.failure?.isProblem ?? true }
     return shell.selectedMode == .auto && localChat.autoRouteDecision?.limitation != nil
   }
 
@@ -1081,6 +1164,7 @@ struct AppShellView: View {
       if guidedTour.characterOnCard { return GuidedTourPerch.slot }
     }
     if isCharacterAsking, let askSlot { return askSlot }
+    if let failureSlot { return failureSlot }
     let home = shell.isSelectionComposer ? CompactPanelLayout.inputSlot : MainWindowCharacter.mainSlot
     guard !isChatEmpty else { return home }
     return ConversationTranscript.latestReplySlot(messages: localChat.presentationMessages,
@@ -1276,13 +1360,15 @@ struct AppShellView: View {
                       runsIn: localChat.activeRequest?.route.mode, copied: copiedReply,
                       returnedEdit: localChat.returnedEdit,
                       takeReturnedEdit: { _ = localChat.takeReturnedEdit(for: $0) },
+                      failure: shownFailure, failureSlot: failureSlot, canAnswerFailure: canAnswerFailure,
+                      answerFailure: answerFailure,
                       revisionState: revisionState) {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
     .onPreferenceChange(EditsMessage.self) { isEditingMessage = $0 }
     .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
-    .environment(\.characterIsAsking, isCharacterAsking && !shell.isSelectionComposer)
+    .environment(\.characterIsAsking, (isCharacterAsking || failureSlot != nil) && !shell.isSelectionComposer)
   }
 
   /// The one-time line under a chat just opened in the window from the panel:
@@ -1353,10 +1439,13 @@ struct AppShellView: View {
     SpokenStatus.announce("Reply copied")
   }
 
-  /// ⌘R: the chat's last reply again, when its Regenerate button could. A key is pressed by
-  /// accident, so it does nothing over an edit in progress or a card's question.
+  /// ⌘R: the chat's last reply again, when its Regenerate button could, or what a failure's card
+  /// offers to try again. A key is pressed by accident, so it does nothing over an edit in progress
+  /// or a card's question.
   private func regenerateNewestReply() {
-    guard !shell.isSelectionComposer, !welcomeSetup.isPresented, !isEditingMessage, !asksBeforeSending, let regenerateAction,
+    guard !shell.isSelectionComposer, !welcomeSetup.isPresented, !isEditingMessage, !asksBeforeSending else { return }
+    if shownFailure?.answers.contains(.tryAgain) == true { return answerFailure(.tryAgain) }
+    guard let regenerateAction,
           case .reply(let reply)? = conversationTranscript.rows.last, let question = reply.regeneratesFrom else { return }
     regenerateAction(question)
   }
@@ -1368,11 +1457,12 @@ struct AppShellView: View {
   }
 
   /// Sends a question again on the current route: as it was, regenerating its reply (F3), or as
-  /// edited `text`, rewinding the chat to it (F9). The draft is left alone.
-  private func resend(from questionID: UUID, text: String?) {
-    guard canRegenerate else { return }
+  /// edited `text`, rewinding the chat to it (F9). The draft is left alone. `mode` runs this one
+  /// question there instead.
+  private func resend(from questionID: UUID, text: String?, on mode: ChatMode? = nil) {
+    guard mode != nil || canRegenerate else { return }
     localChat.resend(fromUserMessage: questionID, text: text, send: { prompt, searches in
-      submitChat(prompt, searchEnabled: searches, onAccepted: {})
+      submitChat(prompt, searchEnabled: searches, on: mode, onAccepted: {})
     }, removed: { shell.expandedActivities.subtract($0) })
   }
 
@@ -1499,8 +1589,10 @@ struct AppShellView: View {
   }
 
   /// Where a send goes, from what's selected and connected now.
-  private var sendPlanner: SendPlanner {
-    SendPlanner(mode: shell.selectedMode, localModel: localChat.installedModel, provider: cloudSettings.preferredProvider,
+  private var sendPlanner: SendPlanner { sendPlanner(on: nil) }
+
+  private func sendPlanner(on mode: ChatMode?) -> SendPlanner {
+    SendPlanner(mode: mode ?? shell.selectedMode, localModel: localChat.installedModel, provider: cloudSettings.preferredProvider,
                 modelID: cloudSettings.preferredModelID, isOffline: connectivity.isOffline,
                 nativeToolsEnabled: localChat.nativeToolsEnabled, isCloudConfigured: { cloudSettings.isConfigured },
                 autoCloud: { cloudSettings.autoCloudConfiguration() },
@@ -1592,9 +1684,9 @@ struct AppShellView: View {
   }
 
   /// Sends a chat message on the selected route. The resolved draft already
-  /// decided search, including a dismissed search chip.
-  private func submitChat(_ prompt: String, searchEnabled: Bool, onAccepted accepted: @escaping @MainActor () -> Void) {
-    let plan = sendPlanner.chat(prompt: prompt, searchEnabled: searchEnabled)
+  /// decided search, including a dismissed search chip. `mode` sends this one message there instead.
+  private func submitChat(_ prompt: String, searchEnabled: Bool, on mode: ChatMode? = nil, onAccepted accepted: @escaping @MainActor () -> Void) {
+    let plan = sendPlanner(on: mode).chat(prompt: prompt, searchEnabled: searchEnabled)
     if let notice = plan.notice { localChat.nextReplyNotice = notice }
     switch plan.send {
     case .native(let route):
