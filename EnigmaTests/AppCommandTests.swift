@@ -488,6 +488,45 @@ final class AppCommandTests: XCTestCase {
     XCTAssertFalse(panel.isVisible, "Opening Settings must also respect an already hidden chat.")
   }
 
+  @MainActor
+  func testAReopenedBugReportKeepsItsWords() async throws {
+    let panel = SpotlightPanelController(contentView: NSView())
+    let delegate = ApplicationDelegate(panelController: panel, settingsWindowController: try isolatedSettingsWindowController())
+    defer { delegate.bugReportWindowController?.close(); panel.hide() }
+    func editor() throws -> NSTextView {
+      func textViews(_ view: NSView) -> [NSTextView] {
+        ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap(textViews)
+      }
+      let content = try XCTUnwrap(delegate.bugReportWindowController?.window?.contentView)
+      content.layoutSubtreeIfNeeded()
+      return try XCTUnwrap(textViews(content).first)
+    }
+    delegate.openBugReport()
+    let first = delegate.bugReportWindowController
+    try editor().insertText("The reply stopped.", replacementRange: NSRange(location: 0, length: 0))
+    try await Task.sleep(for: .milliseconds(200))
+    first?.close()
+    delegate.openBugReport()
+    XCTAssertFalse(delegate.bugReportWindowController === first, "A closed form is a new one")
+    XCTAssertEqual(try editor().string, "The reply stopped.")
+  }
+
+  @MainActor
+  func testAnOpenBugReportDoesNotKeepItsOwner() throws {
+    weak var owner: ApplicationDelegate?
+    var window: SettingsWindowController?
+    try autoreleasepool {
+      let delegate = ApplicationDelegate(panelController: SpotlightPanelController(contentView: NSView()),
+                                         settingsWindowController: try isolatedSettingsWindowController())
+      delegate.openBugReport()
+      owner = delegate
+      window = delegate.bugReportWindowController
+    }
+    XCTAssertNotNil(window)
+    XCTAssertNil(owner)
+    window?.close()
+  }
+
   /// The Settings window, whatever the installed app's appearance setting is.
   @MainActor
   private func isolatedSettingsWindowController() throws -> SettingsWindowController {

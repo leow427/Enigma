@@ -270,6 +270,6 @@ struct AboutSettingsPage: View {
 
   private var versionSubtitle: String {
     AppUpdater.versionText(info: Bundle.main.infoDictionary ?? [:]) + " · "
-      + AppUpdater.lastCheckedText(updater.lastUpdateCheckDate, now: .now, locale: .current)
+      + AppUpdater.statusText(pending: updater.pendingUpdate, lastChecked: updater.lastUpdateCheckDate, now: .now, locale: .current)
   }
 }

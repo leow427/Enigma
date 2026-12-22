@@ -125,6 +125,13 @@ struct PendingUpdate: Equatable {
     return "\(short) (\(build))"
   }
 
+  /// The Version row's second half. While a downloaded update waits, Sparkle can't check, so it says
+  /// what to do instead.
+  static func statusText(pending: PendingUpdate?, lastChecked: Date?, now: Date, locale: Locale) -> String {
+    if let pending, pending.stage == .readyToInstall { return "\(pending.version) is ready. Restart to update." }
+    return lastCheckedText(lastChecked, now: now, locale: locale)
+  }
+
   static func lastCheckedText(_ date: Date?, now: Date, locale: Locale) -> String {
     guard let date else { return "Not checked yet" }
     let formatter = RelativeDateTimeFormatter()

@@ -428,7 +428,7 @@ final class LocalChatViewModel: ObservableObject {
   var isBusy: Bool { isChatActive || modelOperation?.blocksChat == true }
 
   /// A request, or other chat work, is running.
-  private var isChatActive: Bool {
+  var isChatActive: Bool {
     if isApplyingSelection || activeRequest != nil || generationTask != nil || files.isWorking || files.isPicking { return true }
     switch state {
     case .preparing, .refiningSearch, .searching, .streaming: return true

@@ -39,7 +39,7 @@ struct MessagesSettingsSection: View {
                    detail: MessagesPermissionStatus.fullDiskAccessDetail(fullDiskAccess))
         permission(.contacts, isEnabled: contacts == .authorized, subtitle: "To show names instead of numbers.",
                    detail: MessagesPermissionStatus.contactsDetail)
-        permission(.automation, isEnabled: automation == true, subtitle: "To send a text you approve.",
+        permission(.automation, isEnabled: automation == true, subtitle: automation == nil ? "To send a text you approve. Checked when Messages is open." : "To send a text you approve.",
                    detail: MessagesPermissionStatus.automationDetail, isKnown: automation != nil)
       case .approvals:
         if grants.alwaysGrants.isEmpty {

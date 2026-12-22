@@ -306,27 +306,31 @@ final class GuidedTour: ObservableObject {
   /// Selecting the line, and the two ⌥ taps that open the real panel under it.
   private func play(_ kind: TourStep.Kind) {
     playing = Task { [weak self] in
-      guard let self else { return }
+      // The tour can end before this starts.
+      guard let self, !Task.isCancelled else { return }
       func pause(_ milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(self.reduceMotion ? 0 : milliseconds)) }
       switch kind {
       case .select:
         self.scene.phase = .selected
         await pause(900)
+        guard !Task.isCancelled else { return }
       case .summon:
         self.scene.keys = 1
         await pause(260)
+        guard !Task.isCancelled else { return }
         self.scene.keys = 2
         await pause(320)
+        guard !Task.isCancelled else { return }
         self.scene.phase = .panel
         if let selection = TourDocumentWindow.shared.selectionOnScreen {
           NotificationCenter.default.post(name: .guidedTourSummon, object: NSValue(rect: selection))
         }
         await pause(700)
+        guard !Task.isCancelled else { return }
         self.scene.keys = 0
       case .send, .askSelection, .newChat, .replace, .approve:
         break
       }
-      guard !Task.isCancelled else { return }
       self.stepFinished()
     }
   }
@@ -974,6 +978,7 @@ struct GuidedTourPermissions: View {
   @Environment(\.enigmaPalette) private var palette
   @State private var granted: Set<TourPermission> = []
   @State private var askedForScreen = false
+  @State private var isWindowVisible = true
   private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
   var body: some View {
@@ -994,7 +999,12 @@ struct GuidedTourPermissions: View {
       LocationService.shared.refreshAuthorization()
       check()
     }
-    .onReceive(refresh) { _ in check() }
+    // Each check opens the Messages database, so none while Enigma is hidden.
+    .background(EnigmaWindowVisibilityReader { visible in
+      isWindowVisible = visible
+      if visible { check() }
+    })
+    .onReceive(refresh) { _ in if isWindowVisible { check() } }
   }
 
   private func row(_ permission: TourPermission) -> some View {
@@ -1056,7 +1066,8 @@ extension LocalChatViewModel {
   /// saved. A text it asks to send waits on `confirm`, the real approval card.
   func playTourExchange(_ demo: TourDemo, confirm: (@MainActor (MessagesSendApproval) async -> Bool)? = nil,
                         onFinish: @escaping @MainActor () -> Void) {
-    guard !isBusy else { onFinish(); return }
+    // A model may still be installing from setup; the example needs none.
+    guard !isChatActive else { onFinish(); return }
     if !isTemporaryChat { startTemporaryChat(context: nil) }
     var message = ChatMessage(role: .user, content: demo.prompt)
     message.attachments = demo.attachments.isEmpty ? nil : demo.attachments

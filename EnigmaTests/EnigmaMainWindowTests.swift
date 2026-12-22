@@ -1458,6 +1458,21 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(tour.stepIndex, 0, "The old reply's finish didn't take a step here")
   }
 
+  /// Approving when nothing waits, as when the example couldn't start, still finishes the stop.
+  @MainActor
+  func testApprovingWithNothingPendingFinishesTheStep() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1280 + GuidedTourPlacement.railWidth, height: 860), test: self)
+    let tour = GuidedTour.shared
+    addTeardownBlock { @MainActor in tour.end() }
+    tour.go(try XCTUnwrap(GuidedTour.Stop.allCases.first { $0.steps.last?.kind == .approve }))
+    while let step = tour.currentStep, step.kind != .approve { tour.stepFinished() }
+    XCTAssertEqual(tour.beat, .ready)
+    try await Task.sleep(for: .milliseconds(300))
+    tour.press()
+    try await waitForUI("the stop finished", in: host.view) { tour.beat == .finished }
+  }
+
   /// A reply left during its last phase stays stopped: the chat is still free
   /// a moment later, not taken back by the reply waking up.
   @MainActor

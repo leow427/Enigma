@@ -646,6 +646,15 @@ struct EnigmaCharacterModel: Sendable {
     throwTimer = EnigmaCharacterTuning.throwReleaseDuration
   }
 
+  /// Forgets a drag whose end never came, as when the stage goes away in the middle of one.
+  mutating func cancelDrag() {
+    guard drag != nil else { return }
+    drag = nil
+    guard let slot else { return }
+    x.snap(to: slot.center.x)
+    y.snap(to: slot.center.y)
+  }
+
   // MARK: Stepping
 
   /// Advances the simulation by `dt` seconds.
@@ -872,14 +881,18 @@ struct EnigmaCharacterModel: Sendable {
 
     let count = EnigmaCharacterTuning.outlinePoints
     frame.outline.reserveCapacity(count)
-    var calm = outline
-    calm.ripples = []
-    var calmPoints: [CGPoint] = []
-    calmPoints.reserveCapacity(count)
     for index in 0..<count {
       let angle = Double(index) / Double(count) * 2 * .pi
       frame.outline.append(pose.point(at: angle, radius: outline.radius(at: angle) * s))
-      calmPoints.append(pose.point(at: angle, radius: calm.radius(at: angle) * s))
+    }
+    var calmPoints = frame.outline
+    if !outline.ripples.isEmpty {
+      var calm = outline
+      calm.ripples = []
+      calmPoints = (0..<count).map { index in
+        let angle = Double(index) / Double(count) * 2 * .pi
+        return pose.point(at: angle, radius: calm.radius(at: angle) * s)
+      }
     }
     let xs = calmPoints.map(\.x), ys = calmPoints.map(\.y)
     frame.calmBounds = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
