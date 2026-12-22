@@ -56,7 +56,7 @@ struct EnigmaAskCard<Details: View>: View {
   @Environment(\.enigmaPalette) private var palette
 
   /// Under this width the lower half moves out under the character.
-  static var narrowWidth: CGFloat { 372 }
+  nonisolated static var narrowWidth: CGFloat { 372 }
   static var padding: CGFloat { 14 }
 
   var body: some View {
@@ -281,7 +281,7 @@ private struct EnigmaAskBox: View {
   @State private var isCut = false
   @Environment(\.enigmaPalette) private var palette
 
-  private static let height: CGFloat = 128
+  nonisolated private static let height: CGFloat = 128
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)

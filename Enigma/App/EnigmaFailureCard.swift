@@ -18,7 +18,7 @@ struct EnigmaRouteLine: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
 
-  static let narrowWidth: CGFloat = 330
+  nonisolated static let narrowWidth: CGFloat = 330
 
   var body: some View {
     HStack(spacing: 7) {
