@@ -100,6 +100,9 @@ struct MessagesSender: Sendable {
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
       return try await withCheckedThrowingContinuation { continuation in
+        // Not `waitUntilExit()`: called away from the thread that started the process, it can miss the exit and wait forever.
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         do {
           try process.run()
           // Read while it runs: a pipe holds little, and a process waiting to write more never ends.
@@ -109,7 +112,7 @@ struct MessagesSender: Sendable {
             errors.async { err = error.fileHandleForReading.readDataToEndOfFile() }
             let out = output.fileHandleForReading.readDataToEndOfFile()
             errors.sync {}
-            process.waitUntilExit()
+            ended.wait()
             continuation.resume(returning: ProcessOutput(status: process.terminationStatus, output: String(decoding: out, as: UTF8.self),
                                                          error: String(decoding: err, as: UTF8.self)))
           }
@@ -120,6 +123,7 @@ struct MessagesSender: Sendable {
           try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
           try? stdin.fileHandleForWriting.close()
         } catch {
+          process.terminationHandler = nil
           continuation.resume(throwing: MessagesError.sendFailed(error.localizedDescription))
         }
       }

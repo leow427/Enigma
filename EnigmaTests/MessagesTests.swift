@@ -499,6 +499,15 @@ final class MessagesSenderTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
   }
 
+  /// A missed exit left a send waiting forever, about once in fifteen runs.
+  func testEveryProcessThatEndsIsNoticed() async throws {
+    for run in 0..<300 {
+      let input = run.isMultiple(of: 2) ? "x" : String(repeating: "x", count: 100_000)
+      let result = try await MessagesSender.runProcess(URL(fileURLWithPath: "/bin/cat"), [], input)
+      XCTAssertEqual(result, ProcessOutput(status: 0, output: input, error: ""))
+    }
+  }
+
   /// Runs the real osascript with the sender's own script, except that it returns the text instead of sending it.
   func testOsascriptReadsTheRecipientAndTextVerbatim() async throws {
     let parts = MessagesSender.script.components(separatedBy: "  tell application \"Messages\"")
