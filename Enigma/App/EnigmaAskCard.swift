@@ -54,7 +54,7 @@ struct EnigmaAskCard<Details: View>: View {
   @Environment(\.enigmaPalette) private var palette
 
   /// Under this width the lower half moves out under the character.
-  static var narrowWidth: CGFloat { 372 }
+  nonisolated static var narrowWidth: CGFloat { 372 }
   static var padding: CGFloat { 14 }
 
   var body: some View {
