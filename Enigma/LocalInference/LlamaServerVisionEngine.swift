@@ -615,6 +615,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     session.process.standardOutput = FileHandle.nullDevice
     session.process.standardError = FileHandle.nullDevice
     try Task.checkCancellation()
+    let started = ContinuousClock.now
     try session.process.run()
     runtime = session
     let deadline = ContinuousClock.now.advanced(by: .seconds(180))
@@ -623,6 +624,9 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       try Task.checkCancellation()
       guard activeID == requestID else { throw CancellationError() }
       guard session.process.isRunning else {
+        let process = session.process
+        EnigmaLog.event("The local model's server ended while loading "
+          + "(\(process.terminationReason == .exit ? "status" : "signal") \(process.terminationStatus))")
         throw LocalInferenceError.bridgeFailure("The local model could not load. Reinstall its package in Settings → On this Mac or choose a model that fits this Mac.")
       }
       if LocalOnlyNetworking.isListening(on: port) {
@@ -634,12 +638,14 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
              let object = try? JSONSerialization.jsonObject(with: models.data) as? [String: Any],
              let entries = object["data"] as? [[String: Any]],
              entries.contains(where: { $0["id"] as? String == session.alias }) {
+            EnigmaLog.event("Local model loaded in \(Int(started.duration(to: .now) / .milliseconds(1))) ms")
             return session
           }
         }
       }
       try await Task.sleep(for: .milliseconds(150))
     }
+    EnigmaLog.event("The local model's server took too long to load")
     throw LocalInferenceError.bridgeFailure("The local model took too long to load. Choose a smaller recommended model. Your draft has been kept.")
   }
 

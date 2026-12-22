@@ -91,7 +91,7 @@ final class LocalChatViewModel: ObservableObject {
       if let activeRequest, activeRequest != oldValue {
         lastRouteName = activeRequest.displayName
         if activeRequest.displayName != oldValue?.displayName || activeRequest.id != oldValue?.id {
-          log.record("Request \(activeRequest.id == oldValue?.id ? "moved to" : "started"): \(activeRequest.displayName)")
+          log.record("Request \(activeRequest.id == oldValue?.id ? "moved to" : "started"): \(logName(of: activeRequest))")
         }
       }
     }
@@ -100,13 +100,18 @@ final class LocalChatViewModel: ObservableObject {
   private(set) var lastRouteName: String?
   /// Events only: never a prompt, a reply or a failure's text.
   private let log: EnigmaLog
+  /// The running request's timings, until its line is in the log.
+  private var trace: RequestTrace?
+  /// Whether `state` is getting back the failure it had before a deferred model switch.
+  private var isRestoringFailure = false
   @Published private(set) var autoRouteDecision: AutoRouter.Decision?
   @Published private(set) var screenRouteDecision: ScreenRoutingPolicy.Decision?
   @Published private(set) var state: State = .idle {
     didSet {
       lastRequestActivityAt = .now
-      // The failure's text can quote a provider's reply, so only the fact is logged.
-      if case .failed = state, state != oldValue { log.record("A request failed") }
+      // The failure's text can quote a provider's reply, so only the fact is logged. A request
+      // that started has its own line (`endTrace`).
+      if case .failed = state, state != oldValue, trace == nil, !isRestoringFailure { log.record("A request was refused") }
       // A notice is about the reply it was set for; one that never started mustn't label a later one.
       if case .failed = state { nextReplyNotice = nil }
     }
@@ -118,9 +123,7 @@ final class LocalChatViewModel: ObservableObject {
   @Published private(set) var modelOperation: ModelOperation?
   /// The last install, delete or model switch failure, apart from the chat's
   /// own `state`. Cleared when the next model operation starts.
-  @Published private(set) var modelFailure: String? {
-    didSet { if modelFailure != nil, modelFailure != oldValue { log.record("A model install, delete or switch failed") } }
-  }
+  @Published private(set) var modelFailure: String?
   @Published private(set) var benchmarkNotice: String?
   private let modelAdvisor: LocalModelAdvisor?
 
@@ -715,6 +718,11 @@ final class LocalChatViewModel: ObservableObject {
     for run in compactions.values where run.isLocal { run.task.cancel() }
     if titleRun?.isLocal == true { titleRun?.task.cancel() }
     let settled: State = if keepsFailure, case .failed = state { state } else { .idle }
+    let settle = { (chat: LocalChatViewModel) in
+      chat.isRestoringFailure = true
+      defer { chat.isRestoringFailure = false }
+      chat.state = settled
+    }
     // Keep submission blocked until the engine and the displayed selection agree.
     state = .preparing
     Task { [weak self, engine] in
@@ -723,11 +731,11 @@ final class LocalChatViewModel: ObservableObject {
         try await engine.selectModel(id: id)
         guard let self else { return }
         await self.refreshInstalledModel()
-        self.state = settled
+        settle(self)
         self.scheduleIdleUnload()
       } catch {
-        self?.state = settled
-        self?.modelFailure = error.localizedDescription
+        if let self { settle(self) }
+        self?.showModelFailure(error)
         self?.scheduleIdleUnload()
       }
       // A later pick made while this one loaded, then messages queued behind the reply.
@@ -833,7 +841,7 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         try Task.checkCancellation()
-      } catch is CancellationError { }
+      } catch is CancellationError { self?.markInterrupted(active.id) }
       catch { failure = error }
       // Finish closes the authority before enabling the composer, including Stop and late events.
       if local { await fileInference.unload() }
@@ -946,7 +954,7 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         try Task.checkCancellation()
-      } catch is CancellationError { }
+      } catch is CancellationError { self?.markInterrupted(active.id) }
       catch { failure = error }
       if local { await fileInference.unload() }
       // A request that ends while an approval is open never sends.
@@ -1223,7 +1231,11 @@ final class LocalChatViewModel: ObservableObject {
                 case .activity(.sourcesSelected(let sources)) where providerSearch != nil:
                   owner?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: active.id,
                                           limit: NativeWebSearch.maximumSources)
-                case .activity(let update): owner?.receiveActivity(update, requestID: active.id)
+                case .activity(let update):
+                  // ChatGPT and Claude Code name the sources they used only after the whole answer.
+                  if providerSearch != nil, case .sourcesDiscovered(let sources) = update, !sources.isEmpty,
+                     owner?.activeRequest?.id == active.id { owner?.trace?.mark(.searched) }
+                  owner?.receiveActivity(update, requestID: active.id)
                 case .token(let text):
                   started.mark()
                   owner?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
@@ -1269,7 +1281,7 @@ final class LocalChatViewModel: ObservableObject {
           }
         }
         try Task.checkCancellation()
-      } catch is CancellationError { }
+      } catch is CancellationError { self?.markInterrupted(active.id) }
       catch { failure = error }
       // A request that ends while a send approval is open never sends.
       self?.appleMessages.answer(false)
@@ -1768,6 +1780,7 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
         await self?.finishGeneration(id: active.id)
       } catch is CancellationError {
+        self?.markInterrupted(active.id)
         await self?.finishGeneration(id: active.id)
       } catch {
         await self?.finishGeneration(id: active.id, error: error)
@@ -1976,6 +1989,7 @@ final class LocalChatViewModel: ObservableObject {
         }
         await owner.finishGeneration(id: active.id)
       } catch is CancellationError {
+        owner.markInterrupted(active.id)
         await owner.finishGeneration(id: active.id)
       } catch {
         await owner.finishGeneration(id: active.id, error: error)
@@ -2088,6 +2102,7 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
         await self?.finishGeneration(id: active.id)
       } catch is CancellationError {
+        self?.markInterrupted(active.id)
         await self?.finishGeneration(id: active.id)
       } catch {
         await self?.finishGeneration(id: active.id, error: error)
@@ -2162,6 +2177,7 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
         await owner.finishGeneration(id: active.id)
       } catch is CancellationError {
+        self?.markInterrupted(active.id)
         await self?.finishGeneration(id: active.id)
       } catch {
         await self?.finishGeneration(id: active.id, error: error)
@@ -2306,6 +2322,7 @@ final class LocalChatViewModel: ObservableObject {
     files.revoke()
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
+    endTrace(.stopped)
     // A stopped reply with text keeps its card (D146); finishGeneration won't run for it.
     attachReplyPlaces()
     restoreResend()
@@ -2463,6 +2480,7 @@ final class LocalChatViewModel: ObservableObject {
     guard let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
           let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
     if !fragment.isEmpty {
+      if !hasReceivedResponse { trace?.mark(.firstText) }
       hasReceivedResponse = true
       if let id = activeRequest?.id { receiveActivity(.phase(.generating), requestID: id) }
     }
@@ -2537,11 +2555,16 @@ final class LocalChatViewModel: ObservableObject {
 
   private func failInstallation(_ error: Error) {
     if Task.isCancelled { finishInstallation(); return }
-    modelFailure = error.localizedDescription
+    showModelFailure(error)
     modelOperation = nil
     installationTask = nil
     scheduleIdleUnload()
     drainQueueSoon()
+  }
+
+  private func showModelFailure(_ error: Error) {
+    modelFailure = error.localizedDescription
+    log.record("A model install, delete or switch failed", error: error)
   }
 
   private func clearModelFailure() {
@@ -2699,6 +2722,7 @@ final class LocalChatViewModel: ObservableObject {
 
   private func receiveActivity(_ event: AssistantActivityEvent, requestID: UUID) {
     guard activeRequest?.id == requestID, var updated = activity else { return }
+    if case .sourcesSelected(let sources) = event, !sources.isEmpty { trace?.mark(.searched) }
     updated.apply(event)
     guard updated != activity else { return }
     activity = updated
@@ -2732,6 +2756,7 @@ final class LocalChatViewModel: ObservableObject {
     pendingUserMessage = nil
     hasReceivedResponse = false
     activeRequest = request
+    trace = RequestTrace(requestID: request.id)
     requestSource = (userMessage.contexts ?? [], userMessage.selectionDraft)
     nativeProposals = nil
     // The note that a chat opened in the window is saved, or private, is said
@@ -2750,6 +2775,26 @@ final class LocalChatViewModel: ObservableObject {
       self.nextReplyNotice = nil
     }
     return request
+  }
+
+  /// A request that was cancelled without a Stop, which would have ended it already.
+  private func markInterrupted(_ requestID: UUID) {
+    if trace?.requestID == requestID { trace?.problem = .interrupted }
+  }
+
+  /// The request's one line in the log: how it ended, and how long each part took.
+  private func endTrace(_ end: RequestTrace.End, error: (any Error)? = nil) {
+    guard let trace, let activeRequest, trace.requestID == activeRequest.id else { return }
+    log.record(trace.finish(end, error: error, route: activeRequest.route, messageCount: messages.count))
+    // A failure is still to be shown, and isn't a refusal.
+    if end != .failed { self.trace = nil }
+  }
+
+  /// A request's name in the log. An imported model is named after its file, and the log has no file names.
+  private func logName(of request: ActiveRequest) -> String {
+    guard request.route.mode == .local, !request.route.modelID.isEmpty else { return request.displayName }
+    let known = installedModels.compactMap(\.catalogDescriptor) + LocalModelManifest.bundled.models
+    return "Local · " + (known.first { $0.id == request.route.modelID }?.displayName ?? "imported model")
   }
 
   func selectionDisplayMessage(_ message: ChatMessage) -> ChatMessage {
@@ -2878,12 +2923,14 @@ final class LocalChatViewModel: ObservableObject {
     // A regenerated reply that never wrote a word puts the old one back.
     restoreResend()
     let finishedRoute = activeRequest?.route
+    endTrace(error == nil ? (Task.isCancelled ? .stopped : .ok) : .failed, error: error)
     activeRequest = nil
     activity = nil
     activityMessageID = nil
     pendingUserMessage = nil
     generationTask = nil
     state = showsProblem ? (error.map { .failed($0.localizedDescription) } ?? .idle) : .idle
+    trace = nil
     sessionWriter.flush()
     scheduleIdleUnload()
     if error == nil, !Task.isCancelled { queuedInFlight = nil } else { holdQueue() }
@@ -2965,6 +3012,7 @@ final class LocalChatViewModel: ObservableObject {
     if route.mode == .local, localModel == nil { return }
     let active = beginGeneration(route: route, modelDisplayName: localModel?.displayName ?? route.modelID,
                                  userMessage: ChatMessage(role: .user, content: ""))
+    trace?.isCompact = true
     contextNotice = nil
     state = .preparing
     receiveActivity(.phase(.summarizing), requestID: active.id)
@@ -2983,10 +3031,15 @@ final class LocalChatViewModel: ObservableObject {
         // A background run waited for may have summarized everything already.
         if result.newSummary == nil, owner.sessions.first(where: { $0.id == sessionID })?.summary == summaryBefore {
           owner.contextNotice = Self.summaryFailed
+          owner.trace?.problem = .failed
         }
       } catch is CancellationError {
+        owner.markInterrupted(active.id)
       } catch {
-        if owner.activeRequest?.id == active.id { owner.contextNotice = Self.summaryFailed }
+        if owner.activeRequest?.id == active.id {
+          owner.contextNotice = Self.summaryFailed
+          owner.trace?.problem = .failed
+        }
       }
       await owner.finishGeneration(id: active.id)
     }
@@ -3120,6 +3173,7 @@ final class LocalChatViewModel: ObservableObject {
   /// Waits for the chat's background run before a send's first engine call, which would
   /// otherwise queue silently behind it on the engine actor.
   private func waitBeforeEngine(_ sessionID: UUID?, requestID: UUID) async {
+    defer { if trace?.requestID == requestID { trace?.mark(.waited) } }
     // Another chat's run gives way: that chat compacts on its own next send instead.
     await cancelLocalCompactions(except: sessionID)
     // A cancelled title call lets go of the engine first (F38).
@@ -3188,6 +3242,7 @@ final class LocalChatViewModel: ObservableObject {
 
   /// The request a send prepared: its omitted-messages notice, and its usage for the context ring.
   private func show(_ prepared: PreparedConversation) {
+    trace?.mark(.prepared)
     // The send's own F27 notice stays unless the request has one of its own.
     contextNotice = prepared.notice ?? (SensitiveTools.isNotice(contextNotice) ? contextNotice : nil)
     contextUsage = prepared.usage

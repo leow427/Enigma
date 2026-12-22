@@ -235,7 +235,9 @@ final class BugReportTests: XCTestCase {
     XCTAssertEqual(viewModel.lastRouteName, "Cloud · OpenAI · gpt-test")
     let text = try log.files.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
     XCTAssertTrue(text.contains("Request started: Cloud · OpenAI · gpt-test"), text)
-    XCTAssertTrue(text.contains("A request failed"), text)
+    XCTAssertTrue(text.contains("Request finished: route=cloud-\(CloudProviderID.openAI.rawValue) end=failed error="), text)
+    XCTAssertTrue(text.contains(" firstText="), text)
+    XCTAssertFalse(text.contains("refused"), text)
     XCTAssertFalse(text.contains("MARKER"), "No prompt, reply or failure text: \(text)")
   }
 
