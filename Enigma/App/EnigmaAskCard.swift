@@ -47,6 +47,8 @@ struct EnigmaAskCard<Details: View>: View {
   var isPlain = false
   /// The box's text once it is taller than its room.
   var boxNote: String?
+  /// What there is to pick from, over the answers.
+  var list: AnyView?
   /// More about the question, under its subject.
   @ViewBuilder var details: Details
   @State private var isNarrow = false
@@ -79,6 +81,7 @@ struct EnigmaAskCard<Details: View>: View {
       .padding(.leading, edge)
       VStack(alignment: .leading, spacing: 10) {
         if let box = ask.box { EnigmaAskBox(box: box, cutNote: boxNote) }
+        list
         if let note = ask.note {
           Text(note)
             .font(EnigmaTypography.ui(12.5))

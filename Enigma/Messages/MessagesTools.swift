@@ -28,6 +28,45 @@ struct MessagesSendApproval: Identifiable, Sendable, Equatable {
   }
 }
 
+/// Whom a name the model gave could mean, for the person to choose from.
+struct MessagesRecipientChoice: Identifiable, Sendable, Equatable {
+  struct Option: Identifiable, Sendable, Equatable {
+    let id: Int
+    let name: String
+    /// What tells it apart: the number or address a message would go to, or a group's size.
+    let detail: String
+    let lastContact: Date?
+  }
+  let id = UUID()
+  let question: String
+  /// The most recently in touch first.
+  let options: [Option]
+  /// How many more there are than `options` lists.
+  var more = 0
+}
+
+/// What became of one send, for the reply's card.
+struct MessagesReceipt: Identifiable, Sendable, Equatable {
+  enum Outcome: Sendable, Equatable {
+    case sending, sent(Date), handedOver, uncertain, failed(isUnreachable: Bool), declined, duplicate
+  }
+  /// The approval's.
+  let id: UUID
+  /// Who it was for, as the send card named them.
+  let name: String
+  let service: String
+  var outcome: Outcome
+
+  init(_ approval: MessagesSendApproval, _ outcome: Outcome) {
+    id = approval.id
+    let only = approval.recipients.count == 1 ? approval.recipients.first : nil
+    name = ToolPermissionRequest.oneLine(approval.conversationName ?? only.map { $0.name ?? $0.handle }
+      ?? "\(approval.recipients.count) people")
+    service = approval.service
+    self.outcome = outcome
+  }
+}
+
 /// Remembers sends within one request so a repeated call cannot send the same text twice. A send
 /// is claimed before it starts and released only if it certainly didn't happen.
 actor MessagesSendLedger {
@@ -36,6 +75,12 @@ actor MessagesSendLedger {
   /// False when the same send was already claimed.
   func claim(_ approval: MessagesSendApproval) -> Bool { sent.insert(Self.key(approval)).inserted }
   func release(_ approval: MessagesSendApproval) { sent.remove(Self.key(approval)) }
+
+  /// The person's answers to "Which one do you mean?": the option's key, or nil for none of them. A
+  /// name is asked about once in a request.
+  private var answers: [String: String?] = [:]
+  func answer(to question: String) -> String?? { answers[question] }
+  func remember(_ answer: String?, to question: String) { answers[question] = .some(answer) }
 
   /// By person, not target: the first message to a new number creates the chat the next one finds.
   private static func key(_ approval: MessagesSendApproval) -> String {
@@ -51,6 +96,11 @@ struct MessagesTools: AgentToolbox {
   let names: MessagesNameBook
   let sender: MessagesSender
   let confirmSend: @Sendable (MessagesSendApproval) async -> Bool
+  /// Asks the person which one a name means, and returns the chosen option's ID, or nil for none of
+  /// them. Without it, the model asks in the chat.
+  var chooseRecipient: (@Sendable (MessagesRecipientChoice) async -> Int?)?
+  /// Told what became of each send as it goes: nil takes its receipt back, for a problem with its own card.
+  var onReceipt: (@Sendable (UUID, MessagesReceipt?) async -> Void)?
   /// Asks before message text is returned (F32). Nil for a typed /messages, which reads freely.
   var gate: (any MessagesAccessGate)?
   var timeZone: TimeZone = .current
@@ -445,9 +495,21 @@ struct MessagesTools: AgentToolbox {
       throw MessagesError.invalidArguments("text is longer than \(Self.maximumTextLength) characters.")
     }
     let approval = try await resolve(recipient, text: text)
-    guard await !ledger.contains(approval) else { throw MessagesError.duplicateSend }
-    guard await confirmSend(approval) else { throw MessagesError.sendDeclined }
-    guard await ledger.claim(approval) else { throw MessagesError.duplicateSend }
+    func report(_ outcome: MessagesReceipt.Outcome) async { await onReceipt?(approval.id, MessagesReceipt(approval, outcome)) }
+    guard await !ledger.contains(approval) else {
+      await report(.duplicate)
+      throw MessagesError.duplicateSend
+    }
+    guard await confirmSend(approval) else {
+      // Stop closes the card too, and isn't an answer.
+      if !Task.isCancelled { await report(.declined) }
+      throw MessagesError.sendDeclined
+    }
+    guard await ledger.claim(approval) else {
+      await report(.duplicate)
+      throw MessagesError.duplicateSend
+    }
+    await report(.sending)
     // Without a starting point the history can't tell this send from earlier ones.
     let started = Date(), lastMessageID = try? database.latestMessageID()
     var isUncertain = false
@@ -459,11 +521,17 @@ struct MessagesTools: AgentToolbox {
       isUncertain = true
     } catch {
       await ledger.release(approval)
+      switch error {
+      case MessagesError.unreachable: await report(.failed(isUnreachable: true))
+      case MessagesError.sendFailed, MessagesError.chatNotFound: await report(.failed(isUnreachable: false))
+      default: await onReceipt?(approval.id, nil)
+      }
       throw error
     }
     let confirmed = if let lastMessageID {
       await waitForOutgoing(text, to: approval.target, after: lastMessageID, since: started)
     } else { false }
+    await report(confirmed ? .sent(.now) : isUncertain ? .uncertain : .handedOver)
     await gate?.didReturnContactDetails()
     return .object([
       "status": .string(confirmed ? "sent" : "handed_to_messages"),
@@ -496,10 +564,18 @@ struct MessagesTools: AgentToolbox {
     // Each card is its own person, even when two share a name.
     let cards = MessagesContact.mergingDuplicates(candidates)
     if groups.count == 1, cards.isEmpty { return try await approval(for: groups[0], text: text) }
-    guard groups.isEmpty, cards.count == 1, let person = cards.first else {
-      if groups.isEmpty && cards.isEmpty { throw MessagesError.recipientNotFound(recipient) }
-      throw MessagesError.ambiguousRecipient(recipient, candidates: Self.choices(groups: groups, people: cards, chats: chats))
+    if groups.isEmpty && cards.isEmpty { throw MessagesError.recipientNotFound(recipient) }
+    var chosen = cards.first
+    if groups.count + cards.count > 1 {
+      let candidates = groups.map { (option: Self.option(for: $0), key: $0.guid, group: Optional($0), person: MessagesContact?.none) }
+        + cards.map { (option: Self.option(for: $0, in: chats), key: $0.distinguishingDescription(), group: nil, person: $0) }
+      guard let index = try await choose(Self.question(about: recipient), from: candidates.map { ($0.option, $0.key) }) else {
+        throw MessagesError.ambiguousRecipient(recipient, candidates: Self.choices(groups: groups, people: cards, chats: chats))
+      }
+      if let group = candidates[index].group { return try await approval(for: group, text: text) }
+      chosen = candidates[index].person
     }
+    guard let person = chosen else { throw MessagesError.recipientNotFound(recipient) }
     let handles = person.handles
     // The same person's handles: their most recent conversation is the natural choice,
     // and the approval card shows the exact handle before anything is sent.
@@ -507,14 +583,62 @@ struct MessagesTools: AgentToolbox {
     // No conversation yet: a phone number beats an email, and a mobile beats other phones.
     let phones = person.phones, mobiles = person.mobilePhones
     let choices = phones.isEmpty ? handles : mobiles.isEmpty ? phones : mobiles
-    guard Set(choices.map { MessagesHandle.key($0) }).count == 1, let handle = choices.first else {
+    var handle = choices.first
+    if Set(choices.map { MessagesHandle.key($0) }).count != 1 {
       var seenKeys = Set<String>()
       let listed = (phones + person.emails).filter { seenKeys.insert(MessagesHandle.key($0)).inserted }
-      throw MessagesError.ambiguousRecipient(recipient, candidates: listed)
+      let isPhones = person.emails.isEmpty
+      let question = "Which \(isPhones ? "number" : "address") should I use for \(ToolPermissionRequest.oneLine(person.name))?"
+      guard !listed.isEmpty, let index = try await choose(question, from: listed.map {
+        ((name: $0, detail: person.labels[$0] ?? "", lastContact: nil), MessagesHandle.key($0))
+      }) else { throw MessagesError.ambiguousRecipient(recipient, candidates: listed) }
+      handle = listed[index]
     }
+    guard let handle else { throw MessagesError.recipientNotFound(recipient) }
     let normalized = MessagesHandle.address(handle)
     return MessagesSendApproval(conversationName: nil, recipients: [.init(name: person.name, handle: normalized)],
       service: "iMessage", text: text, target: .iMessage(normalized))
+  }
+
+  private typealias Candidate = (name: String, detail: String, lastContact: Date?)
+
+  /// The candidate the person picked, asking at most once in a request. Nil when they picked none, or
+  /// can't be asked.
+  private func choose(_ question: String, from candidates: [(option: Candidate, key: String)]) async throws -> Int? {
+    if let earlier = await ledger.answer(to: question) {
+      return earlier.flatMap { key in candidates.firstIndex { $0.key == key } }
+    }
+    guard let chooseRecipient else { return nil }
+    let sorted = candidates.enumerated().sorted {
+      let dates = ($0.element.option.lastContact ?? .distantPast, $1.element.option.lastContact ?? .distantPast)
+      return dates.0 == dates.1 ? $0.offset < $1.offset : dates.0 > dates.1
+    }
+    let choice = MessagesRecipientChoice(question: question, options: sorted.prefix(Self.maximumChoices).map {
+      .init(id: $0.offset, name: $0.element.option.name, detail: $0.element.option.detail, lastContact: $0.element.option.lastContact)
+    }, more: max(0, sorted.count - Self.maximumChoices))
+    let picked = await chooseRecipient(choice)
+    // Stop closes the card too, and isn't an answer.
+    try Task.checkCancellation()
+    let index = picked.flatMap { picked in choice.options.contains { $0.id == picked } ? picked : nil }
+    await ledger.remember(index.map { candidates[$0].key }, to: question)
+    return index
+  }
+
+  private static func option(for group: MessagesChatRecord) -> Candidate {
+    let count = group.handles.count
+    return (group.displayName ?? group.identifier, "group · \(count) \(count == 1 ? "person" : "people")", group.lastActivity)
+  }
+
+  private static func option(for person: MessagesContact, in chats: [String: MessagesChatRecord]) -> Candidate {
+    let chat = latestChat(for: person, in: chats)
+    return (person.name, chat.map { $0.handles.first ?? $0.identifier } ?? person.preferredHandles.first ?? "", chat?.lastActivity)
+  }
+
+  /// The model wrote `recipient`, so the card repeats it only when it is a plain name.
+  static func question(about recipient: String) -> String {
+    let isName = recipient.count <= 40 && recipient.contains(where: \.isLetter)
+      && recipient.allSatisfy { $0.isLetter || $0.isNumber || " '’-.".contains($0) }
+    return isName ? "Which \(recipient) do you mean?" : "Which one do you mean?"
   }
 
   /// What the model asks the user to choose from, at most `maximumChoices`. Only people who

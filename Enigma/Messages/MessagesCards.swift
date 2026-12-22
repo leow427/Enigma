@@ -113,6 +113,181 @@ struct MessagesSendApprovalCard: View {
   }
 }
 
+/// Asks whom a name means. Picking sends nothing, since the send card follows, so here the arrow keys
+/// and Return answer too.
+struct MessagesRecipientCard: View {
+  let choice: MessagesRecipientChoice
+  var slot: EnigmaCharacterSlotID?
+  /// Takes the keys from the message field, unless something is being typed there.
+  var takesFocus = true
+  /// The picked option's ID, or nil for none of them.
+  let answer: (Int?) -> Void
+  @State private var highlighted = 0
+  @FocusState private var isFocused: Bool
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  static let rowHeight: CGFloat = 34
+  /// More than this scroll.
+  static let visibleRows = 6
+
+  static func ask(_ choice: MessagesRecipientChoice) -> EnigmaAsk {
+    EnigmaAsk(question: choice.question, staysHere: true, place: "Choosing sends nothing. You see the message first.",
+              note: choice.more > 0 ? "\(choice.more) more aren't listed. Give a full name, a number or an address to reach them." : nil)
+  }
+
+  var body: some View {
+    EnigmaAskCard(ask: Self.ask(choice), answers: [EnigmaAnswer(title: "None of these", kind: .safe) { answer(nil) }],
+                  slot: slot, list: AnyView(rows)) { EmptyView() }
+  }
+
+  private var rows: some View {
+    ScrollViewReader { scroller in
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(Array(choice.options.enumerated()), id: \.element.id) { index, option in row(option, at: index).id(index) }
+        }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: CGFloat(min(choice.options.count, Self.visibleRows)) * Self.rowHeight)
+      .focusable()
+      .focused($isFocused)
+      .focusEffectDisabled()
+      .onAppear { isFocused = takesFocus }
+      // Key handlers run inside a view update, so what they change waits a turn.
+      .onKeyPress(.downArrow) { move(by: 1, scroller); return .handled }
+      .onKeyPress(.upArrow) { move(by: -1, scroller); return .handled }
+      .onKeyPress(.return) { Task { answer(choice.options[highlighted].id) }; return .handled }
+      .onKeyPress(.escape) { Task { answer(nil) }; return .handled }
+    }
+  }
+
+  private func move(by step: Int, _ scroller: ScrollViewProxy) {
+    highlighted = min(max(highlighted + step, 0), choice.options.count - 1)
+    scroller.scrollTo(highlighted)
+    let option = choice.options[highlighted]
+    SpokenStatus.announce(SpokenStatus.row(option.name, detail: detail(option), index: highlighted + 1, count: choice.options.count))
+  }
+
+  private func detail(_ option: MessagesRecipientChoice.Option) -> String {
+    [ToolPermissionRequest.oneLine(option.detail), option.lastContact.map(Self.lastContact) ?? ""].filter { !$0.isEmpty }
+      .joined(separator: ", ")
+  }
+
+  static func lastContact(_ date: Date) -> String { date.formatted(.relative(presentation: .named)) }
+
+  private func row(_ option: MessagesRecipientChoice.Option, at index: Int) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    let edge = EnigmaEdge.control.color(in: palette, increasedContrast: contrast == .increased).color
+    return Button { answer(option.id) } label: {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        Text(ToolPermissionRequest.oneLine(option.name))
+          .font(EnigmaTypography.ui(13, weight: .medium))
+          .foregroundStyle(palette.textPrimary.color)
+          .layoutPriority(1)
+        Text(ToolPermissionRequest.oneLine(option.detail))
+          .font(EnigmaTypography.mono(11))
+          .foregroundStyle(palette.textSecondary.color)
+          .truncationMode(.middle)
+        Spacer(minLength: 8)
+        if let date = option.lastContact {
+          Text(Self.lastContact(date))
+            .font(EnigmaTypography.ui(12))
+            .foregroundStyle(palette.textSecondary.color)
+            .fixedSize()
+        }
+      }
+      .lineLimit(1)
+      .padding(.horizontal, 9)
+      .frame(height: Self.rowHeight)
+      .overlay { if index == highlighted { shape.strokeBorder(edge, lineWidth: 1.5) } }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { if $0 { highlighted = index } }
+    .accessibilityLabel(ToolPermissionRequest.oneLine(option.name))
+    .accessibilityValue(detail(option))
+    .enigmaTestMarker("Recipient \(option.name) \(option.detail)")
+  }
+}
+
+/// What became of a send, in Enigma's own words from the tool's result: a model can tell it wrong.
+struct MessagesReceiptCard: View {
+  let receipt: MessagesReceipt
+  @Environment(\.enigmaPalette) private var palette
+
+  /// The line in bold, and the rest of the sentence.
+  static func words(_ receipt: MessagesReceipt) -> (bold: String, rest: String) {
+    let service = receipt.service == "Messages" ? "" : " by \(receipt.service)"
+    return switch receipt.outcome {
+    case .sending: ("Sending\(service)…", "")
+    case .sent(let date): ("Sent", "\(service), \(date.formatted(date: .omitted, time: .shortened))")
+    case .handedOver: ("Handed to Messages.", " It hasn't confirmed the send yet.")
+    case .uncertain: ("This may or may not have been sent.", " Messages didn't answer in time. Check Messages before sending it again.")
+    case .failed(isUnreachable: true): ("Not sent.", " Messages couldn't reach \(receipt.name) over iMessage.")
+    case .failed(isUnreachable: false): ("Not sent.", " Messages couldn't send it.")
+    case .declined: ("", "You chose not to send this.")
+    case .duplicate: ("", "Already sent in this request, so it wasn't sent again.")
+    }
+  }
+
+  /// What VoiceOver says when the outcome changes.
+  static func spoken(_ receipt: MessagesReceipt) -> String {
+    let words = words(receipt)
+    return words.bold + words.rest
+  }
+
+  private var way: EnigmaRouteLine.Way? {
+    switch receipt.outcome {
+    case .sending, .handedOver: .underWay
+    case .sent: .arrived
+    case .uncertain: .stopped(.brokeOff)
+    case .failed: .stopped(.notReached)
+    case .declined, .duplicate: nil
+    }
+  }
+
+  private var offersMessages: Bool {
+    switch receipt.outcome {
+    case .handedOver, .uncertain, .failed: true
+    default: false
+    }
+  }
+
+  var body: some View {
+    let words = Self.words(receipt)
+    VStack(alignment: .leading, spacing: 9) {
+      if let way {
+        EnigmaRouteLine(way: way, source: "Messages", destination: receipt.name, isProblem: receipt.outcome != .uncertain)
+      }
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        if receipt.outcome == .declined {
+          Text("●").font(EnigmaTypography.mono(11)).foregroundStyle(palette.statusLocal.color).accessibilityHidden(true)
+        } else if receipt.outcome == .duplicate {
+          Text("›").font(EnigmaTypography.mono(12)).foregroundStyle(palette.textSecondary.color).accessibilityHidden(true)
+        }
+        (Text(words.bold).fontWeight(.semibold) + Text(words.rest))
+          .font(EnigmaTypography.ui(13))
+          .foregroundStyle(palette.textPrimary.color)
+          .fixedSize(horizontal: false, vertical: true)
+          .enigmaTestMarker("Receipt \(words.bold)\(words.rest)")
+      }
+      if offersMessages {
+        Button("Open Messages") {
+          guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MacPermission.messagesBundleID) else { return }
+          NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        }
+        .enigmaButtonStyle(.secondary)
+        .enigmaTestMarker("Open Messages")
+      }
+    }
+    .frame(maxWidth: 420, alignment: .leading)
+    .enigmaCard(padding: 12)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("What happened to the message to \(receipt.name)")
+  }
+}
+
 /// Why /messages couldn't run, or the macOS permission it needs.
 struct MessagesIssueCard: View {
   let issue: MessagesIssue

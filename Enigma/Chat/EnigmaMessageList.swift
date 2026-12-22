@@ -518,6 +518,7 @@ struct EnigmaReplyView<Revision: View>: View {
         ForEach(reply.weatherCards) { card in
           WeatherCardView(model: card)
         }
+        ForEach(reply.message?.messageReceipts ?? []) { MessagesReceiptCard(receipt: $0) }
         if !reply.content.isEmpty {
           ChatMarkdownView(content: reply.content)
             .accessibilityElement(children: .contain)

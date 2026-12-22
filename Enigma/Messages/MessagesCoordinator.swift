@@ -12,6 +12,9 @@ struct MessagesIssue: Equatable {
 @MainActor
 final class MessagesCoordinator: ObservableObject {
   @Published private(set) var pendingSend: MessagesSendApproval?
+  /// A name that could mean several people, waiting for the person to pick one.
+  @Published private(set) var pendingChoice: MessagesRecipientChoice?
+  private var choiceContinuation: CheckedContinuation<Int?, Never>?
   @Published var issue: MessagesIssue?
   /// A cloud provider waiting for the one-time Messages disclosure, and the prompt to send after it.
   @Published private(set) var cloudDisclosure: CloudProviderID?
@@ -57,8 +60,42 @@ final class MessagesCoordinator: ObservableObject {
     return true
   }
 
+  /// Suspends the tool call until the person picks one of `choice`'s options, or none of them (nil).
+  func choose(_ choice: MessagesRecipientChoice) async -> Int? {
+    guard choiceContinuation == nil, !Task.isCancelled else { return nil }
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        pendingChoice = choice
+        opened.start()
+        choiceContinuation = continuation
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        if self?.pendingChoice?.id == choice.id { self?.resolveChoice(nil) }
+      }
+    }
+  }
+
+  /// The person's pick for the choice `id`, or nil for none of them. False says it didn't count.
+  @discardableResult
+  func pick(_ option: Int?, for id: UUID) -> Bool {
+    guard pendingChoice?.id == id, option == nil || opened.acceptsGrants else { return false }
+    resolveChoice(option)
+    return true
+  }
+
+  private func resolveChoice(_ option: Int?) {
+    let continuation = choiceContinuation
+    choiceContinuation = nil
+    pendingChoice = nil
+    continuation?.resume(returning: option)
+  }
+
   /// Declines whatever is open, as when its request stops.
-  func decline() { resolve(false) }
+  func decline() {
+    resolveChoice(nil)
+    resolve(false)
+  }
 
   private func resolve(_ approved: Bool) {
     let continuation = continuation
