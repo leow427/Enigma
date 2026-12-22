@@ -79,7 +79,8 @@ tests are about windows, such as `EnigmaMainWindowTests`: put logic that needs n
 in another class. In that plan macOS never lets the test app come to the front, and
 `WindowGuard` (in `EnigmaTests/AppUITestSupport.swift`) fails a test that shows a window
 and says to add it to `skippedTests`; a view that is only laid out or drawn to an image is
-fine. The **headless** choice in the Stress tests workflow runs this plan on GitHub.
+fine. The guard acts after the window has appeared, so list a new window test before you
+first run it. The **headless** choice in the Stress tests workflow runs this plan on GitHub.
 
 ### Isolated test host
 
@@ -97,9 +98,10 @@ directly; `TestIsolationTests` checks the defaults.
 
 By default the helper sets `TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1`. `xcodebuild`
 passes `TEST_RUNNER_`-prefixed variables to the test host without the prefix, so
-the app sees `ENIGMA_BACKGROUND_TESTS=1`. In a Debug test host, Enigma then uses
-the accessory activation policy (no Dock icon) and hands focus back to the app
-that was in front when the run started.
+the app sees `ENIGMA_BACKGROUND_TESTS=1`. A Debug test host then hands focus back to
+the app that was in front when the run started, and shows no Dock icon: it uses the
+prohibited activation policy in the `EnigmaHeadless` plan, so it can't come to the
+front at all, and the accessory policy with `--windows`.
 
 With `--windows`, some tests activate the host on purpose, for example when
 Settings calls `NSApp.activate`. After each test, `TestFocusObserver` in

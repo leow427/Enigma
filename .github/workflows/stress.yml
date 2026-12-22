@@ -92,6 +92,11 @@ jobs:
             summary=$(xcrun xcresulttool get test-results summary --path "$bundle" 2>/dev/null || echo '{}')
             passed=$(echo "$summary" | jq -r '.passedTests // "?"')
             failed=$(echo "$summary" | jq -r '.failedTests // "?"')
+            # xcodebuild also succeeds when the filter matches nothing, or only tests the plan skips.
+            if [ "$passed" = 0 ] && [ "$failed" = 0 ]; then
+              echo "::error::No tests ran"
+              status=1
+            fi
             echo "Run $run: exit $status, $passed passed, $failed failed, ${seconds}s"
             printf 'run\t%s\t%s\t%s\t%s\t%s\t%s\n' "${{ matrix.shard }}" "$run" "$status" "$passed" "$failed" "$seconds" >> "$results"
             echo "$summary" | jq -r --arg shard "${{ matrix.shard }}" --arg run "$run" \

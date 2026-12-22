@@ -337,4 +337,6 @@ in a tool result can't answer a card. `/search` sends a query to the search site
 - `EnigmaTests/NativeToolPlanTests.swift`: the tools and required tool for every
   combination of typed command, attachment and setting on a flagged route.
 
-Run them with `scripts/verify-xcode.sh test`. See [Testing](Testing.md).
+Run them with `scripts/verify-xcode.sh test`. It leaves out the ones that show windows,
+such as `ScreenViewTests`, `EnigmaMainWindowTests` and most of `ComposerIntentChipsTests`,
+which run on GitHub: see [Tests that show windows](Testing.md#tests-that-show-windows).
