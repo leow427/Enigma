@@ -28,11 +28,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   #if DEBUG
-  private static var isTestHost: Bool { NSClassFromString("XCTestCase") != nil }
   /// Set by scripts/verify-xcode.sh (TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1). CI and
   /// Xcode keep the foreground host that the timing-sensitive UI tests were tuned for.
   static var runsTestsInBackground: Bool {
-    isTestHost && ProcessInfo.processInfo.environment["ENIGMA_BACKGROUND_TESTS"] == "1"
+    TestHost.isActive && ProcessInfo.processInfo.environment["ENIGMA_BACKGROUND_TESTS"] == "1"
   }
   private var appActiveBeforeTests: NSRunningApplication?
 
@@ -53,7 +52,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     // Starting the real panel here can prompt for personal Keychain entries and
     // show first-run onboarding before XCTest has started executing tests.
     #if DEBUG
-    if Self.isTestHost {
+    if TestHost.isActive {
       if NSApp.isActive, let appActiveBeforeTests {
         NSApp.yieldActivation(to: appActiveBeforeTests)
         appActiveBeforeTests.activate()

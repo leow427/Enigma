@@ -6,8 +6,7 @@ struct ChatSessionStore: Sendable {
   private let fileURL: URL
 
   init(applicationSupportDirectory: URL? = nil) {
-    let directory = applicationSupportDirectory ?? FileManager.default
-      .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let directory = applicationSupportDirectory ?? EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight", directoryHint: .isDirectory)
     fileURL = directory.appending(path: "chats.json")
   }

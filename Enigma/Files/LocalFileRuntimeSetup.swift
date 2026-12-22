@@ -3,7 +3,7 @@ import SwiftUI
 
 enum LocalFileRuntimeSetup {
   static var directory: URL {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/File Tools", directoryHint: .isDirectory)
   }
   static var executable: URL { directory.appending(path: LocalVisionRuntime.directoryName + "/llama-server") }

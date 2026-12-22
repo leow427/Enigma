@@ -193,6 +193,7 @@ final class SelectionContextTests: XCTestCase {
     guard ProcessInfo.processInfo.environment["ENIGMA_SELECTION_MODEL_SMOKE"] == "1" else {
       throw XCTSkip("Opt in to exercise installed Gemma with a synthetic selection.")
     }
+    try TestHost.requireRealData()
     let engine = LlamaCPPModelEngine()
     let model = await engine.installedModel()
     XCTAssertTrue(model?.id.contains("12b") == true)
@@ -937,16 +938,10 @@ final class SelectionContextTests: XCTestCase {
       XCTAssertTrue(controller.isSelectionComposer)
       controller.openSelectionChatInWindow()
       XCTAssertFalse(controller.isSelectionComposer)
-      XCTAssertTrue(Self.isClose(window.frame, PanelSizeStore.centeredFrame(size: normal.size, in: screen)),
+      XCTAssertTrue(isClose(window.frame, PanelSizeStore.centeredFrame(size: normal.size, in: screen)),
                     "\(window.frame) on \(screen)")
       XCTAssertTrue(screen.insetBy(dx: -1, dy: -1).contains(window.frame))
     }
-  }
-
-  /// Within a point: AppKit puts a window on whole points.
-  private static func isClose(_ frame: NSRect, _ expected: NSRect) -> Bool {
-    abs(frame.minX - expected.minX) <= 1 && abs(frame.minY - expected.minY) <= 1
-      && abs(frame.width - expected.width) <= 1 && abs(frame.height - expected.height) <= 1
   }
 
   func testSelectionPanelHideSettlesTheMoveAndNewChatRestoresNormalSize() throws {
@@ -971,7 +966,7 @@ final class SelectionContextTests: XCTestCase {
     controller.hide()
     XCTAssertFalse(controller.isSelectionComposer)
     let settled = window.frame
-    XCTAssertTrue(Self.isClose(settled, PanelSizeStore.centeredFrame(size: original.size, in: visible)))
+    XCTAssertTrue(isClose(settled, PanelSizeStore.centeredFrame(size: original.size, in: visible)))
     // Its chat is the window's now: a new chat leaves the frame where it is.
     NotificationCenter.default.post(name: .newChatRequested, object: nil)
     XCTAssertEqual(window.frame, settled)
@@ -982,7 +977,7 @@ final class SelectionContextTests: XCTestCase {
     controller.openSelectionChatInWindow()
     XCTAssertLessThan(window.frame.height, 150)
     NotificationCenter.default.post(name: NSWindow.willStartLiveResizeNotification, object: window)
-    XCTAssertTrue(Self.isClose(window.frame, PanelSizeStore.centeredFrame(size: settled.size, in: visible)))
+    XCTAssertTrue(isClose(window.frame, PanelSizeStore.centeredFrame(size: settled.size, in: visible)))
   }
 
   func testReducedMotionOpensInTheWindowImmediatelyAndOnlyOnce() throws {
@@ -1001,7 +996,7 @@ final class SelectionContextTests: XCTestCase {
     defer { NotificationCenter.default.removeObserver(observer) }
     controller.openSelectionChatInWindow()
     let opened = window.frame
-    XCTAssertTrue(Self.isClose(opened, PanelSizeStore.centeredFrame(size: normal.size, in: visible)))
+    XCTAssertTrue(isClose(opened, PanelSizeStore.centeredFrame(size: normal.size, in: visible)))
     XCTAssertFalse(controller.isSelectionComposer)
     XCTAssertEqual(openings, 1)
     // A second send, or ⌘O, finds no panel left to open.
@@ -1034,8 +1029,8 @@ final class SelectionContextTests: XCTestCase {
     let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
     await advisor.start(installedModels: [try XCTUnwrap(chat.installedModel)], presentOnboarding: false)
     let screen = ScreenComposerCoordinator()
-    let view = NSHostingView(rootView: AppShellView(localChat: chat,
-      screen: screen, modelAdvisor: advisor, startPreferences: StartPreferences(defaults: defaults),
+    let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat,
+      screen: screen, modelAdvisor: advisor, searchSettings: .offline(defaults: defaults), startPreferences: StartPreferences(defaults: defaults),
       welcomeSetup: WelcomeSetup(defaults: defaults), appearance: EnigmaAppearancePreference(defaults: defaults)))
     let sizes = PanelSizeStore(defaults: defaults)
     sizes.save(NSSize(width: 752, height: 462))
@@ -1091,11 +1086,11 @@ final class SelectionContextTests: XCTestCase {
       modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
       characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
     try await waitForUI("accepted prompt and the chat in the window (compact: \(controller.isSelectionComposer), frame: \(window.frame), expected: \(windowFrame), requests: \(engine.requestCount), draft: \(screen.draft))", in: view) {
-      !controller.isSelectionComposer && Self.isClose(window.frame, windowFrame) && engine.lastRequest != nil
+      !controller.isSelectionComposer && isClose(window.frame, windowFrame) && engine.lastRequest != nil
         && screen.draft.isEmpty
     }
     XCTAssertFalse(controller.isSelectionComposer)
-    XCTAssertTrue(Self.isClose(window.frame, windowFrame), "The window's normal size, centered on the panel's screen")
+    XCTAssertTrue(isClose(window.frame, windowFrame), "The window's normal size, centered on the panel's screen")
     XCTAssertGreaterThan(window.frame.height, 420)
     XCTAssertTrue(visible.contains(window.frame))
     XCTAssertEqual(screen.draft, "")

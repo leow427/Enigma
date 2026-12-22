@@ -59,7 +59,7 @@ final class GuidedTour: ObservableObject {
   private var newChatObserver: NSObjectProtocol?
   private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-  init(defaults: UserDefaults = .standard, persists: Bool = !TestHost.isActive) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults, persists: Bool = !TestHost.isActive) {
     self.defaults = defaults
     self.persists = persists
     // ⌘N or New chat at the new-chat step counts as doing it.

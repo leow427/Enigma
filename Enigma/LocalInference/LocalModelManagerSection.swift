@@ -10,8 +10,8 @@ struct LocalModelManagerSection: View {
   @ObservedObject var cloud: CloudSettingsModel = .shared
   @State private var isImporterPresented = false
   @State private var pendingDeletion: LocalModel?
-  @AppStorage(LocalContextWindowPreference.key) private var contextPreference = LocalContextWindowPreference.automatic
-  @AppStorage(LocalContextWindowPreference.acceptedKey) private var contextAccepted = ""
+  @AppStorage(LocalContextWindowPreference.key, store: EnigmaStorage.defaults) private var contextPreference = LocalContextWindowPreference.automatic
+  @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var contextAccepted = ""
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
@@ -239,8 +239,8 @@ struct LocalModelManagerSection: View {
 struct LocalContextSizeRow: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
-  @AppStorage(LocalContextWindowPreference.key) private var preference = LocalContextWindowPreference.automatic
-  @AppStorage(LocalContextWindowPreference.acceptedKey) private var accepted = ""
+  @AppStorage(LocalContextWindowPreference.key, store: EnigmaStorage.defaults) private var preference = LocalContextWindowPreference.automatic
+  @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var accepted = ""
   @State private var pending: LocalContextWindowPreference?
 
   static let title = "Context size"

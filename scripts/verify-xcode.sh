@@ -2,6 +2,7 @@
 
 set -eu
 
+# shellcheck disable=SC1007 # CDPATH is emptied for this cd only.
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # One derived data folder per checkout, so two worktrees verifying at once
 # never build into or run each other's products.

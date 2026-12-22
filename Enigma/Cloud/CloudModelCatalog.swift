@@ -45,7 +45,7 @@ actor CloudModelCatalog {
     // A test host never reads or writes the real cache: without a directory it gets its own.
     let directory = cacheDirectory ?? (TestHost.isActive
       ? FileManager.default.temporaryDirectory.appending(path: "EnigmaTestModelCache-\(UUID().uuidString)", directoryHint: .isDirectory)
-      : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      : EnigmaStorage.applicationSupport
         .appending(path: "AI Spotlight", directoryHint: .isDirectory))
     cacheURL = directory.appending(path: "cloud-models.json")
     self.openAIModelsURL = openAIModelsURL

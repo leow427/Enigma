@@ -251,7 +251,7 @@ Optional checks with real runtimes (skipped unless set):
 
 ```sh
 # A real local model editing disposable files, then Undo
-TEST_RUNNER_AI_SPOTLIGHT_FILE_TEST_MODEL_PATH=/path/to/model.gguf \
+TEST_RUNNER_ENIGMA_LIVE_TESTS=1 TEST_RUNNER_AI_SPOTLIGHT_FILE_TEST_MODEL_PATH=/path/to/model.gguf \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/FileModeRuntimeTests
 
 # The installed Codex CLI passes the File Mode schema check
@@ -259,7 +259,7 @@ TEST_RUNNER_AI_SPOTLIGHT_CODEX_TEST_PATH=/path/to/codex \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/CodexSubscriptionTests/testInstalledCodexFileModePreparation
 
 # A real signed-in Codex edit of a synthetic RTF file, then Undo
-TEST_RUNNER_AI_SPOTLIGHT_CODEX_FILE_SMOKE=1 \
+TEST_RUNNER_ENIGMA_LIVE_TESTS=1 TEST_RUNNER_AI_SPOTLIGHT_CODEX_FILE_SMOKE=1 \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/FileModeRuntimeTests/testRealCodexEditsRichTextAndUndoes
 ```
 

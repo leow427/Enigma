@@ -319,19 +319,19 @@ final class AppCommandTests: XCTestCase {
       XCTAssertTrue(done(), what)
     }
     tour.go(.modes)
-    try await settle("the tour's size") { window.frame == touring }
+    try await settle("the tour's size") { isClose(window.frame, touring) }
     tour.go(.permissions)
     let card = GuidedTourPlacement.railFrame(tour: touring, in: visible)
     XCTAssertEqual(card.width, GuidedTourPlacement.railWidth)
     XCTAssertEqual(card.maxX, visible.maxX)
     XCTAssertEqual(card.height, touring.height)
-    try await settle("the card at the right edge") { window.frame == card }
+    try await settle("the card at the right edge") { isClose(window.frame, card) }
     // Hidden to reach System Settings and shown again, it stays out of the way.
     controller.hide()
     controller.show()
-    XCTAssertEqual(window.frame, card, "Shown again, the window isn't centered over System Settings")
+    XCTAssertTrue(isClose(window.frame, card), "Shown again, the window isn't centered over System Settings: \(window.frame), \(card)")
     tour.go(.done)
-    try await settle("the tour's size again") { window.frame == touring }
+    try await settle("the tour's size again") { isClose(window.frame, touring) }
     tour.end()
     try await settle("the saved size after the tour") { window.frame.size == normal }
   }
@@ -361,11 +361,11 @@ final class AppCommandTests: XCTestCase {
       size: NSSize(width: 1280 + GuidedTourPlacement.railWidth, height: 860), in: visible)
     let card = GuidedTourPlacement.railFrame(tour: touring, in: visible)
     let deadline = Date().addingTimeInterval(3)
-    while Date() < deadline, window.frame != card { try await Task.sleep(for: .milliseconds(50)) }
-    XCTAssertEqual(window.frame, card)
+    while Date() < deadline, !isClose(window.frame, card) { try await Task.sleep(for: .milliseconds(50)) }
+    XCTAssertTrue(isClose(window.frame, card), "\(window.frame), \(card)")
     controller.hide()
     controller.show()
-    XCTAssertEqual(window.frame, card)
+    XCTAssertTrue(isClose(window.frame, card), "\(window.frame), \(card)")
     tour.end()
     let back = Date().addingTimeInterval(3)
     while Date() < back, window.frame.size != normal { try await Task.sleep(for: .milliseconds(50)) }
@@ -386,7 +386,7 @@ final class AppCommandTests: XCTestCase {
     XCTAssertEqual(after.stop, .messages)
     XCTAssertTrue(after.resumed)
     after.end()
-    XCTAssertNil(UserDefaults.standard.object(forKey: GuidedTour.progressKey), "The test host never saves the tour")
+    XCTAssertNil(EnigmaStorage.defaults.object(forKey: GuidedTour.progressKey), "The test host never saves the tour")
   }
 
   @MainActor

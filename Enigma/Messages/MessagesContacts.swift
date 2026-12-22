@@ -70,6 +70,8 @@ protocol MessagesContactDirectory: Sendable {
 
 struct SystemContactDirectory: MessagesContactDirectory {
   func requestAccess() async -> MessagesContactsAccess {
+    // Tests bring their own contacts, and must never prompt for the real ones.
+    if TestHost.isActive { return .denied }
     switch CNContactStore.authorizationStatus(for: .contacts) {
     case .authorized, .limited: return .granted
     case .notDetermined:

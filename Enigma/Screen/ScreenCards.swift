@@ -63,28 +63,28 @@ struct ScreenUploadConsentView: View {
 
   static let width: CGFloat = 500
 
+  /// Words and their test marker from one string, so a test that finds the marker has checked the words.
+  private func line(_ text: String, font: Font, color: EnigmaColor? = nil) -> some View {
+    Text(text)
+      .font(font)
+      .foregroundStyle((color ?? palette.textPrimary).color)
+      .background { controlMarker?(text) }
+  }
+
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     VStack(alignment: .leading, spacing: 14) {
-      Text(consent.title)
-        .font(EnigmaTypography.ui(16, weight: .semibold))
+      line(consent.title, font: EnigmaTypography.ui(16, weight: .semibold))
         .tracking(-0.2)
-        .foregroundStyle(palette.textPrimary.color)
         .accessibilityAddTraits(.isHeader)
       Image(nsImage: consent.attachment.originalImage)
         .resizable().scaledToFit().frame(maxWidth: .infinity).frame(height: 160)
         .background(palette.surface.color, in: shape)
         .enigmaEdge(shape)
         .accessibilityLabel("Preview of \(consent.attachment.source.captureScope)")
-      Text(consent.explanation)
-        .font(EnigmaTypography.ui(13))
-        .foregroundStyle(palette.textPrimary.color)
-      Text(ScreenSettings.savedPermissionExplanation)
-        .font(EnigmaTypography.ui(13))
-        .foregroundStyle(palette.textPrimary.color)
-      Text(ScreenSettings.ocrExplanation)
-        .font(EnigmaTypography.ui(12))
-        .foregroundStyle(palette.textSecondary.color)
+      line(consent.explanation, font: EnigmaTypography.ui(13))
+      line(ScreenSettings.savedPermissionExplanation, font: EnigmaTypography.ui(13))
+      line(ScreenSettings.ocrExplanation, font: EnigmaTypography.ui(12), color: palette.textSecondary)
       HStack {
         Button("Keep Screenshots Local", action: decline)
           .enigmaButtonStyle(.secondary)

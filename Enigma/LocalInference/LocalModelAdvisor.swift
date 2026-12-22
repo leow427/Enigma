@@ -23,10 +23,10 @@ final class LocalModelAdvisor: ObservableObject {
   private var failedBandwidthTests: Set<String> = []
 
   init(
-    directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    directory: URL = EnigmaStorage.applicationSupport
       .appending(path: "AI Spotlight/Model Recommendations"),
     modelsDirectory: URL = LocalModelInstallationStore().modelsDirectoryURL,
-    defaults: UserDefaults = .standard,
+    defaults: UserDefaults = EnigmaStorage.defaults,
     trust: LocalCatalogTrust? = .configured,
     detect: @escaping @Sendable (URL) -> LocalHardwareProfile = LocalHardwareProfile.detect,
     measureBandwidth: (@Sendable () -> Double?)? = nil

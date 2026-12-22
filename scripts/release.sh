@@ -20,6 +20,7 @@
 
 set -eu
 
+# shellcheck disable=SC1007 # CDPATH is emptied for this cd only.
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 work_directory="$HOME/Library/Caches/Enigma-Release"
 derived_data="$work_directory/DerivedData"
@@ -88,6 +89,7 @@ is_newer() {
   IFS=$saved_ifs
   for _ in 1 2 3; do
     eval "new=\$1 old=\$4"
+    # shellcheck disable=SC2154 # The eval above assigns both.
     [ "$new" -gt "$old" ] && return 0
     [ "$new" -lt "$old" ] && return 1
     shift

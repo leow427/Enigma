@@ -16,7 +16,7 @@ final class ScreenSettings: ObservableObject {
   @Published private(set) var hasExplainedCloudPermission: Bool {
     didSet { defaults.set(hasExplainedCloudPermission, forKey: "screen.hasExplainedCloudPermission") }
   }
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
     // Retire only the obsolete preference. The normal library selection and all
     // installed model/projector files are preserved; migration never downloads.

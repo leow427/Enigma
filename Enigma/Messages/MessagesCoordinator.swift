@@ -20,7 +20,7 @@ final class MessagesCoordinator: ObservableObject {
   private let defaults: UserDefaults
   private static let disclosedProvidersKey = "messages.cloudDisclosedProviders"
 
-  init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+  init(defaults: UserDefaults = EnigmaStorage.defaults) { self.defaults = defaults }
 
   /// Suspends the tool call until the user answers. Stop, a new chat, or cancellation declines.
   func confirm(_ approval: MessagesSendApproval) async -> Bool {

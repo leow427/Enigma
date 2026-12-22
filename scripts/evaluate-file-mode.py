@@ -140,7 +140,8 @@ def main():
             "source_sha256": {str(path.relative_to(repository)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources}},
             stream, indent=2)
         stream.write("\n")
-    environment = dict(os.environ)
+    # The evaluation runs an installed llama-server, which an isolated test host never finds.
+    environment = dict(os.environ, TEST_RUNNER_ENIGMA_LIVE_TESTS="1")
     for key, value in {"OUTPUT": str(output), "PHASE": args.phase, "CONTEXT": args.context,
                        "LIMITS": args.limits, "RUNS": args.runs, "MATRIX": int(args.matrix),
                        "HELD_OUT": int(args.held_out)}.items():

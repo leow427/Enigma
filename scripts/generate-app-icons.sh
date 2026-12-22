@@ -7,6 +7,7 @@
 
 set -eu
 
+# shellcheck disable=SC1007 # CDPATH is emptied for this cd only.
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 # xcodebuild passes TEST_RUNNER_-prefixed variables to the test host without the prefix.

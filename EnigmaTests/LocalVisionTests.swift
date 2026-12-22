@@ -777,6 +777,7 @@ final class LocalVisionTests: XCTestCase {
                                  cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "ModelCache-\(UUID())")),
       codexAvailable: { false })
     return SettingsView(settings: cloud, initialDestination: .local, advisor: advisor, chat: chat,
+                        search: .offline(defaults: EnigmaStorage.defaults),
                         size: CGSize(width: 680, height: height)).enigmaTheme(.paper)
   }
 

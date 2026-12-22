@@ -15,7 +15,7 @@ final class EnigmaAppearancePreference: ObservableObject {
     didSet { defaults.set(appearance.rawValue, forKey: Self.appearanceKey) }
   }
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
     appearance = defaults.string(forKey: Self.appearanceKey).flatMap(EnigmaAppearance.init(rawValue:)) ?? .paper
   }

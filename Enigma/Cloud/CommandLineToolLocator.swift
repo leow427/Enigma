@@ -192,12 +192,6 @@ final class LoginShellToolLookup: @unchecked Sendable {
   }
 }
 
-/// Whether this process hosts XCTest, which must never run the developer's
-/// shell or download anything.
-enum TestHost {
-  static let isActive = NSClassFromString("XCTestCase") != nil
-}
-
 private final class ResumeOnce: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<Bool, Never>?

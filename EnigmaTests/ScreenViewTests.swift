@@ -95,9 +95,12 @@ final class ScreenViewTests: XCTestCase {
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in mac })
+    let chat = LocalChatViewModel(engine: RepeatedPanelEngine(model: LocalModel(id: "text", displayName: "Text",
+      fileURL: root.appending(path: "text.gguf"))), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     for destination in SettingsView.SettingsDestination.allCases {
       let view = NSHostingView(rootView: SettingsView(settings: settings, initialDestination: destination,
-        advisor: advisor, updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.ink))
+        advisor: advisor, chat: chat, search: .offline(defaults: EnigmaStorage.defaults),
+        updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.ink))
       let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 680), styleMask: [.borderless], backing: .buffered, defer: false)
       window.contentView = view
       defer { window.contentView = nil }
@@ -1030,8 +1033,8 @@ final class ScreenViewTests: XCTestCase {
   }
 
   func testRealComposerConsentNamesCaptureAndProviderAndDenialKeepsDraft() async throws {
-    // Use unambiguous provider glyphs for exact native OCR assertions. The image
-    // approval test separately verifies OpenAI as the actual request destination.
+    // The words are read from the sheet's own markers, not by OCR, which can take one letter for
+    // another. OCR only checks that the captured image itself is previewed.
     for (command, provider) in [("/screen", CloudProviderID.gemini), ("/snapshot", .anthropic)] {
       let fixture = try await makeScreenshotComposer(compact: command == "/snapshot", mode: .cloud, provider: provider)
       defer { fixture.controller.hide(); fixture.window.contentView = nil }
@@ -1042,16 +1045,17 @@ final class ScreenViewTests: XCTestCase {
       await settleScreenshotView(sheet)
       XCTAssertEqual(sheet.window?.sharingType, .none as NSWindow.SharingType)
       let text = try screenshotText(in: sheet, name: "consent-\(command.dropFirst())")
-      let labels = try screenshotLabels(in: sheet).map(\.string)
-      XCTAssertTrue(labels.contains(command == "/screen" ? "Send full desktop to Gemini?" : "Send selected region to Anthropic?"), "\(labels)")
-      XCTAssertTrue(text.contains(command == "/screen" ? "send full desktop to" : "send selected region to"), text)
-      XCTAssertTrue(text.contains(command == "/screen" ? "captures the full desktop, including all displays" : "captures the selected region"), text)
+      let scope = command == "/screen" ? "the full desktop, including all displays" : "the selected region"
+      for words in [
+        command == "/screen" ? "Send full desktop to Gemini?" : "Send selected region to Anthropic?",
+        "This image captures \(scope). It will be sent to \(provider.recipientName) for image analysis, under that provider’s data policies.",
+        ScreenSettings.savedPermissionExplanation, ScreenSettings.ocrExplanation,
+      ] {
+        XCTAssertNotNil(EnigmaMainWindowTests.Host.marker(words, in: sheet), words)
+      }
       let previewText = text.filter { !$0.isWhitespace }
       XCTAssertTrue(previewText.contains("letanswer=values.count") && previewText.contains("print(answer)"),
         "Both lines of the actual captured image must be previewed: \(text)")
-      XCTAssertTrue(text.contains("future region and full-desktop screenshots"), text)
-      XCTAssertTrue(text.contains("whichever cloud provider"), text)
-      XCTAssertTrue(text.contains("without uploading an image"), text)
       XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
       XCTAssertFalse(fixture.settings.allowCloudScreenshots)
       let attachmentID = fixture.screen.attachment?.id
@@ -1077,7 +1081,7 @@ final class ScreenViewTests: XCTestCase {
     try await waitForScreenshotState { fixture.window.attachedSheet != nil }
     let sheet = try XCTUnwrap(fixture.window.attachedSheet?.contentView)
     await settleScreenshotView(sheet)
-    XCTAssertTrue(try screenshotText(in: sheet).contains("send full desktop to"))
+    XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Send full desktop to OpenAI?", in: sheet))
     try await pressScreenshotControl("Allow & Send", in: sheet)
     try await waitForScreenshotState { fixture.cloudProvider.requests.count == 1 && !fixture.chat.isBusy }
     XCTAssertTrue(fixture.settings.allowCloudScreenshots)
@@ -1570,7 +1574,6 @@ final class ScreenViewTests: XCTestCase {
       appearance: EnigmaAppearancePreference(defaults: defaults))
       .environment(\.screenControlMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
       .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
-      .defaultAppStorage(defaults)
       .transaction { $0.disablesAnimations = true })
     let sizes = PanelSizeStore(defaults: defaults)
     sizes.save(NSSize(width: 752, height: 462))

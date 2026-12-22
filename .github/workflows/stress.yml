@@ -32,6 +32,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       RUNS: ${{ inputs.runs || '6' }}
       ONLY_TESTING: ${{ inputs.only-testing || '' }}
     steps:

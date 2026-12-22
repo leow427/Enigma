@@ -13,6 +13,7 @@ final class NativeWebSearchLiveTests: XCTestCase {
     guard ProcessInfo.processInfo.environment["ENIGMA_NATIVE_SEARCH_LIVE"] == "1" else {
       throw XCTSkip("Set TEST_RUNNER_ENIGMA_NATIVE_SEARCH_LIVE=1 to run the live provider-search checks.")
     }
+    try TestHost.requireRealData()
   }
 
   /// Uses the Mac's ChatGPT sign-in, through Codex, with no Brave key.

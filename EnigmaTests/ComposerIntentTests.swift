@@ -276,16 +276,20 @@ final class ComposerIntentResolveTests: XCTestCase {
   }
 
   func testResolvingIsFast() {
-    // A generous wall-clock bound that only catches large regressions, so it isn't flaky on CI.
+    // A bound that only catches large regressions. It reads this thread's own processor time and takes the
+    // best of several batches, so other work on the machine doesn't count against it.
     // One draft infers Messages (which skips the search check); the other runs every matcher.
     for sentence in ["what did Sam text me about dinner, think it over and make it shorter please. ",
                      "explain the 2026 election results in Denmark, step by step, and rewrite this summary. "] {
       let draft = String(String(repeating: sentence, count: 30).prefix(2_000))
       let context = ComposerIntent.Context(draft: draft, hasSelection: true, previousTurnUsedMessages: false,
                                            searchesAutomatically: true)
-      let start = Date()
-      for _ in 0..<1_000 { _ = ComposerIntent.resolve(context) }
-      XCTAssertLessThan(Date().timeIntervalSince(start), 5, sentence)
+      let best = (0..<10).map { _ in
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for _ in 0..<20 { _ = ComposerIntent.resolve(context) }
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 20 / 1_000_000
+      }.min()!
+      XCTAssertLessThan(best, 5, "milliseconds to resolve a long draft: \(sentence)")
     }
   }
 
@@ -389,9 +393,8 @@ final class ComposerIntentChipsTests: XCTestCase {
 
   func testShellChipFollowsTheDraftAndDismissingTurnsItOff() async throws {
     let fixture = try await Fixture(test: self)
-    fixture.defaults.set(true, forKey: ComposerIntent.inferCommandsKey)
-    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self,
-                    root: AnyView(fixture.shell().defaultAppStorage(fixture.defaults)))
+    try emptyAppDefaults().set(true, forKey: ComposerIntent.inferCommandsKey)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { host.shows("Send message") }
     XCTAssertFalse(host.shows("Recognized messages"))
     fixture.screen.draft = "what did Sam text me"
@@ -411,9 +414,8 @@ final class ComposerIntentChipsTests: XCTestCase {
 
   func testShellRecognizesNothingByDefault() async throws {
     let fixture = try await Fixture(test: self)
-    XCTAssertNil(fixture.defaults.object(forKey: ComposerIntent.inferCommandsKey))
-    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self,
-                    root: AnyView(fixture.shell().defaultAppStorage(fixture.defaults)))
+    XCTAssertNil(try emptyAppDefaults().object(forKey: ComposerIntent.inferCommandsKey))
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { host.shows("Send message") }
     fixture.screen.draft = "what did Sam text me"
     try await waitForUI("the draft in the editor", in: host.view) { composerEditor(in: host.view)?.string == fixture.screen.draft }
@@ -422,9 +424,8 @@ final class ComposerIntentChipsTests: XCTestCase {
 
   func testShellHidesChipsWhenRecognitionIsOff() async throws {
     let fixture = try await Fixture(test: self)
-    fixture.defaults.set(false, forKey: ComposerIntent.inferCommandsKey)
-    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self,
-                    root: AnyView(fixture.shell().defaultAppStorage(fixture.defaults)))
+    try emptyAppDefaults().set(false, forKey: ComposerIntent.inferCommandsKey)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { host.shows("Send message") }
     fixture.screen.draft = "what did Sam text me"
     try await waitForUI("the draft in the editor", in: host.view) { composerEditor(in: host.view)?.string == fixture.screen.draft }

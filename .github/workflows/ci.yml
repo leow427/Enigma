@@ -11,15 +11,26 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running check. Every run on main
+# finishes: each has its own group, so none is cancelled or dropped from a queue.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: macos-26
-    # A normal run takes about 5 minutes. A hung test fails on its own time
+    # A normal run takes about 8 minutes. A hung test fails on its own time
     # allowance (below) long before this; the job limit is the last resort.
     timeout-minutes: 30
+    env:
+      # Named, so an updated runner image can't change the compiler unannounced.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Show the Xcode version
+        run: xcodebuild -version
       # The slowest test takes about 10 seconds on the runner. A test still
       # running after 2 minutes is hung: XCTest records a spindump of the test
       # host in the result bundle, fails that one test, and continues with the
@@ -43,3 +54,36 @@ jobs:
           path: ${{ runner.temp }}/Enigma.xcresult
           if-no-files-found: ignore
           retention-days: 14
+
+  # Releases are built with Xcode 27.2, optimized, for Apple silicon and Intel,
+  # and with the code inside `#if !DEBUG`. This job only compiles that: the tests
+  # stay on macos-26, because the screen, panel and Vision tests fail on this image.
+  release-build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Show the Xcode version
+        run: xcodebuild -version
+      - name: Build for release
+        run: >-
+          xcodebuild build
+          -project Enigma.xcodeproj
+          -scheme Enigma
+          -configuration Release
+          -destination 'generic/platform=macOS'
+          CODE_SIGNING_ALLOWED=NO
+
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Script tests
+        run: python3 -I -B -m unittest discover -s scripts/tests
+      - name: Check the shell scripts
+        run: shellcheck -s sh scripts/*.sh

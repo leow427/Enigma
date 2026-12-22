@@ -608,6 +608,6 @@ check against an installed local model whose ID contains `12b`. It uses syntheti
 text and never pastes. Run it with:
 
 ```sh
-TEST_RUNNER_ENIGMA_SELECTION_MODEL_SMOKE=1 scripts/verify-xcode.sh test \
+TEST_RUNNER_ENIGMA_LIVE_TESTS=1 TEST_RUNNER_ENIGMA_SELECTION_MODEL_SMOKE=1 scripts/verify-xcode.sh test \
   -only-testing:EnigmaTests/SelectionContextTests/testInstalledGemmaHandlesSelectionCommands
 ```

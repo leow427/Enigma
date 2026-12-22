@@ -3,6 +3,36 @@ import SwiftUI
 import XCTest
 @testable import Enigma
 
+/// Settings with no accounts, keys or saved choices, for views a test builds.
+extension CloudSettingsModel {
+  static func offline(defaults: UserDefaults) -> CloudSettingsModel {
+    let credentials = ScreenTestCredentialStore()
+    let cache = FileManager.default.temporaryDirectory.appending(path: "ModelCache-\(UUID())")
+    return CloudSettingsModel(credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: cache),
+      preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
+  }
+}
+
+extension WebSearchSettings {
+  private struct NoKey: WebSearchCredentialStore {
+    func apiKey() throws -> String? { nil }
+    func setAPIKey(_ value: String) throws {}
+    func removeAPIKey() throws {}
+  }
+
+  static func offline(defaults: UserDefaults) -> WebSearchSettings {
+    WebSearchSettings(credentials: NoKey(), defaults: defaults)
+  }
+}
+
+/// Whether a window is where it should be, within a point: AppKit puts a window on whole points,
+/// while a frame centered on the display can land on a half.
+func isClose(_ frame: NSRect, _ expected: NSRect) -> Bool {
+  abs(frame.minX - expected.minX) <= 1 && abs(frame.minY - expected.minY) <= 1
+    && abs(frame.width - expected.width) <= 1 && abs(frame.height - expected.height) <= 1
+}
+
 /// Wait for the asynchronous SwiftUI/AppKit handoff, without assuming a render
 /// finishes in a fixed number of milliseconds. A missing state fails at the caller.
 @MainActor
@@ -202,5 +232,25 @@ struct TranscriptPreview: View {
         }
       }
     }
+  }
+}
+
+extension XCTestCase {
+  /// The settings the app's own views read (their `@AppStorage` names this store), empty now and
+  /// again after the test. Skips when the host isn't isolated, where they are the developer's own.
+  func emptyAppDefaults() throws -> UserDefaults {
+    try XCTSkipUnless(TestHost.isIsolated, "Clears the app's settings, so it needs an isolated test host.")
+    let defaults = EnigmaStorage.defaults
+    guard defaults !== UserDefaults.standard else { throw XCTSkip("The test host has no settings of its own.") }
+    defaults.removePersistentDomain(forName: EnigmaStorage.testSuite)
+    addTeardownBlock { EnigmaStorage.defaults.removePersistentDomain(forName: EnigmaStorage.testSuite) }
+    return defaults
+  }
+}
+
+extension TestHost {
+  /// For a live test on the developer's own models or accounts: an isolated host has none.
+  static func requireRealData() throws {
+    try XCTSkipIf(isIsolated, "Also set TEST_RUNNER_ENIGMA_LIVE_TESTS=1, so the test can use this Mac's own models and accounts.")
   }
 }
