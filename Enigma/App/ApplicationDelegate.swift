@@ -67,7 +67,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       OrphanedServers.reap()
       LocalModelInstallationStore().removeAbandonedStaging()
     }
-    Task.detached(priority: .utility) { ScreenCaptureService.removeLeftovers() }
+    let launch = Date()
+    Task.detached(priority: .utility) {
+      ScreenCaptureService.removeLeftovers()
+      ClaudeCodeRuntime.live.removePromptFiles(before: launch)
+    }
     NSApp.setActivationPolicy(.accessory)
     SystemSettingsWindowOrder.shared.start()
     // A copy outside Applications cannot update; offer to move it before anything starts.
@@ -75,14 +79,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     AppUpdater.shared.start()
     // In the background, alongside startup: tidy or upgrade the built-in Codex
     // (new Codex processes prefer the pinned folder, and cleanup only runs once it
-    // exists), and ask the shell where Codex and Claude Code are, so the synchronous
-    // lookups find Node-manager installs from the start.
+    // exists), and ask the shell for whichever of Codex and Claude Code the usual folders
+    // don't have, so the synchronous lookups find Node-manager installs from the start.
     Task.detached(priority: .utility) {
       await CodexRuntime.maintainAtLaunch()
     }
     Task.detached(priority: .utility) {
-      await LoginShellToolLookup.shared.resolve("codex")
-      await LoginShellToolLookup.shared.resolve("claude")
+      await LoginShellToolLookup.shared.resolveMissing([
+        ("codex", CodexRuntimeConfiguration.executableURL() != nil), ("claude", ClaudeCodeRuntime.executableURL() != nil),
+      ])
     }
     // The cached lists say which Codex models take images before anything refreshes them.
     Task { await CloudSettingsModel.shared.loadCachedModels() }
@@ -150,6 +155,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     // Without a panel, launch stopped before any chat was opened.
     if !TestHost.isActive, panelController != nil { LocalChatViewModel.shared.saveBeforeQuit() }
     SelectionClipboardLoan.restoreNow()
+    if !TestHost.isActive { ClaudeCodeRuntime.live.removePromptFiles() }
     NotificationCenter.default.removeObserver(self)
     subscriptionRefreshTask?.cancel()
     panelShortcut?.stop()

@@ -9,11 +9,14 @@ struct CodexSubscriptionClient: ChatProvider {
   /// The last resort when Codex marks no default and lists nothing, for example before
   /// the first model list arrives. Codex's own default is preferred.
   static let defaultModelID = "gpt-5.6-luna"
-  static let defaultThinkingCapacity: CodexThinkingCapacity = .high
   static let live = CodexSubscriptionClient(
     transport: CodexAppServer.shared,
     thinkingCapacity: { CloudPreferencesStore().preferredCodexThinkingCapacity() },
-    authenticationChanged: { await CodexAppServer.fileMode.disconnect() }
+    authenticationChanged: { await CodexAppServer.fileMode.disconnect() },
+    prepareTools: {
+      try? await CodexAppServer.fileMode.prepareFileMode()
+      _ = try? await CodexSubscriptionClient.fileMode.account()
+    }
   )
 
   // Current models may require the isolated JS tool runner. File Mode uses its own
@@ -24,17 +27,22 @@ struct CodexSubscriptionClient: ChatProvider {
   )
 
   let transport: any CodexRPCTransport
-  let thinkingCapacity: @Sendable () -> CodexThinkingCapacity
+  /// The saved level; nil uses each model's own.
+  let thinkingCapacity: @Sendable () -> CodexThinkingCapacity?
   let authenticationChanged: @Sendable () async -> Void
+  /// Starts and checks the connection turns with tools use.
+  let prepareTools: @Sendable () async -> Void
 
   init(
     transport: any CodexRPCTransport,
-    thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity = { defaultThinkingCapacity },
-    authenticationChanged: @escaping @Sendable () async -> Void = {}
+    thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity? = { nil },
+    authenticationChanged: @escaping @Sendable () async -> Void = {},
+    prepareTools: @escaping @Sendable () async -> Void = {}
   ) {
     self.transport = transport
     self.thinkingCapacity = thinkingCapacity
     self.authenticationChanged = authenticationChanged
+    self.prepareTools = prepareTools
   }
 
   func account() async throws -> CodexAccount? {
@@ -104,7 +112,10 @@ struct CodexSubscriptionClient: ChatProvider {
         guard let model = entry["model"].string, let name = entry["displayName"].string else { continue }
         models.append(CloudModel(id: model, displayName: name, provider: .chatGPT,
                                  inputModalities: Self.inputModalities(of: entry),
-                                 isDefault: entry["isDefault"].bool == true))
+                                 isDefault: entry["isDefault"].bool == true,
+                                 thinkingLevels: entry["supportedReasoningEfforts"].array?
+                                   .compactMap { $0["reasoningEffort"].string.map(CodexThinkingCapacity.init(rawValue:)) },
+                                 defaultThinkingLevel: entry["defaultReasoningEffort"].string.map(CodexThinkingCapacity.init(rawValue:))))
       }
       cursor = result["nextCursor"].string
       if let cursor, !seenCursors.insert(cursor).inserted { throw CodexError.invalidResponse }
@@ -253,7 +264,9 @@ struct CodexSubscriptionClient: ChatProvider {
               params: Self.turnParameters(
                 threadID: id,
                 request: boundedRequest,
-                thinkingCapacity: ThinkCommand.enabled(in: request.messages) ? thinkingCapacity().forExtendedThinking : thinkingCapacity(),
+                thinkingCapacity: CodexThinkingCapacity.level(
+                  saved: thinkingCapacity(), isThinking: ThinkCommand.enabled(in: request.messages),
+                  model: CodexListedModels.shared.model(id: request.route.modelID)),
                 workspace: selection, isolatedTools: toolbox != nil, toolbox: toolbox
               )
             )
@@ -393,7 +406,7 @@ struct CodexSubscriptionClient: ChatProvider {
   static func turnParameters(
     threadID: String,
     request: ChatRequest,
-    thinkingCapacity: CodexThinkingCapacity = defaultThinkingCapacity,
+    thinkingCapacity: CodexThinkingCapacity? = nil,
     workspace: WorkspaceSelection? = nil,
     isolatedTools: Bool = false,
     toolbox: (any AgentToolbox)? = nil
@@ -402,7 +415,8 @@ struct CodexSubscriptionClient: ChatProvider {
       "threadId": .string(threadID),
       "input": .array(try input(for: request, toolbox: toolbox, fileMode: workspace)),
     ]
-    params["effort"] = .string(thinkingCapacity.rawValue)
+    // Without one, the thread's model uses its own default.
+    if let thinkingCapacity { params["effort"] = .string(thinkingCapacity.rawValue) }
     if let workspace {
       params["cwd"] = .string(workspace.cwd.path)
       params["environments"] = .array([])

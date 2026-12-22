@@ -379,7 +379,7 @@ The capability lives in `Enigma/Messages/`:
 | `AppleMessageDate.swift` | Converts Apple-epoch timestamps (nanoseconds since 2001-01-01, or seconds in older databases) and formats local ISO 8601 times. |
 | `AttributedBodyDecoder.swift` | Extracts the text from the `attributedBody` blob when `message.text` is empty. |
 | `MessagesContacts.swift` | Resolves handles to names with the Contacts framework, once per request, keeping each card's company and handle labels. `MessagesHandle.key` compares phone numbers in international form, reading local ones as numbers of this Mac's region. Without Contacts access, raw handles are used. |
-| `MessagesSender.swift` | Runs `/usr/bin/osascript -` with a constant AppleScript on standard input. The target and text are passed only as `on run argv` arguments, never interpolated into the script. |
+| `MessagesSender.swift` | Runs `/usr/bin/osascript` with a constant AppleScript. The target and text go only on standard input, never into the script or the arguments, which every account on the Mac can read; the arguments hold their sizes, so a cut-off message is never sent. |
 | `MessagesTools.swift` | The tool definitions, instructions, argument validation, recipient resolution, and the send ledger. Shared by every model route. |
 | `MessagesCoordinator.swift` | Holds the pending send approval, the problem shown in chat, and the per-provider cloud consent. |
 | `MessagesCards.swift`, `MessagesControls.swift` | The approval and problem cards, the cloud consent alert, and the permission status text. |
@@ -472,8 +472,8 @@ card, whose button is named after the pane.
 - `EnigmaTests/MessagesTests.swift` covers Apple-epoch dates, `attributedBody`
   decoding (including truncated and malformed blobs), queries against a fixture
   database built in each test (ordering, group chats, tapbacks, paging, search
-  context, read-only connections), permission errors, `osascript` argument
-  passing, recipient resolution, send approval and decline, cancellation, the
+  context, read-only connections), permission errors, `osascript`'s arguments
+  and input, recipient resolution, send approval and decline, cancellation, the
   per-provider cloud consent, and `/messages` parsing.
 - `EnigmaTests/MessagesToolCallingTests.swift` covers each provider's tool loop
   with recorded responses, the step limit, Codex and Claude Code tool isolation,

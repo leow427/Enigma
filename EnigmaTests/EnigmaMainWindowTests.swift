@@ -63,10 +63,10 @@ final class EnigmaMainWindowTests: XCTestCase {
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .problem,
-      text: CloudModelCompatibility.unsupported.message, action: .openSettings))
+      text: CloudModelCompatibility.unsupported.message, action: .openModelSettings))
     context.isCloudConfigured = true
     context.cloudCompatibility = .unverified
-    context.cloudModelID = "claude-x"
+    context.cloudModelName = "claude-x"
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready,
       text: "\(CloudProviderID.anthropic.displayName) · claude-x · unverified · in the cloud"))
     context.state = .preparing

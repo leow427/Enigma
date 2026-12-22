@@ -142,6 +142,50 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertTrue(transport.streamRequests.isEmpty, "Connection testing must never generate a billable response")
   }
 
+  func testAnEmptyTypedIDGoesBackToTheDefault() async {
+    let (settings, _, _) = makeSettings(ids: ["gpt-5.6-luna", "gpt-6-luna"], selected: "gpt-5.6-luna")
+    await settings.discoverModels(forceRefresh: true)
+    settings.useTypedModel("custom")
+    XCTAssertEqual(settings.preferredModelID, "custom")
+    settings.useTypedModel("  ")
+    XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
+  }
+
+  func testANewKeyForgetsTheOldKeysModels() async throws {
+    let (settings, _, _) = makeSettings(ids: ["gpt-6-luna"])
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.models.map(\.id), ["gpt-6-luna"])
+    try settings.saveAPIKey("another", for: .anthropic)
+    XCTAssertFalse(settings.models.isEmpty, "Another provider's key")
+    try settings.saveAPIKey("another", for: .openAI)
+    XCTAssertTrue(settings.models.isEmpty)
+    XCTAssertFalse(settings.hasLoadedModelList)
+    await settings.loadCachedModels()
+    XCTAssertTrue(settings.models.isEmpty, "The saved list was the old key's too")
+  }
+
+  /// Views ask on every redraw, and each answer was a Keychain query.
+  func testWhetherThereIsAKeyIsAskedOnce() throws {
+    let credentials = CountingCredentials()
+    let center = NotificationCenter()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: temporaryDirectory()),
+      preferences: makeSettings(ids: []).1, codexAvailable: { false }, notificationCenter: center)
+    let start = credentials.checks
+    credentials.fails = true
+    XCTAssertFalse(settings.hasAPIKey(for: .openAI))
+    credentials.fails = false
+    for _ in 0..<3 { XCTAssertFalse(settings.hasAPIKey(for: .openAI)) }
+    XCTAssertEqual(credentials.checks - start, 2, "A failed check isn't an answer")
+    try settings.saveAPIKey("key", for: .openAI)
+    XCTAssertTrue(settings.hasAPIKey(for: .openAI))
+    credentials.key = nil
+    XCTAssertTrue(settings.hasAPIKey(for: .openAI))
+    center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    XCTAssertFalse(settings.hasAPIKey(for: .openAI), "Removed in Keychain Access")
+  }
+
   func testCompatibilityDoesNotClaimCredentialAccess() {
     let (_, preferences, _) = makeSettings(ids: [], selected: "gpt-5.6-luna")
     let credentials = SelectionCredentials(key: nil)
@@ -450,7 +494,7 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
     XCTAssertEqual(preferences.chosenModel(for: .openAI), "gpt-6-luna")
 
-    settings.typedModelID = "gpt-5.6-luna"
+    settings.useTypedModel(" gpt-5.6-luna ")
     await settings.discoverModels(forceRefresh: true)
     XCTAssertEqual(settings.preferredModelID, "gpt-5.6-luna", "Typed by hand")
     settings.chooseModel("gpt-5.6-luna")
@@ -812,4 +856,18 @@ private actor SelectionResponseGate {
     continuation?.resume(returning: response)
     continuation = nil
   }
+}
+
+private final class CountingCredentials: CloudCredentialStore, @unchecked Sendable {
+  var key: String?
+  var fails = false
+  private(set) var checks = 0
+  func containsAPIKey(for provider: CloudProviderID) throws -> Bool {
+    checks += 1
+    if fails { throw CocoaError(.fileReadUnknown) }
+    return key != nil
+  }
+  func apiKey(for provider: CloudProviderID) throws -> String? { key }
+  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws { key = apiKey }
+  func removeAPIKey(for provider: CloudProviderID) throws { key = nil }
 }

@@ -462,6 +462,13 @@ final class EnigmaSettingsTests: XCTestCase {
     }
     try await waitForUI("the stored status", in: host.view) { host.shows("API key stored in Keychain") }
     try host.press("Remove OpenAI API key")
+    try await waitForUI("the question", in: host.view) { host.shows("Keep OpenAI API key") }
+    try host.press("Keep OpenAI API key")
+    try await waitForUI("the button again", in: host.view) { host.shows("Remove OpenAI API key") }
+    XCTAssertTrue(fixture.cloud.hasAPIKey(for: .openAI))
+    try host.press("Remove OpenAI API key")
+    try await waitForUI("the question again", in: host.view) { host.shows("Remove OpenAI API key for good") }
+    try host.press("Remove OpenAI API key for good")
     try await waitForUI("the key removed", in: host.view) { (try? credentials.apiKey(for: .openAI)) == nil }
     XCTAssertFalse(fixture.cloud.hasAPIKey(for: .openAI))
   }

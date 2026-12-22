@@ -2118,10 +2118,11 @@ final class NativeToolRequestTests: XCTestCase {
     let provider = NativeToolProvider(steps: [[.token("From the cloud.")]])
     provider.refusedModel = "claude-sonnet-9"
     let chat = makeChat(cloud: provider)
+    chat.cloudModelName = { $0 == "claude-sonnet-4-6" ? "Claude Sonnet 4.6" : nil }
     try await send("Hi", to: chat, route: route)
     XCTAssertEqual(chat.messages.last?.content, "From the cloud.")
     XCTAssertEqual(chat.messages.last?.activity?.notice, "Answered with claude-sonnet-4-6, because claude-sonnet-9 didn't work.")
-    XCTAssertEqual(chat.messages.last?.origin?.modelName, "claude-sonnet-4-6")
+    XCTAssertEqual(chat.messages.last?.origin?.modelName, "Claude Sonnet 4.6", "Its listed name, not its ID")
     XCTAssertEqual(store.chosenModel(for: .anthropic), "claude-sonnet-4-6")
 
     let again = moveChoice(of: .anthropic, from: "claude-opus-4-8", to: "claude-opus-9")

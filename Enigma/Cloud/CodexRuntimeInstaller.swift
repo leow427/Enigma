@@ -68,10 +68,17 @@ struct CodexRuntime: Sendable {
 
   static let folderName = "codex-\(version)"
 
-  /// The pinned `codex` when it is installed in `directory`.
+  /// The pinned `codex` when it is installed in `directory`, whole: turns with tools need its helper too.
   static func installedExecutable(in directory: URL = directory) -> URL? {
-    let executable = directory.appending(path: folderName + "/bin/codex")
-    return CommandLineToolSearch.isExecutableFile(executable.path) ? executable : nil
+    let programs = ["codex", "codex-code-mode-host"].map { directory.appending(path: folderName + "/bin/" + $0) }
+    return programs.allSatisfy { CommandLineToolSearch.isExecutableFile($0.path) } ? programs[0] : nil
+  }
+
+  /// Whether the pinned folder has a `codex` but not all of the package. It isn't used: sign-in, the launch
+  /// upgrade and the daily check install it again.
+  static func isPinnedDamaged(in directory: URL = directory) -> Bool {
+    installedExecutable(in: directory) == nil
+      && CommandLineToolSearch.isExecutableFile(directory.appending(path: folderName + "/bin/codex").path)
   }
 
   /// The version in a `codex-<version>` folder name, or nil for any other name.
@@ -172,7 +179,7 @@ struct CodexRuntime: Sendable {
     removeStaleStaging(in: directory, now: now)
     let step = launchStep(pinnedInstalled: installedExecutable(in: directory) != nil,
                           olderFolders: olderVersionFolders(in: directory),
-                          hasUsableOther: !fallbackExecutables(in: directory).isEmpty,
+                          hasUsableOther: !fallbackExecutables(in: directory).isEmpty || isPinnedDamaged(in: directory),
                           hasUsableNewer: hasUsableNewerVersion(in: directory))
     switch step {
     case .nothing: break
@@ -188,8 +195,7 @@ struct CodexRuntime: Sendable {
         defaults.removeObject(forKey: FailureKey.version)
         defaults.removeObject(forKey: FailureKey.date)
       } catch {
-        defaults.set(version, forKey: FailureKey.version)
-        defaults.set(now, forKey: FailureKey.date)
+        recordFailure(error, defaults: defaults, now: now)
       }
     }
     return step
@@ -318,7 +324,7 @@ struct CodexRuntime: Sendable {
     }
   ) async -> (step: DailyStep, installed: Bool) {
     let pinnedInstalled = installedExecutable(in: directory) != nil
-    let hasUsableOther = !fallbackExecutables(in: directory).isEmpty
+    let hasUsableOther = !fallbackExecutables(in: directory).isEmpty || isPinnedDamaged(in: directory)
     // Only ask the system Codex when the answer matters; the signature only when it is older.
     var systemNumbers: [Int]?
     var signed = false
@@ -345,10 +351,16 @@ struct CodexRuntime: Sendable {
       defaults.removeObject(forKey: FailureKey.date)
       return (step, true)
     } catch {
-      defaults.set(version, forKey: FailureKey.version)
-      defaults.set(now, forKey: FailureKey.date)
+      recordFailure(error, defaults: defaults, now: now)
       return (step, false)
     }
+  }
+
+  /// Being offline isn't the package's fault, so it doesn't use up the day's try.
+  private static func recordFailure(_ error: Error, defaults: UserDefaults, now: Date) {
+    guard !ArtifactTransferPolicy.isTransient(error) else { return }
+    defaults.set(version, forKey: FailureKey.version)
+    defaults.set(now, forKey: FailureKey.date)
   }
 
   static let stagingMaximumAge: TimeInterval = 24 * 60 * 60
@@ -430,17 +442,16 @@ struct CodexRuntime: Sendable {
     guard check.status == 0, check.output.contains(version) else { throw CodexRuntimeError.cannotStart }
     try Task.checkCancellation()
     let destination = directory.appending(path: folderName, directoryHint: .isDirectory)
-    let installed = destination.appending(path: "bin/codex")
     // Another Enigma instance may have finished first; its copy may be in use.
-    if CommandLineToolSearch.isExecutableFile(installed.path) { return installed }
+    if let installed = installedExecutable(in: directory) { return installed }
     FileManager.default.removeItemIfPresent(at: destination)
     do {
       try FileManager.default.moveItem(at: unpacked, to: destination)
     } catch {
-      if CommandLineToolSearch.isExecutableFile(installed.path) { return installed }
+      if let installed = installedExecutable(in: directory) { return installed }
       throw error
     }
-    return installed
+    return destination.appending(path: "bin/codex")
   }
 
   static func isAllowedEntry(_ path: String) -> Bool {

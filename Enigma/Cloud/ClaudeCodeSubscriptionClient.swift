@@ -75,7 +75,8 @@ struct ClaudeCodeRuntime: Sendable {
     prepareLookup: { askAgain in
       if askAgain { LoginShellToolLookup.shared.forgetNotFound("claude") }
       _ = await LoginShellToolLookup.shared.resolve("claude")
-    }
+    },
+    lookupAnswered: { LoginShellToolLookup.shared.hasAnswered("claude") }
   )
 
   static let chosenPathKey = "aiSpotlight.cloud.claudeCodePath"
@@ -87,6 +88,8 @@ struct ClaudeCodeRuntime: Sendable {
   /// Asks the shell where `claude` is; `true` first forgets a cached "not found".
   /// Only the live runtime asks.
   var prepareLookup: (@Sendable (Bool) async -> Void)?
+  /// Whether that shell answered, rather than timing out.
+  var lookupAnswered: @Sendable () -> Bool = { true }
   /// Where the lookup looks, for "not found".
   var lookedIn: @Sendable () -> String = { ClaudeCodeRuntime.search().lookedIn }
 
@@ -173,10 +176,44 @@ struct ClaudeCodeRuntime: Sendable {
     environment["PATH"] = CommandLineToolSearch.path(for: executableURL)
     // A send waits for the user's approval inside a tool call.
     if interactive { environment["MCP_TOOL_TIMEOUT"] = "900000" }
-    return try ClaudeCodeProcess(
-      executableURL: executableURL, arguments: arguments, environment: environment,
-      currentDirectory: workspace, input: input, interactive: interactive
-    )
+    let (arguments, promptFile) = try movingSystemPromptToFile(arguments)
+    do {
+      return try ClaudeCodeProcess(
+        executableURL: executableURL, arguments: arguments, environment: environment,
+        currentDirectory: workspace, input: input, interactive: interactive,
+        onExit: { if let promptFile { try? FileManager.default.removeItem(at: promptFile) } }
+      )
+    } catch {
+      if let promptFile { try? FileManager.default.removeItem(at: promptFile) }
+      throw error
+    }
+  }
+
+  /// Other accounts on this Mac can read a process's arguments, and the system prompt may hold the
+  /// person's location. It goes in a file only they can read, which is deleted when the process ends.
+  private func movingSystemPromptToFile(_ arguments: [String]) throws -> ([String], URL?) {
+    guard let flag = arguments.firstIndex(of: "--system-prompt"), flag + 1 < arguments.count else { return (arguments, nil) }
+    let files = FileManager.default
+    try files.createDirectory(at: promptFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let file = promptFolder.appending(path: UUID().uuidString + ".txt")
+    guard files.createFile(atPath: file.path, contents: Data(arguments[flag + 1].utf8), attributes: [.posixPermissions: 0o600]) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    var arguments = arguments
+    arguments.replaceSubrange(flag...flag + 1, with: ["--system-prompt-file", file.path])
+    return (arguments, file)
+  }
+
+  private var promptFolder: URL { directory.appending(path: "prompts", directoryHint: .isDirectory) }
+
+  /// Deletes prompt files a quit or crash left: at quit all of them, and at launch those from before it.
+  func removePromptFiles(before date: Date = .distantFuture) {
+    let files = FileManager.default
+    let left = try? files.contentsOfDirectory(at: promptFolder, includingPropertiesForKeys: [.contentModificationDateKey])
+    for url in left ?? [] {
+      let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+      if (modified ?? .distantPast) < date { try? files.removeItem(at: url) }
+    }
   }
 
   /// A Terminal script for the interactive browser sign-in Claude Code owns.
@@ -248,7 +285,7 @@ final class ClaudeCodeProcess: @unchecked Sendable {
   private var writer: FileHandle?
 
   init(executableURL: URL, arguments: [String], environment: [String: String], currentDirectory: URL, input: Data?,
-       interactive: Bool = false) throws {
+       interactive: Bool = false, onExit: @escaping @Sendable () -> Void = {}) throws {
     let outputPipe = Pipe()
     let errorPipe = Pipe()
     let inputPipe = input != nil || interactive ? Pipe() : nil
@@ -273,6 +310,7 @@ final class ClaudeCodeProcess: @unchecked Sendable {
         self?.closeError()
       } else { self?.appendError(data) }
     }
+    process.terminationHandler = { _ in onExit() }
     try process.run()
     // The parent must not keep the child's pipe ends alive, or EOF is never delivered.
     try? outputPipe.fileHandleForWriting.close()

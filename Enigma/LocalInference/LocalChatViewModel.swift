@@ -1981,7 +1981,8 @@ final class LocalChatViewModel: ObservableObject {
               guard owner.activeRequest?.id == active.id else { return }
               if searchResults == nil {
                 if let attachment, searchQuery == nil {
-                  owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
+                  owner.activeRequest = ActiveRequest(id: active.id, route: route,
+                                                      modelDisplayName: owner.displayName(localModel?.displayName ?? target.id, on: route))
                   owner.state = .refiningSearch
                   owner.receiveActivity(.phase(.refiningSearch), requestID: active.id)
                   let queryRequest = [ChatMessage(role: .user, content:
@@ -2029,7 +2030,8 @@ final class LocalChatViewModel: ObservableObject {
               localModel: localModel, activeID: active.id, cloudUploadAllowed: cloudUploadAllowed,
               temperature: searchEnabled ? 0.2 : 0.7)
             owner.show(prepared)
-            owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
+            owner.activeRequest = ActiveRequest(id: active.id, route: route,
+                                                      modelDisplayName: owner.displayName(localModel?.displayName ?? target.id, on: route))
             for try await fragment in output {
               try Task.checkCancellation()
               guard owner.activeRequest?.id == active.id else { return }
@@ -2536,7 +2538,7 @@ final class LocalChatViewModel: ObservableObject {
       message.activity = activity
       // The free pool may answer on another model than the one chosen (F34).
       message.origin = ReplyOrigin(mode: activeRequest.route.mode, providerID: activeRequest.route.providerID,
-                                   modelName: activity?.answeredBy ?? activeRequest.modelDisplayName,
+                                   modelName: activity?.answeredBy.map { cloudModelName?($0) ?? $0 } ?? activeRequest.modelDisplayName,
                                    braveSearch: braveSearchRequest == activeRequest.id)
       if let cards = pendingWeatherCards.removeValue(forKey: message.id) { message.weatherCards = cards }
     }
@@ -2859,7 +2861,7 @@ final class LocalChatViewModel: ObservableObject {
     // The free pool answered on another model than the chosen one (F34).
     if case .answeredBy(let model) = event, let origin = sessions[sessionIndex].messages[messageIndex].origin {
       sessions[sessionIndex].messages[messageIndex].origin = ReplyOrigin(
-        mode: origin.mode, providerID: origin.providerID, modelName: model,
+        mode: origin.mode, providerID: origin.providerID, modelName: cloudModelName?(model) ?? model,
         providerSearch: origin.providerSearch, braveSearch: origin.braveSearch)
     }
   }
@@ -2871,13 +2873,20 @@ final class LocalChatViewModel: ObservableObject {
     return result
   }
 
+  /// Names a cloud model from its ID, where its list does.
+  var cloudModelName: ((String) -> String?)?
+
+  private func displayName(_ name: String, on route: Route) -> String {
+    route.mode == .cloud && name == route.modelID ? cloudModelName?(name) ?? name : name
+  }
+
   private func beginGeneration(route: Route, modelDisplayName: String, userMessage: ChatMessage) -> ActiveRequest {
     cancelIdleUnload()
     toolPermissions.startTurn()
     // A title still being written gives way to the new message (F38).
     titleRun?.task.cancel()
     requestLocationContext = nil
-    let request = ActiveRequest(id: UUID(), route: route, modelDisplayName: modelDisplayName)
+    let request = ActiveRequest(id: UUID(), route: route, modelDisplayName: displayName(modelDisplayName, on: route))
     replyPlaces = [:]
     pendingWeatherCards = [:]
     pendingUserMessage = nil

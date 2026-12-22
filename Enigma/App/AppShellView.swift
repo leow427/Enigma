@@ -495,6 +495,7 @@ struct AppShellView: View {
     }
     .onAppear {
       localChat.queuedMessageSender = { message, accepted in sendQueuedMessage(message, onAccepted: accepted) }
+      localChat.cloudModelName = { [weak cloudSettings] in cloudSettings?.modelName($0) }
     }
     // The sender holds this view, which holds the chat: let go with the view.
     .onDisappear { localChat.queuedMessageSender = nil }
@@ -810,7 +811,7 @@ struct AppShellView: View {
         context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
         context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
         context.cloudCompatibility = cloudSettings.selectedModelCompatibility
-        context.cloudModelID = cloudSettings.preferredModelID
+        context.cloudModelName = cloudSettings.modelName(cloudSettings.preferredModelID)
       } else {
         context.hasAutoCloud = autoCloudConfiguration != nil
       }
@@ -821,7 +822,8 @@ struct AppShellView: View {
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
     switch action {
     case .chooseModel: Task { await modelAdvisor.replayOnboarding() }
-    case .openSettings: openSettings()
+    case .openSettings: openConnectionSettings()
+    case .openModelSettings: openModelSettings()
     }
   }
 
@@ -932,7 +934,7 @@ struct AppShellView: View {
   private var compactModelName: String? {
     switch shell.selectedMode {
     case .local: localChat.installedModel?.displayName
-    case .cloud: cloudSettings.preferredModelID.isEmpty ? nil : cloudSettings.preferredModelID
+    case .cloud: cloudSettings.preferredModelID.isEmpty ? nil : cloudSettings.modelName(cloudSettings.preferredModelID)
     case .auto: nil
     }
   }
@@ -1576,10 +1578,10 @@ struct AppShellView: View {
     // Auto's cloud pick, not the Cloud-mode choice: for Free models they differ (F34).
     let typedID = cloudSettings.preferredModelID.trimmingCharacters(in: .whitespacesAndNewlines)
     var cloudText = cloudSettings.isConfigured
-      ? CloudModel(id: typedID, displayName: typedID,
+      ? CloudModel(id: typedID, displayName: cloudSettings.modelName(typedID),
                    provider: cloudSettings.preferredProvider).screenModel : nil
     if let route = automatic?.route, route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID) {
-      cloudText = CloudModel(id: route.modelID, displayName: route.modelID, provider: provider).screenModel
+      cloudText = CloudModel(id: route.modelID, displayName: cloudSettings.modelName(route.modelID), provider: provider).screenModel
       cloudText?.isAuto = true
     }
     let request = ScreenRoutingPolicy.Request(
