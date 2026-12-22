@@ -1539,7 +1539,11 @@ final class EnigmaCompactPanelTests: XCTestCase {
     let passage = "Actor isolation means each actor protects its own mutable state, so only one task can touch it at a time."
     let fixture = try await Fixture(test: self)
     fixture.start.mode = .auto
-    let host = try await CompactPanelHost(fixture, test: self)
+    let host = try await CompactPanelHost(fixture, test: self, opensPanel: true)
+    host.controller.hide()
+    host.controller.summon()
+    try await host.waitForComposer()
+    try await snapshot("panel-question", host, fixture) { host.shows("Route chip auto · local") }
     host.present(passage)
     try await host.waitForComposer()
     try await snapshot("panel-selection", host, fixture) { host.shows("Route chip auto · local") }
