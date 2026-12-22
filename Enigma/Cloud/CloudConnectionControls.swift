@@ -37,12 +37,14 @@ struct ChatGPTConnectionControls: View {
         }
       }
       EnigmaConnectionDetails {
-        if let account = settings.chatGPTAccount {
+        // A remembered sign-in counts before, or without, an answer about its account.
+        if isConnected {
           HStack(spacing: 6) {
-            EnigmaConnectionNote(account.email ?? "Signed in with ChatGPT")
+            EnigmaConnectionNote(settings.chatGPTAccount?.email ?? "Signed in with ChatGPT")
             Button("Sign out") { Task { await settings.signOutOfChatGPT() } }
               .enigmaButtonStyle(.text)
               .accessibilityLabel("Sign out of ChatGPT")
+              .enigmaTestMarker("Sign out of ChatGPT")
           }
         } else if isInstalling {
           EnigmaConnectionNote("Installing Codex… Sign-in continues in your browser when it finishes.")

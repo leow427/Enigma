@@ -126,6 +126,7 @@ final class MessageQueueTests: XCTestCase {
     XCTAssertTrue(ComposerSubmission.canQueue("Next question", in: queue))
     XCTAssertTrue(ComposerSubmission.canQueue("/search latest news", in: queue), "Other commands resolve when it sends")
     XCTAssertFalse(ComposerSubmission.canQueue("   ", in: queue))
+    XCTAssertFalse(ComposerSubmission.canQueue("/s", in: queue), "A command still being typed isn't sent, so it isn't queued")
     XCTAssertFalse(ComposerSubmission.canQueue("/screen what's this?", in: queue))
     XCTAssertFalse(ComposerSubmission.canQueue("/snapshot", in: queue))
     XCTAssertFalse(ComposerSubmission.canQueue("explain /screen here", in: queue),

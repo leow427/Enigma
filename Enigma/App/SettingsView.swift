@@ -229,6 +229,8 @@ struct SettingsView: View {
   @State private var opensAdvanced = false
   /// The row the search was last sent to.
   @State private var landing: SettingsLanding?
+  /// The landing whose row is on the page and lit.
+  @State private var landed: UUID?
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
@@ -303,43 +305,49 @@ struct SettingsView: View {
           select(page, row: page.matchingRows(query).first)
         }
       })
-      .padding(.horizontal, 2)
+      .padding(.horizontal, 12)
       .padding(.bottom, 6)
       .enigmaTestMarker("Search Settings")
-      ForEach(Array(SettingsDestination.groups.enumerated()), id: \.offset) { _, group in
-        let items = group.items.filter { $0.matches(query) || !$0.matchingRows(query).isEmpty }
-        if !items.isEmpty {
-          if let title = group.title {
-            Text(title)
-              .font(EnigmaTypography.ui(12, weight: .semibold))
-              .foregroundStyle(palette.textSecondary.color)
-              .padding(.horizontal, 4)
-              .padding(.top, 14)
-              .padding(.bottom, 3)
-              .accessibilityAddTraits(.isHeader)
-          } else {
-            Spacer().frame(height: 10)
-          }
-          ForEach(items) { item in
-            SettingsNavigationItem(item: item, isSelected: destination == item) { select(item) }
-            ForEach(item.matchingRows(query), id: \.title) { row in
-              SettingsFoundRow(title: row.title) { select(item, row: row) }
+      // What's found can be taller than the window.
+      ScrollView {
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(Array(SettingsDestination.groups.enumerated()), id: \.offset) { _, group in
+            let items = group.items.filter { $0.matches(query) || !$0.matchingRows(query).isEmpty }
+            if !items.isEmpty {
+              if let title = group.title {
+                Text(title)
+                  .font(EnigmaTypography.ui(12, weight: .semibold))
+                  .foregroundStyle(palette.textSecondary.color)
+                  .padding(.horizontal, 4)
+                  .padding(.top, 14)
+                  .padding(.bottom, 3)
+                  .accessibilityAddTraits(.isHeader)
+              } else {
+                Spacer().frame(height: 10)
+              }
+              ForEach(items) { item in
+                SettingsNavigationItem(item: item, isSelected: destination == item) { select(item) }
+                ForEach(item.matchingRows(query), id: \.title) { row in
+                  SettingsFoundRow(title: row.title) { select(item, row: row) }
+                }
+              }
             }
           }
+          if SettingsDestination.allCases.allSatisfy({ !$0.matches(query) && $0.matchingRows(query).isEmpty }) {
+            Text("No matches")
+              .font(EnigmaTypography.ui(12.5))
+              .foregroundStyle(palette.textTertiary.color)
+              .padding(.horizontal, 4)
+              .padding(.top, 8)
+          }
         }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      if SettingsDestination.allCases.allSatisfy({ !$0.matches(query) && $0.matchingRows(query).isEmpty }) {
-        Text("No matches")
-          .font(EnigmaTypography.ui(12.5))
-          .foregroundStyle(palette.textTertiary.color)
-          .padding(.horizontal, 4)
-          .padding(.top, 8)
-      }
-      Spacer(minLength: 0)
+      .scrollBounceBehavior(.basedOnSize)
     }
     .padding(.top, 14)
-    .padding(.horizontal, 10)
-    .padding(.bottom, 12)
     .frame(width: Self.navigationWidth)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(palette.sidebar.color)
@@ -362,6 +370,13 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .settingsRowLanded)) { notification in
           guard let landing, notification.object as? UUID == landing.id else { return }
           scroll.scrollTo(landing.id, anchor: .center)
+          landed = landing.id
+        }
+        // Over once it has shown, so opening Advanced by hand later doesn't go back to it.
+        .task(id: landed) {
+          guard let landed else { return }
+          try? await Task.sleep(for: SettingsLandingFill.hold + .seconds(SettingsLandingFill.fade * 2))
+          if !Task.isCancelled, landing?.id == landed { landing = nil }
         }
     }
   }

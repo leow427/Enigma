@@ -17,15 +17,16 @@ struct ChatHistoryRow: Equatable, Identifiable {
   var id: Target { target }
 
   /// When it was last used, like "Yesterday at 4:12 PM", for the tooltip and VoiceOver.
-  var used: String? {
-    date.map {
-      let formatter = DateFormatter()
-      formatter.dateStyle = .medium
-      formatter.timeStyle = .short
-      formatter.doesRelativeDateFormatting = true
-      return formatter.string(from: $0)
-    }
-  }
+  var used: String? { date.map(Self.usedFormatter.string) }
+
+  /// Kept, since the sidebar asks for every row each time it draws.
+  private static let usedFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .short
+    formatter.doesRelativeDateFormatting = true
+    return formatter
+  }()
 
   /// The whole title, which the sidebar cuts at one line, and when the chat was last used.
   var tip: String { [title, used].compactMap(\.self).joined(separator: "\n") }

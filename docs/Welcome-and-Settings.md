@@ -215,8 +215,8 @@ Rarely needed settings are under a page's **› Advanced**.
 - **Screen:** sending screenshots to the cloud, and whether Screen Recording is on, with **Turn on…** when it isn't.
   See [Screen-Skill.md](Screen-Skill.md).
 - **Files:** how attaching and changes work. See [File-Mode.md](File-Mode.md).
-- **Messages:** where your texts go, with links to its permissions and to
-  **Approvals**. See [Messages.md](Messages.md).
+- **Messages:** where your texts go, whether Full Disk Access and Contacts are on, with **Turn on…** when
+  they aren't, and a link to **Approvals**. See [Messages.md](Messages.md).
 - **Permissions:** every macOS permission Enigma uses, with its status and,
   while it's off, **Turn on…**: Accessibility and Screen Recording; Full Disk
   Access, Contacts and Automation for Messages; and Location. Turn on… first

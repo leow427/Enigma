@@ -255,6 +255,7 @@ it can be interrupted. The values are in `EnigmaMotion`.
 | Window changing size: the compact panel growing into the window, the welcome and the tour | `panelToWindow` | 0.34 | 1.0 |
 | Menus opening from their trigger | `menu` | 0.22 | 1.0 |
 | Sidebar opening and closing | `sidebar` | 0.26 | 1.0 |
+| Something opening in place, such as **Advanced**, and progress | `pageChange` | 0.3 | 1.0 |
 | Selection moving between choices | `selectionDot` | 0.2 | 1.0 |
 | Composer moving to the bottom | `composerDock` | 0.36 | 0.9 |
 | New rows and messages arriving | `rowEnter` | 0.32 | 0.95 |

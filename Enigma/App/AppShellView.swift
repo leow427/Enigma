@@ -199,9 +199,7 @@ struct AppShellView: View {
       if showsScreenshot, let attachment = screen.attachment, localChat.pendingUserMessage == nil {
         screenshotAttachment(attachment)
       }
-      // The decision is the last send's, so not once uploads are on or the picture stays here anyway.
-      if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage),
-         !screenshotsMayGo {
+      if asksAboutUploads {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
       }
@@ -1269,14 +1267,14 @@ struct AppShellView: View {
   }
 
   /// Whether the panel's details would show anything: the cards and notes `composerAccessories` holds.
-  /// The selection isn't one, since the panel's first line shows it.
+  /// The selection isn't one, since the panel's first line shows it. The tour's demo takes no clicks.
   private var detailsHoldSomething: Bool {
-    CompactPanelCharacter.statusNeedsAttention(notice: selectionContext.notice,
-                                               isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive)
+    guard !guidedTour.isActive else { return false }
+    return CompactPanelCharacter.statusNeedsAttention(notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted)
       || routeStatusSummary != nil || (shownFailure != nil && !isFailureInReply)
-      || localChat.contextNotice != nil || (screen.heldDraft != nil && !guidedTour.isActive)
+      || localChat.contextNotice != nil || screen.heldDraft != nil
       || localChat.screenRouteDecision != nil || screen.error != nil
-      || screen.attachment?.routingDecision == .needsCloudPermission || openAsk != nil || messages.issue != nil
+      || asksAboutUploads || openAsk != nil || messages.issue != nil
       || files.selection != nil || files.error != nil || files.protectedWrite != nil || !files.visibleChanges.isEmpty
   }
 
@@ -2014,6 +2012,12 @@ struct AppShellView: View {
   /// A screenshot stays here in Local, or may go to a provider.
   private var screenshotsMayGo: Bool {
     shell.selectedMode == .local || (screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission)
+  }
+
+  /// The decision is the last send's, so not once uploads are on or the picture stays here anyway.
+  private var asksAboutUploads: Bool {
+    guard !screenshotsMayGo, let decision = screen.attachment?.routingDecision else { return false }
+    return decision == .needsCloudPermission || decision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage)
   }
 
   private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."

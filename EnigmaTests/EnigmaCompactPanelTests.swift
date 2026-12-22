@@ -391,6 +391,21 @@ final class EnigmaCompactPanelTests: XCTestCase {
   }
 
   @MainActor
+  func testAnOpenedSelectionDoesNotMakeTheNextPanelTaller() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self)
+    let long = String(repeating: "A long selection that takes several lines to read. ", count: 12)
+    host.present(long)
+    try await host.waitForComposer()
+    let resting = host.window.frame.height
+    try await clickTestControl("Selected text", in: host.view)
+    try await waitForUI("the selection opened", in: host.view) { host.window.frame.height > resting + 20 }
+    XCTAssertEqual(try XCTUnwrap(host.controller.selectionComposer).restingHeight, resting, accuracy: 1.5)
+    try await clickTestControl("Selected text", in: host.view)
+    try await waitForUI("the selection closed", in: host.view) { abs(host.window.frame.height - resting) < 1.5 }
+  }
+
+  @MainActor
   func testPanelReopensAtItsRestingHeightWithTheDetailsClosed() async throws {
     let fixture = try await Fixture(test: self)
     // The details have something to show: Accessibility is off.

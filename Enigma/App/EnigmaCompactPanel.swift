@@ -38,6 +38,8 @@ struct EnigmaCompactPanel<Selection: View, Composer: View, Attachment: View, Det
   @State private var input: CGRect = .zero
   @State private var selectionHeight: CGFloat = 0
   @State private var detailsHeight: CGFloat = 0
+  /// What an opened selection adds, which the next panel doesn't open with.
+  @State private var openedSelectionHeight: CGFloat = 0
 
   var body: some View {
     EnigmaMenuRoom { menuRoom in
@@ -91,12 +93,14 @@ struct EnigmaCompactPanel<Selection: View, Composer: View, Attachment: View, Det
       GeometryReader { proxy in
         Color.clear.preference(key: SelectionComposerHeight.self, value: SelectionComposerReport(
           height: proxy.size.height,
-          restingHeight: proxy.size.height - room.above - room.below - detailsHeight, roomAbove: room.above))
+          restingHeight: proxy.size.height - room.above - room.below - detailsHeight - openedSelectionHeight,
+          roomAbove: room.above))
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .coordinateSpace(.named(SlashSuggestionsFrame.coordinateSpace))
     .onPreferenceChange(SlashSuggestionsFrame.self) { suggestions = $0 }
+    .onPreferenceChange(OpenedSelectionHeight.self) { openedSelectionHeight = $0 }
     // Dragging the panel anywhere off its controls and text moves it.
     .enigmaWindowDragArea()
     .background(palette.surface.color)
@@ -114,10 +118,15 @@ struct EnigmaCompactPanel<Selection: View, Composer: View, Attachment: View, Det
 
 // MARK: Selection line
 
-/// `› selected "…"`, with the selection's status and a button to remove it,
-/// or its own plain line when no text was selected. The status button opens
-/// the details, and shows a problem glyph when there's a notice or
-/// Accessibility is missing. The panel only ever holds a chat before its
+/// How much taller an opened selection makes the panel's first line.
+private struct OpenedSelectionHeight: PreferenceKey {
+  static let defaultValue: CGFloat = 0
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
+
+/// `› selected "…"`, which opens in place to show more of it, with a button to
+/// remove it, or its own plain line when no text was selected. A "!" button opens
+/// the details, and shows only while they hold something. The panel only ever holds a chat before its
 /// first question, so the selection here is always still to be sent.
 struct EnigmaCompactSelectionLine: View {
   let contexts: [ConversationContext]
@@ -134,6 +143,9 @@ struct EnigmaCompactSelectionLine: View {
   var opensPrivately = false
   /// The selection opened to read more of it, in place.
   @State private var openedID: UUID?
+  @State private var height: CGFloat = 0
+  /// The height with nothing opened.
+  @State private var closedHeight: CGFloat = 0
   @Environment(\.enigmaPalette) private var palette
 
   /// How much of an opened selection shows.
@@ -152,7 +164,14 @@ struct EnigmaCompactSelectionLine: View {
     .padding(.top, 9)
     .padding(.leading, 16)
     .padding(.trailing, 10)
+    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+      height = $0
+      if !hasOpened { closedHeight = $0 }
+    }
+    .preference(key: OpenedSelectionHeight.self, value: hasOpened ? max(0, height - closedHeight) : 0)
   }
+
+  private var hasOpened: Bool { contexts.contains { $0.id == openedID } }
 
   @ViewBuilder private var openInWindowButton: some View {
     if let openInWindow {
@@ -194,7 +213,6 @@ struct EnigmaCompactSelectionLine: View {
         .help("\(context.title) · Click to \(isOpened ? "close" : "read more")")
         .accessibilityLabel("\(context.title): \(context.preview)")
         .accessibilityValue(isOpened ? "Expanded" : "Collapsed")
-        .enigmaTestMarker("Selected text")
         .enigmaTestMarker("Selected text")
       } else {
         Text("no text selected")

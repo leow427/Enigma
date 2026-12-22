@@ -462,7 +462,7 @@ selection may shape the query.
   `Enigma/App/EnigmaCompactPanelLogic.swift`. `AppShellView` (`Enigma/App/AppShellView.swift`)
   owns the state and actions; `ShellPresentation` (`Enigma/App/ShellPresentation.swift`)
   tracks whether the panel or the window layout is showing.
-- **Cards.** `SelectionRevisionCard`, `SelectionContextCard` and
+- **Cards.** `SelectionRevisionCard` and
   `AccessibilityNeededCard` are in `Enigma/Chat/SelectionCards.swift`.
 - **Chat and requests.** `LocalChatViewModel` (`Enigma/LocalInference/LocalChatViewModel.swift`)
   owns the temporary chat (`startTemporaryChat`, `openTemporaryChatInWindow`),

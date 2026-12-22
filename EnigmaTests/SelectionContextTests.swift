@@ -2436,17 +2436,6 @@ final class SelectionContextTests: XCTestCase {
       XCTAssertEqual(chat.sessions.contains { $0.id == id }, !keepsPrivate, "A private chat goes with the next chat")
     }
   }
-
-  func testContextCardRendersWithoutTruncatingControls() throws {
-    let card = SelectionContextCard(context: ConversationContext(sourceName: "Google Chrome",
-      text: "The selected passage stays attached as context. Ask a follow-up question naturally, or remove the selection using the close button."), remove: {})
-      .padding(16).frame(width: 520).background(EnigmaPalette.ink.background.color).enigmaTheme(.ink)
-    let host = NSHostingView(rootView: card)
-    host.frame = NSRect(origin: .zero, size: host.fittingSize)
-    host.layoutSubtreeIfNeeded()
-    XCTAssertGreaterThan(host.frame.height, 65)
-    XCTAssertLessThan(host.frame.height, 160)
-  }
 }
 
 import Combine

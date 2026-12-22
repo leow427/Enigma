@@ -359,6 +359,40 @@ final class EnigmaSettingsTests: XCTestCase {
       host.shows("Settings page Search and maps") && host.shows("Blocked sites") && host.shows("Landed on Blocked sites")
     }
     try await waitForUI("its light gone", in: host.view) { !host.shows("Landed on Blocked sites") }
+    // Closed by hand, Advanced opens again for the next row found in it.
+    try await clickTestControl("Advanced", in: host.view)
+    try await waitForUI("Advanced closed", in: host.view) { !host.shows("Blocked sites") }
+    try await clickTestControl("Found Blocked sites", in: host.view)
+    try await waitForUI("the row again", in: host.view) { host.shows("Landed on Blocked sites") }
+  }
+
+  /// A check of the account that gets no answer leaves "connected", so it leaves the way out too.
+  @MainActor
+  func testChatGPTCanBeSignedOutOfWithoutAnAnswerAboutTheAccount() async throws {
+    let credentials = ScreenTestCredentialStore()
+    let preferences = CloudPreferencesStore(defaults: try makeDefaults())
+    preferences.setIsSignedIn(true, to: .chatGPT)
+    let cloud = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(),
+                                 cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "SignOut-\(UUID())")),
+      preferences: preferences, codexAvailable: { false },
+      codexShellLookup: LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in nil })
+    let host = Host(ChatGPTConnectionControls(settings: cloud).frame(width: 520).enigmaTheme(.paper), test: self)
+    guard case .failed = await cloud.refreshChatGPTAccount() else { return XCTFail("The check got an answer") }
+    XCTAssertNil(cloud.chatGPTAccount)
+    try await waitForUI("Sign out", in: host.view) { host.shows("Sign out of ChatGPT") }
+  }
+
+  /// A letter can find more rows than the window has room for: the field stays, and the list scrolls.
+  @MainActor
+  func testALongListOfFoundRowsLeavesTheSearchFieldInPlace() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture.settings(.general).enigmaTheme(.paper), size: SettingsView.windowSize, test: self)
+    let field = try XCTUnwrap(host.frame(of: "Search Settings"))
+    _ = try await type("a", intoFieldAt: 0, of: host)
+    try await waitForUI("rows found", in: host.view) { host.shows("Found Appearance") }
+    XCTAssertEqual(host.frame(of: "Search Settings"), field)
   }
 
   @MainActor

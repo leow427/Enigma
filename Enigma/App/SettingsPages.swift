@@ -107,6 +107,7 @@ struct SettingsAdvanced<Content: View>: View {
   @ViewBuilder var content: () -> Content
   @State private var isOpen = false
   @Environment(\.settingsOpensAdvanced) private var opensAdvanced
+  @Environment(\.settingsLanding) private var landing
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -134,6 +135,8 @@ struct SettingsAdvanced<Content: View>: View {
     }
     .onAppear { if opensAdvanced { isOpen = true } }
     .onChange(of: opensAdvanced) { _, opens in if opens { isOpen = true } }
+    // Another row in here was chosen after it was closed by hand.
+    .onChange(of: landing) { _, landing in if landing != nil, opensAdvanced { isOpen = true } }
   }
 }
 
