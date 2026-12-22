@@ -288,8 +288,9 @@ they run offline without selecting a region or downloading a model.
 - `EnigmaTests/AppCommandTests.swift` and `EnigmaTests/EnigmaSettingsTests.swift`
   check the panel's and Settings window's sharing type.
 
-Run them with `scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests`
-(or another class). See [Testing](Testing.md).
+Run one class with `scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenCaptureTests`.
+`ScreenViewTests` and `AppCommandTests` show windows, so they run on GitHub; see
+[Tests that show windows](Testing.md#tests-that-show-windows).
 
 ### Optional real-model checks
 

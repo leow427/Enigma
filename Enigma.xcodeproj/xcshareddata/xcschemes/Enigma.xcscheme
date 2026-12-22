@@ -44,11 +44,11 @@
       shouldUseLaunchSchemeArgsEnv = "YES">
       <TestPlans>
          <TestPlanReference
-            reference = "container:Enigma.xctestplan"
-            default = "YES">
+            reference = "container:Enigma.xctestplan">
          </TestPlanReference>
          <TestPlanReference
-            reference = "container:EnigmaHeadless.xctestplan">
+            reference = "container:EnigmaHeadless.xctestplan"
+            default = "YES">
          </TestPlanReference>
       </TestPlans>
       <Testables>

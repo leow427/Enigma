@@ -11,8 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       runs:
-        description: Suite runs per runner (5 runners run in parallel)
+        description: Suite runs per runner
         default: "6"
+      runners:
+        description: Runners working in parallel
+        type: choice
+        options: ["5", "1"]
+        default: "5"
       only-testing:
         description: Optional test filter, for example EnigmaTests/ScreenViewTests (empty runs everything)
         default: ""
@@ -38,7 +43,7 @@ jobs:
       fail-fast: false
       # Five is the free plan's limit of macOS jobs running at once.
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(inputs.runners == '1' && '[1]' || '[1, 2, 3, 4, 5]') }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       RUNS: ${{ inputs.runs || '6' }}
