@@ -68,8 +68,9 @@ welcome tour: search needs no setup.
 - A command must be its own word: at the start of the message or after
   whitespace, followed by a space, the end of the message, or punctuation
   (`. , ! ? ; :`). Case doesn't matter.
-- Text in backticks or double quotes stays literal, so you can write about
-  `` `/think` `` without triggering it. URLs, paths such as `/tmp/screen`,
+- Text in backticks or double quotes (straight or curly) stays literal, so you
+  can write about `` `/think` `` without triggering it. A straight quote right
+  after a digit doesn't count: `5"` is five inches. URLs, paths such as `/tmp/screen`,
   `\/think`, words such as `/thinker`, and unknown commands stay as typed.
 - A command typed more than once counts once. Commands are removed from the
   text the model receives, except `/edit` and `/translate`, which stay at the
