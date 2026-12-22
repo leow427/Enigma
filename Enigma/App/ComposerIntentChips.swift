@@ -60,7 +60,7 @@ private struct ComposerIntentChipBody: View {
   @State private var isHovered = false
 
   var body: some View {
-    let shape = Capsule(style: .continuous)
+    let shape = Capsule(style: .circular)
     let hovered = isHovered && isEnabled
     configuration.label
       .foregroundStyle(palette.accentText.color)
@@ -68,7 +68,7 @@ private struct ComposerIntentChipBody: View {
       .padding(.trailing, 7)
       .frame(height: 20)
       .background { if hovered { shape.fill(palette.hover.color) } }
-      .enigmaEdge(shape)
+      .enigmaEdge(shape, .control)
       .contentShape(shape)
       .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
       .scaleEffect(EnigmaControlStyle.pressScale(isPressed: configuration.isPressed, reduceMotion: reduceMotion))

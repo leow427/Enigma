@@ -177,6 +177,47 @@ final class CodexSubscriptionTests: XCTestCase {
     await notifications.cancel()
   }
 
+  /// A long file task used to end mid-edit at its 257th call: finished calls counted too.
+  func testAppServerAnswersMoreThan256CallsInATurnAndRunsAReplayOnce() async throws {
+    let root = try temporaryDirectory()
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    // Each answer starts the next call; the last one repeats the first call's ID.
+    let executable = try makeExecutable(in: root, script: """
+      #!/bin/sh
+      n=0
+      call() { echo '{"id":"srv-'$n'","method":"item/tool/call","params":{"threadId":"t1","turnId":"u1","callId":"'$1'","tool":"x","arguments":{}}}'; }
+      while IFS= read -r line; do
+        case "$line" in
+          *'"srv-'*) n=$((n + 1))
+            if [ $n -lt 300 ]; then call c$n; elif [ $n -eq 300 ]; then call c0; else echo '{"method":"fixture/done","params":{}}'; fi ;;
+          *'"method":"initialize"'*) id=${line#*'"id":'}; id=${id%%[!0-9]*}; echo '{"id":'$id',"result":{}}' ;;
+          *'"method":"go"'*) id=${line#*'"id":'}; id=${id%%[!0-9]*}; echo '{"id":'$id',"result":{}}'; call c0 ;;
+        esac
+      done
+      """)
+    let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
+      executable: { executable }, requestTimeout: .seconds(5))
+    addTeardownBlock { await server.disconnect() }
+    let notifications = try await initializeTestServer(server)
+    let done = expectation(description: "Every call answered")
+    let observer = Task {
+      for try await notification in notifications.stream where notification.method == "fixture/done" { done.fulfill() }
+    }
+    defer { observer.cancel() }
+    let calls = AnsweredCalls()
+    // Through the protocol, as the clients call it.
+    let transport: any CodexRPCTransport = server
+    try await transport.setFileHandler(threadID: "t1") { _, params in
+      await calls.add(params["callId"].string ?? "")
+      return .object(["success": .bool(true)])
+    }
+    _ = try await server.request("go", params: .object([:]))
+    await fulfillment(of: [done], timeout: 20)
+    let ids = await calls.ids
+    XCTAssertEqual(ids, (0..<300).map { "c\($0)" }, "The replayed call ran once")
+    await notifications.cancel()
+  }
+
   /// A call still running when its thread's handler is removed (Stop, or a provider-search restart
   /// in F30) is never answered; a call that finishes while the handler is set is.
   func testAppServerDropsTheAnswerOfACallWhoseHandlerWasRemoved() async throws {
@@ -531,7 +572,7 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(preferences.preferredModel(for: .chatGPT), "gpt-5.6-luna")
     XCTAssertEqual(preferences.preferredModel(for: .openAI), "")
     XCTAssertEqual(preferences.preferredModel(for: .anthropic), "")
-    XCTAssertEqual(preferences.preferredCodexThinkingCapacity(), .high)
+    XCTAssertNil(preferences.preferredCodexThinkingCapacity(), "The model's own")
 
     preferences.setPreferredModel(" \n", for: .chatGPT)
     XCTAssertEqual(CloudPreferencesStore(defaults: defaults).preferredModel(for: .chatGPT), "gpt-5.6-luna")
@@ -580,6 +621,70 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(turn.params["effort"].string, "ultra")
   }
 
+  func testWithoutAChoiceTheModelUsesItsOwnThinking() async throws {
+    let transport = MockCodexTransport(turnNotifications: [completion("completed")])
+    _ = try await collect(CodexSubscriptionClient(transport: transport).stream(request(modelID: "gpt-5.6-luna")))
+    let requests = await transport.recordedRequests
+    let turn = try XCTUnwrap(requests.first { $0.method == "turn/start" })
+    XCTAssertEqual(turn.params["effort"], .null)
+  }
+
+  @MainActor
+  func testThinkingLevelsComeFromTheModelList() async throws {
+    func efforts(_ levels: [String]) -> CodexValue { .array(levels.map { .object(["reasoningEffort": .string($0), "description": .string("")]) }) }
+    let client = CodexSubscriptionClient(transport: MockCodexTransport(modelEntries: [.object([
+      "id": .string("m"), "model": .string("m"), "displayName": .string("M"), "hidden": .bool(false),
+      "supportedReasoningEfforts": efforts(["low", "medium", "brisk"]), "defaultReasoningEffort": .string("low"),
+    ])]))
+    let models = try await client.models()
+    let model = try XCTUnwrap(models.first)
+    XCTAssertEqual(model.thinkingLevels?.map(\.rawValue), ["low", "medium", "brisk"])
+    XCTAssertEqual(try JSONDecoder().decode(CloudModel.self, from: JSONEncoder().encode(model)), model, "The cached list keeps them")
+    XCTAssertEqual(AdvancedCloudSettings.thinkingOptions(for: model).map(\.title), ["Model Default (Low)", "Low", "Medium", "Brisk"])
+    XCTAssertEqual(AdvancedCloudSettings.thinkingOptions(for: nil).count, 9, "Before a list, every known level")
+
+    func level(_ saved: CodexThinkingCapacity?, thinks: Bool = false, _ model: CloudModel?) -> CodexThinkingCapacity? {
+      CodexThinkingCapacity.level(saved: saved, isThinking: thinks, model: model)
+    }
+    XCTAssertNil(level(.high, model), "High is saved, but the model doesn't offer it")
+    XCTAssertEqual(level(.medium, model), .medium)
+    XCTAssertEqual(level(.high, nil), .high, "Not listed, so not known")
+    XCTAssertEqual(level(nil, thinks: true, model), .medium, "/think: the most it offers")
+    XCTAssertEqual(level(nil, thinks: true, nil), .xhigh)
+    XCTAssertEqual(level(.ultra, thinks: true, nil), .ultra)
+  }
+
+  @MainActor
+  func testAFailedAccountCheckKeepsTheSignIn() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "CodexKept.\(UUID().uuidString)"))
+    let prepared = expectation(description: "Tools prepared once")
+    func model(_ transport: any CodexRPCTransport) -> CloudSettingsModel {
+      let client = CodexSubscriptionClient(transport: transport, prepareTools: { prepared.fulfill() })
+      return CloudSettingsModel(
+        credentialStore: CodexTestCredentials(),
+        catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+        preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true })
+    }
+    let first = model(MockCodexTransport())
+    async let one = first.refreshChatGPTAccount()
+    async let two = first.refreshChatGPTAccount()
+    _ = await (one, two)
+    await first.refreshChatGPTAccount()
+    await fulfillment(of: [prepared], timeout: 2)
+    // The next launch, offline.
+    let offline = model(FailingCodexTransport())
+    XCTAssertTrue(offline.hasCloudAccess(for: .chatGPT))
+    await offline.refreshChatGPTAccount()
+    XCTAssertTrue(offline.hasCloudAccess(for: .chatGPT))
+    XCTAssertNotNil(offline.accountError)
+    let signedOut = model(MockCodexTransport(account: .null))
+    await signedOut.refreshChatGPTAccount()
+    XCTAssertFalse(signedOut.hasCloudAccess(for: .chatGPT))
+    XCTAssertFalse(model(FailingCodexTransport()).hasCloudAccess(for: .chatGPT))
+  }
+
   func testSubscriptionStreamIsEphemeralAndPreservesConversationContext() async throws {
     let cleanup = expectation(description: "Thread unloaded")
     let transport = MockCodexTransport(turnNotifications: [
@@ -597,11 +702,46 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(thread.params["approvalPolicy"].string, "never")
     XCTAssertEqual(thread.params["modelProvider"].string, "openai")
     let turn = try XCTUnwrap(requests.first { $0.method == "turn/start" })
-    XCTAssertEqual(turn.params["effort"].string, "high")
+    XCTAssertNil(turn.params["effort"].string, "Nothing saved, so the model's own level")
     let text = try XCTUnwrap(turn.params["input"].array?.first?["text"].string)
     XCTAssertTrue(text.contains("Previous answer"))
     XCTAssertTrue(text.contains("Latest question"))
     XCTAssertFalse(requests.contains { $0.method == "turn/interrupt" })
+  }
+
+  func testEachMessageOfATurnIsItsOwnParagraphAndARetryShows() async throws {
+    let retry = CodexNotification(method: "error", params: .object([
+      "threadId": .string("thread-one"), "turnId": .string("turn-one"), "willRetry": .bool(true),
+      "error": .object(["message": .string("Reconnecting… 1/5")])]))
+    let transport = MockCodexTransport(turnNotifications: [
+      delta("Let me "), delta("check."), retry, delta("The weather", item: "message-two"),
+      delta(" is fine.", item: "message-two"), completion("completed"),
+    ])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(request()))
+    XCTAssertEqual(events, [.token("Let me"), .token(" check."), .activity(.phase(.reconnecting)),
+                            .activity(.phase(.generating)), .token("\n\nThe weather"), .token(" is fine."), .completed])
+  }
+
+  /// "Reconnecting…" ends as Codex starts its next item, though the model may think for a while first.
+  func testReconnectingEndsBeforeCodexsNextThinking() async throws {
+    let ids: [String: CodexValue] = ["threadId": .string("thread-one"), "turnId": .string("turn-one")]
+    let retry = CodexNotification(method: "error", params: .object(ids.merging(["willRetry": .bool(true)]) { $1 }))
+    let thinking = CodexNotification(method: "item/started", params: .object(ids.merging([
+      "item": .object(["type": .string("reasoning"), "id": .string("r1")])]) { $1 }))
+    let transport = MockCodexTransport(turnNotifications: [thinking, retry, thinking, thinking, delta("Fine."), completion("completed")])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(request()))
+    XCTAssertEqual(events, [.activity(.phase(.reconnecting)), .activity(.phase(.thinking)), .token("Fine."), .completed])
+  }
+
+  /// A link that ends one message doesn't run into the next message's first word.
+  func testALinkEndingAMessageStaysASource() async throws {
+    let transport = SearchCodexTransport(script: [
+      webSearchStarted(), webSearchCompleted(results: [result("https://www.swift.org/blog/", title: "Swift.org Blog")]),
+      delta("See https://www.swift.org/blog/"), delta("More follows.", item: "message-two"), completion("completed"),
+    ])
+    let events = try await collect(CodexSubscriptionClient(transport: transport).stream(searchRequest(), toolbox: SearchNoteToolbox()))
+    XCTAssertTrue(events.contains(.activity(.sourcesSelected([WebSearchSource(title: "Swift.org Blog",
+                                                                              url: URL(string: "https://www.swift.org/blog/")!)]))), "\(events)")
   }
 
   func testPartialTextIsPreservedWhenCodexReportsFailure() async {
@@ -959,9 +1099,9 @@ final class CodexSubscriptionTests: XCTestCase {
     return .object(entry)
   }
 
-  private func delta(_ text: String, thread: String = "thread-one") -> CodexNotification {
+  private func delta(_ text: String, thread: String = "thread-one", item: String = "message-one") -> CodexNotification {
     CodexNotification(method: "item/agentMessage/delta", params: .object([
-      "threadId": .string(thread), "turnId": .string("turn-one"), "itemId": .string("message-one"), "delta": .string(text),
+      "threadId": .string(thread), "turnId": .string("turn-one"), "itemId": .string(item), "delta": .string(text),
     ]))
   }
 

@@ -69,7 +69,7 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     XCTAssertEqual(found.first?["name"] as? String, "Blue Bottle")
     XCTAssertEqual(found.first?["distance"] as? String, "0.2 km")
     XCTAssertEqual(found.first?["website"] as? String, "https://cafe.example")
-    XCTAssertEqual(recorder.titles, ["Find coffee near you?"])
+    XCTAssertEqual(recorder.titles, ["coffee near you"])
     XCTAssertEqual(recorder.places.map(\.name), ["Blue Bottle"])
   }
 
@@ -82,7 +82,7 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     XCTAssertEqual(places.calls.map(\.query), ["ramen in Soho, London"])
     XCTAssertNil(places.calls.first?.coordinate ?? nil)
     XCTAssertNil((try json(result.text)["places"] as? [[String: Any]])?.first?["distance"])
-    XCTAssertEqual(recorder.titles, ["Find ramen in Soho, London?"])
+    XCTAssertEqual(recorder.titles, ["ramen in Soho, London"])
   }
 
   func testFindPlacesWithoutLocationAsksForArea() async {
@@ -98,6 +98,10 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     let empty = await placeTool(FakePlaces(), location: chicago, recorder: Recorder())
       .execute(name: "find_places", arguments: .object(["query": .string("coffee")]))
     XCTAssertEqual(empty.text, "No places found.")
+    let offline = await placeTool(FakePlaces(error: URLError(.notConnectedToInternet)), location: chicago, recorder: Recorder())
+      .execute(name: "find_places", arguments: .object(["query": .string("coffee")]))
+    XCTAssertEqual(offline.text, "Apple Maps couldn't be reached, so nothing is known about places there.",
+                   "A failure isn't an empty town")
   }
 
   func testGetWeatherNearUser() async throws {
@@ -112,7 +116,7 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     XCTAssertEqual((forecast["next_24_hours"] as? [Any])?.count, 8)
     XCTAssertEqual((forecast["next_7_days"] as? [Any])?.count, 7)
     XCTAssertNotNil(forecast["now"] as? [String: Any])
-    XCTAssertEqual(recorder.titles, ["Check the weather for your area?"])
+    XCTAssertEqual(recorder.titles, ["your area"])
     let unavailable = await weatherTool(FakeWeather(), location: nil, recorder: Recorder())
       .execute(name: "get_weather", arguments: .object([:]))
     XCTAssertEqual(unavailable.text, PlacesAndWeatherTools.locationUnavailable)
@@ -128,7 +132,7 @@ final class PlacesAndWeatherToolTests: XCTestCase {
       .execute(name: "get_weather", arguments: .object(["place": .string("Atlantis")]))
     XCTAssertEqual(result.text, "I couldn't find Atlantis.")
     XCTAssertTrue(weather.calls.isEmpty)
-    XCTAssertEqual(recorder.titles, ["Check the weather for Atlantis?"])
+    XCTAssertEqual(recorder.titles, ["Atlantis"])
     let paris = FakeGeocoder((PlacesAndWeatherFixtures.paris, "Paris, Île-de-France Region, France"))
     let found = await weatherTool(FakeWeather(), geocoder: paris, location: nil, recorder: Recorder())
       .execute(name: "get_weather", arguments: .object(["place": .string("Paris")]))
@@ -149,15 +153,18 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     XCTAssertTrue(geocoder.calls.isEmpty, "Nothing is sent before the card is answered")
     XCTAssertTrue(weather.calls.isEmpty)
     // The card's question and who gets it.
-    let request = ToolPermissionRequest(permission: .placesAfterMessages(title: "Find coffee near you?"),
+    let request = ToolPermissionRequest(permission: .placesAfterMessages(place: "coffee near you"),
                                         destination: .thisMac, session: UUID())
-    XCTAssertEqual(request.title, "Find coffee near you?")
-    XCTAssertEqual(request.detail, "This chat includes text from your messages. It will be sent to Apple Maps.")
-    let weatherCard = ToolPermissionRequest(permission: .weatherAfterMessages(title: "Check the weather for Paris?"),
+    XCTAssertEqual([request.ask.question, request.ask.box?.text, request.ask.place],
+                   ["Can I look this up in Apple Maps?", "coffee near you", "I'd be sending these words and your rough area to Apple."])
+    XCTAssertEqual(ToolPermissionRequest(permission: .placesAfterMessages(place: "coffee in Soho"), destination: .thisMac,
+                                         session: UUID()).ask.place, "I'd be sending these words to Apple.")
+    let weatherCard = ToolPermissionRequest(permission: .weatherAfterMessages(place: "Paris"),
                                             destination: .thisMac, session: UUID())
-    XCTAssertEqual(weatherCard.detail, "This chat includes text from your messages. It will be sent to Open-Meteo.")
+    XCTAssertEqual([weatherCard.ask.question, weatherCard.ask.box?.text, weatherCard.ask.place],
+                   ["Can I check the weather?", "Paris", "I'd be sending this place to Open-Meteo."])
     // Each of gate 3's tools is remembered on its own (owner, 2026-10-31).
-    let keys = [ToolPermission.searchAfterMessages(query: "y"), .placesAfterMessages(title: "x"), .weatherAfterMessages(title: "z")]
+    let keys = [ToolPermission.searchAfterMessages(query: "y"), .placesAfterMessages(place: "x"), .weatherAfterMessages(place: "z")]
       .map { ToolAlwaysGrant($0, destination: .thisMac).key }
     XCTAssertEqual(Set(keys).count, 3)
   }

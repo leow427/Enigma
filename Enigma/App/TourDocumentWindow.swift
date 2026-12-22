@@ -105,6 +105,7 @@ private struct TourDocumentRoot: View {
 /// they happen, beside the tour's card.
 struct TourDocumentView: View {
   @ObservedObject var tour: GuidedTour
+  @ObservedObject private var shortcuts = ShortcutStore.shared
   /// Tests leave the shared pretend window alone.
   var measures = true
   @Environment(\.enigmaPalette) private var palette
@@ -119,10 +120,13 @@ struct TourDocumentView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(Color.white)
       .overlay(alignment: .bottom) {
-        // The two ⌥ taps, under the text so they never cover it.
+        // The shortcut's keys, ⌥ twice at first, under the text so they never cover it. A double
+        // tap's go down in turn, others together.
+        let shortcut = shortcuts.selectionBinding ?? ShortcutStore.selectionBackup
         HStack(spacing: 10) {
-          GuidedTourKeycap(key: "⌥", isPressed: scene.keys >= 1)
-          GuidedTourKeycap(key: "⌥", isPressed: scene.keys >= 2)
+          ForEach(Array(shortcut.keycaps.enumerated()), id: \.offset) { index, key in
+            GuidedTourKeycap(key: key, isPressed: scene.keys > (shortcut.kind == .doubleTap ? index : 0))
+          }
         }
         .scaleEffect(1.4)
         .padding(.bottom, 48)
@@ -162,7 +166,8 @@ struct TourDocumentView: View {
           }
           .opacity(replaced ? 0 : 1)
         Text(TourScene.revised)
-          .background(palette.accent.color.opacity(0.22).padding(-2))
+          // The pretend document is white in either look.
+          .background(EnigmaPalette.paper.accent.color.opacity(0.22).padding(-2))
           .opacity(replaced ? 1 : 0)
       }
       .animation(.easeInOut(duration: 0.35), value: replaced)

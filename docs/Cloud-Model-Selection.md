@@ -13,14 +13,24 @@ how Auto picks between this Mac and the cloud.
 Every chat runs in one of three modes, chosen on the main page or in the
 composer's mode and model menu (⌘K also opens it):
 
-- **Auto**, *on this Mac, cloud only when needed*. The default.
-- **Local**, *stays on this Mac*. Uses the selected local model only.
-- **Cloud**, *sent to* the preferred provider. Uses the preferred cloud model.
+- **Auto**: on this Mac first, and the cloud only when needed. The default.
+- **Local**: stays on this Mac. Uses the selected local model only.
+- **Cloud**: sent to the preferred provider. Uses the preferred cloud model.
 
-The menu also lists the models for the current mode: installed local models
-under **On this Mac**, and the preferred provider's models under its name, each
-marked **text + images** or **text only**. Choosing a model switches to its
-mode: a local model to **Local**, a cloud model to **Cloud**, also from Auto.
+The menu asks **Who should answer?** and says where your words would go in the
+mode that's highlighted. Below the modes it lists every model you can use:
+installed local models under **On this Mac**, then each connected provider's
+models under its name. A model that can't read images is marked **text only**.
+The cloud lists are the ones saved on this Mac, so opening the menu asks no
+provider for a list. The first time, it checks that ChatGPT and Claude Code are
+still signed in if they were before. Choosing a model switches to its mode, and a cloud model
+also makes its provider the preferred one. In Auto, the local and the cloud
+model Auto can use are both ticked.
+
+Type to filter by model or provider, press **1**, **2** or **3** for a mode, and
+use the arrow keys and Return to choose. Escape clears what you typed, then
+closes the menu.
+
 The chat then stays on that mode and model until you change it. A new choice
 made while a reply is running applies to the next request. The composer shows where the next request
 runs: **● local** or **○ cloud**. **General → Start mode** sets the mode new
@@ -113,16 +123,37 @@ See the [report](history/2026-10-29-native-search-evaluation.md).
 | **ChatGPT via Codex** | Your ChatGPT plan through the Codex CLI. See [ChatGPT-Setup.md](ChatGPT-Setup.md). | Codex's own model list, in Codex's order | The model Codex marks as its default, else the first listed, else `gpt-5.6-luna` |
 | **Claude via Claude Code** | Your Claude plan through Claude Code. See [Claude-Code-Setup.md](Claude-Code-Setup.md). | Sonnet, Opus, Fable and Haiku (latest), which Claude Code resolves to the newest model your plan offers | `sonnet` |
 | **Free models** | Gemini's free tier on your own Google key. See [Free-Models.md](Free-Models.md). | Gemini 3.6 Flash, then 3.5 Flash-Lite and 3.8 Flash (and Apple's cloud model once available); a spent or busy model moves aside | `gemini-3.6-flash` |
-| **OpenAI** | Your OpenAI API key | The account's models, filtered to the reviewed list below, in fallback order | First reviewed model in the account's list |
-| **Anthropic** | Your Anthropic API key | The account's models, in Anthropic's order | First model listed |
-| **Gemini** | Your Gemini API key | The account's models that support `generateContent`, in Google's order | First model listed |
+| **OpenAI** | Your OpenAI API key | The account's models, filtered to the reviewed list below, in fallback order | The newest version of the first reviewed model in the account's list |
+| **Anthropic** | Your Anthropic API key | The account's models, in Anthropic's order | The newest version of the first model listed |
+| **Gemini** | Your Gemini API key | The account's models that support `generateContent`, in Google's order | The newest version of the first model listed |
 
 ChatGPT via Codex is the preferred provider until you choose another. Signing in
 to ChatGPT or Claude makes that provider preferred and refreshes its models.
 
-While Enigma runs, it refreshes the ChatGPT and Claude model lists about two
-minutes after launch and then once a day, in the background; see
-[Daily refresh](#daily-refresh).
+While Enigma runs, it refreshes the ChatGPT and Claude model lists, and those of
+every provider with a saved API key, about two minutes after launch and then once
+a day, in the background; see [Daily refresh](#daily-refresh).
+
+### The newest version of your model
+
+A model picked from a list is a choice of its line: Luna, Opus, Flash-Lite. When
+a refresh finds a higher version of the same line, new requests use it, and the
+first reply on it says **Now using *new*, the newest version of *old*.** A reply
+already running keeps its model.
+
+- Enigma never moves between lines, such as Luna to Sol or Flash to Pro. Previews
+  and dated versions are never moved to.
+- A model ID typed into **Manual model ID**, and a dated version, stay exactly as
+  chosen. Pick the model from the list to follow its line again.
+- A newer version can cost more, and the providers' lists don't say. The line
+  above the reply is how you find out.
+- If the provider refuses the newer version before the reply starts, Enigma
+  answers with the one before it. Once that has worked, the choice goes back, and
+  the newer one is tried again after the next daily refresh. A limit, the
+  connection or the key isn't a refusal. A file task isn't sent again by itself:
+  it says the choice went back.
+- Claude Code's choices already mean the newest model of each kind. ChatGPT with
+  no model chosen follows Codex's default.
 
 ## Choosing a cloud model
 
@@ -137,16 +168,17 @@ minutes after launch and then once a day, in the background; see
 - **Preferred model**: the provider's listed models. A model ID you typed that
   isn't listed appears as **Manual · *id***. Before a list loads, the row
   explains how to refresh or enter an ID.
-- **Manual model ID**: type any model ID. The status line below it says whether
+- **Manual model ID**: type any model ID, then press Return or leave the field.
+  An empty field goes back to the default. The status line below it says whether
   it is compatible (see below).
-- **Thinking capacity** (ChatGPT only, default **High**) or **Effort** (Claude
-  only, default **Model Default**). `/think` raises these for one request; see
+- **Thinking capacity** (ChatGPT only; the levels the model offers) or **Effort**
+  (Claude only), both **Model Default** until you choose. `/think` raises these for one request; see
   [Slash-Commands.md](Slash-Commands.md).
 - **Model list**: **Refresh Models** fetches the provider's list again.
 
 Under **API keys**, each of **OpenAI API**, **Anthropic API** and **Gemini API**
-has a secure field, **Save to Keychain** (or Return), **Remove** and **Test
-connection**. A stored key reads **API key stored in Keychain**. A successful
+has a secure field, **Save to Keychain** (or Return), **Remove** (which asks
+first) and **Test connection**. A stored key reads **API key stored in Keychain**. A successful
 test reads **API reachable · Compatible chat models: *N*** with the note
 **Model-list check only. Sending and billing were not tested.** OpenAI API usage
 is billed separately; a ChatGPT plan doesn't include it.
@@ -242,9 +274,11 @@ For the subscription routes:
   permission as to the API providers, and only to models that take images.
 - The cached model lists (`cloud-models.json` in Application Support) hold model
   IDs, names, and for Codex each model's input types and default flag.
-- The daily refresh only checks sign-in and lists models; it never sends a
-  prompt or reads Enigma's Keychain items, and does nothing for a route whose
-  command-line tool isn't on this Mac.
+- The daily refresh checks sign-in and lists models. It contacts an API provider
+  only with a key saved in Enigma, and does nothing for a route whose
+  command-line tool isn't on this Mac. It never sends anything of yours. The one
+  prompt it can send is "hi", to a newer free Gemini model
+  ([Free models](Free-Models.md)).
 
 ## How it works
 
@@ -262,7 +296,7 @@ For the subscription routes:
 | Keychain | `KeychainCredentialStore` | `Enigma/Cloud/KeychainCredentialStore.swift` |
 | Routing and budgets | `AutoRouter`, `ModelContextPolicy`, `CloudContext` | `Enigma/Chat/AutoRouter.swift`, `Enigma/Chat/ChatContext.swift` |
 | Native tools | `NativeTools`, `CloudModelCapabilities.supportsNativeTools`, `CloudToolLoop`, the stream assemblers | `Enigma/Chat/NativeTools.swift`, `Enigma/Cloud/CloudToolCalling.swift`, `Enigma/Cloud/CloudToolStreaming.swift` |
-| Mode menu | `ModeAndModelMenu`, `ComposerRouteIndicator` | `Enigma/App/EnigmaMainWindowLogic.swift` |
+| Mode and model menu | `ModeAndModelMenu`, `ComposerRouteIndicator`, `EnigmaPickerList` | `Enigma/App/EnigmaMainWindowLogic.swift`, `Enigma/App/EnigmaModelPicker.swift` |
 
 The API clients stream over server-sent events: OpenAI uses
 `POST /v1/responses`, Anthropic `POST /v1/messages`, and Gemini
@@ -337,6 +371,16 @@ refresh, which doesn't count as a failure. Each run:
    Status output that isn't the expected JSON (an unexpected CLI) counts as
    nothing to refresh, not as a failure to retry hourly.
 
+3. Force-refreshes the list of each API provider with a saved key. A missing,
+   refused or unpaid key, or a provider that refuses the request, isn't retried hourly.
+4. Once Gemini's list has arrived, for people who use Free models, checks whether a newer free Gemini model is
+   quick enough to use (`CloudSettingsModel.checkFreeModels`).
+
+After each list arrives, `CloudPreferencesStore.followNewest` moves the choice to
+the newest version `CloudModelLine` finds in its line. `NewestModelProvider` wraps
+the provider until that version has answered once or called a tool, and goes back
+if it's refused. Only 400, 403 and 404 answers, and the matching Codex errors, count.
+
 Nothing is shown. A failed refresh keeps the cached list and the one on screen.
 The refresh updates the menu's list when that provider is preferred.
 
@@ -363,7 +407,9 @@ Haiku 4.5 and Opus 4.5 200,000, used as 262,144; reviewed Gemini models publish
 The OpenAI API needs an allowlist because its general
 [Models API](https://developers.openai.com/api/reference/resources/models)
 lists every model on the account, not just ones that accept Enigma's streaming
-text request. Only these exact IDs are compatible. The order is the fallback
+text request. Only these exact IDs are compatible,
+and any newer version of one of their lines, such as a later `gpt-<version>-luna`, which takes over
+the newest reviewed version's limits, images and tools (`CloudModelCapabilities.metadata`). The order is the fallback
 order for an empty preference: the lightweight Luna first, then smaller
 general-purpose models, then larger ones. Within a row the alias comes before
 its snapshots. This is a product choice, not a price comparison or a promise of

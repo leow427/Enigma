@@ -137,29 +137,32 @@ so "what were we just talking about?" is answered from the chat, not your
 Messages. Typing `/messages` still works: the model is told you
 asked for Messages, and in Auto the request stays on the local model, as above.
 
-Listing chats and looking up contacts are free: names, participants and times,
-never message text. A chat's last-message preview appears in the list only
+Listing chats and looking up contacts don't ask: names, participants and times,
+never message text. The names and numbers they return do count for the lookup
+cards below. A chat's last-message preview appears in the list only
 once that chat is allowed for where the reply goes. Message text is read only
 after you answer a card.
 
 #### Permission cards
 
-The reply pauses on a card in the chat, in the style of the send card:
+The reply pauses on a card in the chat, which the character steps onto to ask:
 
 | Before | Card | Remembered |
 | --- | --- | --- |
-| Reading a chat (`get_messages`) | **Allow reading your chat with ‹name›?** | Per chat and destination |
-| Searching all chats (`search_messages`) | **Search all your messages for “‹query›”?** | Per destination |
-| A web search, places lookup or weather check once message text is in the chat | **Search the web for “‹query›”?** *This chat includes text from your messages. It will be sent to search sites.* (Brave, while a Brave key is saved); **Find ‹what› near you?** or **Find ‹what› in ‹area›?** (Apple Maps); **Check the weather for ‹place›?** or **Check the weather for your area?** (Open-Meteo) | Once per kind (web search, places, weather), for every destination |
-| ChatGPT's or Claude Code's own web search once message text is in the chat, or on a typed `/messages` turn | **Let ‹provider› search the web in this chat?** *This chat includes text from your messages. ‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma can't check each one.* | Per provider |
+| Reading a chat (`get_messages`) | **Can I read your chat with ‹name›?** *group of 8 people: Alice, Bob, Carol, Dan, Eve and 3 others* (anyone in a group can change its name) | Per chat and destination |
+| Searching all chats (`search_messages`) | **Can I search all your messages?**, with the search in a box | Per destination |
+| A web search, places lookup or weather check once message text, or names or numbers from Messages or Contacts, are in the chat | **Can I search the web?** *I'd be sending this search to search sites.* (Brave, while a Brave key is saved); **Can I look this up in Apple Maps?**; **Can I check the weather?** (Open-Meteo). What the model wrote is in a box, and the card says *This chat includes text from your messages.* | Once per kind (web search, places, weather), for every destination |
+| ChatGPT's or Claude Code's own web search once message text, or names or numbers, are in the chat, or on a typed `/messages` turn | **Can ‹provider› search the web in this chat?** *‹provider› writes the searches and runs them on ‹company›'s servers. This chat includes text from your messages, and I can't check each search.* | Per provider |
 
-For the first two, the detail line names where the text goes: **It stays on
-this Mac.** on a local route, or **It will be sent to OpenAI** (the OpenAI API
+For the first two, the line under the question names where the text goes: ● **It
+stays on this Mac.** and which model reads it, on a local route, or ○ **I'd be
+sending what I read to OpenAI** (the OpenAI API
 and ChatGPT via Codex), **Anthropic** (the Anthropic API and Claude Code) or
 **Google** (Gemini). The answers are:
 
-- **Don't allow** (Escape): the tool tells the model "The user declined." and it
-  carries on without the data. Stop or a new chat while a card is open counts
+- **Don't allow** (Escape): the tool tells the model you declined, and it carries
+  on without the data. The same question isn't asked again in that reply; your
+  next message can ask it again. Stop or a new chat while a card is open counts
   as Don't allow; other chats can't be opened while a card waits.
 - **For this conversation:** kept in memory for this chat, never saved. It
   lasts until you delete the chat or quit Enigma, including when you go back
@@ -168,9 +171,23 @@ and ChatGPT via Codex), **Anthropic** (the Anthropic API and Claude Code) or
   and listed under **Settings → Approvals**, one row
   per grant with a **Remove** button.
 
+A line on the card says what **For this conversation** and **Always** cover. A
+card answers only its own question, and for the first half second it takes only
+**Don't allow** (or **Don't Send**), so a double-click can't allow the next one.
+
 A card shows a query on one line, with hidden characters shown as `�`, and the
 web search sends exactly what the card showed. Only your click answers a card:
 nothing a model, a web page, a message or a file says can grant access.
+
+#### Names and numbers in a chat
+
+Once a listing, a contact lookup, a sent message or a "which Sam?" answer has put names or
+numbers in a chat, Enigma marks it, saves the mark, and asks before each kind of
+web search, places lookup or weather check, as it does after message text. The
+card says *This chat includes names or numbers of people you know.* The web search
+ChatGPT and Claude run on their own servers asks too, from the next message on: a
+listing partway through a reply doesn't restart it. Nothing else changes, and the
+chat can still go to any model.
 
 #### Message text in a chat
 
@@ -198,20 +215,20 @@ it, and from then on:
 
 Each read narrows the companies the chat may go to: text allowed only on this
 Mac never reaches a company that saw earlier text in the chat, unless you choose
-Allow. On these models the per-chat cards replace the one-time **Use Messages
-with ‹provider›?** notice.
+Allow. On these models the per-chat cards replace the one-time **Can I use
+Messages with ‹provider›?** card.
 
 ### Approving a send
 
-Before anything is sent, a **Send this message?** card appears in the chat. It
-shows:
+Before anything is sent, a **Should I send this to ‹name›?** card appears in the
+chat. It shows:
 
-- each recipient's name and handle (phone number or email), or the group name
-  and every participant,
+- the recipient's handle (phone number or email), or a group's name and its
+  people. A group of more than five shows four, with a button that lists the rest,
 - the service (iMessage, SMS, or RCS), and
 - the text. Characters that draw nothing or change the reading direction show as �, and
   three or more blank lines in a row as "(n blank lines)", so nothing in a message is
-  hidden; what is sent is the exact text. If it doesn't fit, the card says **Scroll to
+  hidden; what is sent is the exact text. If it doesn't fit, the card says **scroll to
   read all** with the message's length.
 
 Choose **Send** to send it, or **Don't Send** (Escape) to decline. Send has no
@@ -322,7 +339,8 @@ different signing identity, such as the unsigned product of
   numbers, and email addresses, plus companies and Contacts labels when telling
   apart people who share a name with each other or with a group) are sent to the selected provider, the same
   place your chat already goes. Before the first cloud `/messages` request to
-  each provider, Enigma asks **Use Messages with \<provider\>?**. Choosing
+  each provider, a card asks **Can I use Messages with \<provider\>?**, and your
+  message waits in the composer. Choosing
   **Continue** is remembered for that provider; **Cancel** sends nothing.
 - **Models that choose their own tools:** no message text reaches any model,
   local or cloud, without a card answered for that chat (or for searching all
@@ -363,7 +381,7 @@ The capability lives in `Enigma/Messages/`:
 | `AppleMessageDate.swift` | Converts Apple-epoch timestamps (nanoseconds since 2001-01-01, or seconds in older databases) and formats local ISO 8601 times. |
 | `AttributedBodyDecoder.swift` | Extracts the text from the `attributedBody` blob when `message.text` is empty. |
 | `MessagesContacts.swift` | Resolves handles to names with the Contacts framework, once per request, keeping each card's company and handle labels. `MessagesHandle.key` compares phone numbers in international form, reading local ones as numbers of this Mac's region. Without Contacts access, raw handles are used. |
-| `MessagesSender.swift` | Runs `/usr/bin/osascript -` with a constant AppleScript on standard input. The target and text are passed only as `on run argv` arguments, never interpolated into the script. |
+| `MessagesSender.swift` | Runs `/usr/bin/osascript` with a constant AppleScript. The target and text go only on standard input, never into the script or the arguments, which every account on the Mac can read; the arguments hold their sizes, so a cut-off message is never sent. |
 | `MessagesTools.swift` | The tool definitions, instructions, argument validation, recipient resolution, and the send ledger. Shared by every model route. |
 | `MessagesCoordinator.swift` | Holds the pending send approval, the problem shown in chat, and the per-provider cloud consent. |
 | `MessagesCards.swift`, `MessagesControls.swift` | The approval and problem cards, the cloud consent alert, and the permission status text. |
@@ -385,6 +403,15 @@ a second request is answered Don't allow) and `ToolPermissionCard.swift`.
 | `search_messages(query, limit)` | Case- and diacritic-insensitive text search across all conversations, newest first, up to 20 matches with two messages of context on each side. Scans at most the newest 100,000 messages. `searched_all_messages` is false when it stopped early, and `more_matches` says the match limit stopped it, so the results are no total. Stop ends a search at once. |
 | `search_contacts(query)` | Name, phone, or email lookup across Contacts and known Messages handles. |
 | `send_message(recipient, text)` | Resolves the recipient (a `chat_id`, phone number, email, contact name, or group name), then waits for approval. Text is limited to 4,000 characters. Left out on a local model that may not send (`MessagesTools.allowsSending`), and a call to it is refused. |
+
+Each result but `send_message`'s is cut to half the room left in the
+conversation, and then says `truncated`. `get_messages` keeps the newest messages, and
+`next_before` continues from the oldest one kept; a search leaves out the context
+around its matches, then the oldest matches; lists drop their last entries. A
+single message too long for the room comes as its first 200 characters or fewer, and
+a large group's participants are cut to leave room for its messages. When
+less than 512 tokens would be left, the tool returns nothing and shows no card, and the
+model is told to answer from what it has.
 
 Tapbacks are left out of previews and search, and shown in `get_messages` as a
 short description such as "loved a message".
@@ -456,8 +483,8 @@ card, whose button is named after the pane.
 - `EnigmaTests/MessagesTests.swift` covers Apple-epoch dates, `attributedBody`
   decoding (including truncated and malformed blobs), queries against a fixture
   database built in each test (ordering, group chats, tapbacks, paging, search
-  context, read-only connections), permission errors, `osascript` argument
-  passing, recipient resolution, send approval and decline, cancellation, the
+  context, read-only connections), permission errors, `osascript`'s arguments
+  and input, recipient resolution, send approval and decline, cancellation, the
   per-provider cloud consent, and `/messages` parsing.
 - `EnigmaTests/MessagesToolCallingTests.swift` covers each provider's tool loop
   with recorded responses, the step limit, Codex and Claude Code tool isolation,

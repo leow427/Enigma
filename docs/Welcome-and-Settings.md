@@ -18,6 +18,8 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
   **Check for Updates…**, **Settings**, and **Quit**. When an update is
   waiting, an item to install it appears above **Check for Updates…** (see
   [Updates.md](Updates.md)).
+- Enigma itself, opened again from Finder, Spotlight or Launchpad. Useful when a
+  notch hides the menu bar item.
 - Selected text in another app, then the selection shortcut (Option twice by
   default), which opens a temporary chat about the selection. See
   [Selection-Context.md](Selection-Context.md).
@@ -85,7 +87,7 @@ Everything is scripted: questions type themselves into the message box, and
 **Return** or the card's **Next** button takes each step. Replies are examples, played
 in a temporary chat that never reaches Recents, and nothing is sent anywhere.
 The chat is only a demo: it scrolls, but the message box takes no typing,
-its buttons and the chat's shortcuts (⇧⌘A, ⌘K, ⌃Tab, ⌃⌘S, ⌘O) do nothing, and it never asks for
+its buttons and the chat's shortcuts (⇧⌘A, ⌘K, ⌃Tab, ⌃⌘S, ⌘O, ⇧⌘C, ⌘R) do nothing, and it never asks for
 Accessibility; that waits for the Permissions stop and real chats. ⌘N and Esc
 still leave the tour.
 
@@ -142,9 +144,8 @@ System Settings and come back to the same stop.
 
 Open Settings with **⌘,** while Enigma is active, the menu bar item's
 **Settings**, the sidebar's **Settings** row (or the gear when the sidebar is
-hidden), or the mode and model menu (**⌘K**): **Advanced settings…** opens
-**Cloud** with Advanced open, and **Manage models in Settings…** opens **On
-this Mac**. Connection buttons elsewhere in the app open **Cloud**.
+hidden), or **Manage models…** in the mode and model menu (**⌘K**), which opens
+**On this Mac**, or in Cloud mode **Cloud** with **Advanced** open. Connection buttons elsewhere in the app open **Cloud**.
 
 The Settings window is 820 × 680 points. It follows the appearance setting,
 floats at the same level as the chat window, and, like the chat window, asks
@@ -167,7 +168,7 @@ Rarely needed settings are under a page's **› Advanced**.
 
 ![Settings, General](design/ui-revamp/screenshots/f14/settings-general-paper.png)
 
-- **General:** **Look → Appearance** (System, Paper by default, or Ink; see
+- **General:** **Look → Appearance** (System by default, Light, or Dark; see
   [design/UI-Style.md](design/UI-Style.md)); **New chats → Start mode** (Auto,
   Local, or Cloud) and **Show sidebar**, used at launch, for each new chat, and
   for each selection chat; **Commands → Recognize commands from your wording**
@@ -200,7 +201,8 @@ Rarely needed settings are under a page's **› Advanced**.
 - **Permissions:** every macOS permission Enigma uses, with its status and,
   while it's off, **Turn on…**: Accessibility and Screen Recording; Full Disk
   Access, Contacts and Automation for Messages; and Location. Turn on… first
-  clears any entry an older copy of Enigma left (it can say on and not apply),
+  clears any entry an older copy of Enigma left (it can say on and not apply;
+  Automation's only when it says no, which macOS can tell once Messages is open),
   then asks macOS directly: its own dialog for Contacts, and for Automation
   with Messages opened hidden for the question; Accessibility and Screen
   Recording add Enigma to their list and open it, with the next step in the
@@ -266,19 +268,31 @@ it, and **Reset** or **Restore Defaults** brings back the default.
   selected text** (⌥⌥) can be keys with modifiers, modifiers pressed together,
   or a double tap of one modifier. **Same as summon** (off by default) makes
   the summon shortcut also ask about text you've just selected, and otherwise
-  open Enigma as usual. **Backup for selected text** (⇧⌥ Space) is always on.
+  open Enigma as usual. **Backup for selected text** (⌥⇧Space) is always on.
   **Double-tap speed** is Fast, Normal, or Relaxed.
 - **In Enigma:** New chat (⌘N), Choose a mode (⌘K), Stop a reply (⌘.), Next
   recent chat (⌃ Tab), Settings (⌘,), Show or hide the sidebar (⌃⌘S), Open a
-  selection chat in the window (⌘O), and Attach files (⇧⌘A). These need ⌘, ⌃
-  or ⌥, so typing never sets them off.
+  selection chat in the window (⌘O), Attach files (⇧⌘A), Copy the last reply
+  (⇧⌘C), and Regenerate the last reply (⌘R). These need ⌘, ⌃
+  or ⌥, so typing never sets them off. If you had already given one of these keys
+  to something else, it stays yours, and the newer action starts without a shortcut.
 - **Commands:** any slash command can have its own shortcut, which starts it
   in the message box.
 
 A shortcut another Enigma action already has is refused. One macOS uses for
-something common, like ⌘Space, is allowed with a warning. A global shortcut
-that can't be registered, because another app holds it, says so on its row,
-and the one before it keeps working.
+something common, like ⌘Space, is allowed with a warning, and so is one that
+also types a character, like ⌥L. A global shortcut that can't be registered
+says so on its row, and the one before it keeps working. macOS doesn't report
+that another app uses the same keys, so if a shortcut does nothing, try another.
+
+While you record a shortcut, Enigma's own shortcuts are off, so you can press
+one that's in use. While an app is using secure input, as in a password field,
+modifier-only shortcuts can't work; Enigma's menu bar menu then says
+**Shortcuts paused: an app is using secure input**.
+
+Buttons, tips, the tour and Help show the shortcuts you've set. Without one,
+buttons and tips leave the hint out, Help says **None**, and the tour uses the
+backup for selected text.
 
 The **Help** row at the bottom of the sidebar (or the **?** button when the
 sidebar is hidden) lists your current shortcuts, with the Accessibility status
@@ -362,8 +376,8 @@ to open the page's Advanced too.
   and changed shortcuts, refused and warned clashes, Help listing a changed
   shortcut, and a shortcut that fails to register.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
-  Paper and Ink, with Advanced open on Cloud and Search; old destination
-  names; Advanced settings… opening Cloud with Advanced open; search; cards;
+  Light and Dark, with Advanced open on Cloud and Search; old destination
+  names; Manage models… opening Cloud with Advanced open; search; cards;
   no monospace; the cloud plan rows; the update switches; API and Brave keys;
   blocked sites; permission status text.
 - `EnigmaTests/LocalModelSelectionTests.swift`: first-run detection, resume,

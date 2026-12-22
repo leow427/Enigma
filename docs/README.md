@@ -38,7 +38,7 @@ works in the code, its limitations, and which tests cover it.
 - [design/UI-Style.md](design/UI-Style.md) is the visual-design reference for
   every screen.
 - [design/ui-revamp/](design/ui-revamp/README.md) is the design record for the
-  Paper and Ink interface, with mockups and screenshots.
+  Light and Dark interface, with mockups and screenshots.
 - [history/](history/README.md) keeps earlier reports. They describe the app as
   it was then, not as it is now.
 - [superpowers/](superpowers/) keeps the design specs and implementation plans

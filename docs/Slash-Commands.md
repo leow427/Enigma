@@ -17,7 +17,7 @@ work anywhere in a message and are highlighted as you type.
 | `/edit` | Revise selected text with your instructions | With Selection Context attached, returns one revised version of the selected text in a card you can edit and use to replace the selection. See [Selection Context](Selection-Context.md). |
 | `/translate` | Translate to English or a language you name | Translates the text you give, or the selected text when you give none. English unless you name another language, as in `/translate this to Spanish`. Always read-only. |
 | `/messages` | Read, search, and send your Messages | Gives the model the Messages tools for this message only. Sending still needs your approval. See [Messages](Messages.md). |
-| `/compact` | Summarize earlier messages to free up context | Summarizes every turn of the chat with the selected model, whatever the chat's usage, and sends nothing else. Shows "Summarizing earlier messages…" while it runs, then "Earlier messages summarized" in the chat. With no complete turn it says "Nothing to summarize yet.", and if the summary fails, "Couldn't summarize earlier messages. Try again." In Auto it uses this Mac's model, or Auto's cloud model when there's none; a chat that used your files stays on this Mac, so with no local model it isn't summarized. See [Chat](Chat.md#compaction). |
+| `/compact` | Summarize earlier messages to free up context | Summarizes every turn of the chat with the selected model, whatever the chat's usage, and sends nothing else. Shows "Summarizing earlier messages…" while it runs, then "Earlier messages summarized" in the chat. With no complete turn it says "Nothing to summarize yet.", and if the summary fails, "Couldn't summarize earlier messages. Try again." In Auto it uses this Mac's model, or Auto's cloud model when there's none; a chat that used your files stays on this Mac, so with no local model it isn't summarized. In Cloud with every free model out of usage it uses this Mac's model too. See [Chat](Chat.md#compaction). |
 
 Every command applies to the message it's in. The next message goes back to
 normal behavior, including the automatic-search setting.
@@ -94,6 +94,11 @@ before anything is sent:
   `/search` from the draft and any attached screenshot.
 - `/messages` can't be combined with `/screen`, `/snapshot`, `/search` or an
   attached screenshot, so message contents never become a web search query.
+
+Commands with nothing after them, such as `/search` or `/messages` alone, send
+nothing: Enigma shows "Type your question after the command." and keeps the
+draft. (`/screen`, `/snapshot`, `/edit`, `/translate` and `/compact` work on
+their own.)
 
 ## Models that choose their own tools
 
@@ -243,7 +248,7 @@ in a tool result can't answer a card. `/search` sends a query to the search site
 
 - `Enigma/App/SlashCommand.swift`: `SlashCommand` is the one catalog of commands,
   their descriptions, and the parsing used for highlighting, completion and
-  execution. `available(hasSearchKey:)` hides `/search` without a key.
+  execution. `available()` lists every command.
   `tokens(in:)` and `removing(_:from:)` find and strip commands;
   `completion(in:selection:availableCommands:)` finds the command at the caret.
 - `Enigma/App/SlashCommandComposer.swift`: `SlashCommandComposer` wraps an

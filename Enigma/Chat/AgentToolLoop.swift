@@ -77,7 +77,7 @@ extension AgentToolResult {
 struct LocalToolAgent: Sendable {
   let inference: any LocalToolInference
   var maximumSteps = 12
-  /// For `runStreaming`. Zero is greedy: the same question always gets the same answer.
+  /// Zero is greedy: the same question always gets the same answer.
   var temperature = 0.0
 
   static let localInstructions = """
@@ -94,47 +94,6 @@ struct LocalToolAgent: Sendable {
       history[0].content = ThinkCommand.guidance + "\n\n" + (history[0].content ?? "")
     }
     return history
-  }
-
-  func run(messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox,
-           onActivity: @Sendable (AssistantActivityEvent) async -> Void = { _ in },
-           onText: @Sendable (String) async -> Void) async throws {
-    var history = Self.history(messages, toolbox: toolbox)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    let budget = Self.budget(messages, model: model, toolbox: toolbox)
-    let steps = toolbox.stepBudget ?? ToolStepBudget()
-    var searches: [Int] = []
-    for step in 0..<maximumSteps {
-      try Task.checkCancellation()
-      let offersTools = Self.prepareStep(&history, step: step, searches: searches, budget: budget, steps: steps)
-      var response = try await inference.completeTools(messages: history, tools: offersTools ? toolbox.definitions : [], model: model)
-      try Task.checkCancellation()
-      guard response.role == "assistant" else { throw AgentToolError.invalidResponse("The local runtime returned an unexpected message role.") }
-      guard let first = response.toolCalls?.first else {
-        await onActivity(.phase(.generating))
-        if let content = response.content, !content.isEmpty { await onText(content) }
-        return
-      }
-      guard offersTools else { throw AgentToolError.stepLimit }
-      // Discarded batch members never enter history and never run.
-      let call = AgentToolCall(id: String(format: "tool%05d", step), function: first.function)
-      response.toolCalls = [call]
-      response.content = nil
-      history.append(response)
-      await onActivity(.phase(toolbox.phase(for: call.function.name)))
-      let result = await toolbox.execute(name: call.function.name, jsonArguments: call.function.arguments)
-      try Task.checkCancellation()
-      if let error = result.stopError { throw error }
-      let output = (try? JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))) ?? .string(result.text)
-      let content = String(decoding: try encoder.encode(CodexValue.object([
-        "success": .bool(result.success), "result": output,
-      ])), as: UTF8.self)
-      history.append(AgentInferenceMessage(role: "tool", content: content, toolCallID: call.id))
-      if call.function.name == WebSearchTool.name { searches.append(history.count - 1) }
-      await onActivity(.phase(.thinking))
-    }
-    throw AgentToolError.stepLimit
   }
 }
 
@@ -172,8 +131,9 @@ extension LocalToolAgent {
 
   /// Measures the step about to be sent (F35). After a tool result, when the next step won't fit,
   /// earlier `web_search` results shrink, then the tools are withdrawn with the instruction to
-  /// answer. Returns whether the step offers tools.
-  static func prepareStep(_ history: inout [AgentInferenceMessage], step: Int, searches: [Int],
+  /// answer. The turn's last step is sent without them too, so it answers with what the tools
+  /// found. Returns whether the step offers tools.
+  static func prepareStep(_ history: inout [AgentInferenceMessage], step: Int, isLast: Bool = false, searches: [Int],
                           budget: ContextBudget, steps: ToolStepBudget) -> Bool {
     guard step > 0 else {
       steps.measure(budget, usedTokens: usedTokens(history))
@@ -186,7 +146,7 @@ extension LocalToolAgent {
       }
       return usedTokens(history)
     }
-    guard decision == .answerWithoutTools else { return true }
+    guard isLast || decision == .answerWithoutTools else { return true }
     history[0].content = (history[0].content ?? "") + "\n" + ToolStepBudget.answerInstruction
     return false
   }
@@ -197,9 +157,8 @@ extension LocalToolAgent {
     await inference.warmTools(messages: Self.history(messages, toolbox: toolbox), tools: toolbox.definitions, model: model)
   }
 
-  /// `run` with each step streamed: text reaches `onText` as it arrives, trimmed and with a
-  /// blank line between steps as the cloud loops show it, and `toolbox.offeredRequiredTool`
-  /// is asked for on the first step. History, `/think` and tool results match `run`.
+  /// Text reaches `onText` as it arrives, trimmed and with a blank line between steps as the cloud
+  /// loops show it, and `toolbox.offeredRequiredTool` is asked for on the first step.
   func runStreaming(messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox,
                     onActivity: @Sendable (AssistantActivityEvent) async -> Void,
                     onText: @Sendable (String) async -> Void) async throws {
@@ -212,9 +171,11 @@ extension LocalToolAgent {
     var emittedText = false
     for step in 0..<maximumSteps {
       try Task.checkCancellation()
-      let offersTools = Self.prepareStep(&history, step: step, searches: searches, budget: budget, steps: steps)
+      let offersTools = Self.prepareStep(&history, step: step, isLast: step == maximumSteps - 1, searches: searches,
+                                         budget: budget, steps: steps)
       let text = CloudToolLoop.StepText(afterEarlierText: emittedText)
       var finished: AgentInferenceMessage?
+      var wasCutOff = false
       for try await event in inference.streamTools(messages: history, tools: offersTools ? toolbox.definitions : [], model: model,
                                                    requiredTool: step == 0 ? toolbox.offeredRequiredTool : nil,
                                                    temperature: temperature) {
@@ -224,6 +185,7 @@ extension LocalToolAgent {
           guard let shown = text.append(delta) else { continue }
           if !started { await onActivity(.phase(.generating)) }
           await onText(shown)
+        case .cutOff: wasCutOff = true
         case .message(let message): finished = message
         }
       }
@@ -234,17 +196,21 @@ extension LocalToolAgent {
         throw AgentToolError.invalidResponse("The local runtime ended a step without a response.")
       }
       guard response.role == "assistant" else { throw AgentToolError.invalidResponse("The local runtime returned an unexpected message role.") }
-      guard let first = response.toolCalls?.first else { return }
+      guard let first = response.toolCalls?.first else {
+        if wasCutOff && emittedText { await onActivity(.lengthLimit) }
+        return
+      }
       guard offersTools else { throw AgentToolError.stepLimit }
       // Discarded batch members never enter history and never run.
       let call = AgentToolCall(id: String(format: "tool%05d", step), function: first.function)
-      response.toolCalls = [call]
+      response.toolCalls = [call.readable]
       response.content = nil
       history.append(response)
       await onActivity(.phase(toolbox.phase(for: call.function.name)))
       let result = await toolbox.execute(name: call.function.name, jsonArguments: call.function.arguments)
       try Task.checkCancellation()
       if let error = result.stopError { throw error }
+      if result.success { await onActivity(.used(toolbox.phase(for: call.function.name))) }
       let output = (try? JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))) ?? .string(result.text)
       let content = String(decoding: try encoder.encode(CodexValue.object([
         "success": .bool(result.success), "result": output,

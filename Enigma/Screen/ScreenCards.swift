@@ -139,7 +139,7 @@ struct ScreenErrorCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      EnigmaStatusLine(.problem, error)
+      EnigmaStatusLine(needsScreenRecordingSettings ? .attention : .problem, error)
       if needsScreenRecordingSettings {
         Button("Open Screen Recording Settings…", action: openSettings)
           .enigmaButtonStyle(.compactPrimary)

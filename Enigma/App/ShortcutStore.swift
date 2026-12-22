@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 
 // MARK: Shortcuts you choose
 
@@ -55,27 +56,47 @@ struct KeyBinding: Codable, Hashable {
   }
 
   func matches(_ event: NSEvent) -> Bool {
-    kind == .keys && event.modifierFlags.intersection(Self.relevant) == flags
-      && (Self.key(of: event) == key || (key.isEmpty && event.keyCode == keyCode))
+    matches(key: Self.key(of: event), flags: event.modifierFlags.intersection(Self.relevant), keyCode: event.keyCode)
   }
 
-  var display: String {
-    let symbols = [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-      .filter { flags.contains($0.0) }.map(\.1).joined()
+  /// The key is what the layout types, so a shortcut follows its letter wherever the layout puts it.
+  func matches(key: String, flags: NSEvent.ModifierFlags, keyCode: UInt16) -> Bool {
+    kind == .keys && flags == self.flags && (key == self.key || (self.key.isEmpty && keyCode == self.keyCode))
+  }
+
+  /// ⌥ or ⇧⌥ with a letter, digit or sign types one of the layout's extra characters, such as ⌥L.
+  var typesACharacter: Bool {
+    guard kind == .keys, flags == .option || flags == [.option, .shift], let scalar = key.unicodeScalars.first else { return false }
+    // Arrow and function keys are private-use characters.
+    return !CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains(scalar) && !(0xE000...0xF8FF).contains(scalar.value)
+  }
+
+  /// The keys one by one, as drawn keycaps: ⌥ and ⌥ for a double tap.
+  var keycaps: [String] {
+    let symbols = Self.symbols(flags)
     switch kind {
     case .chord: return symbols
     case .doubleTap: return symbols + symbols
-    case .keys:
-      let name = switch key {
-      case "\t": "⇥"
-      case " ": "Space"
-      case "\r": "↩"
-      case "\u{7f}": "⌫"
-      default: key.uppercased()
-      }
-      return symbols + name
+    case .keys: return symbols + [keyName]
     }
   }
+
+  private static func symbols(_ flags: NSEvent.ModifierFlags) -> [String] {
+    [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+      .filter { flags.contains($0.0) }.map(\.1)
+  }
+
+  private var keyName: String {
+    switch key {
+    case "\t": "⇥"
+    case " ": "Space"
+    case "\r": "↩"
+    case "\u{7f}": "⌫"
+    default: key.uppercased()
+    }
+  }
+
+  var display: String { keycaps.joined() }
 }
 
 /// Everything a shortcut can do: open Enigma, ask about a selection, the
@@ -108,6 +129,8 @@ enum ShortcutAction: Hashable, Identifiable {
     case .panel(.newChat): "New chat"
     case .panel(.modePalette): "Choose a mode"
     case .panel(.stopStreaming): "Stop a reply"
+    case .panel(.copyReply): "Copy the last reply"
+    case .panel(.regenerateReply): "Regenerate the last reply"
     case .panel(.cycleRecentChat): "Next recent chat"
     case .panel(.settings): "Settings"
     case .panel(.toggleSidebar): "Show or hide the sidebar"
@@ -124,6 +147,8 @@ enum ShortcutAction: Hashable, Identifiable {
     case .panel(.newChat): .keys("n", .command)
     case .panel(.modePalette): .keys("k", .command)
     case .panel(.stopStreaming): .keys(".", .command)
+    case .panel(.copyReply): .keys("c", [.shift, .command])
+    case .panel(.regenerateReply): .keys("r", .command)
     case .panel(.cycleRecentChat): .keys("\t", .control)
     case .panel(.settings): .keys(",", .command)
     case .panel(.toggleSidebar): .keys("s", [.control, .command])
@@ -155,8 +180,10 @@ final class ShortcutStore: ObservableObject {
   static let shared = ShortcutStore(defaults: TestHost.isActive ? UserDefaults(suiteName: "EnigmaShortcutStoreTests")! : .standard)
   static let overridesKey = "enigma.shortcuts.overrides.v1"
   static let sameAsSummonKey = "enigma.shortcuts.selectionSameAsSummon.v1"
-  /// ⇧⌥Space always asks about a selection, as a backup.
+  /// ⌥⇧Space always asks about a selection, as a backup.
   static let selectionBackup = KeyBinding.keys(" ", [.shift, .option], keyCode: 49)
+  /// Its entry in `failedActions`.
+  static let selectionBackupID = "selection.backup"
   /// Shortcuts macOS or every text field uses, which no action may take.
   // shortcut: common macOS shortcuts only, not every app's; extend when users report a clash.
   static let reserved: [KeyBinding: String] = [
@@ -193,8 +220,13 @@ final class ShortcutStore: ObservableObject {
   func binding(_ action: ShortcutAction) -> KeyBinding? {
     if action == .selection, selectionSameAsSummon { return nil }
     if let override = overrides[action.id] { return override }
-    return action.defaultBinding
+    // A choice made before this action had a default keeps its keys.
+    guard let binding = action.defaultBinding, action.isGlobal || !overrides.values.contains(binding) else { return nil }
+    return binding
   }
+
+  /// What asks about a selection: its own shortcut, or the summon one while they're the same.
+  var selectionBinding: KeyBinding? { binding(selectionSameAsSummon ? .summon : .selection) }
 
   func isChanged(_ action: ShortcutAction) -> Bool { overrides[action.id] != nil }
 
@@ -237,6 +269,9 @@ final class ShortcutStore: ObservableObject {
       // macOS takes these keys first, so a shortcut that works in any app would never fire.
       return ShortcutConflict(message: "macOS uses \(binding.display) for \(reserved).", blocks: action.isGlobal)
     }
+    if binding.typesACharacter {
+      return ShortcutConflict(message: "\(binding.display) also types a character. This shortcut takes its place.", blocks: false)
+    }
     return nil
   }
 
@@ -249,6 +284,19 @@ final class ShortcutStore: ObservableObject {
   private func save() {
     defaults.set(try? JSONEncoder().encode(overrides), forKey: Self.overridesKey)
   }
+}
+
+/// An action's shortcut as Settings → Shortcuts has it now, for a label that names it, or nil without one.
+@MainActor @propertyWrapper struct ShortcutKeys: DynamicProperty {
+  @ObservedObject private var store = ShortcutStore.shared
+  private let action: ShortcutAction
+
+  init(_ action: ShortcutAction) { self.action = action }
+
+  var wrappedValue: String? { (action == .selection ? store.selectionBinding : store.binding(action))?.display }
+
+  /// A tooltip: "New chat · ⌘N", or "New chat" without a shortcut.
+  static func tip(_ title: String, _ keys: String?) -> String { keys.map { "\(title) · \($0)" } ?? title }
 }
 
 extension Notification.Name {

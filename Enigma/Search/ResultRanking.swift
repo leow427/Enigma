@@ -15,8 +15,6 @@ enum RankingTuning {
   static let unreadableFactor = 0.5
   /// Candidates scoring below this share of the top score are dropped.
   static let cutoff = 0.15
-  /// Pages read at a time; the pipeline refills from the read queue (CP5).
-  static let readBatch = 6
 }
 
 /// Cleans result links and computes the key duplicates merge on (spec §3.1).
@@ -201,8 +199,7 @@ enum ResultRanking {
   }
 
   struct Selection: Equatable, Sendable {
-    /// Eligible to read, one per domain, best first; the pipeline reads `RankingTuning.readBatch`
-    /// at a time and refills.
+    /// Eligible to read, one per domain, best first.
     var readQueue: [RankedCandidate]
     /// Unreadable sites and second pages from a domain: snippet evidence only.
     var snippetOnly: [RankedCandidate]

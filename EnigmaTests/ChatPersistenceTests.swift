@@ -441,6 +441,23 @@ final class ChatTitleTests: XCTestCase {
     XCTAssertEqual(engine.titleRequests.count, 1)
   }
 
+  /// Each of these needs the engine a title is using.
+  func testChangingModelsStopsATitleFirst() async throws {
+    let actions: [(String, @MainActor (LocalChatViewModel) -> Void)] = [
+      ("switch", { $0.selectModel(id: "titles") }), ("check", { $0.runModelBenchmark() }), ("delete", { $0.deleteModel(id: "titles") }),
+    ]
+    for (name, act) in actions {
+      let engine = TitleEngine(title: "Weekend trip to Lisbon", titleWaits: true)
+      let chat = await chat(engine)
+      try await reply(chat, Self.question)
+      try await waitUntil { engine.titleRequests.count == 1 }
+      act(chat)
+      try await waitUntil { !chat.isBusy && !chat.isManagingModels }
+      XCTAssertTrue(engine.titleCancelled, name)
+      await engine.titleGate.open()
+    }
+  }
+
   func testTitleAfterAFailedFirstReplyComesFromTheAnsweredQuestion() async throws {
     let engine = TitleEngine(title: "Weekend trip to Lisbon", failsFirstReply: true)
     let chat = await chat(engine)

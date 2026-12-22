@@ -58,10 +58,11 @@ enum CompactPanelHints {
     var text: String { "\(keys) \(action)" }
   }
 
-  static func hints(isResponding: Bool) -> [Hint] {
-    [isResponding ? Hint(keys: "⌘.", action: "stop") : Hint(keys: "/", action: "commands"),
-     Hint(keys: "⌘O", action: "open in window"),
-     Hint(keys: "esc", action: "close")]
+  /// `stop` and `open` are the shortcuts set for those; without one, there's nothing to name.
+  static func hints(isResponding: Bool, stop: String?, open: String?) -> [Hint] {
+    [isResponding ? stop.map { Hint(keys: $0, action: "stop") } : Hint(keys: "/", action: "commands"),
+     open.map { Hint(keys: $0, action: "open in window") },
+     Hint(keys: "esc", action: "close")].compactMap(\.self)
   }
 
   /// The tag on the hint row's trailing side while the panel's chat is
@@ -91,7 +92,7 @@ enum CompactPanelHints {
 enum CompactPanelCharacter {
   /// The selection couldn't be read, or Accessibility, which reading and
   /// replacing it need, isn't allowed. A notice after a selection was
-  /// attached, like "Replacement sent", is news rather than a problem.
+  /// attached is news rather than a problem.
   static func hasSelectionProblem(isPanel: Bool, hasSelection: Bool, notice: String?,
                                   isAccessibilityGranted: Bool, isTemporaryChat: Bool) -> Bool {
     guard isPanel, isTemporaryChat else { return false }

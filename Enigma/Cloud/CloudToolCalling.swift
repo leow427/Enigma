@@ -28,11 +28,7 @@ enum CloudToolLoop {
     let provider: CloudProviderID
     let reason: Reason
 
-    /// Shown with the text that did arrive.
-    var notice: String {
-      reason == .length ? "This reply reached its length limit." : "\(provider.displayName) stopped this reply."
-    }
-    /// The error of a reply without any.
+    /// The error of a reply with no text.
     var message: String {
       switch reason {
       case .length: "\(provider.displayName) reached its reply limit before answering."
@@ -46,7 +42,7 @@ enum CloudToolLoop {
   private static func end(_ turn: Turn, showedText: Bool, emit: (ChatEvent) -> Void) throws {
     if let early = turn.earlyEnd {
       guard showedText else { throw CloudProviderError.providerMessage(early.message) }
-      emit(.activity(.cutOff(early.notice)))
+      emit(.activity(early.reason == .length ? .lengthLimit : .cutOff("\(early.provider.displayName) stopped this reply.")))
     }
     emit(.completed)
   }
@@ -70,7 +66,7 @@ enum CloudToolLoop {
   /// With a `budget`, each step is measured first (F35): `count` is the request's input as it
   /// stands, and after tool results that leave no room, `shrink` rewrites the earlier steps'
   /// `web_search` results (the newest too, with `includingNewest`, when still over), then the step
-  /// is sent without tools (`offersTools` false).
+  /// is sent without tools (`offersTools` false). So is the last step, budget or not.
   static func run(
     toolbox: any AgentToolbox, budget: ContextBudget?, count: () -> Int, shrink: (_ includingNewest: Bool) -> Void,
     emit: (ChatEvent) -> Void,
@@ -86,6 +82,8 @@ enum CloudToolLoop {
         if index == 0 { steps.measure(budget, usedTokens: count()) }
         else { offersTools = steps.decide(usedTokens: count(), budget: budget) { shrink($0); return count() } != .answerWithoutTools }
       }
+      // The last step answers with what the tools found, rather than losing it to the limit.
+      if index == maximumSteps - 1 { offersTools = false }
       let text = StepText(afterEarlierText: emittedText)
       let turn = try await withoutActuallyEscaping(emit) { emit in
         try await step(index == 0, offersTools) { delta in
@@ -106,6 +104,7 @@ enum CloudToolLoop {
         try Task.checkCancellation()
         // A terminal result ends the request; the model never sees it or makes another call.
         if let error = result.stopError { throw error }
+        if result.success { emit(.activity(.used(toolbox.phase(for: call.name)))) }
         // A later call in the same step is sized after this result (F35).
         steps.add(ContextEstimate.tokens(result.text))
         results.append((call, result))
@@ -682,7 +681,7 @@ enum CodexToolMode {
     return fields.isEmpty ? nil : .object(fields)
   }
 
-  /// The first permission stop or provider-search restart of the request. Once it is recorded,
+  /// The first permission stop, provider-search restart or step limit of the request. Once it is recorded,
   /// later calls in the turn don't run.
   final class Stop: Sendable {
     private let recorded = Mutex<(any Error)?>(nil)
@@ -697,6 +696,21 @@ enum CodexToolMode {
     }
   }
 
+  /// Runs a request's calls one at a time, as the API loops do: only one
+  /// card can be open, and a second one asked for meanwhile would count as declined.
+  actor Calls {
+    private var last: Task<CodexValue, Never>?
+
+    func run(_ call: @escaping @Sendable () async -> CodexValue) async -> CodexValue {
+      let task = Task { [last] in
+        _ = await last?.value
+        return await call()
+      }
+      last = task
+      return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+  }
+
   static func handle(method: String, params: CodexValue, toolbox: any AgentToolbox, stop: Stop? = nil) async -> CodexValue {
     switch method {
     case "item/tool/call":
@@ -704,7 +718,16 @@ enum CodexToolMode {
             params["turnId"].string?.isEmpty == false, params["callId"].string?.isEmpty == false else {
         return AgentToolResult(text: "Invalid tool call.", success: false).codex
       }
-      if stop?.isStopped == true { return AgentToolResult(text: "The request was stopped.", success: false).codex }
+      guard stop?.isStopped != true, !Task.isCancelled else {
+        return AgentToolResult(text: "The request was stopped.", success: false).codex
+      }
+      switch toolbox.stepBudget?.countCall() ?? .run {
+      case .run: break
+      case .refuse: return AgentToolResult(text: ToolStepBudget.answerInstruction, success: false).codex
+      case .stop:
+        stop?.record(AgentToolError.stepLimit)
+        return AgentToolResult(text: ToolStepBudget.answerInstruction, success: false).codex
+      }
       let result = await toolbox.execute(name: name, arguments: params["arguments"])
       toolbox.stepBudget?.add(ContextEstimate.tokens(result.text))
       // Only a permission stop or a restart is recorded; a call cancelled by a dropped connection
@@ -748,7 +771,7 @@ enum ClaudeCodeToolMode {
   /// Answers one MCP JSON-RPC message for Enigma's in-process server. A terminal tool
   /// result throws its stop error instead of being answered.
   static func respond(to message: CodexValue, toolbox: any AgentToolbox,
-                      onCall: (String) -> Void = { _ in }) async throws -> CodexValue {
+                      onCall: (String) -> Void = { _ in }, onUse: (String) -> Void = { _ in }) async throws -> CodexValue {
     let id = message["id"]
     func result(_ value: CodexValue) -> CodexValue {
       .object(["jsonrpc": .string("2.0"), "id": id, "result": value])
@@ -769,12 +792,20 @@ enum ClaudeCodeToolMode {
       })]))
     case "tools/call":
       guard let name = message["params"]["name"].string else { break }
+      switch toolbox.stepBudget?.countCall() ?? .run {
+      case .run: break
+      case .refuse:
+        return result(.object(["content": .array([.object(["type": .string("text"), "text": .string(ToolStepBudget.answerInstruction)])]),
+          "isError": .bool(true)]))
+      case .stop: throw AgentToolError.stepLimit
+      }
       onCall(name)
       let arguments = message["params"]["arguments"] == .null ? CodexValue.object([:]) : message["params"]["arguments"]
       let output = await toolbox.execute(name: name, arguments: arguments)
       toolbox.stepBudget?.add(ContextEstimate.tokens(output.text))
       // Thrown rather than answered, so the caller ends the process before the model continues.
       if let error = output.stopError { throw error }
+      if output.success { onUse(name) }
       return result(.object(["content": .array([.object(["type": .string("text"), "text": .string(output.text)])]),
         "isError": .bool(!output.success)]))
     default:
@@ -786,14 +817,14 @@ enum ClaudeCodeToolMode {
 
   /// Replies to a CLI control request. Only MCP messages for Enigma's server are served.
   static func controlResponse(id: String, request: CodexValue, toolbox: any AgentToolbox,
-                              onCall: (String) -> Void = { _ in }) async throws -> CodexValue {
+                              onCall: (String) -> Void = { _ in }, onUse: (String) -> Void = { _ in }) async throws -> CodexValue {
     func success(_ value: CodexValue) -> CodexValue {
       .object(["type": .string("control_response"), "response": .object([
         "subtype": .string("success"), "request_id": .string(id), "response": value])])
     }
     switch request["subtype"].string {
     case "mcp_message" where request["server_name"].string == server:
-      return success(.object(["mcp_response": try await respond(to: request["message"], toolbox: toolbox, onCall: onCall)]))
+      return success(.object(["mcp_response": try await respond(to: request["message"], toolbox: toolbox, onCall: onCall, onUse: onUse)]))
     case "can_use_tool":
       return success(.object(["behavior": .string("deny"), "message": .string("Only Enigma tools are available.")]))
     default:
@@ -819,15 +850,19 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
             model: request.route.modelID, effort: selectedEffort, toolbox: toolbox, providerSearch: providerSearch),
             input: nil, interactive: true)
           process = running
-          try running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
+          try await running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
             "request": .object(["subtype": .string("initialize"), "hooks": .null,
               "sdkMcpServers": .array([.string(ClaudeCodeToolMode.server)])])]))
-          try running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
+          try await running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
             "message": .object(["role": .string("user"), "content": .array([
               .object(["type": .string("text"), "text": .string(prompt)])])])]))
           var parser = ClaudeCodeStreamParser()
           var completed = false
           var streamedText = false
+          var reconnecting = false
+          // Text before and after a tool call is separate paragraphs, as on the API-key routes.
+          var step = CloudToolLoop.StepText(afterEarlierText: false)
+          func startNextStep() { step = CloudToolLoop.StepText(afterEarlierText: step.started || step.afterEarlierText) }
           // A policy can withhold WebSearch; the `init` check comes before any text reaches the reply.
           var toolsChecked = providerSearch == nil
           var heldText: [String] = []
@@ -846,7 +881,15 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
               switch event {
               case .token(let text):
                 streamedText = true
-                show(text)
+                if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
+                if let text = step.append(text) { show(text) }
+              case .retrying:
+                reconnecting = true
+                continuation.yield(.activity(.phase(.reconnecting)))
+              case .responseStarted:
+                if reconnecting { continuation.yield(.activity(.phase(.thinking))) }
+                reconnecting = false
+              case .toolStarted: startNextStep()
               case .toolsListed(let tools):
                 guard !toolsChecked else { continue }
                 guard tools.contains(ClaudeCodeToolMode.webSearch) else {
@@ -854,18 +897,20 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
                 }
                 releaseHeldText()
               case .searchStarted:
+                startNextStep()
                 if providerSearch != nil { continuation.yield(.activity(.phase(.searching))) }
               case .searchResults(let found):
                 guard providerSearch != nil else { continue }
                 sources.discovered(found)
                 if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
               case .controlRequest(let id, let controlRequest):
-                let response = try await ClaudeCodeToolMode.controlResponse(id: id, request: controlRequest, toolbox: toolbox) { name in
-                  continuation.yield(.activity(.phase(toolbox.phase(for: name))))
-                }
+                let response = try await ClaudeCodeToolMode.controlResponse(
+                  id: id, request: controlRequest, toolbox: toolbox,
+                  onCall: { continuation.yield(.activity(.phase(toolbox.phase(for: $0)))) },
+                  onUse: { continuation.yield(.activity(.used(toolbox.phase(for: $0)))) })
                 try Task.checkCancellation()
                 if controlRequest["subtype"].string == "mcp_message" { continuation.yield(.activity(.phase(.thinking))) }
-                try running.send(response)
+                try await running.send(response)
               case .completed(let result):
                 releaseHeldText()
                 if !streamedText, let result, !result.isEmpty { show(result) }

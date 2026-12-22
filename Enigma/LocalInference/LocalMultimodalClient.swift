@@ -46,7 +46,8 @@ struct LocalMultimodalClient: Sendable {
     let rendered = try await transport.data(for: template)
     try Task.checkCancellation()
     struct Template: Decodable { let prompt: String }
-    guard rendered.statusCode == 200, rendered.data.count <= 4 * 1_024 * 1_024 else {
+    guard rendered.statusCode == 200 else { throw CloudProviderError.requestFailed(statusCode: rendered.statusCode, message: nil) }
+    guard rendered.data.count <= 4 * 1_024 * 1_024 else {
       throw CloudProviderError.invalidResponse
     }
     let prompt = try JSONDecoder().decode(Template.self, from: rendered.data).prompt
@@ -59,7 +60,8 @@ struct LocalMultimodalClient: Sendable {
     let response = try await transport.data(for: tokenize)
     try Task.checkCancellation()
     struct Tokens: Decodable { let tokens: [Int] }
-    guard response.statusCode == 200, response.data.count <= 8 * 1_024 * 1_024 else {
+    guard response.statusCode == 200 else { throw CloudProviderError.requestFailed(statusCode: response.statusCode, message: nil) }
+    guard response.data.count <= 8 * 1_024 * 1_024 else {
       throw CloudProviderError.invalidResponse
     }
     let count = try JSONDecoder().decode(Tokens.self, from: response.data).tokens.count
@@ -67,7 +69,8 @@ struct LocalMultimodalClient: Sendable {
     return count
   }
 
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: ScreenModel, maximumTokens: Int = 512, temperature: Float = 0.7, cachePrompt: Bool = false, timings: (@Sendable ([String: Double]) -> Void)? = nil) -> AsyncThrowingStream<String, Error> {
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: ScreenModel, maximumTokens: Int = 512, temperature: Float = 0.7, cachePrompt: Bool = false, timings: (@Sendable ([String: Double]) -> Void)? = nil,
+              onCutOff: (@Sendable () -> Void)? = nil) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
@@ -81,13 +84,19 @@ struct LocalMultimodalClient: Sendable {
             if String(data: data, encoding: .utf8) == "[DONE]" { complete = true; return }
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CloudProviderError.invalidResponse }
             if let values = object["timings"] as? [String: Any] { timings?(values.compactMapValues { ($0 as? NSNumber)?.doubleValue }) }
-            if object["error"] != nil { throw LocalInferenceError.bridgeFailure("The local model could not process the screenshot. Check the model and matching projector.") }
+            if object["error"] != nil { throw LocalInferenceError.serverError(hasImage: image != nil) }
             if api == .ollama {
               if let message = object["message"] as? [String: Any], let text = message["content"] as? String { continuation.yield(text) }
-              if object["done"] as? Bool == true { complete = true }
+              if object["done"] as? Bool == true {
+                complete = true
+                if object["done_reason"] as? String == "length" { onCutOff?() }
+              }
             } else if let choices = object["choices"] as? [[String: Any]], let choice = choices.first {
               if let delta = choice["delta"] as? [String: Any], let text = delta["content"] as? String { continuation.yield(text) }
-              if let reason = choice["finish_reason"] as? String, reason == "stop" || reason == "length" { complete = true }
+              if let reason = choice["finish_reason"] as? String, reason == "stop" || reason == "length" {
+                complete = true
+                if reason == "length" { onCutOff?() }
+              }
             }
           }
           for try await event in transport.stream(for: request) {
@@ -95,7 +104,7 @@ struct LocalMultimodalClient: Sendable {
             switch event {
             case .response(let code, _, _): status = code
             case .data(let data):
-              guard status == 200 else { throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.") }
+              guard status == 200 else { throw LocalInferenceError.serverError(hasImage: image != nil) }
               if api == .openAICompatible {
                 for event in parser.append(data) { try consume(Data(event.data.utf8)) }
               } else {

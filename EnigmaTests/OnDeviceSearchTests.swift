@@ -622,6 +622,10 @@ extension OnDeviceSearchTests {
                                            weatherDays: .weekend)
     guard case .days(let days)? = weekend.first?.weatherCard?.content else { return XCTFail("A multi-day card") }
     XCTAssertEqual(days.map(\.weekday), ["Sat", "Sun"])
+    let christmas = try await harness.search("weather on december 25", route: .weather, city: "Chicago", coordinate: Self.chicago,
+                                             weatherDays: .dates(start: "2026-12-25", end: "2026-12-25"))
+    XCTAssertNil(christmas.first?.weatherCard, "The forecast ends before then")
+    XCTAssertTrue(christmas.first?.snippets.first?.contains("those dates are outside the forecast") == true, "The model is told")
     let failed = Harness([("alpha", .article(Self.article("alpha")))])
     let fallback = try await failed.search("will it rain tomorrow", route: .weather, city: "Chicago", coordinate: Self.chicago)
     XCTAssertTrue(fallback.allSatisfy { $0.weatherCard == nil }, "A lookup that falls back to the web has no card")

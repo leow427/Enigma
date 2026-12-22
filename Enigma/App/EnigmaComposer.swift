@@ -43,6 +43,7 @@ struct EnigmaComposer: View {
   var contextUsage: ContextUsage?
 
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.fileMode)) private var attachKeys
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
   @Environment(\.composerDropTargeted) private var isDropTargeted
@@ -90,8 +91,8 @@ struct EnigmaComposer: View {
   /// The edge picks up the accent while the field has focus, as in the mockup,
   /// and while files or an image are dragged over the window (F4).
   private var edgeColor: EnigmaColor {
-    if (isFocused && isEnabled) || isDropTargeted { return palette.accent.withOpacity(0.5) }
-    return EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased)
+    if (isFocused && isEnabled) || isDropTargeted { return palette.accent }
+    return EnigmaEdge.control.color(in: palette, increasedContrast: contrast == .increased)
   }
 
   private var bar: some View {
@@ -103,7 +104,7 @@ struct EnigmaComposer: View {
       .disabled(isAttachDisabled)
       .accessibilityLabel("Attach files")
       .accessibilityValue(files.selection == nil ? "Off" : "On")
-      .help("Attach a file or folder · ⇧⌘A")
+      .help(ShortcutKeys.tip("Attach a file or folder", attachKeys))
       .tourTarget(.files)
       .enigmaTestMarker("Attach files")
 
@@ -119,7 +120,7 @@ struct EnigmaComposer: View {
       if let route {
         Text(route.text)
           .font(EnigmaTypography.mono(11))
-          .foregroundStyle(palette.textTertiary.color)
+          .foregroundStyle(route.color(in: palette).color)
           .lineLimit(1)
           .padding(.leading, 6)
           .accessibilityLabel(route.accessibilityLabel)
@@ -137,7 +138,8 @@ struct EnigmaComposer: View {
 
       EnigmaMenu("Mode and model", sections: menu.sections(menuActions), style: .plain,
                  accessibilityValue: menu.label, isPresented: $isMenuPresented, returnFocus: menuClosed,
-                 anchorBounds: boxFrame?.insetBy(dx: 0, dy: -(Self.menuGap - EnigmaMenuPlacement.gap))) {
+                 anchorBounds: boxFrame?.insetBy(dx: 0, dy: -(Self.menuGap - EnigmaMenuPlacement.gap)),
+                 picker: menu.header()) {
         Text(menu.label)
           .lineLimit(1)
           .truncationMode(.middle)

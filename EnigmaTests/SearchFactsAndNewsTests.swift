@@ -234,6 +234,31 @@ final class SearchFactsAndNewsTests: XCTestCase {
     XCTAssertEqual(parsed.map { GoogleNewsSearch.excerpt($0).source.url.absoluteString }, "https://news.google.com/")
   }
 
+  /// Google sends most regions on to their own address for the same feed.
+  func testNewsFollowsOneRedirectWithinTheFeed() async {
+    let region = SearchRegion(country: "de", language: "de"), feed = SearchFixture.data("google-news.xml")
+    let localized = "https://news.google.com/rss/search?q=x&hl=de&gl=DE&ceid=DE:de"
+    func search(_ location: String, then second: FakeSearchHTTPClient.Reply) async -> (headlines: Int?, requests: Int) {
+      let client = FakeSearchHTTPClient()
+      client.stub(where: { $0.url?.host == "news.google.com" }, second)
+      client.stub(GoogleNewsSearch.request(query: "x", region: region).url!, .response(status: 302, headers: ["Location": location], body: Data()))
+      return (await GoogleNewsSearch().search("x", region: region, using: client)?.count, client.requests.count)
+    }
+    for location in [localized, "/rss/search?q=x&hl=de&gl=DE&ceid=DE:de"] {
+      let followed = await search(location, then: .response(status: 200, body: feed))
+      XCTAssertEqual(followed.headlines, 4, location)
+      XCTAssertEqual(followed.requests, 2, location)
+    }
+    let again = await search(localized, then: .response(status: 302, headers: ["Location": localized], body: Data()))
+    XCTAssertNil(again.headlines)
+    XCTAssertEqual(again.requests, 2, "One redirect at most")
+    for elsewhere in ["https://consent.google.com/m?continue=x", "http://news.google.com/rss/search?q=x", "https://news.google.com/home"] {
+      let refused = await search(elsewhere, then: .response(status: 200, body: feed))
+      XCTAssertNil(refused.headlines, elsewhere)
+      XCTAssertEqual(refused.requests, 1, elsewhere)
+    }
+  }
+
   func testNewsSearchFailureGivesNil() async {
     let client = FakeSearchHTTPClient()
     client.stub(where: { $0.url?.host == "news.google.com" }, .response(status: 503, body: Data()))

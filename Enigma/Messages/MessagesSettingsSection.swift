@@ -25,7 +25,9 @@ struct MessagesSettingsSection: View {
     case .weatherAfterMessages: "Check the weather after reading messages"
     case .shareMessageText: "Send text from your messages · \(destination)"
     case .shareLocation: "Share your location with web search · \(grant.provider?.shortName ?? "")"
-    case .providerSearchAfterMessages: "Let \(grant.provider?.shortName ?? "a provider") search the web after reading messages"
+    case .providerSearchAfterMessages: "Let \(grant.provider?.shortName ?? "a provider") search the web in chats with your messages, contacts or files"
+    // Never saved: its card offers no Always.
+    case .lookUpAfterFiles: "Look things up after using files"
     }
   }
 
@@ -37,7 +39,7 @@ struct MessagesSettingsSection: View {
                    detail: MessagesPermissionStatus.fullDiskAccessDetail(fullDiskAccess))
         permission(.contacts, isEnabled: contacts == .authorized, subtitle: "To show names instead of numbers.",
                    detail: MessagesPermissionStatus.contactsDetail)
-        permission(.automation, isEnabled: automation == true, subtitle: "To send a text you approve.",
+        permission(.automation, isEnabled: automation == true, subtitle: automation == nil ? "To send a text you approve. Checked when Messages is open." : "To send a text you approve.",
                    detail: MessagesPermissionStatus.automationDetail, isKnown: automation != nil)
       case .approvals:
         if grants.alwaysGrants.isEmpty {

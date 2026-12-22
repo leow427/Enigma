@@ -74,7 +74,8 @@ final class LocalToolStreamingTests: XCTestCase {
         }
         XCTFail("A stream cut mid-call must fail")
       } catch {
-        XCTAssertEqual(error as? CloudProviderError, .streamEndedUnexpectedly)
+        XCTAssertEqual(error as? LocalInferenceError,
+                       .bridgeFailure("The local model stopped before finishing its reply. Try again."))
       }
       XCTAssertTrue(events.messages.isEmpty, "A half-built call never reaches the loop")
       // A failed request stops the server, as a failed plain turn does.
@@ -352,6 +353,7 @@ final class LocalToolStreamingTests: XCTestCase {
     let events = try await Self.collect(runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil))
     let expected = try Self.fixtureText("text")
     XCTAssertEqual(events.texts.joined(), expected)
+    XCTAssertTrue(events.contains { if case .cutOff = $0 { true } else { false } }, "It says it was cut off")
     guard case .message(let message) = events.last else { return XCTFail("The truncated answer still finishes") }
     XCTAssertEqual(message.content, expected)
     XCTAssertTrue(message.toolCalls?.isEmpty ?? true)

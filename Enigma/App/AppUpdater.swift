@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// An update Sparkle has found, as the menu bar offers it.
 struct PendingUpdate: Equatable {
@@ -13,6 +13,45 @@ struct PendingUpdate: Equatable {
     case .readyToInstall: "Restart to Update to \(version)"
     case .available: "Update to \(version) Available…"
     }
+  }
+
+  /// The top bar's button: a downloaded update restarts Enigma at once.
+  var buttonTitle: String { stage == .readyToInstall ? "Restart to update" : "Update available" }
+  var buttonHelp: String {
+    stage == .readyToInstall ? "Quit Enigma, install \(version) and open it again" : "See what's new and install \(version)"
+  }
+}
+
+/// What restarting now would cost, asked about before an update restarts Enigma.
+struct UnfinishedWork: Equatable {
+  var isReplying = false
+  var isInstallingModel = false
+  var isTemporaryChat = false
+  var hasUnsentMessage = false
+
+  static let title = "Restart to update now?"
+
+  /// Nil when nothing would be lost.
+  var warning: String? {
+    let losses = [
+      isReplying ? "The reply being written will stop." : nil,
+      isInstallingModel ? "The model download or install will stop." : nil,
+      isTemporaryChat ? "The temporary chat will be gone." : nil,
+      hasUnsentMessage ? "The message you haven't sent will be cleared." : nil,
+    ].compactMap { $0 }
+    return losses.isEmpty ? nil : (losses + ["The update also installs when you quit Enigma."]).joined(separator: " ")
+  }
+
+  /// Asks only when something would be lost.
+  @MainActor func confirmsRestart() -> Bool {
+    guard let warning else { return true }
+    NSApp.activate()
+    let alert = NSAlert()
+    alert.messageText = Self.title
+    alert.informativeText = warning
+    alert.addButton(withTitle: "Restart")
+    alert.addButton(withTitle: "Later").keyEquivalent = "\u{1b}"
+    return alert.runModal() == .alertFirstButtonReturn
   }
 }
 
@@ -37,6 +76,8 @@ struct PendingUpdate: Equatable {
   private let backend: any AppUpdaterBackend
   private var hasStarted = false
   private var installPendingUpdate: (@MainActor () -> Void)?
+  /// Asks before a restart that would lose work. Set at launch.
+  var confirmsRestart: @MainActor () -> Bool = { true }
 
   init(backend: any AppUpdaterBackend) {
     self.backend = backend
@@ -70,9 +111,11 @@ struct PendingUpdate: Equatable {
   }
 
   /// Installs a downloaded update now (once), or hands an available one back to Sparkle.
-  func performPendingUpdate() {
+  /// `asks` is false where the user has just agreed to a restart.
+  func performPendingUpdate(asks: Bool = true) {
     switch pendingUpdate?.stage {
     case .readyToInstall:
+      if asks, !confirmsRestart() { return }
       let install = installPendingUpdate
       installPendingUpdate = nil
       pendingUpdate = nil
@@ -123,6 +166,13 @@ struct PendingUpdate: Equatable {
     guard let short = info["CFBundleShortVersionString"] as? String,
           let build = info["CFBundleVersion"] as? String else { return "Unknown version" }
     return "\(short) (\(build))"
+  }
+
+  /// The Version row's second half. While a downloaded update waits, Sparkle can't check, so it says
+  /// what to do instead.
+  static func statusText(pending: PendingUpdate?, lastChecked: Date?, now: Date, locale: Locale) -> String {
+    if let pending, pending.stage == .readyToInstall { return "\(pending.version) is ready. Restart to update." }
+    return lastCheckedText(lastChecked, now: now, locale: locale)
   }
 
   static func lastCheckedText(_ date: Date?, now: Date, locale: Locale) -> String {

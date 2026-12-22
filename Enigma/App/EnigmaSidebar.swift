@@ -7,13 +7,19 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
   let rows: [ChatHistoryRow]
   /// The tour stop on screen, so the sidebar can scroll its target into view.
   let tourStep: TourTarget?
+  /// Why the other chats can't be opened now, as while a reply runs.
+  var switchBlock: String? = nil
   let select: (ChatHistoryRow.Target) -> Void
+  let delete: (ChatHistoryRow) -> Void
   let newChat: () -> Void
   let hide: () -> Void
   let openHelp: () -> Void
   let openSettings: () -> Void
   @ViewBuilder let developerTools: () -> DeveloperTools
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.toggleSidebar)) private var sidebarKeys
+  @ShortcutKeys(.panel(.newChat)) private var newChatKeys
+  @ShortcutKeys(.panel(.settings)) private var settingsKeys
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
 
@@ -68,13 +74,13 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
         Button(action: hide) { Image(systemName: "sidebar.left") }
           .enigmaIconButtonStyle(size: CGSize(width: 28, height: 26))
           .accessibilityLabel("Hide chat history")
-          .help("Hide chat history · ⌃⌘S")
+          .help(ShortcutKeys.tip("Hide chat history", sidebarKeys))
           .enigmaTestMarker("Hide chat history")
       }
       .padding(.leading, 6)
       .padding(.bottom, 12)
 
-      EnigmaNavigationRow("New chat", hint: "⌘N", action: newChat) {
+      EnigmaNavigationRow("New chat", hint: newChatKeys, action: newChat) {
         Image(systemName: "plus")
           .font(EnigmaTypography.symbol(13))
           .foregroundStyle(palette.onAccent.color)
@@ -97,6 +103,22 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
                               action: { select(row.target) }) {
             EnigmaSelectionDot(isSelected: row.isSelected)
           }
+          .contextMenu {
+            if case .session = row.target {
+              Button("Delete Chat…", role: .destructive) { delete(row) }.disabled(switchBlock != nil)
+            }
+          }
+          .disabled(switchBlock != nil && !row.isSelected)
+          .help(row.isSelected ? "" : switchBlock ?? "")
+        }
+        // Before the next chat pushes the oldest one out.
+        if rows.count >= ChatHistoryList.visibleCount {
+          Text(ChatHistoryList.limitNote)
+            .font(EnigmaTypography.ui(11.5))
+            .foregroundStyle(palette.textTertiary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 35)
+            .padding(.top, 6)
         }
       }
     }
@@ -111,7 +133,7 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
       }
       .tourTarget(.help)
       .id(Self.helpAnchor)
-      EnigmaNavigationRow("Settings", hint: "⌘,", action: openSettings) {
+      EnigmaNavigationRow("Settings", hint: settingsKeys, action: openSettings) {
         Image(systemName: "gearshape").font(EnigmaTypography.navigationSymbol)
           .foregroundStyle(palette.textSecondary.color)
       }
@@ -138,17 +160,18 @@ struct EnigmaTopBar: View {
   let sidebarActions: SidebarActions?
   /// What's new?'s VoiceOver label and action, while an update's notes are unread.
   let whatsNew: (label: String, open: () -> Void)?
-  /// Update available's action (F33), while an update waits.
-  var update: (() -> Void)? = nil
+  /// The waiting update (F33) and its action.
+  var update: (pending: PendingUpdate, perform: () -> Void)? = nil
   /// The ghost button (F10): whether a temporary chat is open, and its action; nil where it doesn't belong.
   var temporaryChat: (isOn: Bool, toggle: () -> Void)? = nil
   /// The bug report button, last in the slot; nil where it doesn't belong.
   var reportBug: (() -> Void)? = nil
   @Environment(\.enigmaPalette) private var palette
+  @ShortcutKeys(.panel(.toggleSidebar)) private var sidebarKeys
+  @ShortcutKeys(.panel(.newChat)) private var newChatKeys
+  @ShortcutKeys(.panel(.settings)) private var settingsKeys
 
   static let height: CGFloat = 44
-
-  static let updateTitle = "Update available"
 
   static func isShown(isSidebarVisible: Bool, hasWhatsNew: Bool, hasUpdate: Bool = false) -> Bool {
     !isSidebarVisible || hasWhatsNew || hasUpdate
@@ -161,7 +184,7 @@ struct EnigmaTopBar: View {
           .enigmaIconButtonStyle()
           .tourTarget(.history)
           .accessibilityLabel("Show chat history")
-          .help("Show chat history · ⌃⌘S")
+          .help(ShortcutKeys.tip("Show chat history", sidebarKeys))
           .enigmaTestMarker("Show chat history")
       }
       Spacer(minLength: 0)
@@ -170,7 +193,7 @@ struct EnigmaTopBar: View {
           .enigmaIconButtonStyle()
           .tourTarget(.newChat)
           .accessibilityLabel("New chat")
-          .help("New chat · ⌘N")
+          .help(ShortcutKeys.tip("New chat", newChatKeys))
           .enigmaTestMarker("Bar new chat")
         Button(action: actions.openHelp) { Image(systemName: "questionmark.circle") }
           .enigmaIconButtonStyle()
@@ -181,21 +204,21 @@ struct EnigmaTopBar: View {
         Button(action: actions.openSettings) { Image(systemName: "gearshape") }
           .enigmaIconButtonStyle()
           .accessibilityLabel("Settings")
-          .help("Settings · ⌘,")
+          .help(ShortcutKeys.tip("Settings", settingsKeys))
           .enigmaTestMarker("Bar settings")
       }
       if let update {
         // Quieter than What's new?: secondary text with a small accent dot.
-        Button(action: update) {
+        Button(action: update.perform) {
           HStack(spacing: 5) {
             Circle().fill(palette.accent.color).frame(width: 6, height: 6)
-            Text(Self.updateTitle)
+            Text(update.pending.buttonTitle)
           }
         }
         .enigmaButtonStyle(.text)
-        .accessibilityLabel(Self.updateTitle)
-        .help("Install the new version of Enigma")
-        .enigmaTestMarker("Update available")
+        .accessibilityLabel(update.pending.buttonTitle)
+        .help(update.pending.buttonHelp)
+        .enigmaTestMarker(update.pending.buttonTitle)
         .transition(.opacity)
       }
       if let whatsNew {

@@ -90,6 +90,8 @@ final class SettingsWindowController: NSWindowController {
     window.sharingType = .none
     // Match the chat panel's level so Settings can appear in front without hiding it.
     window.level = .floating
+    // It opens on the Space in use, not the one it was left on.
+    window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.isReleasedWhenClosed = false
     window.contentView = contentView
     super.init(window: window)

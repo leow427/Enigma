@@ -43,6 +43,8 @@ struct WorkspaceChange: Codable, Equatable, Sendable, Identifiable {
   /// Where this task moved the file that was here.
   var movedTo: String? = nil
   static func hash(_ data: Data?) -> Data { data.map { Data(SHA256.hash(data: $0)) } ?? Data() }
+  /// The file as it was before the task, for when Undo can't put it back.
+  func saveOriginal(to url: URL) throws { try before.data?.write(to: url, options: .atomic) }
   var kind: String { before.data == nil ? "Created" : after.data == nil ? "Deleted" : "Edited" }
 }
 
@@ -53,15 +55,13 @@ struct WorkspaceChangeSet: Codable, Equatable, Sendable, Identifiable {
   var conversationID: UUID? = nil
   var isUndone = false
   var createdAt: Date? = nil
+  /// True for a chat that isn't saved.
+  var isTemporary: Bool? = nil
   var count: Int { changes.filter { $0.before != $0.after }.count }
 
-  /// "1 file" or "2 files".
-  var countText: String { "\(count) \(count == 1 ? "file" : "files")" }
-
-  /// Names the task in a menu of several, with its date below so a long folder name can't cut it off.
-  var menuTitle: String { "\(selection.displayName) · \(countText)" }
-  var menuDetail: String? {
-    createdAt?.formatted(date: .abbreviated, time: .shortened)
+  var summary: WorkspaceChangeSummary {
+    WorkspaceChangeSummary(id: id, selection: selection, count: count, conversationID: conversationID,
+      createdAt: createdAt, isTemporary: isTemporary == true)
   }
 }
 
@@ -74,14 +74,36 @@ enum WorkspaceMutation: Sendable {
   case delete(path: String)
 }
 
+/// One folder's entries; a folder's name ends in a slash.
+struct WorkspaceListing: Equatable, Sendable {
+  var entries: [String] = []
+  var hasMore = false
+}
+
+struct WorkspaceSearchResult: Equatable, Sendable {
+  var matches: [String] = []
+  /// A limit, or a folder that can't be read, left something out.
+  var isTruncated = false
+  /// Cloud tasks only: files by a secret's usual name, whose text wasn't searched.
+  var secretFilesSkipped = 0
+  var notDownloaded = 0
+  /// Files over the size a search reads.
+  var tooLarge = 0
+  var bytesRead = 0
+}
+
 /// Shared authority for both agents. No model or provider gets a FileManager or shell handle.
 /// Each journal is persisted before any write; the pending after-image makes crash recovery
 /// possible even when the app exits between a rename and the final journal update.
 actor WorkspaceService {
   nonisolated let selection: WorkspaceSelection
   nonisolated let accessLevel: FileAccessLevel
+  /// The id of this task's record.
+  nonisolated let recordID = UUID()
   private let access: WorkspaceAccess
-  private let journalDirectory: URL
+  private let store: WorkspaceJournalStore
+  /// The contents this task's record has on disk; nil while it has no record.
+  private var stored: Set<String>?
   private var journal: WorkspaceChangeSet
   private var active = true
   private var mutationInProgress = false
@@ -89,32 +111,32 @@ actor WorkspaceService {
   private var observedExcerpts: [String: [String]] = [:]
   private var observedRanges: [String: IndexSet] = [:]
   private var canonicalReadPaths: [String: String] = [:]
+  /// The last PDF's text, so its next page doesn't extract it all again.
+  private var extracted: (path: String, hash: Data, text: String)?
+  private(set) var extractionCount = 0
+  /// Settings files the user let this task change.
+  private var approvedSettings: Set<String> = []
+  /// Asked once each in a task: asking again after "no" would only wear the user down.
+  private var refusedSettings: Set<String> = []
+  private var searchReadHandler: (@Sendable () -> Void)?
   private let writePolicy: WorkspaceWritePolicy
-  private let knownOrigins: [String: Set<Data>]
+  /// Read from earlier records at the first write.
+  private var knownOrigins: [String: Set<Data>]?
   private let failureAfterWrite: (@Sendable (Int) throws -> Void)?
 
   init(selection: WorkspaceSelection, accessLevel: FileAccessLevel,
        journalDirectory: URL = WorkspaceService.defaultJournalDirectory,
-       conversationID: UUID? = nil,
+       conversationID: UUID? = nil, isTemporary: Bool = false,
        writePolicy: WorkspaceWritePolicy = .cloud,
        failureAfterWrite: (@Sendable (Int) throws -> Void)? = nil) throws {
     self.selection = selection
     self.accessLevel = accessLevel
     access = try WorkspaceAccess(selection: selection)
-    self.journalDirectory = journalDirectory
-    journal = WorkspaceChangeSet(id: UUID(), selection: selection, changes: [], conversationID: conversationID, createdAt: Date())
+    store = WorkspaceJournalStore(directory: journalDirectory)
+    journal = WorkspaceChangeSet(id: recordID, selection: selection, changes: [], conversationID: conversationID, createdAt: Date(),
+      isTemporary: isTemporary ? true : nil)
     self.failureAfterWrite = failureAfterWrite
     self.writePolicy = writePolicy
-    var origins: [String: Set<Data>] = [:]
-    // Read only app-owned provenance; never resolve or reopen historical attachment bookmarks.
-    for record in Self.savedChanges(in: journalDirectory) {
-      for change in record.changes where change.after.createdBySpotlight == true {
-        if let path = change.absolutePath, let data = change.after.data {
-          origins[path, default: []].insert(Data(SHA256.hash(data: data)))
-        }
-      }
-    }
-    knownOrigins = origins
   }
 
   static var defaultJournalDirectory: URL {
@@ -122,10 +144,14 @@ actor WorkspaceService {
       .appending(path: "AI Spotlight/File Changes", directoryHint: .isDirectory)
   }
 
-  var snapshotURL: URL { journalDirectory.appendingPathComponent(journal.id.uuidString + ".json") }
   func changeSet() -> WorkspaceChangeSet { journal }
   func revoke() { active = false }
-  func finish() -> WorkspaceChangeSet { active = false; return journal }
+  func finish() -> WorkspaceChangeSet {
+    active = false
+    // An unfinished record is still listed, so failing here loses nothing.
+    if stored != nil { try? persist(finished: true) }
+    return journal
+  }
 
   private func checkActive() throws {
     guard active else { throw FileModeError.inactive }
@@ -134,7 +160,7 @@ actor WorkspaceService {
 
   func readFile(_ path: String, offset: Int = 0, limit: Int = 16_000) throws -> String {
     try checkActive()
-    guard offset >= 0, offset <= WorkspaceAccess.fileLimit, (1...32_000).contains(limit) else {
+    guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...32_000).contains(limit) else {
       throw FileModeError.invalidArguments
     }
     return String(try textFile(path).dropFirst(offset).prefix(limit))
@@ -143,7 +169,7 @@ actor WorkspaceService {
   /// A bounded, query-centered excerpt keeps small-model histories independent of file size.
   func readExcerpt(_ path: String, offset: Int = 0, limit: Int = 2_000, query: String? = nil, fromEnd: Bool = false) throws -> CodexValue {
     try checkActive()
-    guard offset >= 0, offset <= WorkspaceAccess.fileLimit, (1...2_000).contains(limit) else {
+    guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...AgentFileTools.cloudPageLimit).contains(limit) else {
       throw FileModeError.invalidArguments
     }
     let text = try textFile(path)
@@ -177,20 +203,53 @@ actor WorkspaceService {
   }
 
   private func textFile(_ path: String) throws -> String {
-    let observed = try access.readWithPath(access.location(path))
+    try downloading(path) {
+      try textFile(path, limit: path.lowercased().hasSuffix(".pdf") ? WorkspaceAccess.pdfLimit : WorkspaceAccess.fileLimit)
+    }
+  }
+
+  /// Asks for a file that is only in the cloud, so a later try finds it.
+  private func downloading<T>(_ path: String, _ body: () throws -> T) throws -> T {
+    do { return try body() } catch FileModeError.notDownloaded {
+      do { try FileManager.default.startDownloadingUbiquitousItem(at: URL(fileURLWithPath: access.absolutePath(access.location(path)))) }
+      catch { throw FileModeError.operation("This file isn’t on this Mac, only in the cloud. Open it once in Finder, then try again.") }
+      throw FileModeError.notDownloaded
+    }
+  }
+
+  private func textFile(_ path: String, limit: Int, onRead: ((Int) -> Void)? = nil) throws -> String {
+    let isPDF = path.lowercased().hasSuffix(".pdf")
+    let observed = try access.readWithPath(access.location(path), limit: limit,
+      skipsBinary: !isPDF && !WorkspaceDocument.isRTF(path: path), onRead: onRead)
     let data = observed.data
+    let hash = Data(SHA256.hash(data: data))
     let text: String
-    if path.lowercased().hasSuffix(".pdf") {
-      guard let document = PDFDocument(data: data), document.pageCount <= 200,
-            let extracted = document.string else { throw FileModeError.unsafeFile }
-      text = extracted
+    if isPDF {
+      if let extracted, extracted.path == observed.path, extracted.hash == hash { text = extracted.text } else {
+        text = try Self.pdfText(data)
+        extracted = (observed.path, hash, text)
+        extractionCount += 1
+      }
     } else {
       text = try WorkspaceDocument.text(path: path, data: data)
     }
-    let hash = Data(SHA256.hash(data: data))
     if let previous = observedHashes[observed.path], previous != hash { observedExcerpts[observed.path] = nil; observedRanges[observed.path] = nil }
     observedHashes[observed.path] = hash
     canonicalReadPaths[path] = observed.path
+    return text
+  }
+
+  private static func pdfText(_ data: Data) throws -> String {
+    guard let document = PDFDocument(data: data) else { throw FileModeError.operation("This PDF can’t be opened. It may be damaged.") }
+    guard !document.isLocked else {
+      throw FileModeError.operation("This PDF is locked with a password. It can be read once it’s saved without one.")
+    }
+    guard document.pageCount <= 200 else {
+      throw FileModeError.operation("This PDF has \(document.pageCount) pages, and the limit is 200. A copy with only the pages needed can be read.")
+    }
+    guard let text = document.string, text.contains(where: { !$0.isWhitespace }) else {
+      throw FileModeError.operation("This PDF has no selectable text. It’s probably a scan, so its pages are pictures.")
+    }
     return text
   }
 
@@ -203,63 +262,90 @@ actor WorkspaceService {
       "bytes": .number(Double(info.st_size)), "modifiedAt": .number(Double(info.st_mtimespec.tv_sec))])
   }
 
-  func listFiles(_ path: String = ".", limit: Int = 200) throws -> [String] {
+  func listFiles(_ path: String = ".", limit: Int = 200) throws -> WorkspaceListing {
     try checkActive()
     guard (1...500).contains(limit) else { throw FileModeError.invalidArguments }
     if path == ".", selection.attachments.count > 1 || !selection.attachments[0].isDirectory {
-      return selection.attachments.indices.map {
+      return WorkspaceListing(entries: selection.attachments.indices.map {
         selection.mountName(at: $0) + (selection.attachments[$0].isDirectory ? "/" : "")
-      }
+      })
     }
     let location = try access.location(path)
     guard let info = try access.info(location) else { throw FileModeError.invalidArguments }
-    if info.st_mode & 0o170000 != 0o040000 { return [path] }
-    var result: [String] = []
-    for name in try access.names(location) {
+    if info.st_mode & 0o170000 != 0o040000 { return WorkspaceListing(entries: [path]) }
+    let (names, isTruncated) = try access.names(location)
+    var result = WorkspaceListing(hasMore: isTruncated)
+    for name in names {
+      try checkActive()
       let child = path == "." ? name : path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + name
       // Links are omitted, rather than resolving even internal links and granting aliases.
       guard let info = try? access.info(access.location(child)) else { continue }
-      result.append(child + (info.st_mode & 0o170000 == 0o040000 ? "/" : ""))
-      if result.count >= limit { break }
+      guard result.entries.count < limit else { result.hasMore = true; break }
+      result.entries.append(child + (info.st_mode & 0o170000 == 0o040000 ? "/" : ""))
     }
     return result
   }
 
-  func searchFiles(_ query: String, path: String = ".", namesOnly: Bool = false) throws -> [String] {
+  /// For tests: called before each file a search reads.
+  func onSearchRead(_ handler: @escaping @Sendable () -> Void) { searchReadHandler = handler }
+
+  /// Names and text, the nearest folders first. A folder or file that can't be read is left out,
+  /// except the one asked for.
+  func searchFiles(_ query: String, path: String = ".", namesOnly: Bool = false) throws -> WorkspaceSearchResult {
     try checkActive()
     guard !query.isEmpty, query.count <= 512 else { throw FileModeError.invalidArguments }
-    var pending = [path]
-    var matches: [String] = []
+    let isCloud = if case .cloud = writePolicy { true } else { false }
+    let byteLimit = 4 * 1_024 * 1_024
+    var result = WorkspaceSearchResult()
+    var folders = [path]
+    var next = 0
     var visited = 0
-    var readBytes = 0
-    while let next = pending.popLast(), visited < 2_000, matches.count < 100 {
+    while next < folders.count {
       try checkActive()
-      for entry in try listFiles(next, limit: 500) {
+      let listing: WorkspaceListing
+      do { listing = try listFiles(folders[next], limit: 500) }
+      catch where next > 0 && !(error is CancellationError) && error as? FileModeError != .inactive {
+        result.isTruncated = true
+        next += 1
+        continue
+      }
+      next += 1
+      if listing.hasMore { result.isTruncated = true }
+      for entry in listing.entries {
+        try checkActive()
         visited += 1
-        if visited > 2_000 || matches.count >= 100 { break }
-        if entry.localizedCaseInsensitiveContains(query) { matches.append(entry) }
+        guard visited <= 2_000, result.matches.count < 100 else { result.isTruncated = true; return result }
+        if entry.localizedCaseInsensitiveContains(query) { result.matches.append(entry) }
         if entry.hasSuffix("/") {
           let components = entry.split(separator: "/")
-          if components.count < 16, ![".git", ".codex", ".agents", "node_modules", ".build"].contains(String(components.last ?? "")) {
-            pending.append(String(entry.dropLast()))
-          }
-        } else if !namesOnly && readBytes < 4 * 1_024 * 1_024,
-                  let text = try? textFile(entry) {
-          let bounded = String(decoding: text.utf8.prefix(4 * 1_024 * 1_024 - readBytes), as: UTF8.self)
-          readBytes += bounded.utf8.count
-          for (index, line) in bounded.components(separatedBy: "\n").enumerated()
-            where line.localizedCaseInsensitiveContains(query) {
-            matches.append("\(entry):\(index + 1): \(line.prefix(240))")
-            if let key = canonicalReadPaths[entry] {
-              observedExcerpts[key, default: []].append(String(line.prefix(240)))
-              observedExcerpts[key] = Array(observedExcerpts[key, default: []].suffix(8))
-            }
-            if matches.count >= 100 { break }
+          guard ![".git", ".codex", ".agents", "node_modules", ".build"].contains(String(components.last ?? "")) else { continue }
+          if components.count < 16 { folders.append(String(entry.dropLast())) } else { result.isTruncated = true }
+          continue
+        }
+        guard !namesOnly else { continue }
+        if isCloud, WorkspaceWriteClassifier.mayHoldSecrets(path: try access.absolutePath(access.location(entry)), relativePath: entry) {
+          result.secretFilesSkipped += 1
+          continue
+        }
+        guard result.bytesRead < byteLimit else { result.isTruncated = true; continue }
+        let text: String
+        searchReadHandler?()
+        do { text = try textFile(entry, limit: WorkspaceAccess.fileLimit) { result.bytesRead += $0 } }
+        catch FileModeError.notDownloaded { result.notDownloaded += 1; continue }
+        catch FileModeError.tooLarge { result.tooLarge += 1; continue }
+        catch { continue }
+        for (index, line) in text.components(separatedBy: "\n").enumerated()
+          where line.localizedCaseInsensitiveContains(query) {
+          guard result.matches.count < 100 else { result.isTruncated = true; return result }
+          result.matches.append("\(entry):\(index + 1): \(line.prefix(240))")
+          if let key = canonicalReadPaths[entry] {
+            observedExcerpts[key, default: []].append(String(line.prefix(240)))
+            observedExcerpts[key] = Array(observedExcerpts[key, default: []].suffix(8))
           }
         }
       }
     }
-    return matches
+    return result
   }
 
   private func isFullyRead(_ path: String, _ data: Data) throws -> Bool {
@@ -271,7 +357,7 @@ actor WorkspaceService {
   func apply(_ mutations: [WorkspaceMutation],
              requireObservedPatch: Bool = false,
              requireFullRead: Bool = false,
-             confirmDeletion: (@Sendable (String) async -> Bool)? = nil) async throws {
+             confirm: (@Sendable (WorkspaceConfirmation) async -> Bool)? = nil) async throws {
     try checkActive()
     guard !mutationInProgress else { throw FileModeError.conflict }
     mutationInProgress = true
@@ -300,17 +386,19 @@ actor WorkspaceService {
       case .create(let path, let content):
         let value = try current(path)
         guard value.data == nil else { throw FileModeError.alreadyExists }
-        after[path] = WorkspaceFileState(data: try WorkspaceDocument.create(path: path, content: content), mode: 0o600, permissions: .newFile, createdBySpotlight: true, hidden: false)
+        after[path] = WorkspaceFileState(data: try WorkspaceDocument.create(path: path, content: content), mode: WorkspaceAccess.newFileMode, permissions: .newFile, createdBySpotlight: true, hidden: false)
         fullyRead.insert(path)
       case .write(let path, let content):
         let value = try current(path)
         guard let existing = value.data else { throw FileModeError.invalidArguments }
+        try WorkspaceDocument.checkEditable(path: path, data: existing)
         if try requireFullRead && !fullyRead.contains(path) && !isFullyRead(path, existing) { throw FileModeError.partlyRead }
         fullyRead.insert(path)
         after[path] = value.with(try WorkspaceDocument.edit(path: path, data: existing, content: content))
       case .append(let path, let content):
         let value = try current(path)
         guard let existing = value.data else { throw FileModeError.invalidArguments }
+        try WorkspaceDocument.checkEditable(path: path, data: existing)
         let original = try WorkspaceDocument.text(path: path, data: existing)
         if try isFullyRead(path, existing) { fullyRead.insert(path) }
         let content = WorkspaceDocument.matchingLineBreaks(content, in: original)
@@ -319,6 +407,7 @@ actor WorkspaceService {
         guard !old.isEmpty else { throw FileModeError.invalidArguments }
         let value = try current(path)
         guard let data = value.data else { throw FileModeError.invalidArguments }
+        try WorkspaceDocument.checkEditable(path: path, data: data)
         let original = try WorkspaceDocument.text(path: path, data: data)
         let old = WorkspaceDocument.matchingLineBreaks(old, in: original), new = WorkspaceDocument.matchingLineBreaks(new, in: original)
         if try isFullyRead(path, data) { fullyRead.insert(path) }
@@ -335,6 +424,9 @@ actor WorkspaceService {
         guard let bytes = source.data else { throw FileModeError.invalidArguments }
         if (try? isFullyRead(from, bytes)) == true { fullyRead.insert(to) }
         guard try current(to).data == nil else { throw FileModeError.alreadyExists }
+        // Real documents can be renamed; text can't become one.
+        if WorkspaceDocument.isStructured(path: to), !WorkspaceDocument.isStructured(path: from),
+           (try? WorkspaceDocument.text(path: from, data: bytes)) != nil { throw FileModeError.unsupportedNewFile }
         after[to] = source
         after[from] = WorkspaceFileState(data: nil, mode: 0o600)
       case .delete(let path):
@@ -358,12 +450,24 @@ actor WorkspaceService {
     }
     try await writePolicy.authorize(protectedPaths: protectedPaths)
     try checkActive()
-    if let confirmDeletion {
+    if let confirm {
       for case .delete(let path) in mutations {
-        guard await confirmDeletion(path) else {
+        guard await confirm(.delete(path: path)) else {
           throw FileModeError.operation("The user did not approve deleting this file. Keep it.")
         }
         try checkActive()
+      }
+      // Moving one of these files away changes what runs too. A delete has asked already.
+      let movedAway = Set(mutations.compactMap { if case .move(let from, _) = $0 { from } else { nil } })
+      for path in after.keys.sorted() where after[path]!.data != nil || movedAway.contains(path) {
+        let full = access.absolutePath(try access.location(path, writing: true))
+        guard WorkspaceWriteClassifier.canRunCode(path: full), !approvedSettings.contains(full) else { continue }
+        guard !refusedSettings.contains(full), await confirm(.changeSettings(path: path)) else {
+          refusedSettings.insert(full)
+          throw FileModeError.operation("The user did not approve changing this file. Keep it as it is.")
+        }
+        try checkActive()
+        approvedSettings.insert(full)
       }
     }
     let oldJournal = journal
@@ -400,7 +504,12 @@ actor WorkspaceService {
       journal = oldJournal
       throw FileModeError.tooLarge
     }
-    do { try persist() } catch { journal = oldJournal; throw error }
+    do { try persist() } catch {
+      // The first save stopped partway, and nothing names what it wrote.
+      if stored == nil { try? store.delete(journal.id) }
+      journal = oldJournal
+      throw error
+    }
     var written: [String] = []
     do {
       // New contents first, deletions last, so a move never leaves only the journal's copy.
@@ -464,9 +573,10 @@ actor WorkspaceService {
           restored.append(change)
         }
       }
+      try store.delete(saved.id)
+      if saved.id == journal.id { stored = nil }
       var undone = saved
       undone.isUndone = true
-      try persist(undone)
       return undone
     } catch {
       var rollbackFailed = false
@@ -488,8 +598,10 @@ actor WorkspaceService {
   private func stateAndInfo(_ path: String) throws -> (state: WorkspaceFileState, info: stat?) {
     let location = try access.location(path, writing: true)
     guard let info = try access.info(location) else { return (WorkspaceFileState(data: nil, mode: 0o600), nil) }
-    let data = try access.read(location)
-    let known = knownOrigins[access.absolutePath(location)]?.contains(Data(SHA256.hash(data: data))) == true
+    let data = try downloading(path) { try access.read(location) }
+    let origins = knownOrigins ?? store.origins()
+    knownOrigins = origins
+    let known = origins[access.absolutePath(location)]?.contains(Data(SHA256.hash(data: data))) == true
       || journal.changes.contains { change in
         change.path == path && [change.before, change.after].contains { $0.createdBySpotlight == true && $0.data == data }
       }
@@ -505,25 +617,16 @@ actor WorkspaceService {
       created: value.created, hidden: value.hidden == true)
   }
 
-  private func persist(_ value: WorkspaceChangeSet? = nil) throws {
-    let value = value ?? journal
-    try FileManager.default.createDirectory(at: journalDirectory, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
-    let url = journalDirectory.appendingPathComponent(value.id.uuidString + ".json")
-    try JSONEncoder().encode(value).write(to: url, options: .atomic)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    let file = try FileHandle(forWritingTo: url)
-    defer { try? file.close() }
-    try file.synchronize()
-  }
-
-  static func savedChanges(in directory: URL = defaultJournalDirectory) -> [WorkspaceChangeSet] {
-    guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
-    return urls.filter { $0.pathExtension == "json" }.compactMap { url -> WorkspaceChangeSet? in
-      guard let data = try? Data(contentsOf: url), data.count <= 100 * 1_024 * 1_024 else { return nil }
-      var set = try? JSONDecoder().decode(WorkspaceChangeSet.self, from: data)
-      if set?.createdAt == nil { set?.createdAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
-      return set
-    }.filter { !$0.isUndone && $0.count > 0 }.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+  /// Saves this task's record, or removes one that has nothing left in it: once the task is over,
+  /// that includes changes that cancelled out.
+  private func persist(finished: Bool = false) throws {
+    guard !journal.changes.isEmpty, !finished || journal.count > 0 else {
+      try store.delete(journal.id)
+      stored = nil
+      return
+    }
+    var stored = stored ?? []
+    try store.save(journal, finished: finished, stored: &stored)
+    self.stored = stored
   }
 }

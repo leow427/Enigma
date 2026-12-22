@@ -9,11 +9,14 @@ struct CodexSubscriptionClient: ChatProvider {
   /// The last resort when Codex marks no default and lists nothing, for example before
   /// the first model list arrives. Codex's own default is preferred.
   static let defaultModelID = "gpt-5.6-luna"
-  static let defaultThinkingCapacity: CodexThinkingCapacity = .high
   static let live = CodexSubscriptionClient(
     transport: CodexAppServer.shared,
     thinkingCapacity: { CloudPreferencesStore().preferredCodexThinkingCapacity() },
-    authenticationChanged: { await CodexAppServer.fileMode.disconnect() }
+    authenticationChanged: { await CodexAppServer.fileMode.disconnect() },
+    prepareTools: {
+      try? await CodexAppServer.fileMode.prepareFileMode()
+      _ = try? await CodexSubscriptionClient.fileMode.account()
+    }
   )
 
   // Current models may require the isolated JS tool runner. File Mode uses its own
@@ -24,17 +27,22 @@ struct CodexSubscriptionClient: ChatProvider {
   )
 
   let transport: any CodexRPCTransport
-  let thinkingCapacity: @Sendable () -> CodexThinkingCapacity
+  /// The saved level; nil uses each model's own.
+  let thinkingCapacity: @Sendable () -> CodexThinkingCapacity?
   let authenticationChanged: @Sendable () async -> Void
+  /// Starts and checks the connection turns with tools use.
+  let prepareTools: @Sendable () async -> Void
 
   init(
     transport: any CodexRPCTransport,
-    thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity = { defaultThinkingCapacity },
-    authenticationChanged: @escaping @Sendable () async -> Void = {}
+    thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity? = { nil },
+    authenticationChanged: @escaping @Sendable () async -> Void = {},
+    prepareTools: @escaping @Sendable () async -> Void = {}
   ) {
     self.transport = transport
     self.thinkingCapacity = thinkingCapacity
     self.authenticationChanged = authenticationChanged
+    self.prepareTools = prepareTools
   }
 
   func account() async throws -> CodexAccount? {
@@ -104,7 +112,10 @@ struct CodexSubscriptionClient: ChatProvider {
         guard let model = entry["model"].string, let name = entry["displayName"].string else { continue }
         models.append(CloudModel(id: model, displayName: name, provider: .chatGPT,
                                  inputModalities: Self.inputModalities(of: entry),
-                                 isDefault: entry["isDefault"].bool == true))
+                                 isDefault: entry["isDefault"].bool == true,
+                                 thinkingLevels: entry["supportedReasoningEfforts"].array?
+                                   .compactMap { $0["reasoningEffort"].string.map(CodexThinkingCapacity.init(rawValue:)) },
+                                 defaultThinkingLevel: entry["defaultReasoningEffort"].string.map(CodexThinkingCapacity.init(rawValue:))))
       }
       cursor = result["nextCursor"].string
       if let cursor, !seenCursors.insert(cursor).inserted { throw CodexError.invalidResponse }
@@ -142,6 +153,17 @@ struct CodexSubscriptionClient: ChatProvider {
     }
   }
 
+  /// Whether a failed turn's error is about the request or its model. Codex 0.165 and later say
+  /// `modelNotFound`; before that a refused model comes as "other" or with no kind, so there the message
+  /// must name the model. `badRequest` is Codex's own refusal, not an HTTP 400.
+  static func isRefusal(_ error: CodexValue, modelID: String) -> Bool {
+    let kind = error["codexErrorInfo"]
+    if kind == .string("modelNotFound") || kind == .string("badRequest") { return true }
+    if kind == .null || kind == .string("other") { return error["message"].string?.contains(modelID) == true }
+    return ["httpConnectionFailed", "responseStreamConnectionFailed", "responseTooManyFailedAttempts"]
+      .contains { [400, 403, 404].contains(kind[$0]["httpStatusCode"].integer) }
+  }
+
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     stream(request, fileTools: nil)
   }
@@ -162,10 +184,17 @@ struct CodexSubscriptionClient: ChatProvider {
         let providerSearch = toolbox == nil ? nil : request.providerSearch
         var sources = NativeWebSearchSources()
         var streamedText = false
+        var reconnecting = false
+        // Each message the model writes between its tool calls is a paragraph of its own.
+        var step = CloudToolLoop.StepText(afterEarlierText: false)
+        var stepItemID: String?
         // A turn that fails on web search before any text falls back like a refused thread.
-        func searchError(_ message: String) -> Error {
-          providerSearch != nil && !streamedText && Self.mentionsWebSearch(message)
-            ? CloudProviderError.webSearchUnavailable(.chatGPT) : CodexError.server(message)
+        func turnError(_ error: CodexValue, or fallback: String) -> Error {
+          let message = error["message"].string ?? fallback
+          if providerSearch != nil, !streamedText, Self.mentionsWebSearch(message) {
+            return CloudProviderError.webSearchUnavailable(.chatGPT)
+          }
+          return Self.isRefusal(error, modelID: request.route.modelID) ? CodexError.refused(message) : CodexError.server(message)
         }
         do {
           guard request.route.providerID == CloudProviderID.chatGPT.rawValue else { throw CodexError.invalidResponse }
@@ -201,6 +230,8 @@ struct CodexSubscriptionClient: ChatProvider {
             }.value
           } catch CodexError.server(let message) where providerSearch != nil && Self.mentionsWebSearch(message) {
             throw CloudProviderError.webSearchUnavailable(.chatGPT)
+          } catch CodexError.server(let message) where message.contains(request.route.modelID) {
+            throw CodexError.refused(message)
           }
           guard let id = started["thread"]["id"].string else { throw CodexError.invalidResponse }
           threadID = id
@@ -209,12 +240,19 @@ struct CodexSubscriptionClient: ChatProvider {
               await CodexFileMode.handle(method: method, params: params, tools: fileTools)
             }
           } else if let toolbox {
+            let calls = CodexToolMode.Calls()
             try await transport.setFileHandler(threadID: id) { method, params in
-              if method == "item/tool/call", let name = params["tool"].string {
-                continuation.yield(.activity(.phase(toolbox.phase(for: name))))
+              let response = await calls.run {
+                if method == "item/tool/call", let name = params["tool"].string {
+                  continuation.yield(.activity(.phase(toolbox.phase(for: name))))
+                }
+                defer { continuation.yield(.activity(.phase(.thinking))) }
+                let response = await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
+                if response["success"].bool == true, let name = params["tool"].string {
+                  continuation.yield(.activity(.used(toolbox.phase(for: name))))
+                }
+                return response
               }
-              defer { continuation.yield(.activity(.phase(.thinking))) }
-              let response = await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
               // A permission stop ends the notification loop below, which throws its error and
               // interrupts the turn, so the model doesn't continue.
               if toolStop.isStopped { await notifications.cancel() }
@@ -233,7 +271,9 @@ struct CodexSubscriptionClient: ChatProvider {
               params: Self.turnParameters(
                 threadID: id,
                 request: boundedRequest,
-                thinkingCapacity: ThinkCommand.enabled(in: request.messages) ? thinkingCapacity().forExtendedThinking : thinkingCapacity(),
+                thinkingCapacity: CodexThinkingCapacity.level(
+                  saved: thinkingCapacity(), isThinking: ThinkCommand.enabled(in: request.messages),
+                  model: CodexListedModels.shared.model(id: request.route.modelID)),
                 workspace: selection, isolatedTools: toolbox != nil, toolbox: toolbox
               )
             )
@@ -248,12 +288,23 @@ struct CodexSubscriptionClient: ChatProvider {
               guard notification.params["turnId"].string == activeTurnID,
                     let delta = notification.params["delta"].string else { continue }
               streamedText = true
-              if providerSearch != nil { sources.answered(delta) }
-              continuation.yield(.token(delta))
-            case "item/started" where providerSearch != nil:
-              guard notification.params["turnId"].string == activeTurnID,
-                    notification.params["item"]["type"].string == "webSearch" else { continue }
-              continuation.yield(.activity(.phase(.searching)))
+              if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
+              let itemID = notification.params["itemId"].string
+              if itemID != stepItemID {
+                stepItemID = itemID
+                step = CloudToolLoop.StepText(afterEarlierText: step.started || step.afterEarlierText)
+              }
+              guard let text = step.append(delta) else { continue }
+              if providerSearch != nil { sources.answered(text) }
+              continuation.yield(.token(text))
+            case "item/started":
+              guard notification.params["turnId"].string == activeTurnID else { continue }
+              if providerSearch != nil, notification.params["item"]["type"].string == "webSearch" {
+                continuation.yield(.activity(.phase(.searching)))
+              } else if reconnecting {
+                continuation.yield(.activity(.phase(.thinking)))
+              }
+              reconnecting = false
             case "item/completed" where providerSearch != nil:
               guard notification.params["turnId"].string == activeTurnID,
                     notification.params["item"]["type"].string == "webSearch" else { continue }
@@ -266,10 +317,13 @@ struct CodexSubscriptionClient: ChatProvider {
               switch result["status"].string {
               case "completed": completed = true
               case "interrupted": throw CancellationError()
-              default: throw searchError(result["error"]["message"].string ?? "Codex could not complete the response.")
+              default: throw turnError(result["error"], or: "Codex could not complete the response.")
               }
+            case "error" where notification.params["willRetry"].bool == true:
+              reconnecting = true
+              continuation.yield(.activity(.phase(.reconnecting)))
             case "error" where notification.params["willRetry"].bool == false:
-              throw searchError(notification.params["error"]["message"].string ?? "The Codex request failed.")
+              throw turnError(notification.params["error"], or: "The Codex request failed.")
             case "thread/closed":
               throw CodexError.disconnected
             default: break
@@ -359,7 +413,7 @@ struct CodexSubscriptionClient: ChatProvider {
   static func turnParameters(
     threadID: String,
     request: ChatRequest,
-    thinkingCapacity: CodexThinkingCapacity = defaultThinkingCapacity,
+    thinkingCapacity: CodexThinkingCapacity? = nil,
     workspace: WorkspaceSelection? = nil,
     isolatedTools: Bool = false,
     toolbox: (any AgentToolbox)? = nil
@@ -368,7 +422,8 @@ struct CodexSubscriptionClient: ChatProvider {
       "threadId": .string(threadID),
       "input": .array(try input(for: request, toolbox: toolbox, fileMode: workspace)),
     ]
-    params["effort"] = .string(thinkingCapacity.rawValue)
+    // Without one, the thread's model uses its own default.
+    if let thinkingCapacity { params["effort"] = .string(thinkingCapacity.rawValue) }
     if let workspace {
       params["cwd"] = .string(workspace.cwd.path)
       params["environments"] = .array([])

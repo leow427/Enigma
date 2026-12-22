@@ -26,30 +26,27 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   // MARK: Route status
 
-  func testLocalStatusCoversEveryLocalState() {
-    func status(_ state: LocalChatViewModel.State, model: String? = "Qwen3 8B") -> ChatRouteStatus {
+  func testLocalStatusSpeaksUpOnlyWhenThereIsSomethingToSay() {
+    func status(_ state: LocalChatViewModel.State, model: String? = "Qwen3 8B") -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, localModelName: model))
     }
-    XCTAssertEqual(status(.idle), ChatRouteStatus(kind: .ready, text: "Qwen3 8B is ready · on this Mac"))
+    for state in [LocalChatViewModel.State.idle, .preparing, .refiningSearch, .searching, .streaming] {
+      XCTAssertNil(status(state), "\(state): the composer and the reply already say it")
+    }
     XCTAssertEqual(status(.idle, model: nil),
-                   ChatRouteStatus(kind: .missing, text: "A local GGUF model is required.", action: .chooseModel))
-    func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus {
+                   ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel))
+    XCTAssertEqual(status(.failed("The model stopped.")), ChatRouteStatus(kind: .problem, text: "The model stopped."))
+    func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, modelOperation: operation, localModelName: "Qwen3 8B"))
     }
-    XCTAssertEqual(operation(.benchmarking).text, "Checking model performance…")
-    XCTAssertEqual(operation(.installing).text, "Installing local model…")
-    XCTAssertEqual(operation(.deleting).text, "Deleting local model…")
+    XCTAssertEqual(operation(.benchmarking), ChatRouteStatus(kind: .modelWork, text: "Checking model performance…"))
+    XCTAssertEqual(operation(.installing)?.text, "Installing local model…")
+    XCTAssertEqual(operation(.deleting)?.text, "Deleting local model…")
     let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
-    XCTAssertEqual(operation(download).text, "Downloading 42%")
-    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork))).text,
+    XCTAssertEqual(operation(download)?.text, "Downloading 42%")
+    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork)))?.text,
                    "Download waiting to try again…")
-    XCTAssertEqual(operation(download, state: .streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"),
-                   "A reply during a download shows the reply")
-    for state in [LocalChatViewModel.State.preparing, .refiningSearch, .searching] {
-      XCTAssertEqual(status(state), ChatRouteStatus(kind: .busy, text: "Loading local model…"))
-    }
-    XCTAssertEqual(status(.streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"))
-    XCTAssertEqual(status(.failed("The model stopped.")), ChatRouteStatus(kind: .problem, text: "The model stopped."))
+    XCTAssertNil(operation(download, state: .streaming), "A reply during a download shows the reply")
   }
 
   func testCloudStatusNamesWhatIsMissingAndOffersSettings() {
@@ -57,48 +54,48 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
       text: "Sign in with ChatGPT to use your Codex allowance.", action: .openSettings))
     context.cloudProvider = .claudeCode
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Sign in to Claude Code to use your Claude plan.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Sign in to Claude Code to use your Claude plan.")
     context.cloudProvider = .anthropic
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .problem,
-      text: CloudModelCompatibility.unsupported.message, action: .openSettings))
+    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .limit,
+      text: CloudModelCompatibility.unsupported.message, action: .openModelSettings))
     context.isCloudConfigured = true
     context.cloudCompatibility = .unverified
-    context.cloudModelID = "claude-x"
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready,
-      text: "\(CloudProviderID.anthropic.displayName) · claude-x · unverified · in the cloud"))
-    context.state = .preparing
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .busy)
-    context.state = .streaming
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Streaming from \(CloudProviderID.anthropic.displayName)")
+    for state in [LocalChatViewModel.State.idle, .preparing, .streaming] {
+      context.state = state
+      XCTAssertNil(ChatRouteStatus.make(context), "\(state)")
+    }
     context.state = .idle
     context.modelOperation = .installing
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Finish the local model task before using Cloud mode.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Finish the local model task before using Cloud mode.")
     context.modelOperation = .downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .ready, "Cloud stays usable while a model downloads")
+    XCTAssertNil(ChatRouteStatus.make(context), "Cloud stays usable while a model downloads")
     context.modelOperation = nil
     context.state = .failed("Rate limited.")
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .problem)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .problem)
   }
 
   func testAutoStatusAndRunningRequests() {
     var context = ChatRouteStatus.Context(mode: .auto)
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .missing)
+    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
+      text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel))
     context.localModelName = "Qwen3 8B"
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Cloud isn’t connected; Auto stays local · Qwen3 8B")
+    XCTAssertNil(ChatRouteStatus.make(context), "Either route is enough")
     context.hasAutoCloud = true
-    XCTAssertEqual(ChatRouteStatus.make(context).text, "Auto chooses the lowest-latency capable model.")
+    XCTAssertNil(ChatRouteStatus.make(context))
     context.autoDecision = AutoRouter.Decision(
       route: Route(mode: .local, providerID: "local", modelID: "qwen", usesNetwork: false),
       modelDisplayName: "Qwen3 8B", reason: .cloudUnavailable, limitation: nil)
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready, text: "Auto · Local · Qwen3 8B"))
+    XCTAssertNil(ChatRouteStatus.make(context), "The reply says where Auto went")
     context.autoDecision = AutoRouter.localFallback(localModel: nil)
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .problem)
-    context.request = .init(phase: "Preparing…", name: "Local · Qwen3 8B")
-    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .busy, text: "Preparing… · Local · Qwen3 8B"),
-                   "A running request is described first, as before")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .limit)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.lineStatus, .attention, "A limit isn't a failure")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.lineLimit, 6)
+    XCTAssertEqual(ChatRouteStatus.make(context)?.action, .chooseModel, "Nothing could answer, so it offers a model")
+    context.hasActiveRequest = true
+    XCTAssertNil(ChatRouteStatus.make(context), "A running request has its reply's line")
   }
 
   @MainActor
@@ -119,15 +116,19 @@ final class EnigmaMainWindowTests: XCTestCase {
       SpokenStatus.send(MessagesSendApproval(conversationName: group, isGroup: isGroup, recipients: recipients,
                                              service: "iMessage", text: "A secret", target: .chat("x")))
     }
-    XCTAssertEqual(send([.init(name: "Alice", handle: "+15550100")]), "Enigma is waiting for you. Send a message to Alice?")
-    XCTAssertEqual(send([.init(name: nil, handle: "+15550100")]), "Enigma is waiting for you. Send a message to +15550100?")
+    XCTAssertEqual(send([.init(name: "Alice", handle: "+15550100")]),
+                   "Enigma asks: Should I send this to Alice? I'd be sending it as you, by iMessage.")
+    XCTAssertEqual(send([.init(name: nil, handle: "+15550100")]),
+                   "Enigma asks: Should I send this to +15550100? I'd be sending it as you, by iMessage.")
     XCTAssertEqual(send([.init(name: "Alice", handle: "a"), .init(name: "Bob", handle: "b")], group: "Trip", isGroup: true),
-                   "Enigma is waiting for you. Send a message to Group: Trip?")
-    let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .thisMac, session: UUID())
-    XCTAssertEqual(SpokenStatus.permission(read), "Enigma is waiting for you. Allow reading your chat with Mom?")
+                   "Enigma asks: Should I send this to 2 people in Trip? I'd be sending it as you, by iMessage.")
+    let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .anthropic, session: UUID())
+    XCTAssertEqual(read.ask.spoken, "Enigma asks: Can I read your chat with Mom? I'd be sending what I read to Anthropic.")
+    // A model's own words can quote a message, so they are on the card but not said unasked.
     for permission in [ToolPermission.searchChats(query: "a secret"), .searchAfterMessages(query: "a secret"),
-                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret")] {
-      let said = SpokenStatus.permission(ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()))
+                       .placesAfterMessages(place: "a secret"), .weatherAfterMessages(place: "a secret"),
+                       .lookUpAfterFiles(.searchAfterMessages(query: "a secret"))] {
+      let said = ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()).ask.spoken
       XCTAssertFalse(said.contains("secret"), said)
     }
 
@@ -176,7 +177,29 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   func testAFailureHasRoomForItsWholeExplanation() {
     XCTAssertEqual(ChatRouteStatus(kind: .problem, text: "Long").lineLimit, 6)
-    XCTAssertEqual(ChatRouteStatus(kind: .ready, text: "Short").lineLimit, 2)
+    XCTAssertEqual(ChatRouteStatus(kind: .missing, text: "Short").lineLimit, 2)
+  }
+
+  /// The first model is usually still downloading when the first question is typed, in Auto.
+  func testAutoShowsAModelOnItsWayAndWhyItFailed() {
+    var context = ChatRouteStatus.Context(mode: .auto)
+    let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
+    context.modelOperation = download
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%")
+    context.state = .failed("No model is ready.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%", "The download is what a question waits for")
+    context.hasAutoCloud = true
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "No model is ready.", "The cloud's own error stays readable")
+    context.state = .streaming
+    XCTAssertNil(ChatRouteStatus.make(context), "A reply during a download shows the reply")
+
+    context = ChatRouteStatus.Context(mode: .auto)
+    context.modelFailure = "The download stopped."
+    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .problem, text: "The download stopped.", action: .chooseModel))
+    context.hasAutoCloud = true
+    XCTAssertNil(ChatRouteStatus.make(context), "The cloud can answer")
+    context.mode = .local
+    XCTAssertEqual(ChatRouteStatus.make(context)?.action, .chooseModel)
   }
 
   func testRouteIndicatorShowsWhereTheNextRequestRuns() {
@@ -292,67 +315,208 @@ final class EnigmaMainWindowTests: XCTestCase {
   // MARK: Mode and model menu
 
   @MainActor
-  func testModeAndModelMenuListsModesThenTheModelsThatModeUses() {
+  func testThePickerListsTheModesThenEveryModelWhateverTheMode() {
     var calls: [String] = []
     let actions = ModeAndModelMenu.Actions(
       chooseMode: { calls.append("mode \($0.rawValue)") }, selectLocalModel: { calls.append("local \($0)") },
-      selectCloudModel: { calls.append("cloud \($0)") }, findModel: { calls.append("find") },
-      importModel: { calls.append("import") }, openSettings: { calls.append("settings") })
+      selectCloudModel: { calls.append("\($0.rawValue) \($1)") }, findModel: { calls.append("find") },
+      openSettings: { calls.append("settings") })
     var menu = ModeAndModelMenu(
       mode: .local, isBusy: false, hasActiveRequest: false,
       localModels: [.init(id: "q", name: "Qwen3 8B", supportsVision: false),
                     .init(id: "g", name: "Gemma 4", supportsVision: true)],
       selectedLocalID: "q", cloudProvider: .claudeCode,
-      cloudModels: [.init(id: "sonnet", name: "Sonnet", supportsVision: true)], selectedCloudID: "sonnet")
+      clouds: [.init(provider: .chatGPT, models: [.init(id: "gpt", name: "GPT", supportsVision: true)]),
+               .init(provider: .claudeCode, models: [.init(id: "sonnet", name: "Sonnet", supportsVision: true),
+                                                     .init(id: "haiku", name: "Haiku", supportsVision: true)])],
+      selectedCloudID: "sonnet", autoCloudID: "sonnet")
+    func selected() -> [String] { menu.sections(actions).dropFirst().flatMap(\.items).filter(\.isSelected).map(\.title) }
     XCTAssertEqual(menu.label, "Qwen3 8B")
     var sections = menu.sections(actions)
-    XCTAssertEqual(sections.map(\.title), ["Mode", "On this Mac", nil])
+    XCTAssertEqual(sections.map(\.title), [nil, "On this Mac", CloudProviderID.chatGPT.displayName, CloudProviderID.claudeCode.displayName, nil])
+    XCTAssertEqual(sections.map(\.staysHere), [nil, true, false, false, nil])
     XCTAssertEqual(sections[0].items.map(\.title), ["Auto", "Local", "Cloud"])
     XCTAssertEqual(sections[0].items.map(\.isSelected), [false, true, false])
-    XCTAssertEqual(sections[1].items.map(\.detail), ["text only", "text + images"])
-    XCTAssertEqual(sections[1].items.map(\.isSelected), [true, false])
-    XCTAssertEqual(sections[2].items.map(\.title),
-                   ["Find a model for this Mac…", "Import a text GGUF…", "Manage models in Settings…"])
+    XCTAssertEqual(sections[0].items.map(\.glyphs), [[true, false], [true], [false]])
+    XCTAssertEqual(sections[1].items.map(\.detail), ["text only", nil], "Only what's news")
+    XCTAssertEqual(selected(), ["Qwen3 8B"])
+    XCTAssertEqual(ModeAndModelMenu.CloudChoice(id: "x", name: "X", supportsVision: true, isUnverified: true).detail,
+                   "typed by hand · unverified")
+    XCTAssertEqual(sections[4].items.map(\.title), ["Manage models…"])
+
+    // Picking a model also picks its mode, and its provider.
     sections[0].items[2].action()
     sections[1].items[1].action()
-    sections[2].items.forEach { $0.action() }
-    XCTAssertEqual(calls, ["mode cloud", "local g", "mode local", "find", "import", "settings"])
+    sections[2].items[0].action()
+    sections[4].items[0].action()
+    XCTAssertEqual(calls, ["mode cloud", "local g", "mode local", "chatgpt-codex gpt", "mode cloud", "settings"])
 
     menu.mode = .cloud
-    XCTAssertEqual(menu.label, "sonnet")
-    sections = menu.sections(actions)
-    XCTAssertEqual(sections.map(\.title), ["Mode", CloudProviderID.claudeCode.displayName, nil])
-    XCTAssertEqual(sections[2].items.map(\.title), ["Advanced settings…"])
-    calls = []
-    sections[1].items[0].action()
-    XCTAssertEqual(calls, ["cloud sonnet", "mode cloud"])
+    XCTAssertEqual(menu.label, "Sonnet", "Its name, not its ID")
+    XCTAssertEqual(selected(), ["Sonnet"])
+    menu.selectedCloudID = "typed-by-hand"
+    XCTAssertEqual(menu.sections(actions)[3].items.map(\.title), ["typed-by-hand", "Sonnet", "Haiku"], "In use, so it's listed")
+    menu.selectedCloudID = "sonnet"
 
     menu.mode = .auto
     menu.isBusy = true
     menu.hasActiveRequest = true
     XCTAssertEqual(menu.label, "Auto")
+    XCTAssertEqual(selected(), ["Qwen3 8B", "Sonnet"], "Both that Auto can use")
     sections = menu.sections(actions)
-    XCTAssertEqual(sections.map(\.title), ["Next request", "On this Mac", CloudProviderID.claudeCode.displayName, nil])
-    XCTAssertTrue(sections[0].items.allSatisfy(\.isEnabled), "The mode for the next request can change mid-reply")
-    XCTAssertTrue(sections[1...2].flatMap(\.items).allSatisfy(\.isEnabled), "A model picked mid-reply is for the next request (B21)")
-    // B20: in Auto, a model pick switches to that model's mode.
-    calls = []
-    sections[1].items[1].action()
-    sections[2].items[0].action()
-    XCTAssertEqual(calls, ["local g", "mode local", "cloud sonnet", "mode cloud"])
+    XCTAssertTrue(sections.dropLast().flatMap(\.items).allSatisfy(\.isEnabled), "A pick mid-reply is for the next request (B21)")
     menu.isManagingModels = true
     XCTAssertFalse(menu.sections(actions)[1].items.contains(where: \.isEnabled), "Local models still wait for a model install")
 
     menu = ModeAndModelMenu(mode: .auto, isBusy: false, hasActiveRequest: false, localModels: [], selectedLocalID: nil,
-                            cloudProvider: .chatGPT, cloudModels: [], selectedCloudID: "")
+                            cloudProvider: .chatGPT, clouds: [], selectedCloudID: "", autoCloudID: nil)
+    calls = []
     sections = menu.sections(actions)
-    XCTAssertEqual(sections[1].items.map(\.title), ["No installed models"])
-    XCTAssertEqual(sections[2].items.map(\.title), ["No discovered models"])
-    XCTAssertFalse(sections[1].items[0].isEnabled)
+    XCTAssertEqual(sections.map { $0.items.map(\.title) }, [["Auto", "Local", "Cloud"], ["Find a model for this Mac…"], ["Manage models…"]])
+    sections[1].items[0].action()
+    XCTAssertEqual(calls, ["find"])
     menu.mode = .local
     XCTAssertEqual(menu.label, "Choose model")
     menu.mode = .cloud
     XCTAssertEqual(menu.label, "Choose cloud model")
+  }
+
+  @MainActor
+  func testThePickerSaysWhereTheWordsWouldGo() {
+    var menu = ModeAndModelMenu(
+      mode: .cloud, isBusy: false, hasActiveRequest: false, localModels: [.init(id: "q", name: "Qwen3 8B", supportsVision: false)],
+      selectedLocalID: "q", cloudProvider: .chatGPT, clouds: [.init(provider: .chatGPT, models: [])], selectedCloudID: "gpt", autoCloudID: "gpt")
+    func places() -> [String] { menu.header().places.map { ($0.staysHere ? "● " : "○ ") + $0.text } }
+    XCTAssertEqual(places(), ["● On this Mac first. Cloud only when needed.", "● Stays on this Mac.", "○ Sent to ChatGPT."])
+    menu.hasActiveRequest = true
+    XCTAssertEqual(places(), ["● On this Mac first, from your next message.", "● Stays on this Mac, from your next message.",
+                              "○ Sent to ChatGPT, from your next message."])
+    menu.hasActiveRequest = false
+    menu.cloudProvider = .free
+    menu.clouds.append(.init(provider: .free, models: []))
+    XCTAssertEqual(places().last, "○ Sent to \(CloudProviderID.free.recipientName).", "Google, not a pool's name")
+    menu.autoCloudID = nil
+    XCTAssertEqual(places().first, "● On this Mac. Auto isn’t using the cloud.", "It is connected")
+    menu.cloudProvider = .anthropic
+    XCTAssertEqual(places().last, "○ Anthropic isn’t connected. Pick a model below.")
+    menu.clouds = []
+    XCTAssertEqual(places().first, "● On this Mac. Cloud isn’t connected.")
+    menu.localModels = []
+    XCTAssertEqual(places(), ["● Needs a model or a cloud connection first.", "● Stays on this Mac. Needs a model first.",
+                              "○ Needs a cloud connection first."])
+    menu.cloudProvider = .chatGPT
+    menu.clouds = [.init(provider: .chatGPT, models: [])]
+    menu.autoCloudID = "gpt"
+    XCTAssertEqual(places().first, "○ Sent to ChatGPT. No model on this Mac yet.")
+  }
+
+  /// ⌘K, Return: the model in use isn't chosen again, which would load it again or forget it was typed.
+  @MainActor
+  func testChoosingTheModelInUseChangesNothing() throws {
+    var calls: [String] = []
+    let actions = ModeAndModelMenu.Actions(
+      chooseMode: { calls.append($0.rawValue) }, selectLocalModel: { calls.append($0) },
+      selectCloudModel: { calls.append("\($0.rawValue) \($1)") }, findModel: {}, openSettings: {})
+    func pick(_ title: String, _ mode: ChatMode) throws -> [String] {
+      let menu = ModeAndModelMenu(
+        mode: mode, isBusy: false, hasActiveRequest: false,
+        localModels: [.init(id: "q", name: "Qwen", supportsVision: true), .init(id: "g", name: "Gemma", supportsVision: true)],
+        selectedLocalID: "q", cloudProvider: .openAI,
+        clouds: [.init(provider: .openAI, models: [.init(id: "one", name: "One", supportsVision: true),
+                                                   .init(id: "two", name: "Two", supportsVision: true)])],
+        selectedCloudID: "one", autoCloudID: nil)
+      XCTAssertEqual(menu.label, mode == .cloud ? "One" : "Qwen", "Its name, not its ID")
+      calls = []
+      try XCTUnwrap(menu.sections(actions).flatMap(\.items).first { $0.title == title }).action()
+      return calls
+    }
+    XCTAssertEqual(try pick("Qwen", .local), ["local"])
+    XCTAssertEqual(try pick("Gemma", .local), ["g", "local"])
+    XCTAssertEqual(try pick("One", .cloud), ["cloud"])
+    XCTAssertEqual(try pick("Two", .cloud), ["openai two", "cloud"])
+  }
+
+  @MainActor
+  func testThePickerFiltersByModelAndHeading() {
+    let groups = [EnigmaMenuSection("On this Mac", items: ["Qwen3 8B", "Gemma 4 12B"].map { EnigmaMenuItem(id: $0, title: $0) {} }),
+                  EnigmaMenuSection("Gemini", items: ["Gemini 3.8 Flash"].map { EnigmaMenuItem(id: $0, title: $0) {} })]
+    func titles(_ query: String) -> [String] { EnigmaPickerList.matching(query, in: groups).flatMap(\.items).map(\.title) }
+    XCTAssertEqual(titles("gem"), ["Gemma 4 12B", "Gemini 3.8 Flash"])
+    XCTAssertEqual(titles("8B "), ["Qwen3 8B"])
+    XCTAssertEqual(titles("mac gem"), ["Gemma 4 12B"], "Every word, in the name or its heading")
+    XCTAssertEqual(titles("llama"), [])
+    XCTAssertEqual(titles(" "), ["Qwen3 8B", "Gemma 4 12B", "Gemini 3.8 Flash"])
+  }
+
+  @MainActor
+  func testOnlyOneCharacterShowsWhileThePickerIsOpen() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    let character = fixture.character
+    try await waitForUI("the character on the main page", in: host.view) {
+      character.activeSlot == MainWindowCharacter.mainSlot && character.isPresent
+    }
+    let slot = try XCTUnwrap(character.model.slot?.center)
+    try await holdCharacter(character, at: slot, in: host.view)
+    let radius = character.model.bodyRadius
+    XCTAssertEqual(try characterBodyPixels(host.capture(), around: slot, bodyRadius: radius), 2)
+    NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
+    try await waitForUI("only its outline", in: host.view) {
+      host.shows("Picker question") && (try? characterBodyPixels(host.capture(), around: slot, bodyRadius: radius)) == 0
+    }
+    NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
+    try await waitForUI("the character back", in: host.view) {
+      !host.shows("Picker question") && (try? characterBodyPixels(host.capture(), around: slot, bodyRadius: radius)) == 2
+    }
+  }
+
+  @MainActor
+  func testThePickerIsWorkedFromTheKeyboard() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    var spoken: [String] = []
+    SpokenStatus.onAnnounce = { spoken.append($0) }
+    addTeardownBlock { @MainActor in SpokenStatus.onAnnounce = nil }
+    let window = host.window
+    func press(_ characters: String, _ keyCode: UInt16 = 0) throws {
+      for type: NSEvent.EventType in [.keyDown, .keyUp] {
+        window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+      }
+    }
+    func open() async throws {
+      NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
+      try await waitForUI("the picker", in: host.view) { host.shows("Picker question") }
+      try await waitForOpenMenuToTakeFocus(in: host.view)
+    }
+    try await waitForUI("the local route", in: host.view) { host.shows("Route ● local") }
+    try await open()
+    XCTAssertTrue(spoken.contains { $0.hasPrefix("Who should answer? Stays on this Mac. Fixture 8B, On this Mac, ") }, "\(spoken)")
+    // Typing finds a model, and Escape clears it before it closes.
+    try press("8", 28)
+    try press("b", 11)
+    try await waitForUI("what was typed", in: host.view) { host.shows("Picker query 8b") && host.shows("Menu item Fixture 8B") }
+    try press("z", 6)
+    try await waitForUI("no match", in: host.view) { host.shows("No models match") && !host.shows("Menu item Fixture 8B") }
+    XCTAssertEqual(spoken.last, "No models match")
+    try press("\u{7F}", 51)
+    try await waitForUI("one letter less", in: host.view) { host.shows("Picker query 8b") && host.shows("Menu item Fixture 8B") }
+    XCTAssertTrue(EnigmaMenuPresenter.dismissOpenMenu(in: window))
+    try await waitForUI("the question again", in: host.view) { host.shows("Picker question") && host.shows("Menu item Auto") }
+    // Up from the model in use are the modes, whose line says where the words would go.
+    try press("\u{F700}", 126)
+    try press("\u{F703}", 124)
+    try await waitForUI("what Cloud would mean", in: host.view) { host.shows("Picker place Needs a cloud connection first.") }
+    XCTAssertTrue(EnigmaMenuPresenter.dismissOpenMenu(in: window))
+    try await waitForUI("the picker closed", in: host.view) { !host.shows("Picker question") && window.firstResponder is SlashCommandTextView }
+    // A number picks a mode.
+    try await open()
+    try await waitForUI("Local still, as looking changes nothing", in: host.view) { host.shows("Picker place Stays on this Mac.") }
+    try press("1", 18)
+    try await waitForUI("the picker closed by its number", in: host.view) { !host.shows("Picker question") && window.firstResponder is SlashCommandTextView }
+    try await open()
+    try await waitForUI("Auto chosen", in: host.view) { host.shows("Picker place On this Mac. Cloud isn’t connected.") }
   }
 
   // MARK: Examples and layout
@@ -417,15 +581,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(Shortcut("", "⌘ twice").compactKeys, "⌘ twice")
     XCTAssertEqual(Shortcut("", "Tab / Return").compactKeys, "Tab / Return")
     XCTAssertEqual(Shortcut("", "⌘ .").compactKeys, "⌘.")
-    XCTAssertEqual(KeyboardShortcutsHelp.selectionChat(modifier: .command).keys, "⌘ twice")
-    XCTAssertTrue(KeyboardShortcutsHelp.panel.contains(Shortcut("Open or close Mode & Model", "⌘ K")))
     XCTAssertTrue(KeyboardShortcutsHelp.commandsNote().contains("remain highlighted"))
-    XCTAssertTrue(KeyboardShortcutsHelp.selectionKeyNote.contains("Dictation"))
-    XCTAssertTrue(KeyboardShortcutsHelp.selectionKeyNote.contains("JetBrains"))
     XCTAssertTrue(KeyboardShortcutsHelp.showOrHideNote.contains("release"))
-    let panelKeys = KeyboardShortcutsHelp.panel.map(\.keys)
-    XCTAssertTrue(["⌃ ⌘ S", "⌘ O", "⇧ ⌘ A"].allSatisfy(panelKeys.contains))
-    XCTAssertFalse(panelKeys.contains("⇧ ⌘ H") || panelKeys.contains("⌃ twice"))
+    XCTAssertTrue(KeyboardShortcutsHelp.field.contains(Shortcut("Insert a new line", "⇧ Return")))
   }
 
   /// Help and Settings name the selection chat and web search as the
@@ -681,6 +839,37 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     fixture.updater.backendSessionEnded()
     try await waitForUI("Update available gone", in: host.view) { !host.shows("Update available") }
+
+    // A downloaded one says that it restarts Enigma.
+    var installs = 0
+    fixture.updater.backendUpdateReady(version: "0.10.1") { installs += 1 }
+    try await waitForUI("Restart to update", in: host.view) { host.shows("Restart to update") }
+    try await clickTestControl("Restart to update", in: host.view)
+    XCTAssertEqual(installs, 1)
+    host.window.orderOut(nil)
+  }
+
+  /// The other chats can't be opened while a reply runs, and look it.
+  @MainActor
+  func testOtherChatsAreDisabledDuringAReply() async throws {
+    let fixture = try await Fixture(test: self, sessions: [Fixture.savedSession("Earlier chat")])
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    func isEnabled() -> Bool? {
+      func find(_ view: NSView) -> TestControlMarker.Marker? {
+        if let marker = view as? TestControlMarker.Marker, marker.identifier?.rawValue == "Recent Earlier chat" { return marker }
+        return view.subviews.lazy.compactMap(find).first
+      }
+      return find(host.view)?.isEnabled
+    }
+    try await waitForUI("the sidebar's recent chat", in: host.view) { isEnabled() == true }
+    XCTAssertNil(fixture.chat.chatSwitchBlock)
+    fixture.engine.holdPreparation()
+    fixture.chat.submit("Hello")
+    try await waitForUI("the row disabled", in: host.view) { isEnabled() == false }
+    XCTAssertEqual(fixture.chat.chatSwitchBlock, "Stop the reply to switch chats")
+    fixture.engine.releasePreparation()
+    await fixture.chat.stopStreaming()?.value
+    try await waitForUI("the row enabled again", in: host.view) { isEnabled() == true }
     host.window.orderOut(nil)
   }
 
@@ -1439,6 +1628,21 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(tour.stepIndex, 0, "The old reply's finish didn't take a step here")
   }
 
+  /// Approving when nothing waits, as when the example couldn't start, still finishes the stop.
+  @MainActor
+  func testApprovingWithNothingPendingFinishesTheStep() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1280 + GuidedTourPlacement.railWidth, height: 860), test: self)
+    let tour = GuidedTour.shared
+    addTeardownBlock { @MainActor in tour.end() }
+    tour.go(try XCTUnwrap(GuidedTour.Stop.allCases.first { $0.steps.last?.kind == .approve }))
+    while let step = tour.currentStep, step.kind != .approve { tour.stepFinished() }
+    XCTAssertEqual(tour.beat, .ready)
+    try await Task.sleep(for: .milliseconds(300))
+    tour.press()
+    try await waitForUI("the stop finished", in: host.view) { tour.beat == .finished }
+  }
+
   /// A reply left during its last phase stays stopped: the chat is still free
   /// a moment later, not taken back by the reply waking up.
   @MainActor
@@ -1763,27 +1967,117 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(publishes, 0, "Keys, pointer moves, and attention don't redraw a character that isn't drawn")
   }
 
+  /// The keys beside a sidebar row are the ones Settings → Shortcuts has now.
   @MainActor
-  func testChoosingAGGUFFromTheMainPageOpensTheImporterAction() async throws {
+  func testSidebarRowsShowTheChosenShortcut() async throws {
+    let store = ShortcutStore.shared, newChat = ShortcutAction.panel(.newChat)
+    store.reset(newChat)
+    defer { store.reset(newChat) }
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the sidebar", in: host.view) { host.shows("New chat") }
+    func row() throws -> Data {
+      let marker = try XCTUnwrap(Host.marker("New chat", in: host.view))
+      let image = try XCTUnwrap(host.capture().cgImage), scale = CGFloat(image.width) / host.view.bounds.width
+      var frame = marker.convert(marker.bounds, to: host.view)
+      if !host.view.isFlipped { frame.origin.y = host.view.bounds.height - frame.maxY }
+      let crop = frame.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+      return try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(image.cropping(to: crop))).representation(using: .png, properties: [:]))
+    }
+    let before = try row()
+    store.set(.keys("j", [.control, .command], keyCode: 38), for: newChat)
+    try await waitForUI("the new keys", in: host.view) { (try? row()).map { $0 != before } == true }
+    store.reset(newChat)
+    try await waitForUI("⌘N again", in: host.view) { (try? row()) == before }
+  }
+
+  @MainActor
+  func testChoosingAModelFromTheMainPageOpensTheModelSheet() async throws {
     let fixture = try await Fixture(test: self, model: nil)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await clickTestControl("Routing mode: Local", in: host.view)
     try await waitForUI("the missing-model status and its action", in: host.view) {
-      host.shows("A local GGUF model is required.") && host.shows("Choose a GGUF model…")
+      host.shows("Choose a model to chat on this Mac.") && host.shows("Choose a model…")
     }
     XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
 
-    try await clickTestControl("Choose a GGUF model…", in: host.view)
-    func importer() -> NSSavePanel? {
-      (host.window.attachedSheet as? NSSavePanel)
-        ?? NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible }
+    try await clickTestControl("Choose a model…", in: host.view)
+    try await waitForUI("the model sheet, which recommends one", in: host.view) {
+      fixture.advisor.isOnboardingPresented && host.window.attachedSheet != nil
     }
-    try await waitForUI("the GGUF importer", in: host.view) { importer() != nil }
-    let panel = try XCTUnwrap(importer())
-    XCTAssertTrue(panel is NSOpenPanel, "Choosing a model opens the file importer")
-    panel.cancel(nil)
-    try await waitForUI("the importer to close", in: host.view) { importer() == nil }
-    XCTAssertNil(fixture.chat.installedModel, "Cancelling installs nothing")
+    XCTAssertFalse(host.window.attachedSheet is NSSavePanel, "Not a file picker: a new person has no model file")
+    fixture.advisor.dismissOnboarding()
+    try await waitForUI("the sheet to close", in: host.view) { host.window.attachedSheet == nil }
+    XCTAssertNil(fixture.chat.installedModel, "Closing installs nothing")
+  }
+
+  @MainActor
+  func testAReplyEndingLeavesTheFieldBeingTypedInFocused() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "Hello there"
+    try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "Hello there" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("a running request", in: host.view) { fixture.chat.activeRequest != nil && host.shows("Stop response") }
+    let editor = try XCTUnwrap(composerEditor(in: host.view))
+    host.window.makeFirstResponder(editor)
+    editor.insertText("Next question", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    try await waitForUI("the next draft", in: host.view) { fixture.screen.draft == "Next question" }
+    editor.submit?()
+    try await waitForUI("it queued", in: host.view) { !fixture.chat.messageQueue.isEmpty }
+    let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 80, height: 20))
+    host.view.addSubview(other)
+    try await waitForUI("the composer to let go", in: host.view) {
+      host.window.makeFirstResponder(other)
+      return host.window.firstResponder === other
+    }
+    // The binding follows the field on the next turn.
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(host.window.firstResponder === other)
+    await fixture.chat.stopStreaming()?.value
+    try await waitForUI("the reply ended", in: host.view) { !fixture.chat.isBusy && !host.shows("Stop response") }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertTrue(host.window.firstResponder === other, "Typing goes on in the field that had it")
+    // Another window in front changes nothing: the chat's window keeps its own focus.
+    host.window.resignKey()
+    fixture.chat.sendQueuedMessageNow(id: try XCTUnwrap(fixture.chat.messageQueue.messages.first?.id))
+    try await waitForUI("the queued message running", in: host.view) { fixture.engine.requestCount == 2 && fixture.chat.isBusy }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertTrue(host.window.firstResponder === other, "nor does the queued message starting")
+  }
+
+  @MainActor
+  func testTheUploadsOffCardOpensTheScreenSettings() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    await fixture.screen.attach(imageData: try ScreenCaptureTests.png())
+    fixture.screen.updateDecision(.needsCloudPermission)
+    let opened = expectation(forNotification: .settingsRequested, object: nil) {
+      ($0.object as? SettingsView.SettingsDestination) == .screen
+    }
+    try await clickTestControl("Open Screen Settings", in: host.view)
+    await fulfillment(of: [opened], timeout: 3)
+  }
+
+  @MainActor
+  func testSendingOnlyACommandAsksForTheQuestion() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "/think "
+    try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "/think " }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("what's missing", in: host.view) {
+      fixture.chat.appleMessages.issue?.message == ComposerSubmission.needsPromptMessage
+    }
+    XCTAssertEqual(fixture.screen.draft, "/think ", "The draft stays")
+    XCTAssertEqual(fixture.engine.requestCount, 0)
+    fixture.screen.draft = "/think Why is the sky blue?"
+    try await waitForUI("the question", in: host.view) { composerEditor(in: host.view)?.string == "/think Why is the sky blue?" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("the request", in: host.view) { fixture.engine.requestCount == 1 }
+    XCTAssertNil(fixture.chat.appleMessages.issue, "The hint goes with the send it asked for")
   }
 
   @MainActor
@@ -2031,23 +2325,21 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testMenuThatDoesNotFitShowsThereIsMoreAndReachesItsLastRow() async throws {
     let fixture = try await Fixture(test: self)
-    let host = Host(fixture, size: CGSize(width: 1000, height: 560), test: self)
+    try fixture.credentials.setAPIKey("test-key", for: .gemini)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 320), test: self)
     try await clickTestControl("Routing mode: Auto", in: host.view)
     try await clickTestControl("Mode and model", in: host.view)
     try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Auto") }
     try await waitForUI("a menu cut short saying there's more", in: host.view) { host.shows("Menu has more rows") }
-    // The keyboard reaches the last row, scrolling it into view.
+    // The keyboard reaches the last model, up past the footer from the modes, scrolling it into view.
     try await waitForOpenMenuToTakeFocus(in: host.view)
     let window = host.window
-    for _ in 0..<12 {
+    for _ in 0..<2 {
       for type: NSEvent.EventType in [.keyDown, .keyUp] {
         window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-          characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125)))
+          characters: "\u{F700}", charactersIgnoringModifiers: "\u{F700}", isARepeat: false, keyCode: 126)))
       }
-    }
-    try await waitForUI("the last row in view", in: host.view) {
-      host.shows("Menu item Manage models in Settings…")
     }
     try await waitForUI("the more-rows strip gone at the end", in: host.view) { !host.shows("Menu has more rows") }
   }
@@ -2156,7 +2448,7 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     try await clickTestControl("Routing mode: Auto", in: host.view)
     NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
-    try await snapshot("mode-palette", host, fixture) { host.shows("Menu item Auto") && host.shows("Menu item No discovered models") }
+    try await snapshot("mode-palette", host, fixture) { host.shows("Menu item Auto") && host.shows("Menu item Manage models…") }
     NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
     try await waitForUI("palette closed", in: host.view) { !host.shows("Menu item Auto") }
 
@@ -2197,8 +2489,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     try EnigmaSnapshot.save("top-bar-update-available", size: CGSize(width: 480, height: EnigmaTopBar.height * 2)) {
       VStack(spacing: 0) {
-        EnigmaTopBar(sidebarActions: nil, whatsNew: nil, update: {})
-        EnigmaTopBar(sidebarActions: actions, whatsNew: (label: "What's new", open: {}), update: {})
+        EnigmaTopBar(sidebarActions: nil, whatsNew: nil, update: (PendingUpdate(version: "0.14.0", stage: .available), {}))
+        EnigmaTopBar(sidebarActions: actions, whatsNew: (label: "What's new", open: {}),
+                     update: (PendingUpdate(version: "0.14.0", stage: .readyToInstall), {}))
       }
     }
   }
@@ -2295,6 +2588,7 @@ extension EnigmaMainWindowTests {
     let files: FileModeCoordinator
     let picker: MainWindowTestPicker
     let screen: ScreenComposerCoordinator
+    let credentials = ScreenTestCredentialStore()
     let cloud: CloudSettingsModel
     let search: WebSearchSettings
     let advisor: LocalModelAdvisor
@@ -2367,12 +2661,12 @@ extension EnigmaMainWindowTests {
           pastes.automatic.append(automatic)
           return true
         },
-        files: files, toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
+        files: files, appleMessages: MessagesCoordinator(defaults: defaults),
+        toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
         messagesAccess: messagesAccess, fileInference: toolInference, visionEngine: engine,
         searchSettings: searchKey == nil ? nil : search, sessionStore: store, nativeToolsEnabled: nativeToolsEnabled)
       self.chat = chat
       await chat.refreshInstalledModel()
-      let credentials = ScreenTestCredentialStore()
       cloud = CloudSettingsModel(credentialStore: credentials,
         catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),
         preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false },
@@ -2381,6 +2675,7 @@ extension EnigmaMainWindowTests {
       setup = WelcomeSetup(defaults: defaults)
       start = StartPreferences(defaults: defaults)
       appearance = EnigmaAppearancePreference(defaults: defaults)
+      // System would follow the appearance of the Mac the tests run on.
       appearance.appearance = .paper
       let root = root
       test.addTeardownBlock { @MainActor in
@@ -2786,7 +3081,9 @@ extension EnigmaMainWindowTests {
     try await send("/compact ", in: host, editor: editor, fixture: fixture)
     try await waitForUI("summarizing", in: host.view) {
       fixture.chat.activity?.status == "Summarizing earlier messages…" && fixture.engine.requestCount == 1
+        && host.shows("Route status Summarizing earlier messages… · on this Mac")
     }
+    XCTAssertTrue(host.shows("Reply meta"), "The last reply isn't the one being written")
     XCTAssertEqual(fixture.screen.draft, "", "The command is used up")
     let request = try XCTUnwrap(fixture.engine.lastRequest)
     XCTAssertEqual(request.messages.count, 1)

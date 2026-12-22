@@ -38,11 +38,11 @@ appear in:
   **Skip local models** to use the cloud only. A model you picked earlier stays
   in the list even if a performance check changes the roles. See
   [Welcome-and-Settings.md](Welcome-and-Settings.md).
-- **The composer's mode and model menu** (also opened with ⌘K). In Auto and
-  Local it lists installed models under **On this Mac**, marked **text +
-  images** or **text only**, plus **Find a model for this Mac…** (a sheet with
-  the same three roles), **Import a text GGUF…** and **Manage models in
-  Settings…**.
+- **The composer's mode and model menu** (also opened with ⌘K). It lists
+  installed models under **On this Mac**, marked **text only** when they can't
+  read images. With none installed it offers **Find a model for this Mac…** (a
+  sheet with the same three roles). **Manage models…** opens Settings, where you
+  can also import a text GGUF.
 - **Settings → On this Mac**, described below.
 
 One selected model handles local chat, screenshots and search answers. Every
@@ -97,6 +97,22 @@ seconds, not the whole transfer. Without a network Enigma shows **waiting to
 try again…** and keeps trying for about 27 minutes. If it gives up, or if you
 quit Enigma, what has been downloaded stays for 7 days and installing the same
 model again goes on from there. **Cancel** deletes it.
+
+An update downloads only what changed. A model or projector file that is already
+installed, in the same package or another one, is copied and checked instead, so
+after a runtime update **Update** fetches about 12 MB. Updating a model you aren't
+using leaves the selected one selected and skips the performance check.
+
+On a phone's hotspot or in Low Data Mode, Enigma asks once before a download of
+100 MB or more and says how big it is. When only disk space rules out a better model than the
+Recommended one, or an update to it, a line under **For this Mac** names it and says
+how much to free.
+
+If Enigma can't read its list of installed models, it says so and offers **Start a
+new list**, which keeps the old list beside the new one. It never does that by
+itself, and downloads nothing until then. One record it can't read, from a newer
+version for example, is left out of the list and
+kept as it is until the same model is installed again.
 
 A connection that crawls while the network could do better is replaced by a new
 one, at most every two minutes, and no more once two in a row haven't helped.
@@ -476,8 +492,9 @@ minimum Mac memory is its estimate.
 1. **Unsupported**: an architecture, chat template, quantization, context or
    runtime build the app hasn't reviewed; a Mac with Metal but without Apple
    unified memory; or a largest tensor above Metal's maximum buffer size.
-2. **Insufficient disk space**: less free space than twice the download plus
-   2 GiB, unless the package is already installed.
+2. **Insufficient disk space**: less free space than what is left to download
+   plus 2 GiB (`LocalModelSelector.requiredDisk`), unless the current package is
+   already installed. An update needs room like any other download.
 3. **Insufficient memory**: an estimate (or measured peak) above the budget.
    Compatible packages may still be installed with the memory warning.
 4. **May be slow**: under 8 tokens per second or over 5 seconds to first token.
@@ -524,13 +541,16 @@ minimum Mac memory is its estimate.
 ### Install transaction
 
 `LocalModelCatalog.download` re-checks the assessment and requires free space of
-twice the total download plus 2 GiB, less what an earlier attempt left. It
+what it still has to download plus 2 GiB. A file that an installed package shares
+is copied into the staging folder and checked like a download
+(`LocalModelInstallationStore.installedFile(matching:)`); on APFS that takes no
+space. A copy that doesn't match is downloaded. It
 downloads and unpacks the runtime in a staging folder (`.download-<UUID>`), then
 downloads the model and projector to `.partial-<SHA-256>` in the Models folder
 (`PartialDownload`). They move into the staging folder, and the runtime out of it,
 only when the install is about to commit. Each transfer stops as soon as it exceeds
-its expected size, then checks the exact size and SHA-256. Free space is checked
-again before installing.
+its expected size, then checks the exact size and SHA-256. Installing only moves
+the files, so the check just before it asks for no more than 1 GiB free.
 
 Transfers (`ResumableArtifactTransfer`, `ResumableArtifactTransfer.swift`)
 append a data task's bytes to the staging file. After a transient failure, it
@@ -593,19 +613,30 @@ CDN, not by the offline tests.
   stays inside its folder, no link escapes it, and `llama-server --help` lists
   `--mmproj` and `--offline`.
 
-`LocalModelInstallationStore` copies files under fresh names (`model-<id>.gguf`,
-`mmproj-<id>.gguf`) and commits by atomically writing its library metadata.
+`LocalModelInstallationStore` puts files under fresh names (`model-<id>.gguf`,
+`mmproj-<id>.gguf`) and commits by atomically writing its library metadata. A
+download is moved, and moved back if the install fails; an import is copied,
+without holding the library, because a copy from another drive can take minutes.
 Cancellation is checked between steps; anything uncommitted is removed and the
 previous model, selection and bytes stay intact. A same-ID update retires only
 the replaced package's own files, never files shared with another record.
 Deletion moves files aside first and restores them if the metadata write fails.
+Records are read one by one, and one that can't be read is written back unchanged.
+The projector and the package's own runtime are looked for beside the model, so a
+home folder with another name doesn't lose them.
+
+Time Machine skips staging folders, partial files and catalogue packages, which can
+be downloaded again. The library and imported models are backed up. An import must
+start like a GGUF file, and its ID starts with `import:`, so a file with a catalogue
+model's name doesn't replace that package.
 Models live in `~/Library/Application Support/AI Spotlight/Models`; the folder
 name is kept so existing installs carry over.
 
 ### Runtimes
 
 Catalogue packages run in `llama-server` from llama.cpp build b11734
-(`LocalVisionRuntime`), launched on loopback with the model, projector,
+(`LocalVisionRuntime`), launched on loopback with a random key, passed in its
+environment so ordinary process listings don't show it, and with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
 `--no-context-shift`, `--cache-ram 0`, `--ctx-checkpoints 2`, `--reasoning-budget -1` and `--fit off`.
 The checkpoints are copies of a sliding-window or hybrid model's memory, which let
@@ -734,7 +765,7 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
   apps use memory, and an over-budget install may swap or fail to load. Newer
   chips are underestimated for prompt speed until measured.
 - A runtime update changes every catalogue package's revision, so installed
-  packages offer **Update** once, which downloads the package again. The
+  packages offer **Update** once, which downloads the new runtime. The
   installed copy stays usable under **On this Mac** until then. Packages no
   longer in the catalogue never get that update and keep their old runtime,
   including its Gemma screenshot-OCR bug.

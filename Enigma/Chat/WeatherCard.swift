@@ -48,9 +48,18 @@ struct WeatherCardView: View {
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(model.place)
-        .font(EnigmaTypography.ui(15, weight: .semibold))
-        .tracking(-0.15)
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text(model.place)
+          .font(EnigmaTypography.ui(15, weight: .semibold))
+          .tracking(-0.15)
+          .layoutPriority(1)
+        if let region = model.region {
+          Text(region)
+            .font(EnigmaTypography.ui(12))
+            .opacity(0.8)
+        }
+      }
+      .lineLimit(1)
       Text(model.caption)
         .font(EnigmaTypography.mono(11))
         .opacity(0.8)

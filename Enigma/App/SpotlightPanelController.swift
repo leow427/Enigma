@@ -52,14 +52,14 @@ struct PanelSizeStore {
 
 /// How the compact panel moves into the window once its chat opens there:
 /// from wherever the panel is to the window's normal frame, on the
-/// `EnigmaMotion.screenChange` spring.
+/// `EnigmaMotion.panelToWindow` spring.
 enum SelectionPanelMotion {
   /// The panel's size when it opens, before its content reports its height.
   static let composerSize = NSSize(width: 720, height: 92)
 
   /// A spring's progress from 0 to 1 after `time` seconds, starting at rest,
   /// in the response and damping terms SwiftUI uses.
-  static func springProgress(at time: Double, spring: EnigmaSpring = EnigmaMotion.screenChange) -> Double {
+  static func springProgress(at time: Double, spring: EnigmaSpring = EnigmaMotion.panelToWindow) -> Double {
     guard time > 0 else { return 0 }
     let stiffness = 2 * Double.pi / spring.response
     let damping = min(spring.dampingFraction, 0.999)
@@ -70,7 +70,7 @@ enum SelectionPanelMotion {
 
   /// How long the spring takes to come, and stay, within a thousandth of
   /// its target, so the jump to the target at the end can't be seen.
-  static func settlingDuration(_ spring: EnigmaSpring = EnigmaMotion.screenChange) -> Double {
+  static func settlingDuration(_ spring: EnigmaSpring = EnigmaMotion.panelToWindow) -> Double {
     let step = 0.001
     var time = 0.0
     var settled = 0.0
@@ -132,14 +132,24 @@ struct ChatReturnState: Equatable {
 }
 
 extension ChatReturnState {
+  /// What restarting for an update would lose.
+  @MainActor static func unfinishedWork(chat: LocalChatViewModel, screen: ScreenComposerCoordinator?) -> UnfinishedWork {
+    UnfinishedWork(isReplying: chat.isWritingReply, isInstallingModel: chat.isInstallingModel,
+                   isTemporaryChat: chat.isTemporaryChat && !chat.messages.isEmpty,
+                   hasUnsentMessage: hasDraft(screen) || screen?.heldDraft != nil || !chat.messageQueue.isEmpty)
+  }
+
+  @MainActor private static func hasDraft(_ screen: ScreenComposerCoordinator?) -> Bool {
+    screen.map { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.attachment != nil } ?? false
+  }
+
   @MainActor init(chat: LocalChatViewModel, screen: ScreenComposerCoordinator?) {
     if let session = chat.selectedSession, !session.messages.isEmpty {
       lastUsedAt = max(session.lastActivityAt, chat.lastRequestActivityAt ?? .distantPast)
     }
-    let hasDraft = screen.map { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.attachment != nil } ?? false
     var awaitsCodex = false
     if case .cloudRequired = chat.files.protectedWrite { awaitsCodex = true }
-    hasUnsentWork = hasDraft || !chat.messageQueue.isEmpty || chat.files.selection != nil
+    hasUnsentWork = Self.hasDraft(screen) || !chat.messageQueue.isEmpty || chat.files.selection != nil
       || chat.hasPendingSelectionRevision || awaitsCodex
     isBusy = chat.isBusy
   }
@@ -199,7 +209,10 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private var captureHiddenWindows: [NSWindow] = []
   private let now: @MainActor () -> Date
   private let chatState: @MainActor () -> ChatReturnState
-  private let captureSelection: @MainActor () async -> SelectionCapture
+  private let readUnfinishedWork: @MainActor () -> UnfinishedWork
+  var unfinishedWork: UnfinishedWork { readUnfinishedWork() }
+  private let captureSelection: @MainActor (_ isSummon: Bool) async -> SelectionCapture
+  private let activeVisibleFrame: @MainActor () -> NSRect?
   /// When the user last hid the panel, for `ChatReturnPolicy`; nil while it's shown.
   private(set) var hiddenAt: Date?
   var isVisible: Bool { panel.isVisible && !isCapturingScreen }
@@ -215,15 +228,25 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     visibleFrame: @escaping @MainActor (NSWindow) -> NSRect? = { $0.screen?.visibleFrame },
     now: @escaping @MainActor () -> Date = { .now },
     chatState: (@MainActor () -> ChatReturnState)? = nil,
-    captureSelection: @escaping @MainActor () async -> SelectionCapture = { await SelectionContextService.shared.capture() }
+    // Summoned with the open chat's text still selected, Enigma comes back to that chat.
+    captureSelection: @escaping @MainActor (_ returnsToChat: Bool) async -> SelectionCapture = { returnsToChat in
+      let open = returnsToChat ? LocalChatViewModel.shared.attachedContexts.map(\.id) : []
+      return await SelectionContextService.shared.capture(openContextIDs: Set(open))
+    },
+    activeVisibleFrame: @escaping @MainActor () -> NSRect? = {
+      let pointer = NSEvent.mouseLocation
+      return (NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main)?.visibleFrame
+    }
   ) {
     self.captureSelection = captureSelection
+    self.activeVisibleFrame = activeVisibleFrame
     self.sizeStore = sizeStore
     self.now = now
     // The window's own composer, so its unsent draft counts. Content given
     // by a test brings its own state.
     let screen = contentView == nil ? ScreenComposerCoordinator() : nil
     self.chatState = chatState ?? { ChatReturnState(chat: .shared, screen: screen) }
+    readUnfinishedWork = { ChatReturnState.unfinishedWork(chat: .shared, screen: screen) }
     self.reduceMotion = reduceMotion
     self.visibleFrame = visibleFrame
     panel = SpotlightPanel(
@@ -242,7 +265,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     panel.isFloatingPanel = true
     panel.level = .floating
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-    panel.animationBehavior = .utilityWindow
+    // It opens and hides at once: a key pressed many times a day shouldn't wait for the system's animation.
+    panel.animationBehavior = .none
     panel.backgroundColor = .clear
     panel.isOpaque = false
     panel.hasShadow = true
@@ -257,6 +281,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     NotificationCenter.default.addObserver(self, selector: #selector(beginScreenCapture), name: .screenCaptureBegan, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(endScreenCapture), name: .screenCaptureEnded, object: nil)
 
+    NotificationCenter.default.addObserver(self, selector: #selector(applicationHidden), name: NSApplication.didHideNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(beginSelectionReplacement), name: .selectionReplacementBegan, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(endSelectionReplacement(_:)), name: .selectionReplacementEnded, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(openSelectionChatInWindow), name: .selectionChatOpenInWindowRequested, object: nil)
@@ -340,15 +365,23 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     if GuidedTour.shared.stop == .selection { GuidedTour.shared.shortcutPressed(); return }
     guard !isCapturingScreen, selectionInvocation == nil else { return }
     let cursor = NSEvent.mouseLocation
-    let visible = (NSScreen.screens.first { NSMouseInRect(cursor, $0.frame, false) } ?? NSScreen.main)?.visibleFrame
+    let screens = NSScreen.screens
+    let pointerScreen = screens.first { NSMouseInRect(cursor, $0.frame, false) } ?? NSScreen.main
+    let visible = pointerScreen?.visibleFrame
+    // Away long enough for a new chat, the text still selected starts one, as new text would.
+    let returnsToChat = orElse != nil && !returnsToANewChat
     selectionInvocation = Task { [weak self, captureSelection] in
       let service = SelectionContextService.shared
-      let capture = await captureSelection()
+      let capture = await captureSelection(returnsToChat)
       guard let self else { return }
       defer { self.selectionInvocation = nil }
       guard !self.isCapturingScreen else { service.discardTarget(); return }
       if case .attached(let context) = capture {
-        self.presentSelectionContext(context, cursor: cursor, selection: service.selectionBounds(), visible: visible)
+        let selection = service.selectionBounds()
+        // Selected from the keyboard, the text can be on another display than the pointer.
+        let index = SelectionPanelPlacement.screen(of: selection, pointer: cursor, in: screens.map(\.frame))
+        self.presentSelectionContext(context, cursor: index == nil ? cursor : selection?.origin ?? cursor, selection: selection,
+                                     visible: index.map { screens[$0].visibleFrame } ?? visible)
         return
       }
       if let orElse { orElse(); return }
@@ -487,7 +520,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     isSelectionComposer = false
     selectionRestingTop = nil
     selectionAppliedFrame = nil
-    let frame = visibleFrame(panel).map { PanelSizeStore.centeredFrame(size: normal.size, in: $0) } ?? normal
+    let frame = visibleFrame(panel).map { PanelSizeStore.centeredFrame(size: chosenSize(for: normal.size), in: $0) } ?? normal
     NotificationCenter.default.post(name: .selectionChatOpenedInWindow, object: nil)
     move(to: frame)
     // A click on the pretend document's card leaves Return with
@@ -549,10 +582,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     let reduce = reduceMotion()
     if !panel.isVisible { panel.alphaValue = reduce ? 1 : 0 }
     hiddenAt = nil
-    let behavior = panel.animationBehavior
-    panel.animationBehavior = .none
     panel.orderFrontRegardless()
-    panel.animationBehavior = behavior
     panel.makeKey()
     NSAnimationContext.runAnimationGroup { context in
       context.duration = reduce ? 0 : duration
@@ -571,12 +601,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     }
   }
 
-  /// Off the screen without the system's own animation, back at full opacity for next time.
+  /// Off the screen, back at full opacity for next time.
   private func orderOutQuietly() {
-    let behavior = panel.animationBehavior
-    panel.animationBehavior = .none
     panel.orderOut(nil)
-    panel.animationBehavior = behavior
     panel.alphaValue = 1
   }
 
@@ -594,8 +621,16 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     selectionNormalFrame = nil
     isSelectionComposer = false
     panel.minSize = PanelSizeStore.minimumSize
-    panel.setFrame(frame, display: true)
+    // The window stays on the display the panel is on; the one it came from may even be gone.
+    let visible = visibleFrame(panel)
+    let restored = if let visible, !visible.intersects(frame) { PanelSizeStore.centeredFrame(size: frame.size, in: visible) } else { frame }
+    panel.setFrame(restored, display: true)
     NotificationCenter.default.post(name: .selectionPanelRestored, object: nil)
+  }
+
+  /// Whether showing the panel now starts a new chat.
+  private var returnsToANewChat: Bool {
+    !panel.isVisible && ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatState())
   }
 
   func show() {
@@ -603,7 +638,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // Back after more than five minutes away: a new chat, through the same
     // path as ⌘N, so a compact panel returns to the window too. Applied and
     // laid out before the panel is ordered front, so it opens on the new chat.
-    if !panel.isVisible, ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatState()) {
+    if returnsToANewChat {
       NotificationCenter.default.post(name: .newChatRequested, object: nil)
       panel.contentView?.layoutSubtreeIfNeeded()
     }
@@ -639,6 +674,11 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     panel.contentView?.needsLayout = true
     panel.contentView?.needsDisplay = true
     NotificationCenter.default.post(name: .panelPresented, object: nil)
+  }
+
+  /// ⌘H hides the whole app, which counts as hiding the panel.
+  @objc private func applicationHidden() {
+    if !isCapturingScreen, hiddenAt == nil { hide() }
   }
 
   func hide() {
@@ -705,7 +745,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       // On a screen too narrow for the page and its rail, the page narrows
       // on the window's spring instead of at once.
       if animates, let current = tour.pageWidth, abs(current - page) > 0.5 {
-        withAnimation(EnigmaMotion.screenChange.animation) { tour.pageWidth = page }
+        withAnimation(EnigmaMotion.panelToWindow.animation) { tour.pageWidth = page }
       } else {
         tour.pageWidth = page
       }
@@ -740,17 +780,18 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     GuidedTour.shared.pageWidth = panel.frame.width - GuidedTourPlacement.railWidth
   }
 
-  private func centerOnActiveDisplay() {
-    let mouseLocation = NSEvent.mouseLocation
-    let activeScreen = NSScreen.screens.first { screen in
-      NSMouseInRect(mouseLocation, screen.frame, false)
-    } ?? NSScreen.main
-    guard let visibleFrame = activeScreen?.visibleFrame else { return }
+  /// The window's size after it was cut to fit a small display.
+  private var cutSize: NSSize?
 
-    let centeredFrame = PanelSizeStore.centeredFrame(
-      size: panel.frame.size,
-      in: visibleFrame
-    )
+  /// The size last chosen, for a window still at the size it was cut to.
+  private func chosenSize(for size: NSSize) -> NSSize { size == cutSize ? sizeStore.load() : size }
+
+  private func centerOnActiveDisplay() {
+    guard let visibleFrame = activeVisibleFrame() else { return }
+
+    let size = chosenSize(for: panel.frame.size)
+    let centeredFrame = PanelSizeStore.centeredFrame(size: size, in: visibleFrame)
+    if normalSize == nil { cutSize = centeredFrame.size == size ? nil : centeredFrame.size }
     // At the tour's permissions stop it stays the card at the right edge, clear of System Settings.
     panel.setFrame(GuidedTour.shared.showsOnlyRail
                    ? GuidedTourPlacement.railFrame(tour: centeredFrame, in: visibleFrame) : centeredFrame, display: true)
@@ -777,6 +818,10 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     case .newChat: name = .newChatRequested
     case .modePalette: name = .modePaletteRequested
     case .stopStreaming: name = .stopStreamingRequested
+    // Under a reply in the window; the selection panel has neither button's shortcut.
+    case .copyReply, .regenerateReply:
+      guard selectionNormalFrame == nil else { return false }
+      name = shortcut == .copyReply ? .copyReplyRequested : .regenerateReplyRequested
     case .cycleRecentChat: name = .recentChatCycleRequested
     case .settings: name = .settingsRequested
     }

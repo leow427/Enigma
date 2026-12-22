@@ -155,6 +155,8 @@ struct SearchSettingsPage: View {
 struct SelectionSettingsPage: View {
   @ObservedObject var selectionEditing: SelectionEditingSettings
   @SelectionShortcutPhrase private var selectionShortcut
+  @ShortcutKeys(.selection) private var selectionKeys
+  @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -163,11 +165,11 @@ struct SelectionSettingsPage: View {
         EnigmaSwitch("Automatically replace selected text", isOn: $selectionEditing.automaticallyReplace)
       }
       EnigmaRow(SelectionEditingSettings.privateChatsTitle,
-                info: SelectionEditingSettings.privateChatsSubtitle(isOn: selectionEditing.keepsChatsPrivate)) {
+                info: SelectionEditingSettings.privateChatsSubtitle(isOn: selectionEditing.keepsChatsPrivate, openKeys: openInWindowKeys)) {
         EnigmaSwitch(SelectionEditingSettings.privateChatsTitle, isOn: $selectionEditing.keepsChatsPrivate)
       }
       SettingsLink("Accessibility", subtitle: "Needed to read and replace text in other apps.", to: .permissions)
-      SettingsLink("Selection shortcut", subtitle: "⌥⌥ by default.", to: .shortcuts)
+      SettingsLink("Selection shortcut", subtitle: selectionKeys ?? "None", to: .shortcuts)
       EnigmaHairline()
     }
   }
@@ -177,9 +179,11 @@ struct SelectionSettingsPage: View {
 
 /// Nothing to set yet: what attaching does, and where it's explained.
 struct FilesSettingsPage: View {
+  @ShortcutKeys(.panel(.fileMode)) private var attachKeys
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      EnigmaRow("Attach", subtitle: "+ in the composer, or ⇧⌘A.")
+      EnigmaRow("Attach", subtitle: attachKeys.map { "+ in the composer, or \($0)." } ?? "+ in the composer.")
       EnigmaRow("Changes", subtitle: "Notes and text change at once; code asks first. Every change can be undone.")
       EnigmaHairline()
     }
@@ -266,6 +270,6 @@ struct AboutSettingsPage: View {
 
   private var versionSubtitle: String {
     AppUpdater.versionText(info: Bundle.main.infoDictionary ?? [:]) + " · "
-      + AppUpdater.lastCheckedText(updater.lastUpdateCheckDate, now: .now, locale: .current)
+      + AppUpdater.statusText(pending: updater.pendingUpdate, lastChecked: updater.lastUpdateCheckDate, now: .now, locale: .current)
   }
 }

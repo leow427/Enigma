@@ -347,10 +347,26 @@ final class EnigmaCharacterTests: XCTestCase {
     XCTAssertEqual(model.frame.errorTint, 0)
   }
 
+  /// It must not seem to point at an answer.
+  func testAskingLeansTowardNothing() {
+    func model(attention: CGPoint? = nil, pointer: CGPoint? = nil) -> EnigmaCharacterModel {
+      var model = makeModel(.asking, on: Slot(center: CGPoint(x: 100, y: 100), size: 30))
+      model.attention = attention
+      model.pointer = pointer
+      if let attention { XCTAssertFalse(model.key(towards: attention), "Typing doesn't nudge it either") }
+      for _ in 0..<60 { model.step(dt: 1.0 / 60) }
+      return model
+    }
+    let side = CGPoint(x: 180, y: 110)
+    let still = model().frame
+    XCTAssertEqual(model(attention: side).frame, still)
+    XCTAssertEqual(model(pointer: side).frame, still)
+  }
+
   func testAccessibilityLabelAndValues() {
     XCTAssertEqual(EnigmaCharacterState.accessibilityLabel, "Enigma")
     XCTAssertEqual(EnigmaCharacterState.allCases.map(\.accessibilityValue),
-                   ["Idle", "Listening", "Thinking", "Answering", "Something went wrong"])
+                   ["Idle", "Listening", "Waiting for your answer", "Thinking", "Answering", "Something went wrong"])
   }
 
   @MainActor
@@ -509,6 +525,37 @@ final class EnigmaCharacterTests: XCTestCase {
     controller.assemble()
     frame()
     XCTAssertLessThan(controller.model.bodyRadius, fullRadius * 0.5, "Replay shows the grow-in again")
+  }
+
+  /// SwiftUI may never end a drag whose handle went with the stage.
+  @MainActor
+  func testADragEndsWithItsStage() {
+    let slot = mainSlot
+    let controller = EnigmaCharacterController(seed: 6)
+    controller.move(to: "main", .instant)
+    _ = controller.frame(at: 1, slots: ["main": slot], targets: [:], reduceMotion: false)
+    controller.beginDrag(at: slot.center)
+    controller.moveDrag(to: CGPoint(x: 300, y: 40))
+    XCTAssertTrue(controller.model.isDragging)
+    controller.stageDidDisappear()
+    XCTAssertFalse(controller.model.isDragging)
+    XCTAssertEqual(controller.model.position.x, slot.center.x, accuracy: 0.01)
+  }
+
+  /// The drag's handle also goes when only the slot does, as when its reply is scrolled away.
+  @MainActor
+  func testADragEndsWithItsSlot() async throws {
+    let slot = mainSlot
+    let controller = EnigmaCharacterController(seed: 6)
+    controller.move(to: "main", .instant)
+    _ = controller.frame(at: 1, slots: ["main": slot], targets: [:], reduceMotion: false)
+    controller.beginDrag(at: slot.center)
+    controller.moveDrag(to: CGPoint(x: 300, y: 40))
+    _ = controller.frame(at: 1.1, slots: [:], targets: [:], reduceMotion: false)
+    let deadline = ContinuousClock.now + .seconds(3)
+    while controller.isPresent, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertFalse(controller.isPresent)
+    XCTAssertFalse(controller.model.isDragging)
   }
 
   @MainActor

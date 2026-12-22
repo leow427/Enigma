@@ -236,6 +236,7 @@ final class EnigmaCharacterController: ObservableObject {
   func stageDidDisappear() {
     isPresent = false
     lastFrameTime = nil
+    model.cancelDrag()
   }
 
   func pointerMoved(to point: CGPoint?) {
@@ -300,6 +301,7 @@ final class EnigmaCharacterController: ObservableObject {
       hideCheckScheduled = false
       guard isPresent, pendingTransition == nil, let id = activeSlot, !laidOutSlots.contains(id) else { return }
       isPresent = false
+      model.cancelDrag()
       // Redraw once without the character, even with the timeline paused,
       // and let the timeline rest.
       objectWillChange.send()
@@ -324,6 +326,7 @@ final class EnigmaCharacterController: ObservableObject {
       guard move == moveCount, isPresent, pendingTransition != nil, let id = activeSlot,
             !laidOutSlots.contains(id) else { return }
       isPresent = false
+      model.cancelDrag()
       objectWillChange.send()
       if activity != neededActivity { activity = neededActivity }
     }
@@ -452,8 +455,9 @@ extension View {
   /// things above the stage, like menus, passes `tracksPointer: false` and
   /// applies `.enigmaCharacterPointer(_:)` outside them, so the character
   /// still follows the pointer over them.
-  func enigmaCharacterStage(_ controller: EnigmaCharacterController, tracksPointer: Bool = true) -> some View {
-    modifier(EnigmaCharacterStage(controller: controller, tracksPointer: tracksPointer))
+  /// While `isAway`, only its outline shows where it stands.
+  func enigmaCharacterStage(_ controller: EnigmaCharacterController, tracksPointer: Bool = true, isAway: Bool = false) -> some View {
+    modifier(EnigmaCharacterStage(controller: controller, tracksPointer: tracksPointer, isAway: isAway))
   }
 
   /// Tells `controller` where the pointer is over this view, which must have
@@ -482,6 +486,7 @@ struct EnigmaCharacterStage: ViewModifier {
 
   @ObservedObject var controller: EnigmaCharacterController
   var tracksPointer = true
+  var isAway = false
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isWindowVisible = true
@@ -496,7 +501,7 @@ struct EnigmaCharacterStage: ViewModifier {
       .overlayPreferenceValue(EnigmaCharacterAnchorKey.self) { anchors in
         GeometryReader { proxy in
           EnigmaCharacterLayer(controller: controller, places: EnigmaCharacterPlaces(anchors, in: proxy),
-                               palette: palette, reduceMotion: reduceMotion, pacing: pacing)
+                               palette: palette, reduceMotion: reduceMotion, pacing: pacing, isAway: isAway)
         }
       }
       .background(EnigmaWindowVisibilityReader { isWindowVisible = $0 })
@@ -525,6 +530,8 @@ private struct EnigmaCharacterLayer: View {
   let palette: EnigmaPalette
   let reduceMotion: Bool
   let pacing: EnigmaCharacterPacing
+  let isAway: Bool
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     TimelineView(.animation(minimumInterval: pacing.interval,
@@ -535,6 +542,12 @@ private struct EnigmaCharacterLayer: View {
         Canvas { context, _ in
           // What covers the character hides it, as if drawn above it.
           for cover in places.covers { context.clip(to: cover.path, options: .inverse) }
+          if isAway {
+            guard let slot = controller.activeSlot.flatMap({ places.slots[$0] }) else { return }
+            let rect = CGRect(x: slot.center.x - slot.size / 2, y: slot.center.y - slot.size / 2, width: slot.size, height: slot.size)
+            EnigmaMark.draw(.outline, in: rect, palette: palette, increasedContrast: contrast == .increased, in: &context)
+            return
+          }
           // The stage isn't clipped to the slot, so hats and the umbrella draw above it.
           EnigmaCharacterCostume.draw(frame, wearing: controller.wornCostume, palette: palette,
                                       time: EnigmaCharacterStage.costumeTime(timeline.date, reduceMotion: reduceMotion),
@@ -542,7 +555,7 @@ private struct EnigmaCharacterLayer: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        if !frame.isEmpty {
+        if !frame.isEmpty, !isAway {
           handle
         }
       }
@@ -559,14 +572,17 @@ private struct EnigmaCharacterLayer: View {
       // Clicks where something covers the character go to it instead.
       .contentShape(EnigmaCharacterHitShape(
         covers: places.covers.map { $0.path.offsetBy(dx: side / 2 - position.x, dy: side / 2 - position.y) }))
-      .gesture(drag, including: reduceMotion ? .none : .all)
-      .pointerStyle(reduceMotion ? nil : (controller.model.isDragging ? .grabActive : .grabIdle))
+      // While it asks it stays put, so it can't be dragged over the answers.
+      .gesture(drag, including: isHeld ? .none : .all)
+      .pointerStyle(isHeld ? nil : (controller.model.isDragging ? .grabActive : .grabIdle))
       .accessibilityElement()
       .accessibilityLabel(EnigmaCharacterState.accessibilityLabel)
       .accessibilityValue(controller.state.accessibilityValue)
       .accessibilityAddTraits(.isImage)
       .position(position)
   }
+
+  private var isHeld: Bool { reduceMotion || (controller.state == .asking && !controller.model.isDragging) }
 
   private var drag: some Gesture {
     DragGesture(minimumDistance: 0, coordinateSpace: .named(EnigmaCharacterStage.coordinateSpace))
@@ -749,6 +765,7 @@ private struct EnigmaMarkPreview: View {
 
 #Preview("Idle") { EnigmaCharacterPreview(.idle).enigmaTheme(.system) }
 #Preview("Listening") { EnigmaCharacterPreview(.listening).enigmaTheme(.system) }
+#Preview("Asking") { EnigmaCharacterPreview(.asking).enigmaTheme(.system) }
 #Preview("Thinking") { EnigmaCharacterPreview(.thinking).enigmaTheme(.system) }
 #Preview("Answering") { EnigmaCharacterPreview(.answering).enigmaTheme(.system) }
 #Preview("Error") { EnigmaCharacterPreview(.error).enigmaTheme(.system) }

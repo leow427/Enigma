@@ -8,10 +8,11 @@ enum LocalFileRuntimeSetup {
   }
   static var executable: URL { directory.appending(path: LocalVisionRuntime.directoryName + "/llama-server") }
 
-  static func install(session: URLSession = .shared, activity: DownloadActivity = .system,
+  static func install(in directory: URL = directory, runtime: LocalVisionRuntime = .bundled,
+                      session: URLSession = .shared, activity: DownloadActivity = .system,
                       progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws {
+    let executable = directory.appending(path: LocalVisionRuntime.directoryName + "/llama-server")
     if FileManager.default.isExecutableFile(atPath: executable.path) { return }
-    let runtime = LocalVisionRuntime.bundled
     try runtime.validate()
     let endActivity = activity.begin("Installing the file-tools runtime")
     defer { endActivity() }
@@ -21,19 +22,38 @@ enum LocalFileRuntimeSetup {
     let archive = staging.appendingPathComponent("runtime.tar.gz")
     try await runtime.archive.download(to: archive, part: "file-tools runtime", session: session, progress: progress)
     // Existing verified download/extraction path; this is app setup, never an agent command.
-    _ = try await runtime.install(archive: archive, staging: staging, destination: directory)
+    let tools = staging.appending(path: "tools", directoryHint: .isDirectory)
+    _ = try await runtime.install(archive: archive, staging: staging, destination: tools)
+    try place(tools.appending(path: LocalVisionRuntime.directoryName, directoryHint: .isDirectory), in: directory)
+  }
+
+  /// Moves a build's folder in beside any other build, then removes the others.
+  static func place(_ build: URL, in directory: URL) throws {
+    let files = FileManager.default, destination = directory.appending(path: build.lastPathComponent, directoryHint: .isDirectory)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    // One with no server in it is left from an install that never finished.
+    files.removeItemIfPresent(at: destination)
+    try files.moveItem(at: build, to: destination)
+    for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
+    where name != build.lastPathComponent && name.wholeMatch(of: /llama-b[0-9]+/) != nil {
+      files.removeItemIfPresent(at: directory.appending(path: name))
+    }
   }
 }
 
-/// Installs the file-tools runtime once, with progress and cancellation.
+/// Installs the file-tools runtime once, with progress and cancellation. The app owns it, so
+/// leaving the page doesn't stop it.
 @MainActor
 final class LocalFileToolsInstallation: ObservableObject {
+  static let shared = LocalFileToolsInstallation()
   typealias Install = @Sendable (@escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> Void
 
   @Published private(set) var isInstalling = false
   @Published private(set) var progress: Double = 0
   @Published private(set) var error: String?
   @Published private(set) var didInstall = false
+  /// The model last checked and what it was found to have.
+  @Published private var checked: (model: LocalModel?, isReady: Bool)?
   private var task: Task<Void, Never>?
   private let install: Install
 
@@ -41,14 +61,24 @@ final class LocalFileToolsInstallation: ObservableObject {
     self.install = install
   }
 
-  /// Ready once installed here, or when the model already has a runtime.
-  func isReady(for model: LocalModel?) -> Bool {
-    didInstall || model.map { LocalFileRuntime.executable(for: $0) != nil } == true
+  /// Ready once installed here, or when the model already has a runtime. Nil until `check` has looked.
+  func isReady(for model: LocalModel?) -> Bool? {
+    if didInstall { return true }
+    guard let checked, checked.model == model else { return nil }
+    return checked.isReady
+  }
+
+  /// Looks on the disk, away from the window.
+  func check(_ model: LocalModel?) async {
+    let isReady = await Task.detached { model.map { LocalFileRuntime.hasOwnRuntime(for: $0) } ?? false }.value
+    guard !Task.isCancelled else { return }
+    checked = (model, isReady)
   }
 
   func start() {
     guard !isInstalling else { return }
     isInstalling = true
+    progress = 0
     error = nil
     task = Task { @MainActor in
       defer { isInstalling = false; task = nil }

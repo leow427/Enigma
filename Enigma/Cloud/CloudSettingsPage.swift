@@ -10,6 +10,10 @@ struct CloudSettingsPage: View {
       ChatGPTConnectionControls(settings: settings)
       ClaudeCodeConnectionControls(settings: settings)
       FreeModelsConnectionControls(settings: settings)
+      if let discoveryError = settings.discoveryError {
+        EnigmaStatusLine(.problem, "\(settings.preferredProvider.displayName) models: \(discoveryError)")
+          .padding(.bottom, 12)
+      }
       EnigmaHairline()
       SettingsAdvanced { advanced }
     }
@@ -38,6 +42,18 @@ struct CloudSettingsPage: View {
 /// The preferred provider, model, and the provider's thinking or effort setting.
 struct AdvancedCloudSettings: View {
   @ObservedObject var settings: CloudSettingsModel
+  @State private var typedModelID = ""
+
+  /// The thinking levels to offer: the model's own when Codex lists them.
+  static func thinkingOptions(for model: CloudModel?) -> [EnigmaOption<CodexThinkingCapacity?>] {
+    let own = model?.defaultThinkingLevel.map { "Model Default (\($0.displayName))" } ?? "Model Default"
+    return [EnigmaOption(nil, own)] + (model?.thinkingLevels ?? CodexThinkingCapacity.allCases).map { EnigmaOption($0, $0.displayName) }
+  }
+
+  private func useTypedModel() {
+    settings.useTypedModel(typedModelID)
+    typedModelID = settings.preferredModelID
+  }
 
   var body: some View {
     let compatibility = settings.selectedModelCompatibility
@@ -50,7 +66,7 @@ struct AdvancedCloudSettings: View {
       EnigmaRow("Preferred model",
                 subtitle: settings.models.isEmpty ? CloudSettingsForm.emptyModelsNotice(in: settings) : nil) {
         if !settings.models.isEmpty {
-          EnigmaMenu("Preferred model", selection: $settings.preferredModelID,
+          EnigmaMenu("Preferred model", selection: Binding { settings.preferredModelID } set: { settings.chooseModel($0) },
                      options: CloudSettingsForm.modelChoices(models: settings.models,
                                                              preferredModelID: settings.preferredModelID)
                        .map { EnigmaOption($0.id, $0.title) })
@@ -60,13 +76,21 @@ struct AdvancedCloudSettings: View {
         EnigmaStatusLine(Self.compatibilityStatus(compatibility), compatibility.message)
           .padding(.top, 4)
       } trailing: {
-        EnigmaTextField("Manual model ID", text: $settings.preferredModelID)
+        // Kept on Return or when the field is left, so half an ID is never used.
+        EnigmaTextField("Manual model ID", text: $typedModelID,
+                        onFocusChange: { if !$0 { useTypedModel() } }, onSubmit: useTypedModel)
           .frame(width: 220)
+          .onChange(of: settings.preferredModelID, initial: true) { _, id in typedModelID = id }
+          // Two providers can share an ID, such as none; one's half-typed text isn't the other's.
+          .onChange(of: settings.preferredProvider) { typedModelID = settings.preferredModelID }
+          .onDisappear(perform: useTypedModel)
       }
       if settings.preferredProvider == .chatGPT {
+        let model = settings.models.first { $0.id == settings.preferredModelID }
         EnigmaRow("Thinking capacity") {
-          EnigmaMenu("Thinking capacity", selection: $settings.codexThinkingCapacity,
-                     options: CodexThinkingCapacity.allCases.map { EnigmaOption($0, $0.displayName) })
+          EnigmaMenu("Thinking capacity", selection: Binding {
+            CodexThinkingCapacity.level(saved: settings.codexThinkingCapacity, isThinking: false, model: model)
+          } set: { settings.codexThinkingCapacity = $0 }, options: Self.thinkingOptions(for: model))
         }
       }
       if settings.preferredProvider == .claudeCode {
@@ -76,9 +100,6 @@ struct AdvancedCloudSettings: View {
         }
       }
       EnigmaRow("Model list", subtitle: "Find the compatible chat models for the preferred provider.") {
-        if let discoveryError = settings.discoveryError {
-          EnigmaStatusLine(.problem, discoveryError).padding(.top, 4)
-        }
       } trailing: {
         HStack(spacing: 10) {
           if settings.isDiscovering { EnigmaStatusLine(.busy, "refreshing") }
@@ -93,11 +114,11 @@ struct AdvancedCloudSettings: View {
     }
   }
 
-  /// Unsupported models are a problem; a compatible one reads as on.
+  /// Unsupported models are a limit; a compatible one reads as on.
   static func compatibilityStatus(_ compatibility: CloudModelCompatibility) -> EnigmaStatusLine.Status {
     switch compatibility {
     case .compatible: .on
-    case .unsupported: .problem
+    case .unsupported: .attention
     case .unselected, .unverified: .off
     }
   }
@@ -132,11 +153,10 @@ struct APIKeyRow: View {
           .enigmaButtonStyle(.secondary)
           .disabled(!CloudSettingsForm.canSave(apiKey))
           .enigmaTestMarker("Save \(title) key")
-          Button("Remove") { error = CloudSettingsForm.removeAPIKey(for: provider, in: settings) }
-            .enigmaButtonStyle(.text)
-            .disabled(!CloudSettingsForm.canRemoveAPIKey(for: provider, in: settings))
-            .accessibilityLabel("Remove \(title) key")
-            .enigmaTestMarker("Remove \(title) key")
+          RemoveKeyButton("Remove", key: "\(title) key",
+                          isDisabled: !CloudSettingsForm.canRemoveAPIKey(for: provider, in: settings)) {
+            error = CloudSettingsForm.removeAPIKey(for: provider, in: settings)
+          }
           Button("Test connection") { Task { await settings.testConnection(to: provider) } }
             .enigmaButtonStyle(.secondary)
             .disabled(!CloudSettingsForm.canTestConnection(to: provider, in: settings))
@@ -157,5 +177,43 @@ struct APIKeyRow: View {
   private func save() {
     guard CloudSettingsForm.canSave(apiKey) else { return }
     error = CloudSettingsForm.saveAPIKey(&apiKey, for: provider, in: settings)
+  }
+}
+
+/// Removes a saved key. It asks first, in place, because the key can't be read back.
+struct RemoveKeyButton: View {
+  let title: String
+  /// What VoiceOver calls the key, as "Gemini key".
+  let key: String
+  let isDisabled: Bool
+  let remove: () -> Void
+  @State private var isAsking = false
+
+  init(_ title: String, key: String, isDisabled: Bool = false, remove: @escaping () -> Void) {
+    self.title = title
+    self.key = key
+    self.isDisabled = isDisabled
+    self.remove = remove
+  }
+
+  var body: some View {
+    if isAsking, !isDisabled {
+      HStack(spacing: 2) {
+        // First, where "Remove" was: a second click there keeps the key.
+        Button("Keep") { isAsking = false }
+          .accessibilityLabel("Keep \(key)")
+          .enigmaTestMarker("Keep \(key)")
+        Button("Remove for good") { isAsking = false; remove() }
+          .accessibilityLabel("Remove \(key) for good")
+          .enigmaTestMarker("Remove \(key) for good")
+      }
+      .enigmaButtonStyle(.text)
+    } else {
+      Button(title) { isAsking = true }
+        .enigmaButtonStyle(.text)
+        .disabled(isDisabled)
+        .accessibilityLabel("Remove \(key)")
+        .enigmaTestMarker("Remove \(key)")
+    }
   }
 }

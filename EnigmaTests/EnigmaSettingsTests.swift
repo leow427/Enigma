@@ -38,15 +38,17 @@ final class EnigmaSettingsTests: XCTestCase {
   // MARK: Appearance setting
 
   @MainActor
-  func testAppearanceDefaultsToPaperAndIsSaved() throws {
+  func testAppearanceFollowsTheMacUntilChosenAndIsSaved() throws {
     let defaults = try makeDefaults()
     let preference = EnigmaAppearancePreference(defaults: defaults)
-    XCTAssertEqual(preference.appearance, .paper, "Enigma starts in Paper")
+    XCTAssertEqual(preference.appearance, .system)
     preference.appearance = .ink
     XCTAssertEqual(defaults.string(forKey: EnigmaAppearancePreference.appearanceKey), "ink")
     XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .ink, "A new launch reads it back")
     defaults.set("sepia", forKey: EnigmaAppearancePreference.appearanceKey)
-    XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .paper, "Unknown values fall back")
+    XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .system, "Unknown values fall back")
+    defaults.set("paper", forKey: EnigmaAppearancePreference.appearanceKey)
+    XCTAssertEqual(EnigmaAppearancePreference(defaults: defaults).appearance, .paper, "An earlier choice is kept")
   }
 
   @MainActor
@@ -79,7 +81,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let controller = SettingsWindowController(contentView: NSView(), appearance: appearance)
     let window = try XCTUnwrap(controller.window)
     defer { window.close() }
-    XCTAssertEqual(window.appearance?.name, .aqua, "Paper by default")
+    XCTAssertNil(window.appearance, "Follows the Mac by default")
     XCTAssertTrue(window.backgroundColor === EnigmaAppearance.windowBackground)
     XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
     XCTAssertEqual(window.titleVisibility, .hidden)
@@ -358,8 +360,8 @@ final class EnigmaSettingsTests: XCTestCase {
   func testAppearanceStartModeAndSwitchesChangeTheirSettings() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
-    try await waitForUI("the appearance control", in: host.view) { host.shows("Appearance: Ink") }
-    try host.press("Appearance: Ink")
+    try await waitForUI("the appearance control", in: host.view) { host.shows("Appearance: Dark") }
+    try host.press("Appearance: Dark")
     try await waitForUI("Ink saved", in: host.view) { fixture.appearance.appearance == .ink }
     XCTAssertEqual(fixture.defaults.string(forKey: EnigmaAppearancePreference.appearanceKey), "ink")
 
@@ -444,7 +446,7 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertFalse(fixture.defaults.bool(forKey: SelectionEditingSettings.privateChatsKey))
     // General doesn't hold it.
     let general = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
-    try await waitForUI("General", in: general.view) { general.shows("Appearance: Ink") }
+    try await waitForUI("General", in: general.view) { general.shows("Appearance: Dark") }
     XCTAssertFalse(general.shows(SelectionEditingSettings.privateChatsTitle))
   }
 
@@ -462,6 +464,13 @@ final class EnigmaSettingsTests: XCTestCase {
     }
     try await waitForUI("the stored status", in: host.view) { host.shows("API key stored in Keychain") }
     try host.press("Remove OpenAI API key")
+    try await waitForUI("the question", in: host.view) { host.shows("Keep OpenAI API key") }
+    try host.press("Keep OpenAI API key")
+    try await waitForUI("the button again", in: host.view) { host.shows("Remove OpenAI API key") }
+    XCTAssertTrue(fixture.cloud.hasAPIKey(for: .openAI))
+    try host.press("Remove OpenAI API key")
+    try await waitForUI("the question again", in: host.view) { host.shows("Remove OpenAI API key for good") }
+    try host.press("Remove OpenAI API key for good")
     try await waitForUI("the key removed", in: host.view) { (try? credentials.apiKey(for: .openAI)) == nil }
     XCTAssertFalse(fixture.cloud.hasAPIKey(for: .openAI))
   }
@@ -1034,29 +1043,50 @@ final class EnigmaSettingsTests: XCTestCase {
   /// permissions that aren't working, and only for someone who used Enigma
   /// before; a new install, the same signer, or an unsigned build clear nothing.
   @MainActor
-  func testUpdateCleanupClearsOnlyStalePermissionsOncePerSigner() throws {
+  func testUpdateCleanupClearsOnlyStalePermissionsOncePerSigner() async throws {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
     defaults.removePersistentDomain(forName: #function)
     defer { defaults.removePersistentDomain(forName: #function) }
     var resets: [MacPermission] = []
     let granted: [MacPermission: Bool?] = [.accessibility: true, .screenRecording: false, .fullDiskAccess: false,
                                            .contacts: true, .automation: nil]
-    func run(signer: String?, usedBefore: Bool) -> [MacPermission] {
-      PermissionUpdateCleanup.run(defaults: defaults, signer: signer, usedBefore: usedBefore,
+    func run(signer: String?, usedBefore: Bool) async -> [MacPermission] {
+      await PermissionUpdateCleanup.run(defaults: defaults, signer: signer, usedBefore: usedBefore,
                                   isGranted: { granted[$0] ?? nil }, reset: { resets.append($0) })
     }
-    XCTAssertEqual(run(signer: nil, usedBefore: true), [], "An unsigned build clears nothing")
+    let run1 = await run(signer: nil, usedBefore: true)
+    XCTAssertEqual(run1, [], "An unsigned build clears nothing")
     XCTAssertNil(defaults.string(forKey: PermissionUpdateCleanup.signerKey))
-    XCTAssertEqual(run(signer: "TEAM", usedBefore: false), [], "A new install clears nothing")
+    let run2 = await run(signer: "TEAM", usedBefore: false)
+    XCTAssertEqual(run2, [], "A new install clears nothing")
     XCTAssertEqual(resets, [])
-    XCTAssertEqual(run(signer: "TEAM", usedBefore: true), [], "The same signer again clears nothing")
+    let run3 = await run(signer: "TEAM", usedBefore: true)
+    XCTAssertEqual(run3, [], "The same signer again clears nothing")
 
     defaults.removePersistentDomain(forName: #function)
-    XCTAssertEqual(run(signer: "TEAM", usedBefore: true), [.screenRecording, .fullDiskAccess],
+    let run4 = await run(signer: "TEAM", usedBefore: true)
+    XCTAssertEqual(run4, [.screenRecording, .fullDiskAccess],
                    "An updater's stale entries; working ones and Automation stay")
     XCTAssertEqual(resets, [.screenRecording, .fullDiskAccess])
-    XCTAssertEqual(run(signer: "TEAM", usedBefore: true), [], "Once per signer")
-    XCTAssertEqual(run(signer: "OTHER", usedBefore: true), [.screenRecording, .fullDiskAccess], "A new signer again")
+    let run5 = await run(signer: "TEAM", usedBefore: true)
+    XCTAssertEqual(run5, [], "Once per signer")
+    let run6 = await run(signer: "OTHER", usedBefore: true)
+    XCTAssertEqual(run6, [.screenRecording, .fullDiskAccess], "A new signer again")
+  }
+
+  /// Turn on… clears an Automation entry only when it says no, and a tool that runs doesn't hold up the window.
+  @MainActor
+  func testTurningOnAutomationKeepsAWorkingPermission() async {
+    XCTAssertFalse(MacPermission.shouldReset(status: noErr))
+    XCTAssertFalse(MacPermission.shouldReset(status: OSStatus(procNotFound)), "Messages isn't open")
+    XCTAssertFalse(MacPermission.shouldReset(status: OSStatus(errAEEventWouldRequireUserConsent)), "Never asked")
+    XCTAssertTrue(MacPermission.shouldReset(status: OSStatus(errAEEventNotPermitted)))
+    var ended = false
+    let tool = Task { await MacPermission.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["0.3"]); ended = true }
+    await Task.yield()
+    XCTAssertFalse(ended, "The main actor is free meanwhile")
+    await tool.value
+    await MacPermission.run(URL(fileURLWithPath: "/nonexistent/tool"), arguments: [])
   }
 
   @MainActor
@@ -1083,7 +1113,7 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(Form.connectionStatus(state: .failed("Nope"), hasAPIKey: true),
                    Form.ConnectionStatus(kind: .failed, text: "Nope"))
     XCTAssertEqual(APIKeyRow.status(Form.ConnectionStatus(kind: .failed, text: "x")), .problem)
-    XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.unsupported), .problem)
+    XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.unsupported), .attention)
     XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.compatible), .on)
   }
 
@@ -1173,13 +1203,18 @@ final class EnigmaSettingsTests: XCTestCase {
     try await waitForUI("the install to finish") { working.didInstall }
     XCTAssertEqual(working.progress, 0.5)
     XCTAssertFalse(working.isInstalling)
-    XCTAssertTrue(working.isReady(for: nil))
+    XCTAssertEqual(working.isReady(for: nil), true)
+    working.start()
+    XCTAssertEqual(working.progress, 0, "Each install counts from the start")
+    try await waitForUI("the second install to finish") { !working.isInstalling }
 
     let failing = LocalFileToolsInstallation { _ in throw Broken() }
     failing.start()
     try await waitForUI("the failure") { failing.error != nil }
     XCTAssertEqual(failing.error, Broken().localizedDescription)
-    XCTAssertFalse(failing.isReady(for: nil))
+    XCTAssertNil(failing.isReady(for: nil), "Nothing has looked yet")
+    await failing.check(nil)
+    XCTAssertEqual(failing.isReady(for: nil), false)
 
     let slow = LocalFileToolsInstallation { _ in try await Task.sleep(for: .seconds(30)) }
     slow.start()
@@ -1342,6 +1377,8 @@ final class EnigmaSettingsTests: XCTestCase {
       selection = SelectionEditingSettings(defaults: defaults)
       location = LocationService(defaults: defaults)
       appearance = EnigmaAppearancePreference(defaults: defaults)
+      // System would follow the appearance of the Mac the tests run on.
+      appearance.appearance = .paper
       updater = AppUpdater(backend: updaterBackend)
       test.addTeardownBlock { @MainActor in
         await chat.stopStreaming()?.value

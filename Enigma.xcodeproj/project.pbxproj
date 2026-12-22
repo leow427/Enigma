@@ -144,6 +144,9 @@
 		3A5844312C92949F4B1D5A09 /* Enigma/App/EnigmaCharacterCostume.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8E687BAD18B170D613BF29 /* Enigma/App/EnigmaCharacterCostume.swift */; };
 		3A612105DC9148AA9A8FE283 /* Enigma/App/EnigmaCharacterModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 126C7518154FF555075A4250 /* Enigma/App/EnigmaCharacterModel.swift */; };
 		BC98F7A133F41BA336F106D1 /* Enigma/App/ShellPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 854085E31EB7F7858B10685A /* Enigma/App/ShellPresentation.swift */; };
+		A5CA2D0000000000000000A1 /* Enigma/App/EnigmaAskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5CA2D0000000000000000A2 /* Enigma/App/EnigmaAskCard.swift */; };
+		A5CA2D0100000000000000A1 /* Enigma/App/EnigmaModelPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5CA2D0100000000000000A2 /* Enigma/App/EnigmaModelPicker.swift */; };
+		BC98F7A133F41BA336F1A361 /* Enigma/App/SendPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 854085E31EB7F7858B10A361 /* Enigma/App/SendPlanner.swift */; };
 		422E561946FB6455B45F5292 /* Enigma/App/ComposerSubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 352A65893F57F955B6BAD0EE /* Enigma/App/ComposerSubmission.swift */; };
 		C48CAEC33B6F177A792C6452 /* Enigma/App/ChatHistoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3628E3B5E1BD8769ADF2E5A8 /* Enigma/App/ChatHistoryList.swift */; };
 		80004CBDDB61209435345505 /* EnigmaTests/AppShellStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 411A6C11B84136957D6FE772 /* EnigmaTests/AppShellStateTests.swift */; };
@@ -246,6 +249,8 @@
 		C30000000000000000000002 /* LocalModelInstallationStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* LocalModelInstallationStoreTests.swift */; };
 		C40000000000000000000002 /* CloudStreamingTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40000000000000000000001 /* CloudStreamingTransportTests.swift */; };
 		C461A3249BD254564E9FA9E6 /* Enigma/Files/WorkspaceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB984D58DB712EC44001FDD /* Enigma/Files/WorkspaceService.swift */; };
+		D1044BB43AEF7257D8D4292B /* Enigma/Files/FileLineDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CFC255BE53B2F867013E1A4 /* Enigma/Files/FileLineDiff.swift */; };
+		8FED4091B841C5A39022E9BB /* Enigma/Files/WorkspaceJournalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50ED9A07040DD93FA9A0B7E1 /* Enigma/Files/WorkspaceJournalStore.swift */; };
 		C50000000000000000000002 /* CloudModelSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50000000000000000000001 /* CloudModelSelectionTests.swift */; };
 		C50000000000000000000004 /* CloudModelCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50000000000000000000003 /* CloudModelCapabilities.swift */; };
 		CA0F234239D0AE49BA5AB66D /* EnigmaTests/FileAgentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6737F803E809057721E621C7 /* EnigmaTests/FileAgentTests.swift */; };
@@ -452,6 +457,9 @@
 		2F8E687BAD18B170D613BF29 /* Enigma/App/EnigmaCharacterCostume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/EnigmaCharacterCostume.swift"; sourceTree = SOURCE_ROOT; };
 		126C7518154FF555075A4250 /* Enigma/App/EnigmaCharacterModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/EnigmaCharacterModel.swift"; sourceTree = SOURCE_ROOT; };
 		854085E31EB7F7858B10685A /* Enigma/App/ShellPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/ShellPresentation.swift"; sourceTree = SOURCE_ROOT; };
+		A5CA2D0000000000000000A2 /* Enigma/App/EnigmaAskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/EnigmaAskCard.swift"; sourceTree = SOURCE_ROOT; };
+		A5CA2D0100000000000000A2 /* Enigma/App/EnigmaModelPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/EnigmaModelPicker.swift"; sourceTree = SOURCE_ROOT; };
+		854085E31EB7F7858B10A361 /* Enigma/App/SendPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/SendPlanner.swift"; sourceTree = SOURCE_ROOT; };
 		352A65893F57F955B6BAD0EE /* Enigma/App/ComposerSubmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/ComposerSubmission.swift"; sourceTree = SOURCE_ROOT; };
 		3628E3B5E1BD8769ADF2E5A8 /* Enigma/App/ChatHistoryList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/App/ChatHistoryList.swift"; sourceTree = SOURCE_ROOT; };
 		411A6C11B84136957D6FE772 /* EnigmaTests/AppShellStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/AppShellStateTests.swift"; sourceTree = SOURCE_ROOT; };
@@ -509,6 +517,8 @@
 		95BC0902BF24E66AE8E86868 /* EnigmaTests/ScreenRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/ScreenRoutingTests.swift"; sourceTree = SOURCE_ROOT; };
 		9D078BE01A99A60B0E8E696A /* Enigma/Screen/ScreenSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Screen/ScreenSettings.swift"; sourceTree = SOURCE_ROOT; };
 		9DB984D58DB712EC44001FDD /* Enigma/Files/WorkspaceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/WorkspaceService.swift"; sourceTree = SOURCE_ROOT; };
+		6CFC255BE53B2F867013E1A4 /* Enigma/Files/FileLineDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/FileLineDiff.swift"; sourceTree = SOURCE_ROOT; };
+		50ED9A07040DD93FA9A0B7E1 /* Enigma/Files/WorkspaceJournalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/WorkspaceJournalStore.swift"; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000001 /* AI_SpotlightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AI_SpotlightApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* ApplicationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationDelegate.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* AppCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCommand.swift; sourceTree = "<group>"; };
@@ -777,6 +787,9 @@
 				126C7518154FF555075A4250 /* Enigma/App/EnigmaCharacterModel.swift */,
 				C3B48F650A050EC4ABABFF6C /* EnigmaTests/MessagesToolCallingTests.swift */,
 				854085E31EB7F7858B10685A /* Enigma/App/ShellPresentation.swift */,
+				A5CA2D0000000000000000A2 /* Enigma/App/EnigmaAskCard.swift */,
+				A5CA2D0100000000000000A2 /* Enigma/App/EnigmaModelPicker.swift */,
+				854085E31EB7F7858B10A361 /* Enigma/App/SendPlanner.swift */,
 				352A65893F57F955B6BAD0EE /* Enigma/App/ComposerSubmission.swift */,
 				A26D653D1F2E55AB6F02BCBB /* Enigma/App/ComposerIntentChips.swift */,
 				B34A7AA4BFE3803F6F496C6A /* Enigma/App/ComposerIntent.swift */,
@@ -825,6 +838,8 @@
 				F1C6689B264C3ACCED690935 /* Enigma/Files/AgentFileTools.swift */,
 				DA71017E0A573695B2D29C84 /* EnigmaTests/WorkspaceTests.swift */,
 				9DB984D58DB712EC44001FDD /* Enigma/Files/WorkspaceService.swift */,
+				6CFC255BE53B2F867013E1A4 /* Enigma/Files/FileLineDiff.swift */,
+				50ED9A07040DD93FA9A0B7E1 /* Enigma/Files/WorkspaceJournalStore.swift */,
 				7CED3473E2C0640A46466B8F /* Enigma/Files/WorkspaceAccess.swift */,
 				8423E65D659544F0E0BC57F6 /* EnigmaTests/AppBundleTests.swift */,
 				41B9B38819695DE62E80CBE1 /* EnigmaTests/ScreenNativeSmokeTests.swift */,
@@ -1217,6 +1232,9 @@
 				3A5844312C92949F4B1D5A09 /* Enigma/App/EnigmaCharacterCostume.swift in Sources */,
 				3A612105DC9148AA9A8FE283 /* Enigma/App/EnigmaCharacterModel.swift in Sources */,
 				BC98F7A133F41BA336F106D1 /* Enigma/App/ShellPresentation.swift in Sources */,
+				A5CA2D0000000000000000A1 /* Enigma/App/EnigmaAskCard.swift in Sources */,
+				A5CA2D0100000000000000A1 /* Enigma/App/EnigmaModelPicker.swift in Sources */,
+				BC98F7A133F41BA336F1A361 /* Enigma/App/SendPlanner.swift in Sources */,
 				422E561946FB6455B45F5292 /* Enigma/App/ComposerSubmission.swift in Sources */,
 				6F02BCBBE9E9E0EB5B847FA6 /* Enigma/App/ComposerIntentChips.swift in Sources */,
 				6F496C6A9349C0AAA9245BBE /* Enigma/App/ComposerIntent.swift in Sources */,
@@ -1248,6 +1266,8 @@
 				FF70383D00EFDC94759EC47F /* Enigma/Files/LocalFileInference.swift in Sources */,
 				CB0228C45D6046A5112037B1 /* Enigma/Files/AgentFileTools.swift in Sources */,
 				C461A3249BD254564E9FA9E6 /* Enigma/Files/WorkspaceService.swift in Sources */,
+				D1044BB43AEF7257D8D4292B /* Enigma/Files/FileLineDiff.swift in Sources */,
+				8FED4091B841C5A39022E9BB /* Enigma/Files/WorkspaceJournalStore.swift in Sources */,
 				573FCAC21400EDC7D918408C /* Enigma/Files/WorkspaceAccess.swift in Sources */,
 				B5173475932912D82BC87FC7 /* Enigma/Screen/ScreenConnectivity.swift in Sources */,
 				905F6E0F59B1620D167CED63 /* Enigma/Screen/ScreenPromptContext.swift in Sources */,

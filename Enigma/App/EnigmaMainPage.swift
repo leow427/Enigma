@@ -139,15 +139,16 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
 }
 
 /// The empty page above the composer: the character's 92 pt slot, the
-/// greeting, the route's status with what's missing, and the routing mode.
+/// greeting, what the route is missing or waiting for, and the routing mode.
 struct EnigmaMainPageHeader: View {
   let style: MainPageLayout.Header
   let greeting: String
-  let status: ChatRouteStatus
+  let status: ChatRouteStatus?
   let performStatusAction: (ChatRouteStatus.Action) -> Void
   @Binding var mode: ChatMode
   let isStatusActionEnabled: Bool
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(spacing: 0) {
@@ -177,28 +178,32 @@ struct EnigmaMainPageHeader: View {
         .multilineTextAlignment(.center)
         .lineLimit(2)
         .accessibilityAddTraits(.isHeader)
-      HStack(alignment: .firstTextBaseline, spacing: 10) {
-        EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
-          .lineLimit(status.lineLimit)
-          .help(status.kind == .problem ? status.text : "")
-          .multilineTextAlignment(.center)
-          .enigmaTestMarker("Page status \(status.text)")
-        if let action = status.action, let title = status.actionTitle {
-          Button(title) { performStatusAction(action) }
-            .enigmaButtonStyle(.secondary)
-            .disabled(!isStatusActionEnabled)
-            .enigmaTestMarker(title)
+      if let status {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+          EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
+            .lineLimit(status.lineLimit)
+            .help(status.isExplanation ? status.text : "")
+            .multilineTextAlignment(.center)
+            .enigmaTestMarker("Page status \(status.text)")
+          if let action = status.action, let title = status.actionTitle {
+            Button(title) { performStatusAction(action) }
+              .enigmaButtonStyle(.secondary)
+              .disabled(!isStatusActionEnabled)
+              .enigmaTestMarker(title)
+          }
         }
+        .transition(.opacity)
       }
       EnigmaSegmentedControl("Routing mode", selection: $mode,
                              options: ChatMode.allCases.map { EnigmaOption($0, $0.displayName) })
         .padding(.top, 4)
     }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: status == nil)
     .frame(maxWidth: MainPageLayout.columnMaximumWidth)
   }
 }
 
-/// The route's status over a docked composer, with what's missing.
+/// What the route is missing or waiting for, over a docked composer.
 struct EnigmaRouteStatusLine: View {
   let status: ChatRouteStatus
   let isActionEnabled: Bool
@@ -209,12 +214,13 @@ struct EnigmaRouteStatusLine: View {
       Spacer(minLength: 0)
       EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
         .lineLimit(status.lineLimit)
-        .help(status.kind == .problem ? status.text : "")
+        .help(status.isExplanation ? status.text : "")
         .enigmaTestMarker("Route status \(status.text)")
       if let action = status.action, let title = status.actionTitle {
         Button(title) { performAction(action) }
           .enigmaButtonStyle(.text)
           .disabled(!isActionEnabled)
+          .enigmaTestMarker(title)
       }
     }
   }

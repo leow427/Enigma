@@ -20,6 +20,7 @@ struct ChatHistoryRow: Equatable, Identifiable {
 enum ChatHistoryList {
   /// Every chat the store keeps; the sidebar scrolls when they don't fit.
   static let visibleCount = ChatSessionStore.maximumRetainedSessions
+  static let limitNote = "Enigma keeps your \(visibleCount) latest chats."
 
   static func rows(sessions: [ChatSession], selectedSessionID: UUID?) -> [ChatHistoryRow] {
     guard !sessions.isEmpty else {

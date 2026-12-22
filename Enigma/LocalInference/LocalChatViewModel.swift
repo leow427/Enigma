@@ -124,6 +124,8 @@ final class LocalChatViewModel: ObservableObject {
   /// The last install, delete or model switch failure, apart from the chat's
   /// own `state`. Cleared when the next model operation starts.
   @Published private(set) var modelFailure: String?
+  /// `modelFailure` is that the list of installed models can't be read, which `startNewModelList` ends.
+  @Published private(set) var needsNewModelList = false
   @Published private(set) var benchmarkNotice: String?
   private let modelAdvisor: LocalModelAdvisor?
 
@@ -133,6 +135,8 @@ final class LocalChatViewModel: ObservableObject {
   let selectionEditingSettings: SelectionEditingSettings
   /// Pastes a revision: its text, its selection, and whether it's automatic.
   private let replaceSelection: @MainActor (String, UUID, Bool) async -> Bool
+  /// Why the last replacement wasn't sent, when that is known.
+  var replacementProblem: @MainActor () -> String? = { SelectionContextService.shared.replacementProblem }
   private var selectionEditRequest: (id: UUID, contextID: UUID, automatic: Bool)?
   /// The source material the active request carries, for refining its search query.
   private var requestSource: (contexts: [ConversationContext], draft: String?) = ([], nil)
@@ -347,6 +351,7 @@ final class LocalChatViewModel: ObservableObject {
     if let temporarySessionID {
       sessions.removeAll { $0.id == temporarySessionID }
       endToolSessions([temporarySessionID])
+      files.discardChanges(inTemporaryChat: temporarySessionID)
     }
     if let selectionSessionID, selectionSessionID != temporarySessionID,
        sessions.first(where: { $0.id == selectionSessionID })?.messages.isEmpty == true {
@@ -374,6 +379,7 @@ final class LocalChatViewModel: ObservableObject {
       return
     }
     temporarySessionID = nil
+    files.keepChanges(ofTemporaryChat: id)
     // Titled like any new chat: from its first question once that's in it. A
     // question still being prepared isn't, and may never be, if it fails.
     let question = sessions[index].messages.first { $0.role == .user }?.content
@@ -426,7 +432,7 @@ final class LocalChatViewModel: ObservableObject {
   var isBusy: Bool { isChatActive || modelOperation?.blocksChat == true }
 
   /// A request, or other chat work, is running.
-  private var isChatActive: Bool {
+  var isChatActive: Bool {
     if isApplyingSelection || activeRequest != nil || generationTask != nil || files.isWorking || files.isPicking { return true }
     switch state {
     case .preparing, .refiningSearch, .searching, .streaming: return true
@@ -435,6 +441,17 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// A model install, delete or performance check is running, until it acknowledges cancellation.
+  /// A reply, or File Mode's work, is under way. False while a model loads, a file is picked or `/compact` runs.
+  var isWritingReply: Bool { (activeRequest != nil || files.isWorking) && !(activeRequest != nil && trace?.isCompact == true) }
+
+  /// A model is being downloaded or installed. False while one is checked or deleted.
+  var isInstallingModel: Bool {
+    switch modelOperation {
+    case .downloading, .waitingToInstall, .installing: true
+    case .deleting, .benchmarking, nil: false
+    }
+  }
+
   var isManagingModels: Bool { installationTask != nil || modelOperation != nil }
 
   /// Installing, selecting, deleting, importing and measuring models wait for
@@ -450,9 +467,9 @@ final class LocalChatViewModel: ObservableObject {
   /// F38's model-written titles. Off in the test host unless a test asks, so other tests' stub engines see only their own requests.
   private let writesTitles: Bool
   private var warmUpTask: Task<Void, Never>?
-  /// When the last warm-up started, and the typed commands it read. Other commands change the
-  /// prefix, so they warm again at once.
-  private var lastWarmUp: (at: ContinuousClock.Instant, commands: Set<SlashCommand>)?
+  /// When the last warm-up started, its model, and the typed commands it read. Another model or
+  /// other commands need another prefix, so they warm at once.
+  private var lastWarmUp: (at: ContinuousClock.Instant, modelID: String, commands: Set<SlashCommand>)?
   /// A model whose warm-up failed isn't loaded in the background again until the next send.
   private var unwarmableModelID: String?
   /// The latest draft change while a warm-up ran, looked at again once it ends.
@@ -476,6 +493,8 @@ final class LocalChatViewModel: ObservableObject {
   private let searchSettings: WebSearchSettings?
   private let locationProvider: (any LocationProviding)?
   private var requestLocationContext: String?
+  /// Whether this Mac has no network now, for errors that don't say so themselves.
+  var isOffline: @MainActor () -> Bool = { ScreenConnectivity.shared.isOffline }
   /// `find_places` and `get_weather` on capable turns (F29 CP6); replaceable in tests.
   /// Offline in the test host, so a default-built chat never reaches Apple Maps or Open-Meteo (D139).
   var placeSearch: any PlaceSearching = TestHost.isActive ? MapKitPlaceSearch.offline : MapKitPlaceSearch()
@@ -502,6 +521,9 @@ final class LocalChatViewModel: ObservableObject {
   private let sleep: Sleep
   private var generationTask: Task<Void, Never>?
   private var installationTask: Task<Void, Never>?
+  /// Asks before a model is downloaded over a connection that may cost money. Takes its name and bytes.
+  typealias AllowsDownload = @MainActor @Sendable (String, Int64) async -> Bool
+  private let allowsDownload: AllowsDownload
   private var idleUnloadTask: Task<Void, Never>?
 
   init(
@@ -533,6 +555,9 @@ final class LocalChatViewModel: ObservableObject {
     nativeToolsEnabled: Bool = NativeTools.isEnabled,
     nativeWebSearchProviders: Set<CloudProviderID> = CloudProviderID.nativeWebSearchProviders,
     writesTitles: Bool = !TestHost.isActive,
+    allowsDownload: @escaping AllowsDownload = { name, bytes in
+      TestHost.isActive ? true : await MeteredDownloadPrompt.allows(name, bytes: bytes)
+    },
     log: EnigmaLog = .shared
   ) {
     self.log = log
@@ -544,6 +569,7 @@ final class LocalChatViewModel: ObservableObject {
     self.toolPermissions = toolPermissions ?? ToolPermissionCoordinator(store: .shared)
     self.nativeToolsEnabled = nativeToolsEnabled
     self.writesTitles = writesTitles
+    self.allowsDownload = allowsDownload
     self.nativeWebSearchProviders = nativeWebSearchProviders
     makeMessagesToolbox = messagesToolbox ?? { confirm in MessagesTools(confirmSend: confirm) }
     self.messagesAccess = messagesAccess ?? { try MessagesDatabase().checkAccess() }
@@ -573,6 +599,9 @@ final class LocalChatViewModel: ObservableObject {
     for session in sessions where session.holdsMessageText == true {
       self.toolPermissions.store.markMessageText(session: session.id)
     }
+    for session in sessions where session.holdsContactDetails == true {
+      self.toolPermissions.store.markContactDetails(session: session.id)
+    }
     self.files.onSelectionChange = { [weak self] selection in
       guard let self else { return }
       let sessionID = self.ensureSelectedSession()
@@ -594,6 +623,37 @@ final class LocalChatViewModel: ObservableObject {
   func refreshInstalledModel() async {
     installedModel = await engine.installedModel()
     installedModels = await engine.installedModels()
+    // Without this, an unreadable list looks like no models.
+    do { try await engine.checkLibrary() } catch LocalInferenceError.unreadableLibrary {
+      if modelFailure == nil { showModelFailure(LocalInferenceError.unreadableLibrary) }
+    } catch {}
+  }
+
+  /// Sets an unreadable list of installed models aside, so models can be installed again.
+  func startNewModelList() {
+    guard canChangeModels, needsNewModelList else { return }
+    clearModelFailure()
+    Task { [weak self, engine] in
+      do { try await engine.startNewLibrary() } catch {
+        self?.showModelFailure(error)
+        // The list still can't be read, so the button stays.
+        self?.needsNewModelList = true
+      }
+      await self?.refreshInstalledModel()
+    }
+  }
+
+  /// An import never takes a catalogue model's ID, which would replace it. One installed under the
+  /// bare name by an older version keeps it, so importing that file again still replaces it.
+  static func importID(for name: String, vision: Bool, installed: [LocalModel]) -> String {
+    let bare = name.lowercased() + (vision ? ":vision" : "")
+    return installed.contains { $0.id == bare && $0.catalogDescriptor == nil } ? bare : "import:" + bare
+  }
+
+  /// The file picker itself failed.
+  func reportImportFailure(_ error: Error) {
+    guard canChangeModels, (error as? CocoaError)?.code != .userCancelled else { return }
+    showModelFailure(error)
   }
 
   /// Importing copies and commits in one step, so it holds chat like a commit.
@@ -605,7 +665,7 @@ final class LocalChatViewModel: ObservableObject {
     let didAccessSecurityScope = sourceURL.startAccessingSecurityScopedResource()
     let modelName = sourceURL.deletingPathExtension().lastPathComponent
     let accessedProjector = vision?.projectorURL.startAccessingSecurityScopedResource() ?? false
-    let model = LocalModel(id: modelName.lowercased() + (vision == nil ? "" : ":vision"), displayName: modelName, fileURL: sourceURL, visionConfiguration: vision)
+    let model = LocalModel(id: Self.importID(for: modelName, vision: vision != nil, installed: installedModels), displayName: modelName, fileURL: sourceURL, visionConfiguration: vision)
 
     installationTask = Task { [weak self, engine] in
       defer {
@@ -613,6 +673,9 @@ final class LocalChatViewModel: ObservableObject {
         if accessedProjector { vision?.projectorURL.stopAccessingSecurityScopedResource() }
       }
       do {
+        try LocalVisionModelValidation.validateGGUF(sourceURL)
+        try await engine.checkLibrary()
+        await self?.stopLocalBackgroundRuns()
         await self?.visionEngine.unload()
         try await engine.install(model)
         guard let self else { return }
@@ -635,10 +698,18 @@ final class LocalChatViewModel: ObservableObject {
   func downloadModel(_ descriptor: LocalModelDescriptor, checkPerformance: Bool = true) {
     guard canChangeModels else { return }
     clearModelFailure()
+    // Updating a model you aren't using leaves the one you are using alone.
+    let updatesAnother = installedModel != nil && installedModel?.id != descriptor.id
+      && installedModels.contains { $0.id == descriptor.id }
     modelOperation = .downloading(ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: descriptor.downloadByteCount))
     installationTask = Task { [weak self, engine] in
       do {
+        try await engine.checkLibrary()
         let prediction = try await self?.modelAdvisor?.confirmDownload(descriptor, installedModels: self?.installedModels ?? [])
+        try Task.checkCancellation()
+        guard await self?.allowsDownload(descriptor.displayName, prediction?.downloadByteCount ?? descriptor.downloadByteCount) == true else {
+          throw CancellationError()
+        }
         try Task.checkCancellation()
         _ = try await engine.download(descriptor, beforeCommit: { @MainActor [weak self] in
           try await self?.holdChatForModelCommit()
@@ -650,12 +721,12 @@ final class LocalChatViewModel: ObservableObject {
         // An engine without a commit hook has installed already; still measure only an idle chat.
         try await self.holdChatForModelCommit()
         // The model just downloaded is the one chat uses, in Auto too.
-        if self.installedModel?.id != descriptor.id, self.installedModels.contains(where: { $0.id == descriptor.id }) {
+        if !updatesAnother, self.installedModel?.id != descriptor.id, self.installedModels.contains(where: { $0.id == descriptor.id }) {
           await self.visionEngine.unload()
           try await engine.selectModel(id: descriptor.id)
           await self.refreshInstalledModel()
         }
-        if !checkPerformance {
+        if !checkPerformance || updatesAnother {
           self.benchmarkNotice = nil
         } else if prediction?.permitsMemoryOverride == true {
           self.benchmarkNotice = "Installed. Memory use may be high; choose Check Performance when you are ready to test it."
@@ -683,6 +754,7 @@ final class LocalChatViewModel: ObservableObject {
     modelOperation = .benchmarking
     installationTask = Task { [weak self] in
       guard let self else { return }
+      await stopLocalBackgroundRuns()
       await modelAdvisor?.detectHardware()
       let prediction = modelAdvisor?.recommendations(installedModels: installedModels)
         .assessments.first { $0.id == installedModel.id }
@@ -725,9 +797,6 @@ final class LocalChatViewModel: ObservableObject {
     pendingModelID = nil
     cancelIdleUnload()
     clearModelFailure()
-    // A background run on the old model would hold the engine the switch needs.
-    for run in compactions.values where run.isLocal { run.task.cancel() }
-    if titleRun?.isLocal == true { titleRun?.task.cancel() }
     let settled: State = if keepsFailure, case .failed = state { state } else { .idle }
     let settle = { (chat: LocalChatViewModel) in
       chat.isRestoringFailure = true
@@ -738,6 +807,7 @@ final class LocalChatViewModel: ObservableObject {
     state = .preparing
     Task { [weak self, engine] in
       do {
+        await self?.stopLocalBackgroundRuns()
         await self?.visionEngine.unload()
         try await engine.selectModel(id: id)
         guard let self else { return }
@@ -770,6 +840,7 @@ final class LocalChatViewModel: ObservableObject {
     modelOperation = .deleting
     installationTask = Task { [weak self, engine] in
       do {
+        await self?.stopLocalBackgroundRuns()
         await self?.visionEngine.unload()
         await engine.unload()
         try await engine.deleteModel(id: id)
@@ -807,7 +878,8 @@ final class LocalChatViewModel: ObservableObject {
     let level: FileAccessLevel = SelectionResponseMode(prompt: prompt) == .translate ? .readOnly
       : local ? model.map { LocalFileCapabilities.production.access(for: $0) } ?? .readOnly : .readWrite
     let fileTools: AgentFileTools
-    do { fileTools = try files.begin(access: level, isLocal: local, prompt: prompt, cloudAvailability: fileCloudAvailability) }
+    do { fileTools = try files.begin(access: level, isLocal: local, prompt: prompt,
+      isTemporary: temporarySessionID != nil && temporarySessionID == selectedSessionID, cloudAvailability: fileCloudAvailability) }
     catch { files.error = error.localizedDescription; return }
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .files
@@ -837,13 +909,20 @@ final class LocalChatViewModel: ObservableObject {
           await self?.waitBeforeEngine(sessionID, requestID: active.id)
           // The inference-only bridge releases its model before the tool-capable runtime loads it.
           await engine.unload()
-          let owner = self
-          try await LocalFileAgent(inference: fileInference).run(messages: history.map(ConversationContextPrompt.expand), model: model, tools: fileTools) { text in
+          guard let owner = self else { throw CancellationError() }
+          let workspace = fileTools.workspace
+          let prepared = try await owner.compactedRequest(history, sessionID: sessionID, requestID: active.id,
+            prepare: { try LocalFileAgent.prepare($0, model: model, workspace: workspace) },
+            summary: { owner.toolRuntimeSummary($0, model: model) }).prepared
+          owner.show(prepared)
+          try await LocalFileAgent(inference: fileInference).run(messages: prepared.messages, model: model, tools: fileTools) { [weak owner] text in
             await owner?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
           }
         } else {
           let request = ChatRequest(sessionID: sessionID, messages: history.map(ConversationContextPrompt.expand), route: route)
-          for try await event in fileCodex.stream(request, fileTools: fileTools) {
+          // As the client prepares it.
+          self?.show(try CloudContext.prepare(request, fileMode: fileTools.workspace.selection))
+          for try await event in NewestModelProvider.streamFiles(fileCodex, request, fileTools: fileTools) {
             try Task.checkCancellation()
             if case .activity(let update) = event { self?.receiveActivity(update, requestID: active.id) }
             if case .token(let text) = event {
@@ -857,7 +936,10 @@ final class LocalChatViewModel: ObservableObject {
       // An imported model's own server goes, as chat runs it elsewhere; chat's server stays for the next turn.
       if local, model?.supportsVision != true { await fileInference.unload() }
       let changedFiles = await files.finish(workspace: fileTools.workspace)
-      if let failure, self?.activeRequest?.id == active.id { files.error = failure.localizedDescription }
+      if let failure, self?.activeRequest?.id == active.id {
+        // The message is in the chat by now, so there's no draft to keep.
+        files.error = failure.localizedDescription.replacingOccurrences(of: " Your draft has been kept.", with: "")
+      }
       // An edit without a word is still an answer: the files, or the card asking about one, show it.
       await self?.finishGeneration(id: active.id, error: failure,
                                    needsReply: !changedFiles && files.protectedWrite == nil)
@@ -896,7 +978,8 @@ final class LocalChatViewModel: ObservableObject {
         appleMessages.report("Choose a cloud model in Settings to use Messages in the cloud.")
         return
       }
-      provider = cloudProvider == .chatGPT ? fileCodex : cloudProviders.provider(for: cloudProvider) as? any ToolCallingChatProvider
+      provider = (cloudProvider == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
+        : cloudProviders.provider(for: cloudProvider)) as? any ToolCallingChatProvider
       guard provider != nil else {
         appleMessages.report("\(cloudProvider.displayName) can't use Messages tools. Choose another provider or a local model.")
         return
@@ -917,8 +1000,9 @@ final class LocalChatViewModel: ObservableObject {
       return approved
     }
     let sendingOff = local && model?.allowsSensitiveTools != true
-    if sendingOff, var messages = toolbox as? MessagesTools {
-      messages.allowsSending = false
+    if var messages = toolbox as? MessagesTools {
+      messages.allowsSending = !sendingOff
+      messages.stepBudget = ToolStepBudget()
       toolbox = messages
     }
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
@@ -950,7 +1034,7 @@ final class LocalChatViewModel: ObservableObject {
             prepare: { try LocalToolAgent.prepare($0, model: model, toolbox: toolbox) },
             summary: { chat.toolRuntimeSummary($0, model: model) }).prepared
           chat.show(prepared)
-          try await LocalToolAgent(inference: fileInference).run(messages: prepared.messages, model: model, toolbox: toolbox,
+          try await LocalToolAgent(inference: fileInference).runStreaming(messages: prepared.messages, model: model, toolbox: toolbox,
             onActivity: { event in await owner?.receiveActivity(event, requestID: active.id) }) { text in
             await owner?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
           }
@@ -976,7 +1060,7 @@ final class LocalChatViewModel: ObservableObject {
       if local, model?.supportsVision != true, self?.activeRequest?.id == active.id { await fileInference.unload() }
       // A request that ends while an approval is open never sends. One that was stopped declined
       // it then, and a card open now belongs to the next.
-      if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
+      if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
       // A permission macOS withheld mid-request gets the card with its settings button, which
       // says everything the status line would; the reply still reads Request failed.
       let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
@@ -1021,7 +1105,8 @@ final class LocalChatViewModel: ObservableObject {
     guard usesTools || model.supportsVision, !typed.screen, !typed.compact,
           let destination = ToolDestination(route: route) else { return false }
     let commands = Set(SlashCommand.tokens(in: draft).map(\.command))
-    if let lastWarmUp, lastWarmUp.commands == commands, lastWarmUp.at.duration(to: .now) < Self.warmUpInterval {
+    if let lastWarmUp, lastWarmUp.modelID == model.id, lastWarmUp.commands == commands,
+       lastWarmUp.at.duration(to: .now) < Self.warmUpInterval {
       return false
     }
     guard usesTools else {
@@ -1053,7 +1138,7 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   private func startWarmUp(model: LocalModel, commands: Set<SlashCommand>, _ warm: @escaping @MainActor () async -> Bool) {
-    lastWarmUp = (.now, commands)
+    lastWarmUp = (.now, model.id, commands)
     warmUpTask = Task { [weak self] in
       let ready = await warm()
       guard let self else { return }
@@ -1110,7 +1195,8 @@ final class LocalChatViewModel: ObservableObject {
         state = .failed(CloudProviderError.invalidResponse.localizedDescription)
         return
       }
-      provider = providerID == .chatGPT ? fileCodex : cloudProviders.provider(for: providerID) as? any ToolCallingChatProvider
+      provider = (providerID == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
+        : cloudProviders.provider(for: providerID)) as? any ToolCallingChatProvider
       guard provider != nil else {
         state = .failed("\(providerID.displayName) can't use tools. Choose another provider or a local model.")
         return
@@ -1203,15 +1289,15 @@ final class LocalChatViewModel: ObservableObject {
             summary: { plain.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
           let compactedHistory = compacted.messages
           var plan = plan, toolbox = toolbox
-          // In a chat holding message text, or on a typed /messages turn, the provider's search runs
-          // only once the user allows it for this provider; declined, the turn doesn't search
-          // (owner, 2026-10-29). Allowed, a Messages read no longer restarts the request.
+          // In a chat holding message text, contact details or text from local files, or on a typed
+          // /messages turn, the provider's search runs only once the user allows it for this provider;
+          // declined, the turn doesn't search (owner, 2026-10-29 and 2026-12-21). Allowed, a Messages read no longer restarts the request.
           var searchApproved = false, asked = false
           if plan.searchBackend == .provider, let owner {
-            if plan.messagesRequested || owner.chatHoldsMessageText(sessionID) {
+            if let holding = plan.messagesRequested ? .messageText : owner.lookUpHolding(sessionID) {
               asked = true
               searchApproved = try await owner.allowsProviderSearch(route: route, destination: destination,
-                                                                    sessionID: sessionID)
+                                                                    sessionID: sessionID, holding: holding)
               if !searchApproved {
                 plan = plan.withoutSearch()
                 NativeTools.logger.info("Provider search declined: \(route.providerID, privacy: .public)")
@@ -1305,7 +1391,8 @@ final class LocalChatViewModel: ObservableObject {
               if restarting {
                 // The chat now holds message text: the provider searches again only if allowed.
                 searchApproved = try await owner.allowsProviderSearch(route: route, destination: destination,
-                                                                      sessionID: sessionID)
+                                                                      sessionID: sessionID,
+                                                                      holding: .messageText)
                 if !searchApproved { plan = plan.withoutSearch() }
               } else {
                 plan = plan.remade(providerSearch: false)
@@ -1322,7 +1409,7 @@ final class LocalChatViewModel: ObservableObject {
       } catch { failure = ReplyEndingError.reported(error) }
       // A request that ends while a send approval is open never sends. One that was stopped
       // declined it then, and a card open now belongs to the next.
-      if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
+      if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
       let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
       if let settingsError, self?.activeRequest?.id == active.id { self?.appleMessages.report(settingsError) }
       await self?.finishGeneration(id: active.id, error: failure, showsProblem: settingsError == nil)
@@ -1364,11 +1451,11 @@ final class LocalChatViewModel: ObservableObject {
           return found.results
         },
         evidenceCap: evidenceTokens, stepBudget: stepBudget,
-        mayQuery: { [weak self] query in
-          guard await coordinator.store.hasMessageText(session: sessionID) else { return true }
-          let service = await self?.usesBraveSearch == true ? "Brave" : ToolPermission.searchSitesService
-          return await coordinator.authorize(.searchAfterMessages(query: query, service: service), destination: destination,
-                                             session: sessionID)
+        mayQuery: { @MainActor [weak self] query in
+          guard let self else { return false }
+          let service = self.usesBraveSearch ? "Brave" : ToolPermission.searchSitesService
+          return await self.mayLookUp(.searchAfterMessages(query: query, service: service), destination: destination,
+                                      sessionID: sessionID)
         },
         onSources: { [weak self] sources in
           await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
@@ -1381,23 +1468,22 @@ final class LocalChatViewModel: ObservableObject {
         return try? await provider.currentLocation()
       }
       // Each tool has its own grant: allowing web search never lets places or weather through (gate 3).
-      let mayLookUp: @Sendable (ToolPermission) async -> Bool = { permission in
-        guard await coordinator.store.hasMessageText(session: sessionID) else { return true }
-        return await coordinator.authorize(permission, destination: destination, session: sessionID)
+      let mayLookUp: @Sendable (ToolPermission) async -> Bool = { @MainActor [weak self] permission in
+        await self?.mayLookUp(permission, destination: destination, sessionID: sessionID) ?? false
       }
       let onSources: @Sendable ([WebSearchSource]) async -> Void = { [weak self] sources in
         await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
       }
       if plan.offeredParts.contains(.places) {
         parts.append(PlaceSearchTool(places: placeSearch, location: location, units: { .current },
-                                     mayQuery: { await mayLookUp(.placesAfterMessages(title: $0)) }, onSources: onSources,
+                                     mayQuery: { await mayLookUp(.placesAfterMessages(place: $0)) }, onSources: onSources,
                                      onPlaces: { @MainActor [weak self] places in
                                        self?.addReplyPlaces(places, messageID: responseID, requestID: requestID)
                                      }))
       }
       if plan.offeredParts.contains(.weather) {
         parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
-                                 mayQuery: { await mayLookUp(.weatherAfterMessages(title: $0)) }, onSources: onSources,
+                                 mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
                                  }))
@@ -1415,9 +1501,10 @@ final class LocalChatViewModel: ObservableObject {
                                                                       session: sessionID),
                                          restartsProviderSearch: plan.searchBackend == .provider && !providerSearchApproved) {
         [weak self] in
-        await self?.saveMessageTextMark(sessionID)
+        await self?.saveToolMarks(sessionID)
       }
       if let sendLedger { messages.ledger = sendLedger }
+      messages.stepBudget = stepBudget
       // Every local route runs on the installed model (F27).
       messages.allowsSending = destination != .thisMac || installedModel?.allowsSensitiveTools == true
       parts.append(messages)
@@ -1516,13 +1603,21 @@ final class LocalChatViewModel: ObservableObject {
     toolPermissions.store.hasMessageText(session: sessionID) || sessions.first { $0.id == sessionID }?.holdsMessageText == true
   }
 
+  /// What a chat holds that a search could repeat, the most private first.
+  private func lookUpHolding(_ sessionID: UUID) -> ToolPermissionRequest.Holding? {
+    if chatHoldsMessageText(sessionID) { return .messageText }
+    if toolPermissions.store.hasContactDetails(session: sessionID) { return .contactDetails }
+    return sessions.first { $0.id == sessionID }?.mayHoldLocalFileText == true ? .files : nil
+  }
+
   /// The provider-search card (owner, 2026-10-29): the provider's queries run on its servers, where
-  /// no card can ask, so in a chat with message text the user allows the search itself, per
+  /// no card can ask, so in a chat with something private the user allows the search itself, per
   /// provider. A grant answers without a card; Stop while it shows ends the turn.
-  private func allowsProviderSearch(route: Route, destination: ToolDestination, sessionID: UUID) async throws -> Bool {
+  private func allowsProviderSearch(route: Route, destination: ToolDestination, sessionID: UUID,
+                                    holding: ToolPermissionRequest.Holding) async throws -> Bool {
     guard let provider = CloudProviderID(rawValue: route.providerID) else { return false }
     let allowed = await toolPermissions.authorize(.providerSearchAfterMessages(provider: provider),
-                                                  destination: destination, session: sessionID)
+                                                  destination: destination, session: sessionID, holding: holding)
     try Task.checkCancellation()
     return allowed
   }
@@ -1559,7 +1654,7 @@ final class LocalChatViewModel: ObservableObject {
     func merged(_ existing: [WeatherCardModel]?) -> [WeatherCardModel] {
       var all = existing ?? []
       for card in cards {
-        if let index = all.firstIndex(where: { $0.place == card.place }) { all[index] = card } else { all.append(card) }
+        if let index = all.firstIndex(where: { $0.id == card.id }) { all[index] = card } else { all.append(card) }
       }
       return all
     }
@@ -1713,12 +1808,32 @@ final class LocalChatViewModel: ObservableObject {
     if let index = sessions.firstIndex(where: { $0.id == sessionID }) { sessions[index].holdsMessageText = true }
   }
 
-  /// Saves that a chat holds message text as soon as a tool returns some, before any reply can
-  /// quote it, so gate 3 still asks after a relaunch.
-  private func saveMessageTextMark(_ sessionID: UUID) {
-    guard toolPermissions.store.hasMessageText(session: sessionID),
-          let index = sessions.firstIndex(where: { $0.id == sessionID }), sessions[index].holdsMessageText != true else { return }
-    sessions[index].holdsMessageText = true
+  /// Gate 3: whether one of Enigma's own lookups may run with a query a model wrote. It asks in a chat
+  /// that holds message text or contact details, once per kind of lookup, and in one that used files on
+  /// this Mac, once for all of them.
+  private func mayLookUp(_ permission: ToolPermission, destination: ToolDestination, sessionID: UUID) async -> Bool {
+    let store = toolPermissions.store
+    let hasMessageText = store.hasMessageText(session: sessionID)
+    if hasMessageText || store.hasContactDetails(session: sessionID) {
+      guard await toolPermissions.authorize(permission, destination: destination, session: sessionID,
+                                            holding: hasMessageText ? .messageText : .contactDetails) else { return false }
+    }
+    guard sessions.first(where: { $0.id == sessionID })?.mayHoldLocalFileText == true,
+          permission.lookUpService != nil else { return true }
+    return await toolPermissions.authorize(.lookUpAfterFiles(permission), destination: destination,
+                                           session: sessionID)
+  }
+
+  /// Saves that a chat holds message text or contact details as soon as a tool returns some, before
+  /// any reply can quote it, so gate 3 still asks after a relaunch.
+  private func saveToolMarks(_ sessionID: UUID) {
+    guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+    let store = toolPermissions.store
+    let addsText = store.hasMessageText(session: sessionID) && sessions[index].holdsMessageText != true
+    let addsDetails = store.hasContactDetails(session: sessionID) && sessions[index].holdsContactDetails != true
+    guard addsText || addsDetails else { return }
+    if addsText { sessions[index].holdsMessageText = true }
+    if addsDetails { sessions[index].holdsContactDetails = true }
     if !isUnsaved(sessions[index]) { persistSessions(changed: sessionID) }
   }
 
@@ -1963,7 +2078,8 @@ final class LocalChatViewModel: ObservableObject {
               guard owner.activeRequest?.id == active.id else { return }
               if searchResults == nil {
                 if let attachment, searchQuery == nil {
-                  owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
+                  owner.activeRequest = ActiveRequest(id: active.id, route: route,
+                                                      modelDisplayName: owner.displayName(localModel?.displayName ?? target.id, on: route))
                   owner.state = .refiningSearch
                   owner.receiveActivity(.phase(.refiningSearch), requestID: active.id)
                   let queryRequest = [ChatMessage(role: .user, content:
@@ -2009,9 +2125,11 @@ final class LocalChatViewModel: ObservableObject {
             owner.receiveActivity(.phase(.thinking), requestID: active.id)
             let output = try await owner.screenOutput(prepared, image: requestImage, target: target,
               localModel: localModel, activeID: active.id, cloudUploadAllowed: cloudUploadAllowed,
-              temperature: searchEnabled ? 0.2 : 0.7)
+              temperature: searchEnabled ? 0.2 : 0.7,
+              onCutOff: { [weak owner] in await owner?.receiveActivity(.lengthLimit, requestID: active.id) })
             owner.show(prepared)
-            owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
+            owner.activeRequest = ActiveRequest(id: active.id, route: route,
+                                                      modelDisplayName: owner.displayName(localModel?.displayName ?? target.id, on: route))
             for try await fragment in output {
               try Task.checkCancellation()
               guard owner.activeRequest?.id == active.id else { return }
@@ -2031,12 +2149,14 @@ final class LocalChatViewModel: ObservableObject {
               }
               owner.append(fragment, to: responseID, in: acceptedSession!)
             }
-            guard acceptedSession != nil else { throw CloudProviderError.streamEndedUnexpectedly }
+            guard acceptedSession != nil else {
+              throw target.isLocal ? ReplyEndingError.empty : CloudProviderError.streamEndedUnexpectedly
+            }
             break
           } catch {
             // A genuinely offline cloud attempt can fall back before any reply is accepted.
             if !target.isLocal, requestImage != nil, acceptedSession == nil,
-               normalizedCloudError(error) as? CloudProviderError == .offline,
+               isOfflineFailure(error, isOffline: owner.isOffline()),
                let fallback = await engine.installedModel(), fallback.supportsVision, selectedMode == .auto {
               try Task.checkCancellation()
               target = fallback.screenModel
@@ -2056,14 +2176,15 @@ final class LocalChatViewModel: ObservableObject {
   private func screenOutput(
     _ prepared: PreparedConversation, image: PreparedScreenImage?, target: ScreenModel,
     localModel: LocalModel?, activeID: UUID, cloudUploadAllowed: @MainActor () -> Bool,
-    temperature: Float = 0.7
+    temperature: Float = 0.7, onCutOff: @escaping @Sendable () async -> Void = {}
   ) async throws -> AsyncThrowingStream<String, Error> {
     try Task.checkCancellation()
     guard activeRequest?.id == activeID else { throw CancellationError() }
     if let localModel {
       if localModel.supportsVision {
         // The embedded engine was released before loading the tokenizer for preparation.
-        return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature)
+        return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature,
+                                   onCutOff: onCutOff)
       }
       guard await engine.installedModel()?.id == target.id else {
         throw LocalInferenceError.bridgeFailure("The selected local model changed. Please send your draft again.")
@@ -2369,7 +2490,7 @@ final class LocalChatViewModel: ObservableObject {
     guard let task = generationTask else { return nil }
     showHeldText()
     files.revoke()
-    appleMessages.answer(false)
+    appleMessages.decline()
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
     endTrace(.stopped)
@@ -2424,9 +2545,21 @@ final class LocalChatViewModel: ObservableObject {
 
   func selectSession(id: UUID) {
     guard sessions.contains(where: { $0.id == id }), !isBusy else { return }
+    openChat(id)
+  }
+
+  /// Opens a saved chat. What the last one showed, such as its error and how it was routed, stays with it.
+  private func openChat(_ id: UUID) {
     leaveEmptyChat(for: id)
     if id != selectionSessionID { discardTemporaryChat(); SelectionContextService.shared.discardTarget() }
-    if id != selectedSessionID { messagesFollowUpSessionID = nil; appleMessages.issue = nil; clearQueue() }
+    if id != selectedSessionID {
+      messagesFollowUpSessionID = nil
+      appleMessages.issue = nil
+      clearQueue()
+      autoRouteDecision = nil
+      screenRouteDecision = nil
+      if case .failed = state { state = .idle }
+    }
     selectedSessionID = id
     files.restoreSelection(selectedSession?.workspace)
     files.conversationID = selectedSessionID
@@ -2438,23 +2571,41 @@ final class LocalChatViewModel: ObservableObject {
   func cycleRecentChat() -> Bool {
     let order = historySessions
     guard !isBusy, !order.isEmpty else { return false }
-    contextNotice = nil
     let selectedIndex = selectedSessionID.flatMap { id in order.firstIndex(where: { $0.id == id }) }
     let nextID = order[selectedIndex.map { ($0 + 1) % order.count } ?? 0].id
     let changes = nextID != selectedSessionID
-    leaveEmptyChat(for: nextID)
-    if nextID != selectionSessionID { discardTemporaryChat(); SelectionContextService.shared.discardTarget() }
-    if nextID != selectedSessionID { messagesFollowUpSessionID = nil; appleMessages.issue = nil; clearQueue() }
-    selectedSessionID = nextID
-    files.restoreSelection(selectedSession?.workspace)
-    files.conversationID = selectedSessionID
+    openChat(nextID)
     return changes
+  }
+
+  /// Why another chat can't be opened now, for the sidebar's rows; nil when it can.
+  var chatSwitchBlock: String? {
+    if isWritingReply { return "Stop the reply to switch chats" }
+    if activeRequest != nil || files.isPicking || isApplyingSelection { return "You can switch chats once Enigma is done" }
+    return isBusy ? "You can switch chats once the model is ready" : nil
+  }
+
+  /// Deletes a saved chat for good. Deleting the open one opens a new chat; what's in the composer stays.
+  func deleteChat(id: UUID) {
+    guard historySessions.contains(where: { $0.id == id }) else { return }
+    guard !isBusy || id != selectedSessionID else {
+      contextNotice = "Enigma is busy, so this chat wasn't deleted. Try again in a moment."
+      return
+    }
+    compactions[id]?.task.cancel()
+    if titleRun?.sessionID == id { titleRun?.task.cancel() }
+    if id == selectedSessionID { newChat() }
+    sessions.removeAll { $0.id == id }
+    endToolSessions([id])
+    persistSessions(changed: id)
   }
 
   /// Everything not yet written, on this thread: the app quits as soon as this returns.
   func saveBeforeQuit() {
     showHeldText()
     sessionWriter.flushSynchronously()
+    if let temporarySessionID { files.discardChanges(inTemporaryChat: temporarySessionID) }
+    files.saveBeforeQuit()
   }
 
   func applicationBecameActive() {
@@ -2518,7 +2669,7 @@ final class LocalChatViewModel: ObservableObject {
       message.activity = activity
       // The free pool may answer on another model than the one chosen (F34).
       message.origin = ReplyOrigin(mode: activeRequest.route.mode, providerID: activeRequest.route.providerID,
-                                   modelName: activity?.answeredBy ?? activeRequest.modelDisplayName,
+                                   modelName: activity?.answeredBy.map { cloudModelName?($0) ?? $0 } ?? activeRequest.modelDisplayName,
                                    braveSearch: braveSearchRequest == activeRequest.id)
       if let cards = pendingWeatherCards.removeValue(forKey: message.id) { message.weatherCards = cards }
     }
@@ -2620,6 +2771,8 @@ final class LocalChatViewModel: ObservableObject {
     installationTask = nil
     scheduleIdleUnload()
     drainQueueSoon()
+    // The free space changed, and with it which models fit.
+    if let modelAdvisor, modelAdvisor.hardware != nil { Task { await modelAdvisor.detectHardware() } }
   }
 
   private func updateDownloadProgress(_ progress: ModelDownloadProgress) {
@@ -2642,6 +2795,7 @@ final class LocalChatViewModel: ObservableObject {
     cancelIdleUnload()
     guard modelOperation?.blocksChat != true else { return }
     modelOperation = .installing
+    await stopLocalBackgroundRuns()
     // The old model leaves memory before the new package is installed and measured.
     await engine.unload()
     await visionEngine.unload()
@@ -2651,10 +2805,7 @@ final class LocalChatViewModel: ObservableObject {
   private func failInstallation(_ error: Error, of name: String? = nil) {
     if Task.isCancelled { finishInstallation(); return }
     showModelFailure(error, installing: name)
-    modelOperation = nil
-    installationTask = nil
-    scheduleIdleUnload()
-    drainQueueSoon()
+    finishInstallation()
   }
 
   private func showModelFailure(_ error: Error, installing name: String? = nil) {
@@ -2662,11 +2813,13 @@ final class LocalChatViewModel: ObservableObject {
       "Couldn't install \(name): \(error.localizedDescription)"
         + (error is URLError ? " Install it again to go on from what has been downloaded." : "")
     } ?? error.localizedDescription
+    needsNewModelList = error as? LocalInferenceError == .unreadableLibrary
     log.record("A model install, delete or switch failed", error: error)
   }
 
   private func clearModelFailure() {
     modelFailure = nil
+    needsNewModelList = false
   }
 
   /// `prompt` is the user's text; `writtenQuery`, a query the screen path's model already wrote from it.
@@ -2751,15 +2904,23 @@ final class LocalChatViewModel: ObservableObject {
     // Only the typed question itself is rewritten; a query a model wrote goes as written (D107).
     request.isTypedQuestion = writtenQuery == nil && toolRecency == nil && !refined
     // A declined share-location card keeps web_search from the location too (D89).
-    if decision.needsCurrentLocation, !skipsLocation, let locationProvider {
-      let location = try await locationProvider.currentLocation()
-      try Task.checkCancellation()
-      guard activeRequest?.id == requestID else { throw CancellationError() }
-      // The model gets the exact location, local or cloud; the search sites only the city (owner, 2026-10-31).
-      requestLocationContext = location.modelContext
-      request.city = location.searchCity
-      request.coordinate = location.coordinate
-      request.distanceOrigin = location.exactCoordinate
+    // Nor does a query a model wrote ask for it without "near me": get_weather answers the weather here.
+    let needsLocation = decision.needsCurrentLocation
+      && (toolRecency == nil || LocationIntent.hasNearbyCue(normalized: WebSearchPolicy.questionText(typedQuestion)))
+    if needsLocation, !skipsLocation, let locationProvider {
+      do {
+        let location = try await locationProvider.currentLocation()
+        try Task.checkCancellation()
+        guard activeRequest?.id == requestID else { throw CancellationError() }
+        // The model gets the exact location, local or cloud; the search sites only the city (owner, 2026-10-31).
+        requestLocationContext = location.modelContext
+        request.city = location.searchCity
+        request.coordinate = location.coordinate
+        request.distanceOrigin = location.exactCoordinate
+      } catch is LocationError where toolRecency != nil {
+        // Location is off or not found: the model's own search still runs, without a city.
+        try Task.checkCancellation()
+      }
     }
     // Only the embedded text engine's models: a vision model on this path gets the code-only
     // clean-up and no check (D120, D124).
@@ -2833,7 +2994,7 @@ final class LocalChatViewModel: ObservableObject {
     // The free pool answered on another model than the chosen one (F34).
     if case .answeredBy(let model) = event, let origin = sessions[sessionIndex].messages[messageIndex].origin {
       sessions[sessionIndex].messages[messageIndex].origin = ReplyOrigin(
-        mode: origin.mode, providerID: origin.providerID, modelName: model,
+        mode: origin.mode, providerID: origin.providerID, modelName: cloudModelName?(model) ?? model,
         providerSearch: origin.providerSearch, braveSearch: origin.braveSearch)
     }
   }
@@ -2845,12 +3006,20 @@ final class LocalChatViewModel: ObservableObject {
     return result
   }
 
+  /// Names a cloud model from its ID, where its list does.
+  var cloudModelName: ((String) -> String?)?
+
+  private func displayName(_ name: String, on route: Route) -> String {
+    route.mode == .cloud && name == route.modelID ? cloudModelName?(name) ?? name : name
+  }
+
   private func beginGeneration(route: Route, modelDisplayName: String, userMessage: ChatMessage) -> ActiveRequest {
     cancelIdleUnload()
+    toolPermissions.startTurn()
     // A title still being written gives way to the new message (F38).
     titleRun?.task.cancel()
     requestLocationContext = nil
-    let request = ActiveRequest(id: UUID(), route: route, modelDisplayName: modelDisplayName)
+    let request = ActiveRequest(id: UUID(), route: route, modelDisplayName: displayName(modelDisplayName, on: route))
     replyPlaces = [:]
     pendingWeatherCards = [:]
     pendingUserMessage = nil
@@ -2871,9 +3040,9 @@ final class LocalChatViewModel: ObservableObject {
     activityMessageID = nil
     braveSearchRequest = nil
     activity = AssistantActivity(id: request.id)
-    if let nextReplyNotice {
-      activity?.apply(.notice(nextReplyNotice))
-      self.nextReplyNotice = nil
+    if let notice = nextReplyNotice ?? CloudPreferencesStore().takeMoveNotice(for: request.route) {
+      activity?.apply(.notice(notice))
+      nextReplyNotice = nil
     }
     return request
   }
@@ -2935,9 +3104,12 @@ final class LocalChatViewModel: ObservableObject {
     let sent = await replaceSelection(revision.text, revision.contextID, revision.automatic)
     guard selectionRevisions[messageID]?.contextID == revision.contextID else { return }
     selectionRevisions[messageID]?.status = sent ? .sent : .failed
+    selectionRevisions[messageID]?.problem = sent ? nil : replacementProblem()
     if !sent && revision.automatic {
-      // Its text would otherwise be hidden, and the request have to run again.
+      // Its text would otherwise be hidden, and the request have to run again. The notice says why it
+      // waits, often because the person moved on, so the card is a fresh one and not a failure.
       selectionRevisions[messageID]?.automatic = false
+      selectionRevisions[messageID]?.status = .ready
       contextNotice = "Automatic replacement was not sent. The revised text is in the card."
     }
   }
@@ -2975,7 +3147,9 @@ final class LocalChatViewModel: ObservableObject {
 
   /// `showsProblem` is false when a card already explains the error.
   /// `needsReply` is false where the answer isn't text: File Mode's edits and `/compact`.
-  private func finishGeneration(id: UUID, error: Error? = nil, showsProblem: Bool = true, needsReply: Bool = true) async {
+  /// `compactsAfter` is false after `/compact`: one that failed would only do the same work again.
+  private func finishGeneration(id: UUID, error: Error? = nil, showsProblem: Bool = true, needsReply: Bool = true,
+                                compactsAfter: Bool = true) async {
     var error = error
     // Also after Stop, which returns early below: File Mode's workspace and
     // the replaced request's cleanup have let go only now.
@@ -3048,7 +3222,7 @@ final class LocalChatViewModel: ObservableObject {
     let switchesModel = pendingModelID != nil
     applyPendingModelSelection()
     if error == nil, !Task.isCancelled, !switchesModel, let finishedRoute {
-      compactInBackground(route: finishedRoute)
+      if compactsAfter { compactInBackground(route: finishedRoute) }
       if let sessionID = selectedSessionID { titleInBackground(sessionID: sessionID, route: finishedRoute) }
     }
   }
@@ -3100,6 +3274,9 @@ final class LocalChatViewModel: ObservableObject {
   static let nothingToSummarize = "Nothing to summarize yet."
   static let summaryFailed = "Couldn't summarize earlier messages. Try again."
 
+  /// The running request is `/compact`, which writes no reply.
+  var isCompactRequest: Bool { activeRequest != nil && trace?.isCompact == true }
+
   /// `/compact`: summarizes the selected chat's turns on `route`, whatever its usage. Nothing is sent to the model but the summary request.
   func compactNow(route: Route) async {
     guard !isBusy else { return }
@@ -3132,6 +3309,8 @@ final class LocalChatViewModel: ObservableObject {
     let task = Task { [weak self] in
       guard let owner = self else { return }
       do {
+        if route.mode == .local { await owner.waitBeforeEngine(sessionID, requestID: active.id) }
+        try Task.checkCancellation()
         let steps = try owner.compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: active.id)
         if steps.unloadsEngine { await owner.engine.unload() }
         let result = try await owner.compactedRequest(history + [standIn], sessionID: sessionID, requestID: active.id,
@@ -3151,7 +3330,7 @@ final class LocalChatViewModel: ObservableObject {
           owner.trace?.problem = .failed
         }
       }
-      await owner.finishGeneration(id: active.id, needsReply: false)
+      await owner.finishGeneration(id: active.id, needsReply: false, compactsAfter: false)
     }
     generationTask = task
     await task.value
@@ -3229,9 +3408,11 @@ final class LocalChatViewModel: ObservableObject {
   nonisolated static let compactionWait: Duration = .seconds(30)
   private struct CompactionSkipped: Error {}
 
-  /// After a reply: a chat at 90% or more of its budget is summarized now, so the next send needn't wait.
+  /// After a reply: a chat that fills 90% or more of what it may, the reply included, is summarized
+  /// now, so the next send needn't wait.
   func compactInBackground(route: Route) {
-    guard contextUsage?.level == .full, let sessionID = selectedSessionID, compactions[sessionID] == nil,
+    let reply = requestMessages.last.map { ContextEstimate.tokens($0.content) } ?? 0
+    guard contextUsage?.needsSummary(adding: reply) == true, let sessionID = selectedSessionID, compactions[sessionID] == nil,
           tourReply == nil, let session = selectedSession, messageTextMayGo(to: route) else { return }
     let localModel = route.mode == .local ? installedModel : nil
     if route.mode == .local, localModel == nil { return }
@@ -3294,10 +3475,19 @@ final class LocalChatViewModel: ObservableObject {
 
   /// Cancels the local runs of chats other than `sessionID`, and waits for them to let go of the engine.
   private func cancelLocalCompactions(except sessionID: UUID? = nil) async {
-    for (id, run) in compactions where id != sessionID && run.isLocal {
+    let runs = compactions.filter { $0.key != sessionID && $0.value.isLocal }.values
+    for run in runs { run.task.cancel() }
+    for run in runs { _ = await run.task.value }
+  }
+
+  /// Installing, switching, deleting and measuring models need the engine: a title or summary running in the
+  /// background is cancelled, and waited for, first.
+  private func stopLocalBackgroundRuns() async {
+    if let run = titleRun, run.isLocal {
       run.task.cancel()
-      _ = await run.task.value
+      await run.task.value
     }
+    await cancelLocalCompactions()
   }
 
   /// Waits up to 30 s for the chat's background compaction, cancelling it on timeout or Stop.
@@ -3366,6 +3556,7 @@ final class LocalChatViewModel: ObservableObject {
     let isLocal: Bool
     /// On the local server, whose one prompt cache the title takes from the chat.
     let onServer: Bool
+    let sessionID: UUID
     let task: Task<Void, Never>
   }
 
@@ -3431,7 +3622,7 @@ final class LocalChatViewModel: ObservableObject {
     titleRun?.task.cancel()
     let onServer = localModel != nil
       && (try? compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: UUID()).unloadsEngine) == true
-    let run = TitleRun(isLocal: localModel != nil, onServer: onServer, task: Task { [weak self] in
+    let run = TitleRun(isLocal: localModel != nil, onServer: onServer, sessionID: sessionID, task: Task { [weak self] in
       guard let self else { return }
       do {
         let steps = try compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: UUID(),
@@ -3695,15 +3886,21 @@ private final class NativeReplyStart: Sendable {
 private struct SavingMessagesGate: MessagesAccessGate {
   let gate: CoordinatorMessagesGate
   let restartsProviderSearch: Bool
-  let onMessageText: @Sendable () async -> Void
+  let onMark: @Sendable () async -> Void
 
-  func mayRead(chatGUID: String, name: String) async -> Bool { await gate.mayRead(chatGUID: chatGUID, name: name) }
+  func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool {
+    await gate.mayRead(chatGUID: chatGUID, name: name, participants: participants)
+  }
   func maySearch(query: String) async -> Bool { await gate.maySearch(query: query) }
   func isAllowed(chatGUID: String) async -> Bool { await gate.isAllowed(chatGUID: chatGUID) }
   func didReturnMessageText() async throws {
     await gate.didReturnMessageText()
-    await onMessageText()
+    await onMark()
     if restartsProviderSearch { throw ProviderSearchRestart() }
+  }
+  func didReturnContactDetails() async {
+    await gate.didReturnContactDetails()
+    await onMark()
   }
 }
 

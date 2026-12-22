@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import MapKit
+import os
 
 /// One place for CP9's map card. In memory only: never saved with a chat.
 struct MapPlace: Equatable, Sendable, Identifiable {
@@ -26,13 +27,19 @@ protocol PlaceSearching: Sendable {
 }
 
 enum PlaceSearchError: LocalizedError, Equatable {
-  case timedOut
+  case timedOut, unreachable
 
-  var errorDescription: String? { "Apple Maps didn't answer in time." }
+  var errorDescription: String? {
+    switch self {
+    case .timedOut: "Apple Maps didn't answer in time."
+    case .unreachable: "Apple Maps couldn't be reached, so nothing is known about places there."
+    }
+  }
 }
 
 /// Apple Maps' local search (spec §6.5): points of interest in a 5 km region around the rounded
-/// location, widened to 20 km under 3 places; a named area stays in the query with no region.
+/// location, widened to 20 km and then without limit under 3 places; a named area
+/// stays in the query with no region.
 struct MapKitPlaceSearch: PlaceSearching {
   static let nearSpanMeters = 5_000.0, wideSpanMeters = 20_000.0
   static let maximumResults = 10, minimumBeforeWidening = 3
@@ -48,21 +55,33 @@ struct MapKitPlaceSearch: PlaceSearching {
     self.clock = clock
   }
 
+  /// Every place found, so the caller can cut them after measuring from the exact location.
   func places(matching query: String, near coordinate: SearchCoordinate?) async throws -> [PlaceResult] {
-    let found = try await LookupTimeLimit.run(Self.timeout, clock: clock, timeoutError: PlaceSearchError.timedOut) {
-      [run] in
-      guard let coordinate else { return try await run(query, nil, nil) }
-      let near = try await run(query, coordinate, Self.nearSpanMeters)
-      guard near.count < Self.minimumBeforeWidening else { return near }
+    // Fewer than three places are still an answer when a wider search fails, is slow or finds less.
+    let kept = OSAllocatedUnfairLock(initialState: [PlaceResult]())
+    do {
+      try await LookupTimeLimit.run(Self.timeout, clock: clock, timeoutError: PlaceSearchError.timedOut) { [run] in
+        for span in coordinate == nil ? [nil] : [Self.nearSpanMeters, Self.wideSpanMeters, nil] {
+          try Task.checkCancellation()
+          let found = try await run(query, coordinate, span)
+          let count = kept.withLock { if found.count > $0.count { $0 = found }; return $0.count }
+          if count >= Self.minimumBeforeWidening { break }
+        }
+      }
+    } catch {
       try Task.checkCancellation()
-      return try await run(query, coordinate, Self.wideSpanMeters)
+      if kept.withLock({ $0.isEmpty }) { throw error }
     }
-    return found.prefix(Self.maximumResults).map { result in
-      let distance = coordinate.map { Self.distance(from: $0, to: result.place.coordinate) }
-      return PlaceResult(place: MapPlace(id: result.place.id, name: result.place.name,
-                                         coordinate: result.place.coordinate, distanceMeters: distance),
-                         category: result.category, address: result.address, phone: result.phone, website: result.website)
-    }
+    return kept.withLock { $0 }
+  }
+
+  /// The nearest places to `origin` (the exact location), measured on this Mac; in Apple Maps' order
+  /// without one.
+  static func nearest(_ results: [PlaceResult], from origin: SearchCoordinate?) -> [PlaceResult] {
+    guard origin != nil else { return Array(results.prefix(maximumResults)) }
+    return Array(results.map { measured($0, from: origin) }
+      .sorted { ($0.place.distanceMeters ?? .infinity) < ($1.place.distanceMeters ?? .infinity) }
+      .prefix(maximumResults))
   }
 
   /// The result with its distance measured from `origin` (the exact location) on this Mac; unchanged
@@ -97,16 +116,26 @@ struct MapKitPlaceSearch: PlaceSearching {
     let request = MKLocalSearch.Request()
     request.naturalLanguageQuery = query
     request.resultTypes = .pointOfInterest
-    if let center, let spanMeters {
+    if let center {
+      let span = spanMeters ?? Self.wideSpanMeters
       request.region = MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude),
-                                          latitudinalMeters: spanMeters, longitudinalMeters: spanMeters)
+                                          latitudinalMeters: span, longitudinalMeters: span)
+      // Otherwise Apple Maps answers a 5 km search with places hundreds of kilometres away.
+      if spanMeters != nil { request.regionPriority = .required }
     }
     // Started and cancelled on the main actor only; the time limit cancels it.
     nonisolated(unsafe) let search = MKLocalSearch(request: request)
-    let response = try await withTaskCancellationHandler { @MainActor in
-      try await search.start()
-    } onCancel: {
-      Task { @MainActor in search.cancel() }
+    let response: MKLocalSearch.Response
+    do {
+      response = try await withTaskCancellationHandler { @MainActor in
+        try await search.start()
+      } onCancel: {
+        Task { @MainActor in search.cancel() }
+      }
+    } catch {
+      try Task.checkCancellation()
+      if (error as? MKError)?.code == .placemarkNotFound { return [] }
+      throw PlaceSearchError.unreachable
     }
     return response.mapItems.compactMap { item in
       guard let name = item.name, !name.isEmpty else { return nil }
@@ -152,7 +181,7 @@ enum PlaceSearch {
   /// One decimal, in kilometres or miles.
   static func distance(_ meters: Double, units: MeasurementUnits) -> String {
     let posix = Locale(identifier: "en_US_POSIX")
-    return units == .us ? String(format: "%.1f mi", locale: posix, meters / 1_609.344)
+    return units.miles ? String(format: "%.1f mi", locale: posix, meters / 1_609.344)
       : String(format: "%.1f km", locale: posix, meters / 1_000)
   }
 }

@@ -121,12 +121,18 @@ final class SelectionContextTests: XCTestCase {
         replaceSelection: { _, _, _ in false },
         cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
         sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+      chat.replacementProblem = { "Editor has quit." }
       chat.startTemporaryChat(context: ConversationContext(sourceName: "Editor", text: "original"))
       await completeRevisionRequest(chat, cloud: true)
       let revisionID = try XCTUnwrap(chat.messages.last?.id)
       if !automatic { await chat.applySelectionRevision(messageID: revisionID) }
-      for _ in 0..<1_000 where chat.selectionRevisions[revisionID]?.status != .failed { await Task.yield() }
-      XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, .failed, "automatic \(automatic)")
+      // An automatic one waits for a click like any other: the notice says why.
+      let status: SelectionRevision.Status = automatic ? .ready : .failed
+      for _ in 0..<1_000 where chat.selectionRevisions[revisionID].map({ $0.status != status || $0.automatic }) ?? true {
+        await Task.yield()
+      }
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, status, "automatic \(automatic)")
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.problem, "Editor has quit.")
       XCTAssertEqual(chat.selectionRevisions[revisionID]?.automatic, false, "automatic \(automatic)")
       XCTAssertTrue(chat.hasPendingSelectionRevision, "automatic \(automatic)")
       XCTAssertTrue(ChatReturnState(chat: chat, screen: nil).hasUnsentWork, "automatic \(automatic)")
@@ -936,7 +942,7 @@ final class SelectionContextTests: XCTestCase {
                     own: Bool = false) -> Bool {
       SelectionInteractionPolicy.interrupts(type: type, flags: flags, previousFlags: previous, isOwnEvent: own)
     }
-    // Letting go of ⇧⌥ after ⇧⌥Space, one key at a time.
+    // Letting go of ⇧⌥ after ⌥⇧Space, one key at a time.
     XCTAssertFalse(interrupts(.flagsChanged, [.option], after: [.shift, .option]))
     XCTAssertFalse(interrupts(.flagsChanged, [], after: [.option]))
     XCTAssertFalse(interrupts(.flagsChanged, NSEvent.ModifierFlags(rawValue: 0x100), after: [.option]),
@@ -951,6 +957,16 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertFalse(interrupts(.flagsChanged, [.command], after: [], own: true))
   }
 
+  func testAPasteWaitsUntilReturnIsUp() async {
+    var checks = 0
+    let released = await SelectionContextService.returnComesUp(isDown: { checks += 1; return checks < 4 }, wait: {})
+    XCTAssertTrue(released)
+    XCTAssertEqual(checks, 4)
+    let held = await SelectionContextService.returnComesUp(isDown: { true }, wait: {})
+    XCTAssertFalse(held)
+  }
+
+  @MainActor
   func testRevisionCardRendersAcknowledgementSeparateFromEditableDraft() throws {
     let revision = SelectionRevision(id: UUID(), contextID: UUID(), text: "Hello team,\n\nCould you please send the report today? Thank you for your help.", automatic: false)
     let view = VStack(alignment: .leading, spacing: 16) {
@@ -965,6 +981,25 @@ final class SelectionContextTests: XCTestCase {
     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)
     try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/selection-revision-card.png"))
+  }
+
+  func testChangedWordsAreMarkedUntilMostOfThemChanged() {
+    func marked(_ original: String, _ text: String) -> [String] {
+      SelectionChangeMarks(from: original, to: text).ranges.map { String(text[$0]) }
+    }
+    XCTAssertEqual(marked("send the report now", "Please send the report today."), ["Please", "today."])
+    XCTAssertEqual(marked("we moved the launch", "we moved the big launch"), ["big"])
+    XCTAssertEqual(marked("one two three four five six", "one TWO THREE four five six"), ["TWO THREE"], "Side by side, one mark")
+    XCTAssertEqual(marked("a b c\n\nd e f", "a b c\n\nd e F"), ["F"])
+    XCTAssertEqual(marked("same words", "same   words"), [], "Spaces aren't words")
+    XCTAssertEqual(marked("one two three four", "one two"), [], "What went isn't there to mark")
+    XCTAssertEqual(marked("hey can u send it", "Hello team, could you please send it?"), [], "A rewrite would be all marks")
+    XCTAssertEqual(marked("", "New"), [])
+    let long = Array(repeating: "word", count: SelectionChangeMarks.wordLimit + 1).joined(separator: " ")
+    XCTAssertEqual(marked(long, long + " more"), [], "Too long to compare")
+    let marks = SelectionChangeMarks(from: "a b c d", to: "a b c D")
+    XCTAssertEqual(marks.marked("a b c D", with: .red).runs.count, 2)
+    XCTAssertEqual(marks.marked("another", with: .red).runs.count, 1, "They were of another text")
   }
 
   func testPasteUsesRememberedPIDAndCurrentSelectionThenRestoresAllClipboardItems() async throws {
@@ -1086,9 +1121,15 @@ final class SelectionContextTests: XCTestCase {
   /// centered on its screen, and fits a small screen.
   func testSelectionPanelOpensInTheWindowAtItsNormalSizeOnItsScreen() throws {
     let small = NSRect(x: -700, y: 40, width: 700, height: 500)
+    let name = "SelectionContextTests-\(UUID())"
+    let sizes = PanelSizeStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+    addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+    // Clear of the real menu bar on a small screen, where macOS would move the window.
+    sizes.save(NSSize(width: 900, height: 600))
     for screen in [EnigmaCompactPanelTests.testScreen, small] {
       let field = NSTextField(string: "Draft")
-      let controller = SpotlightPanelController(contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen })
+      let controller = SpotlightPanelController(sizeStore: sizes, contentView: field, reduceMotion: { true }, visibleFrame: { _ in screen },
+                                                activeVisibleFrame: { screen })
       controller.show()
       defer { controller.hide() }
       let window = try XCTUnwrap(field.window)
@@ -1153,7 +1194,7 @@ final class SelectionContextTests: XCTestCase {
     ]
     for (capture, chat, opens, shows, notice) in cases {
       let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true },
-                                                chatState: { chat }, captureSelection: { capture })
+                                                chatState: { chat }, captureSelection: { _ in capture })
       defer { controller.hide() }
       let seen = Mutex<(requested: Int, notice: String?)>((0, nil))
       let observers = [
@@ -1176,17 +1217,96 @@ final class SelectionContextTests: XCTestCase {
     }
   }
 
-  /// With "Same as summon", the summon shortcut opens the window whenever there's no selection.
-  func testSummonFallsBackToTheWindowWithoutASelection() async throws {
-    for capture in [SelectionCapture.nothing("Nothing found"), .cancelled, .ownWindow] {
+  /// With "Same as summon", the summon shortcut opens the window whenever there's no selection, or
+  /// the open chat already has it.
+  func testSummonFallsBackToTheWindowWithoutANewSelection() async throws {
+    for capture in [SelectionCapture.nothing("Nothing found"), .cancelled, .ownWindow, .unchanged] {
       let controller = SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true },
-                                                chatState: { ChatReturnState(hasUnsentWork: true) }, captureSelection: { capture })
+                                                chatState: { ChatReturnState(hasUnsentWork: true) }, captureSelection: { _ in capture })
       defer { controller.hide() }
       controller.summonOrSelect()
       for _ in 0..<20 { await Task.yield() }
       XCTAssertTrue(controller.isVisible, "\(capture)")
       XCTAssertFalse(controller.isSelectionComposer, "\(capture)")
     }
+  }
+
+  /// Only the summon shortcut returns to the open chat; the selection one always starts another.
+  func testOnlySummoningAsksForTheOpenChatsSelection() async {
+    let asked = Mutex<[Bool]>([])
+    let controller = SpotlightPanelController(contentView: NSView(), reduceMotion: { true }, captureSelection: { isSummon in
+      asked.withLock { $0.append(isSummon) }
+      return .cancelled
+    })
+    defer { controller.hide() }
+    controller.summonSelectionContext()
+    for _ in 0..<20 { await Task.yield() }
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(asked.withLock { $0 }, [false, true])
+  }
+
+  /// After five minutes away the open chat is left, so the text still selected starts the next one.
+  func testSummoningAfterALongAbsenceTreatsTheSelectionAsNew() async {
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    let used = ChatReturnState(lastUsedAt: now.addingTimeInterval(-60))
+    let asked = Mutex<[Bool]>([])
+    let controller = SpotlightPanelController(contentView: NSView(), reduceMotion: { true }, now: { now }, chatState: { used },
+                                              captureSelection: { returnsToChat in
+      asked.withLock { $0.append(returnsToChat) }
+      return .cancelled
+    })
+    defer { controller.hide() }
+    controller.show()
+    controller.hide()
+    now += 60
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    controller.hide()
+    now += 361
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(asked.withLock { $0 }, [true, false])
+  }
+
+  func testTheOpenChatsSelectionIsRecognised() {
+    let service = SelectionContextService()
+    let context = ConversationContext(sourceName: "Test editor", text: "Selected passage")
+    XCTAssertFalse(service.isStillSelected(context.text, in: .current, openContextIDs: [context.id]), "Nothing captured yet")
+    service.remember(context, from: .current)
+    XCTAssertTrue(service.isStillSelected(context.text, in: .current, openContextIDs: [context.id]))
+    XCTAssertFalse(service.isStillSelected("Another passage", in: .current, openContextIDs: [context.id]))
+    XCTAssertFalse(service.isStillSelected(context.text, in: .current, openContextIDs: []), "That chat is closed")
+  }
+
+  /// The panel's window goes back to its size on the display it's on, when the old one is gone.
+  func testTheWindowComesBackOnThePanelsDisplay() throws {
+    let view = NSView()
+    var visible: NSRect?
+    let controller = SpotlightPanelController(contentView: view, reduceMotion: { true }, visibleFrame: { visible ?? $0.screen?.visibleFrame })
+    controller.show()
+    defer { controller.hide() }
+    let window = try XCTUnwrap(view.window)
+    let normal = window.frame
+    let screen = try XCTUnwrap(window.screen?.visibleFrame)
+    controller.presentSelectionContext(nil, cursor: NSPoint(x: screen.midX, y: screen.midY), selection: nil, visible: screen)
+    let other = NSRect(x: screen.minX - 3000, y: screen.minY, width: 2000, height: 1200)
+    visible = other
+    NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
+    XCTAssertEqual(window.frame.size, normal.size)
+    XCTAssertTrue(other.intersects(window.frame), "\(window.frame)")
+  }
+
+  /// Text selected from the keyboard can be on another display than the pointer.
+  func testThePanelOpensOnTheSelectionsDisplay() {
+    let screens = [NSRect(x: 0, y: 0, width: 1440, height: 900), NSRect(x: 1440, y: 0, width: 1920, height: 1080)]
+    let left = NSPoint(x: 100, y: 100)
+    XCTAssertEqual(SelectionPanelPlacement.screen(of: NSRect(x: 2000, y: 500, width: 80, height: 20), pointer: left, in: screens), 1)
+    XCTAssertNil(SelectionPanelPlacement.screen(of: NSRect(x: 300, y: 500, width: 80, height: 20), pointer: left, in: screens))
+    XCTAssertNil(SelectionPanelPlacement.screen(of: nil, pointer: left, in: screens))
+    // A long selection that runs past the pointer's display stays on it.
+    XCTAssertNil(SelectionPanelPlacement.screen(of: NSRect(x: 1000, y: 500, width: 2000, height: 20), pointer: left, in: screens))
+    XCTAssertNil(SelectionPanelPlacement.screen(of: NSRect(x: 9000, y: 0, width: 1, height: 1), pointer: left, in: screens))
   }
 
   func testReducedMotionOpensInTheWindowImmediatelyAndOnlyOnce() throws {
@@ -1400,6 +1520,13 @@ final class SelectionContextTests: XCTestCase {
     let sent = await service.replace(with: "", contextID: context.id, automatic: true)
     XCTAssertFalse(sent)
     XCTAssertEqual(ends, [SelectionReplacementEnd(automatic: true, sent: false)])
+    XCTAssertNotNil(service.notice)
+    // One asked for on the card is explained there, not over the composer too.
+    service.notice = nil
+    let sentAgain = await service.replace(with: "text", contextID: UUID())
+    XCTAssertFalse(sentAgain)
+    XCTAssertNil(service.notice)
+    XCTAssertEqual(service.replacementProblem, "Select the text again to replace it, or copy this.")
   }
 
   func testACaptureThatAttachedNothingLeavesReplaceTextWorking() async throws {
@@ -1435,12 +1562,19 @@ final class SelectionContextTests: XCTestCase {
     var trusted = false
     let access = SelectionAccessibilityAccess(checkTrust: { trusted },
       prompt: { XCTFail("Refresh must not prompt") }, openSettings: { _ in XCTFail("Refresh must not open Settings") })
+    var changes = 0
+    let watching = access.objectWillChange.sink { changes += 1 }
+    access.refresh()
+    XCTAssertEqual(changes, 0, "Nothing changed, so nothing redraws")
     trusted = true
     access.refresh()
     XCTAssertTrue(access.isGranted)
+    access.refresh()
     trusted = false
     access.refresh()
     XCTAssertFalse(access.isGranted)
+    XCTAssertEqual(changes, 2)
+    watching.cancel()
   }
 
   func testDoubleOptionRequiresTwoShortSoloTaps() {
@@ -1487,6 +1621,17 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertEqual(keys.tap(keyCode: 58, modifiers: .option, timestamp: 1), .none)
     XCTAssertEqual(keys.tap(keyCode: 61, modifiers: [], timestamp: 1.1), .none)
     // The right Option key on its own is a tap like the left one.
+    var counter: UInt32 = 5
+    var typed = OptionDoubleTap { counter }
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: .option, timestamp: 1), .none)
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: [], timestamp: 1.05), .first)
+    counter += 1 // A key between the taps
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: .option, timestamp: 1.1), .none)
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: [], timestamp: 1.15), .first, "The first tap no longer counts")
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: .option, timestamp: 1.2), .none)
+    counter += 1 // ⌥ with a key
+    XCTAssertEqual(typed.tap(keyCode: 58, modifiers: [], timestamp: 1.25), .none)
+
     var right = OptionDoubleTap()
     XCTAssertEqual(right.tap(keyCode: 61, modifiers: .option, timestamp: 1), .none)
     XCTAssertEqual(right.tap(keyCode: 61, modifiers: [], timestamp: 1.1), .first)
@@ -2228,11 +2373,11 @@ final class SelectionContextTests: XCTestCase {
     settings.keepsChatsPrivate = true
     XCTAssertTrue(SelectionEditingSettings(defaults: defaults).keepsChatsPrivate)
     XCTAssertEqual(SelectionEditingSettings.privateChatsTitle, "Keep selection chats private")
-    XCTAssertNotEqual(SelectionEditingSettings.privateChatsSubtitle(isOn: true),
-                      SelectionEditingSettings.privateChatsSubtitle(isOn: false))
+    XCTAssertNotEqual(SelectionEditingSettings.privateChatsSubtitle(isOn: true, openKeys: "⌘O"),
+                      SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O"))
     // Off, the subtitle says when the chat is saved: once it moves to the window.
-    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false).contains("send a question"))
-    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false).contains("⌘O"))
+    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O").contains("send a question"))
+    XCTAssertTrue(SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O").contains("⌘O"))
   }
 
   /// Off, the panel's chat is written only once it opens in the window, and

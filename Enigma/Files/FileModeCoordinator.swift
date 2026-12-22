@@ -45,15 +45,19 @@ final class FileModeCoordinator: ObservableObject {
   @Published var error: String?
   /// A short note under the attachments, such as where a drop's images went.
   @Published private(set) var notice: String?
-  @Published private(set) var changes: [WorkspaceChangeSet] = []
-  @Published private(set) var deletionPath: String?
+  /// Every task's changes that can still be undone, newest first.
+  @Published private(set) var changes: [WorkspaceChangeSummary] = []
+  /// Records of earlier changes that couldn't be read. They stay on disk as they are.
+  @Published private(set) var unreadableChanges = 0
+  /// The change waiting for an answer.
+  @Published private(set) var confirmation: WorkspaceConfirmation?
   @Published var review: WorkspaceChangeSet?
   @Published var conversationID: UUID?
   @Published private(set) var protectedWrite: ProtectedWriteNotice?
   private var protectedWritePrompt: String?
   private var submittedSelection: WorkspaceSelection?
   private var activeTaskID: UUID?
-  var visibleChanges: [WorkspaceChangeSet] {
+  var visibleChanges: [WorkspaceChangeSummary] {
     changes.filter { change in
       if let conversationID { return change.conversationID == conversationID }
       return selection != nil && change.selection == selection
@@ -62,17 +66,43 @@ final class FileModeCoordinator: ObservableObject {
   var onSelectionChange: ((WorkspaceSelection?) -> Void)?
   private let picker: any WorkspacePicking
   let journalDirectory: URL
+  private var journal: WorkspaceJournalStore { WorkspaceJournalStore(directory: journalDirectory) }
+  private var loading: Task<Void, Never>?
+  private var lock: WorkspaceJournalLock?
+  /// Temporary chats that are gone, for a task still finishing in one.
+  private var discardedChats: Set<UUID> = []
+  /// Temporary chats that became ordinary ones.
+  private var keptChats: Set<UUID> = []
+  /// Records of kept chats that still say temporary, since marking them failed.
+  private var notKept: Set<UUID> = []
   private var selectionRevision = UUID()
-  private var deletionContinuation: CheckedContinuation<Bool, Never>?
+  private var confirmationContinuation: CheckedContinuation<Bool, Never>?
+  private var confirmationOpening = CardOpening()
   private var activeWorkspace: WorkspaceService?
 
   init(picker: any WorkspacePicking = FinderWorkspacePicker(),
-       journalDirectory: URL = WorkspaceService.defaultJournalDirectory) {
+       journalDirectory: URL = WorkspaceService.defaultJournalDirectory,
+       grantDelay: Duration = CardOpening.standardDelay) {
     self.picker = picker
+    confirmationOpening.delay = grantDelay
     self.journalDirectory = journalDirectory
     // Discovery reads app-owned recovery metadata only, never attached files.
-    changes = WorkspaceService.savedChanges(in: journalDirectory)
+    loading = Task { [weak self, journal] in
+      let found = await Task.detached(priority: .utility) {
+        (lock: journal.open(), summaries: journal.summaries())
+      }.value
+      guard let self else { return }
+      lock = found.lock
+      // A task still running is listed when it ends.
+      let known = Set(changes.map(\.id) + [activeWorkspace?.recordID].compactMap(\.self))
+      // One undone or discarded meanwhile is gone from the disk.
+      changes += found.summaries.records.filter { !known.contains($0.id) && journal.exists($0.id) }
+      unreadableChanges = found.summaries.unreadable
+    }
   }
+
+  /// Returns once earlier changes are listed.
+  func loadChanges() async { await loading?.value }
 
   func activate(from source: Activation) async {
     guard !isPicking, !isWorking else { return }
@@ -117,7 +147,7 @@ final class FileModeCoordinator: ObservableObject {
   }
 
   func restoreSelection(_ selection: WorkspaceSelection?) {
-    cancelPendingDeletion()
+    cancelPendingConfirmation()
     selectionRevision = UUID()
     self.selection = selection
     submittedSelection = nil
@@ -128,7 +158,7 @@ final class FileModeCoordinator: ObservableObject {
     // Bookmark scopes open only when the user sends a File Mode request.
   }
 
-  func begin(access: FileAccessLevel, isLocal: Bool = false, prompt: String? = nil,
+  func begin(access: FileAccessLevel, isLocal: Bool = false, prompt: String? = nil, isTemporary: Bool = false,
              cloudAvailability: @escaping WorkspaceWritePolicy.CloudCheck = { .unavailable(reason: "Codex is not configured.") }) throws -> AgentFileTools {
     guard let selection, !isWorking, !isPicking else { throw FileModeError.inactive }
     let taskID = UUID()
@@ -139,15 +169,15 @@ final class FileModeCoordinator: ObservableObject {
         await self?.recordProtectedWrite(notice, prompt: prompt, taskID: taskID, revision: revision)
       }) : .cloud
     let workspace = try WorkspaceService(selection: selection, accessLevel: access, journalDirectory: journalDirectory,
-      conversationID: conversationID, writePolicy: policy)
+      conversationID: conversationID, isTemporary: isTemporary, writePolicy: policy)
     activeWorkspace = workspace
     activeTaskID = taskID
     isWorking = true
     protectedWrite = nil
     protectedWritePrompt = nil
     error = nil
-    return AgentFileTools(workspace: workspace, confirmDeletion: { [weak self] path in
-      await self?.confirmDeletion(path) ?? false
+    return AgentFileTools(workspace: workspace, confirm: { [weak self] change in
+      await self?.confirm(change) ?? false
     })
   }
 
@@ -163,47 +193,138 @@ final class FileModeCoordinator: ObservableObject {
   /// Returns whether the task changed any files.
   @discardableResult
   func finish(workspace: WorkspaceService) async -> Bool {
-    let changeSet = await workspace.finish()
-    if changeSet.count > 0 {
-      changes.removeAll { $0.id == changeSet.id }
-      changes.insert(changeSet, at: 0)
+    var change = await workspace.finish().summary
+    if change.isTemporary, let chat = change.conversationID {
+      if discardedChats.contains(chat) { delete([change.id]) }
+      if keptChats.contains(chat) {
+        change.isTemporary = false
+        if change.count > 0 { keep([change.id]) }
+      }
+    }
+    changes.removeAll { $0.id == change.id }
+    if change.count > 0, !(change.isTemporary && change.conversationID.map(discardedChats.contains) == true) {
+      changes.insert(change, at: 0)
     }
     if activeWorkspace === workspace {
       activeWorkspace = nil
       activeTaskID = nil
       isWorking = false
       if protectedWrite == nil { submittedSelection = nil }
-      cancelPendingDeletion()
+      cancelPendingConfirmation()
     }
-    return changeSet.count > 0
+    return change.count > 0
   }
 
   func revoke() {
     activeTaskID = nil
-    cancelPendingDeletion()
+    cancelPendingConfirmation()
     if let workspace = activeWorkspace { Task { await workspace.revoke() } }
   }
 
-  func undo(_ changeSet: WorkspaceChangeSet) async {
+  // MARK: Review and Undo
+
+  func review(_ change: WorkspaceChangeSummary) async {
+    guard let loaded = await load(change.id) else { return }
+    review = loaded
+  }
+
+  /// The change with its files' contents, or nil with `error` set.
+  func load(_ id: UUID) async -> WorkspaceChangeSet? {
+    error = nil
+    let journal = journal
+    let loaded = await Task.detached(priority: .userInitiated) { try? journal.load(id) }.value
+    if loaded == nil { error = "The saved copies of these files can’t be read, so they can’t be reviewed or undone." }
+    return loaded
+  }
+
+  func undo(_ change: WorkspaceChangeSummary) async {
     guard !isWorking else { return }
     isWorking = true
     defer { isWorking = false }
+    guard let changeSet = await load(change.id) else { return }
+    let folderMissing = "Undo needs the folder these files were in. Put it back, or use Save Original… in Review."
+    // Deleted, renamed, or on a drive that isn't connected: each fails here in its own way.
+    guard let workspace = try? WorkspaceService(selection: changeSet.selection, accessLevel: .readWrite,
+      journalDirectory: journalDirectory) else { return error = folderMissing }
     do {
-      let workspace = try WorkspaceService(selection: changeSet.selection, accessLevel: .readWrite,
-        journalDirectory: journalDirectory)
       _ = try await workspace.undo(changeSet)
       changes.removeAll { $0.id == changeSet.id }
       review = nil
-      error = nil
-    } catch FileModeError.fileNotFound {
-      self.error = "Undo needs the folder these files were in. Put it back, then try again."
+    } catch FileModeError.fileNotFound, FileModeError.inactive {
+      error = folderMissing
+    } catch FileModeError.conflict {
+      error = "A file has changed since this task, so nothing was undone. Save Original… in Review gets its earlier version."
     } catch { self.error = error.localizedDescription }
+  }
+
+  /// Deletes the saved copies, so these changes can't be undone any more. The files stay as they are.
+  func deleteRecords(_ ids: [UUID]) async {
+    guard !isWorking else { return }
+    isWorking = true
+    defer { isWorking = false }
+    error = nil
+    let journal = journal
+    let failed = await Task.detached(priority: .userInitiated) {
+      var failed: [UUID: String] = [:]
+      for id in ids { do { try journal.delete(id) } catch { failed[id] = error.localizedDescription } }
+      return failed
+    }.value
+    changes.removeAll { ids.contains($0.id) && failed[$0.id] == nil }
+    if let review, ids.contains(review.id), failed[review.id] == nil { self.review = nil }
+    if let reason = failed.values.first { error = "Some saved copies couldn’t be deleted: \(reason)" }
+  }
+
+  // MARK: Temporary chats
+
+  /// A temporary chat is gone, and nothing of it stays on this Mac.
+  func discardChanges(inTemporaryChat id: UUID) {
+    discardedChats.insert(id)
+    let gone = changes.filter { $0.isTemporary && $0.conversationID == id }.map(\.id)
+    guard !gone.isEmpty else { return }
+    changes.removeAll { gone.contains($0.id) }
+    if let review, gone.contains(review.id) { self.review = nil }
+    delete(gone)
+  }
+
+  /// A temporary chat became an ordinary one, whose changes stay until they're undone.
+  func keepChanges(ofTemporaryChat id: UUID) {
+    keptChats.insert(id)
+    let kept = changes.indices.filter { changes[$0].isTemporary && changes[$0].conversationID == id }
+    for index in kept { changes[index].isTemporary = false }
+    keep(kept.map { changes[$0].id })
+  }
+
+  /// Small files, so on this thread: the app may quit next.
+  private func keep(_ ids: some Sequence<UUID>) {
+    for id in ids {
+      do {
+        try journal.keep(id)
+        notKept.remove(id)
+      } catch {
+        notKept.insert(id)
+        EnigmaLog.event("A chat's file changes couldn't be kept", error: error)
+      }
+    }
+  }
+
+  /// Tries again to keep what couldn't be, as when the disk was full: the next launch deletes the rest.
+  func saveBeforeQuit() { keep(notKept.filter(journal.exists)) }
+
+  private func delete(_ ids: [UUID]) {
+    // What can't be deleted now goes at the next launch.
+    for id in ids { try? journal.delete(id) }
   }
 
   private func recordProtectedWrite(_ notice: ProtectedWriteNotice, prompt: String?, taskID: UUID, revision: UUID) {
     guard activeTaskID == taskID, selectionRevision == revision else { return }
     protectedWrite = notice
     protectedWritePrompt = prompt
+  }
+
+  /// The files a Codex question is about: the attached ones, or those of the task a protected edit
+  /// stopped, which its send already took from the composer.
+  var codexSelection: WorkspaceSelection? {
+    if case .cloudRequired = protectedWrite { submittedSelection ?? selection } else { selection }
   }
 
   /// Called only by the existing cloud consent action. Supplies a draft, never sends a request.
@@ -221,22 +342,26 @@ final class FileModeCoordinator: ObservableObject {
     return (prompt, modelID)
   }
 
-  private func confirmDeletion(_ path: String) async -> Bool {
-    guard isWorking, deletionContinuation == nil, !Task.isCancelled else { return false }
+  private func confirm(_ change: WorkspaceConfirmation) async -> Bool {
+    guard isWorking, confirmationContinuation == nil, !Task.isCancelled else { return false }
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
-        deletionPath = path
-        deletionContinuation = continuation
+        confirmation = change
+        confirmationOpening.start()
+        confirmationContinuation = continuation
       }
-    } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingDeletion() } }
+    } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingConfirmation() } }
   }
 
-  func answerDeletion(_ approved: Bool) {
-    let continuation = deletionContinuation
-    deletionContinuation = nil
-    deletionPath = nil
+  /// The user's answer to the card for `asked`. As on permission cards, a click meant for the card
+  /// before it never approves this one.
+  func answerConfirmation(_ approved: Bool, to asked: WorkspaceConfirmation? = nil) {
+    guard asked == nil || asked == confirmation, !approved || confirmationOpening.acceptsGrants else { return }
+    let continuation = confirmationContinuation
+    confirmationContinuation = nil
+    confirmation = nil
     continuation?.resume(returning: approved)
   }
 
-  private func cancelPendingDeletion() { answerDeletion(false) }
+  private func cancelPendingConfirmation() { answerConfirmation(false) }
 }

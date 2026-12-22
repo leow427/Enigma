@@ -40,6 +40,36 @@ final class SearchHTTPClientTests: XCTestCase {
     XCTAssertEqual(response.url, URL(string: "https://a.example/"))
   }
 
+  /// Errors, redirects and files nobody reads are turned away before their body.
+  func testClientStopsAtTheHeadersOfWhatItWontRead() async throws {
+    let cases: [(status: Int, type: String?, read: Bool)] = [(404, "text/html", false), (503, nil, false), (200, "image/png", false),
+      (200, "application/pdf", false), (200, "application/rss+xml", true), (200, "application/json; charset=utf-8", true), (200, nil, true)]
+    for (status, type, read) in cases {
+      SearchStubProtocol.reply = { _ in (status, type.map { ["Content-Type": $0] } ?? [:], Data(repeating: 0x61, count: 5_000)) }
+      let response = try await client().send(URLRequest(url: URL(string: "https://a.example/")!), maximumBytes: 10_000)
+      XCTAssertEqual(response.statusCode, status)
+      XCTAssertEqual(response.body.count, read ? 5_000 : 0, "\(status) \(type ?? "no type")")
+      XCTAssertFalse(response.truncated)
+    }
+  }
+
+  func testClientCancels() async throws {
+    SearchStubProtocol.reply = nil
+    defer { SearchStubProtocol.reset() }
+    let client = client()
+    let task = Task { try await client.send(URLRequest(url: URL(string: "https://a.example/")!), maximumBytes: 1_000) }
+    for _ in 0..<1_000 where SearchStubProtocol.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("Expected cancellation")
+    } catch { XCTAssertEqual((error as? URLError)?.code, .cancelled) }
+    // Cancelled before it starts.
+    let early = Task { withUnsafeCurrentTask { $0?.cancel() }; return try await client.send(URLRequest(url: URL(string: "https://a.example/")!), maximumBytes: 1_000) }
+    let result = await early.result
+    XCTAssertThrowsError(try result.get())
+  }
+
   func testClientKeepsNoCookies() async throws {
     SearchStubProtocol.reply = { _ in (200, ["Set-Cookie": "a=1; Path=/"], Data("x".utf8)) }
     let client = client()
@@ -102,7 +132,8 @@ final class SearchHTTPClientTests: XCTestCase {
 
 /// Answers every request from `reply` and records it.
 final class SearchStubProtocol: URLProtocol, @unchecked Sendable {
-  nonisolated(unsafe) static var reply: @Sendable (URLRequest) -> (Int, [String: String], Data) = { _ in (200, [:], Data()) }
+  /// nil never answers.
+  nonisolated(unsafe) static var reply: (@Sendable (URLRequest) -> (Int, [String: String], Data))? = { _ in (200, [:], Data()) }
   private static let lock = NSLock()
   nonisolated(unsafe) private static var recorded: [URLRequest] = []
 
@@ -117,7 +148,7 @@ final class SearchStubProtocol: URLProtocol, @unchecked Sendable {
 
   override func startLoading() {
     Self.lock.withLock { Self.recorded.append(request) }
-    let (status, headers, body) = Self.reply(request)
+    guard let (status, headers, body) = Self.reply?(request) else { return }
     let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
     if (300..<400).contains(status), let location = headers["Location"], let target = URL(string: location) {
       client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)

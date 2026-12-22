@@ -46,15 +46,6 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertNotNil(image)
   }
 
-  func testCommandParsing() {
-    XCTAssertEqual(ScreenCommand.remainder(in: "/screen what is the answer?"), "what is the answer?")
-    XCTAssertEqual(ScreenCommand.remainder(in: " /SCREEN\ncode? "), "code?")
-    XCTAssertEqual(ScreenCommand.remainder(in: "/screen"), "")
-    XCTAssertNil(ScreenCommand.remainder(in: "/screenshots"))
-    XCTAssertNil(ScreenCommand.remainder(in: "explain /screen"))
-    XCTAssertNil(ScreenCommand.remainder(in: "`/screen`"))
-  }
-
   func testPermissionFailureDoesNotHideThePanel() async {
     let probe = CaptureNotificationProbe()
     NotificationCenter.default.addObserver(probe, selector: #selector(CaptureNotificationProbe.began),
@@ -854,6 +845,17 @@ final class SlashCommandTests: XCTestCase {
     XCTAssertEqual(editor.string, text)
   }
 
+  /// Runs the field's SwiftUI update now, with no wait in which macOS's text input service, still
+  /// starting, could end a composition no input method owns.
+  private func update(_ draft: DraftModel, _ editor: SlashCommandTextView) throws {
+    let host = try XCTUnwrap(editor.window?.contentView)
+    editor.submit = nil
+    draft.objectWillChange.send()
+    host.needsLayout = true
+    host.layoutSubtreeIfNeeded()
+    XCTAssertNotNil(editor.submit, "The update ran, and set this again")
+  }
+
   private func type(_ text: String, in editor: SlashCommandTextView) {
     editor.insertText(text, replacementRange: editor.selectedRange())
   }
@@ -900,9 +902,8 @@ final class SlashCommandTests: XCTestCase {
     editor.setMarkedText("\u{B155}", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
     XCTAssertTrue(editor.hasMarkedText())
     XCTAssertEqual(draft.text, "abc\u{B155}")
-    // The view updates while composing; the composition stays.
-    try await Task.sleep(for: .milliseconds(50))
-    XCTAssertTrue(editor.hasMarkedText())
+    try update(draft, editor)
+    XCTAssertTrue(editor.hasMarkedText(), "An update while composing leaves the composition alone")
     draft.text = ""
     try await settle(editor, "")
     XCTAssertFalse(editor.hasMarkedText())
@@ -921,7 +922,7 @@ final class SlashCommandTests: XCTestCase {
     let suggestion = NSAttributedString(string: "ard to", attributes: [SlashCommandTextView.suggestionKey: true])
     editor.setMarkedText(suggestion, selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
     XCTAssertEqual(draft.text, "I am looking forw")
-    try await Task.sleep(for: .milliseconds(50))
+    try update(draft, editor)
     XCTAssertEqual(editor.string, "I am looking forward to", "An update leaves the suggestion showing")
     draft.text = ""
     try await settle(editor, "")

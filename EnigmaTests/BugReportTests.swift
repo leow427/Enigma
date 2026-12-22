@@ -91,11 +91,12 @@ final class BugReportTests: XCTestCase {
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     var draft = BugReport()
     draft.whatHappened = "The reply stopped."
+    var kept: [BugReport?] = []
     func host(_ status: Result<Int, URLError>) -> NSView {
       let view = NSHostingView(rootView: BugReportView(
         chat: viewModel, diagnostics: diagnostics, recipient: "bugs@example.com",
         endpoint: URL(string: "https://example.com/f/abc"), transport: ReportTransport(result: status), draft: draft,
-        close: {})
+        close: {}, keepDraft: { kept.append($0) })
         .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
         .enigmaTheme(.paper)
         .transaction { $0.disablesAnimations = true })
@@ -110,6 +111,9 @@ final class BugReportTests: XCTestCase {
       }
       return view
     }
+    func textViews(in view: NSView) -> [NSTextView] {
+      ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap(textViews)
+    }
     func marker(_ name: String, in view: NSView) -> TestControlMarker.Marker? {
       EnigmaMainWindowTests.Host.marker(name, in: view) as? TestControlMarker.Marker
     }
@@ -119,10 +123,15 @@ final class BugReportTests: XCTestCase {
     try await clickTestControl("Send Report", in: failing)
     try await waitForUI("the email fallback", in: failing) { marker("Email Instead", in: failing) != nil }
     XCTAssertEqual(marker("Send Report", in: failing)?.isEnabled, true, "A failed send can be tried again")
+    let editor = try XCTUnwrap(textViews(in: failing).first { $0.string == draft.whatHappened })
+    editor.insertText(" Twice.", replacementRange: NSRange(location: (draft.whatHappened as NSString).length, length: 0))
+    try await waitForUI("the kept draft", in: failing) { kept.last??.whatHappened == "The reply stopped. Twice." }
 
     let working = host(.success(200))
     try await clickTestControl("Send Report", in: working)
-    try await waitForUI("the sent report", in: working) { marker("Send Report", in: working)?.isEnabled == false }
+    // A sent report isn't offered again.
+    try await waitForUI("the sent report", in: working) { kept.last == .some(nil) }
+    XCTAssertEqual(marker("Send Report", in: working)?.isEnabled, false)
     XCTAssertNil(marker("Email Instead", in: working))
   }
 
@@ -138,6 +147,20 @@ final class BugReportTests: XCTestCase {
     XCTAssertTrue(ReportBugButton.floatsClear(ofChatIn: 680 + 2 * 80))
     XCTAssertFalse(ReportBugButton.floatsClear(ofChatIn: 680 + 2 * 80 - 1))
     XCTAssertFalse(ReportBugButton.floatsClear(ofChatIn: 640))
+  }
+
+  func testAKeptDraftHasTheWordsWithoutTheLogs() {
+    var report = BugReport()
+    report.whatHappened = "It stopped."
+    report.contactEmail = "a@example.com"
+    report.includesLogs = true
+    report.chatID = UUID()
+    var expected = report
+    expected.includesLogs = false
+    expected.chatID = nil
+    XCTAssertEqual(report.kept, expected, "A reopened form offers the chat open then")
+    report.includesConversation = true
+    XCTAssertEqual(report.kept.chatID, report.chatID, "Unless one was chosen")
   }
 
   func testNeedsWhatHappened() {

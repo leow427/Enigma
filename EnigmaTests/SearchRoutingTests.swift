@@ -352,6 +352,103 @@ final class SearchRoutingTests: XCTestCase {
     }
   }
 
+  /// V10-2: short forms, without "in" or "what's".
+  func testShortWeatherQuestionsFindTheirPlace() {
+    for (question, place) in [("weather boston", "boston"), ("weather tokyo tomorrow", "tokyo"),
+                              ("austin weather tomorrow", "austin"), ("tokyo rain forecast tomorrow", "tokyo"),
+                              ("chicago snow this week", "chicago"), ("snow denver tonight", "denver")] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .weather, needsCurrentLocation: false, namedPlace: place), question)
+      XCTAssertTrue(WebSearchPolicy.needsFreshInformation(question), question)
+    }
+    for question in ["do i need a jacket today", "is it windy", "how cold is it outside", "when is sunset today",
+                     "should i bring an umbrella today"] {
+      XCTAssertEqual(SearchRouting.decide(question: question).route, .weather, question)
+      XCTAssertTrue(SearchRouting.decide(question: question).needsCurrentLocation, question)
+    }
+    // Any word can be a town ("Later" in Italy, "Hard" in Austria): only a known city counts without "in".
+    for question in ["will it rain later today", "is it raining hard right now", "will it rain much tomorrow",
+                     "temperature high today", "rain expected today", "weather conditions today", "weather wedding tomorrow",
+                     "heavy rain tomorrow", "snow accumulation tomorrow", "is it warm enough for shorts today",
+                     "do i need a jacket for court tomorrow", "is it too cold for golf tomorrow"] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .weather, needsCurrentLocation: true, namedPlace: nil), question)
+    }
+    for (question, place) in [("weather portland, me", "portland, me"), ("weather paris texas tomorrow", "paris texas"),
+                              ("how hot is it in phoenix today", "phoenix")] {
+      XCTAssertEqual(SearchRouting.decide(question: question).namedPlace, place, question)
+    }
+    XCTAssertFalse(WebSearchPolicy.needsFreshInformation("weather permitting"))
+    XCTAssertEqual(SearchRouting.decide(question: "how cold is it in the freezer right now").route, .web)
+    // Things named after weather, weather indoors, and the web forms D24 kept.
+    for question in ["snow boots sale this week", "umbrella insurance cost today", "temperature sensor stock today",
+                     "how hot is it in my oven", "taylor swift snow on the beach release today",
+                     "vail snow this weekend", "seattle rain right now", "miami temperature this weekend"] {
+      XCTAssertEqual(SearchRouting.decide(question: question).route, .web, question)
+      XCTAssertFalse(SearchRouting.decide(question: question).needsCurrentLocation, question)
+    }
+  }
+
+  /// A question that names somewhere else never uses the person's own location.
+  func testFeelsLikeQuestionsKeepTheirPlace() {
+    for (question, place) in [("is it cold in the uk today", "the uk"), ("is it foggy in the bay area today", "the bay area"),
+                              ("do i need a jacket in the netherlands this week", "the netherlands"),
+                              ("do i need a jacket for paris tomorrow", "paris"),
+                              ("do i need a jacket for my trip to chicago tomorrow", "chicago"),
+                              ("weather florida tomorrow", "florida"), ("weather uk today", "uk"),
+                              ("do i need a rain jacket in seattle today", "seattle"), ("is it cold in paris today", "paris")] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .weather, needsCurrentLocation: false, namedPlace: place), question)
+    }
+    XCTAssertFalse(SearchRouting.decide(question: "is it windy on maui today").needsCurrentLocation)
+    for question in ["do i need a jacket in the morning tomorrow", "do i need a jacket on friday this week",
+                     "do i need a jacket for the weekend this week", "do i need a jacket tomorrow for my run",
+                     "do i need a rain jacket today", "should i wear rain boots today", "weather on the beach tomorrow"] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .weather, needsCurrentLocation: true, namedPlace: nil), question)
+    }
+  }
+
+  /// V10-7: the nearest place is a place search; a question about places is not.
+  func testNearestAndNamedAreaPlaces() {
+    for question in ["nearest coffee shop", "closest pharmacy to me", "nearest gas station"] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .places, needsCurrentLocation: true, namedPlace: nil), question)
+    }
+    for question in ["coffee near here", "restaurants around here", "is there a target near here"] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .places, needsCurrentLocation: true, namedPlace: nil), question)
+    }
+    // "Around here" alone isn't a place search, and neither is the nearest one to somewhere else.
+    for question in ["i feel so alone around here", "how do i tell the neighbors around here about my divorce",
+                     "change the padding around here", "can you fix the bug near here", "nearest coffee shop to the louvre",
+                     "closest grocery store to times square", "closest airport for yellowstone",
+                     "what is the closest beach from las vegas", "when is the nearest bank holiday"] {
+      XCTAssertFalse(LocationIntent.needsLocation(question), question)
+      XCTAssertFalse(WebSearchPolicy.needsFreshInformation(question), question)
+    }
+    for question in ["cheap hotels in lisbon", "what restaurants in chicago are open now", "restaurants near pike place market",
+                     "history museums in chicago", "best historic hotels in savannah",
+                     "do you know any good restaurants in paris"] {
+      XCTAssertEqual(SearchRouting.decide(question: question).route, .places, question)
+    }
+    // "Here" can be the text or the code in front of the person, so what's asked for must be a place.
+    for question in ["is there a typo around here", "is there a syntax error near here", "are there any single women around here",
+                     "i left my parking ticket around here", "sql query to find the closest store",
+                     "given an array, return the closest shops"] {
+      XCTAssertFalse(LocationIntent.needsLocation(question), question)
+      XCTAssertFalse(WebSearchPolicy.needsFreshInformation(question), question)
+    }
+    for question in ["things to do around here", "where can i eat around here", "is there a good dentist near here",
+                     "are there any parks near here", "any good coffee near here"] {
+      XCTAssertEqual(SearchRouting.decide(question: question),
+                     .init(route: .places, needsCurrentLocation: true, namedPlace: nil), question)
+    }
+    for question in ["gym culture in japan", "why did restaurants in chicago close", "closest bank to bankruptcy"] {
+      XCTAssertEqual(SearchRouting.decide(question: question).route, .web, question)
+    }
+  }
+
   /// A weather question about software isn't fresh information through the weather rule (D22).
   func testWeatherSoftwareQuestionsAreNotWeatherFreshness() {
     for question in ["what's the weather api for python", "what's the best weather app for iphone"] {
@@ -392,6 +489,8 @@ final class SearchRoutingTests: XCTestCase {
     XCTAssertEqual(SearchRouting.webQuery("Best Local Restaurants", city: "Chicago"), "Best Restaurants near Chicago")
     XCTAssertEqual(SearchRouting.webQuery("locally-sourced honey", city: "Chicago"), "locally-sourced honey")
     XCTAssertEqual(SearchRouting.webQuery("cafes near me", city: #"St. $1 \Town"#), #"cafes near St. $1 \Town"#)
+    XCTAssertEqual(SearchRouting.webQuery("coffee near here", city: "Chicago"), "coffee near Chicago")
+    XCTAssertEqual(SearchRouting.webQuery("Nearest gas station?", city: #"St. $1 \Town"#), #"Nearest gas station near St. $1 \Town"#)
   }
 
   func testWebQueryDropsCueWithoutCity() {

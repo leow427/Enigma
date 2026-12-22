@@ -4,17 +4,12 @@ import SwiftUI
 /// `LocalFileToolsInstallation`.
 struct LocalFileToolsRow: View {
   let model: LocalModel?
-  @StateObject private var installation: LocalFileToolsInstallation
-
-  init(model: LocalModel?, installation: LocalFileToolsInstallation? = nil) {
-    self.model = model
-    _installation = StateObject(wrappedValue: installation ?? LocalFileToolsInstallation())
-  }
+  @ObservedObject var installation: LocalFileToolsInstallation = .shared
 
   var body: some View {
-    let ready = installation.isReady(for: model)
+    let checked = installation.isReady(for: model), ready = checked == true
     EnigmaRow("Local file tools",
-              subtitle: ready ? LocalFileToolsInstallation.readyText : LocalFileToolsInstallation.installText) {
+              subtitle: checked != false ? LocalFileToolsInstallation.readyText : LocalFileToolsInstallation.installText) {
       VStack(alignment: .leading, spacing: 6) {
         if !ready && installation.isInstalling {
           EnigmaProgressBar(fraction: installation.progress, width: nil, label: "File tools download progress")
@@ -29,13 +24,13 @@ struct LocalFileToolsRow: View {
         Button("Cancel") { installation.cancel() }
           .enigmaButtonStyle(.text)
           .accessibilityLabel("Cancel file tools install")
-      } else {
+      } else if checked == false {
         Button("Install · 11 MB") { installation.start() }
           .enigmaButtonStyle(.secondary)
           .accessibilityLabel("Install Local File Tools (11 MB)")
       }
     }
-    .onDisappear { installation.cancel() }
+    .task(id: model) { await installation.check(model) }
   }
 }
 
@@ -43,35 +38,67 @@ struct LocalFileToolsRow: View {
 struct FileRecoveryRow: View {
   @ObservedObject var files: FileModeCoordinator
   @State private var selectedChange: WorkspaceChangeSet?
-  @Environment(\.enigmaPalette) private var palette
+  @State private var showsError = false
+  @State private var isDeletingAll = false
   @Environment(\.enigmaAppearance) private var appearance
 
   var body: some View {
     Group {
-      if !files.changes.isEmpty {
+      if !files.changes.isEmpty || files.unreadableChanges > 0 {
         EnigmaRow("Saved file changes", subtitle: "Review the files Enigma changed, and undo them.") {
-          EnigmaMenu("Review saved file changes", sections: [EnigmaMenuSection(items: files.changes.map { change in
-            EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {
-              selectedChange = change
+          VStack(alignment: .leading, spacing: 6) {
+            if showsError, let error = files.error { EnigmaStatusLine(.problem, error) }
+            if files.unreadableChanges > 0 {
+              EnigmaStatusLine(.problem, "\(files.unreadableChanges) saved \(files.unreadableChanges == 1 ? "record" : "records") couldn’t be read. Nothing was deleted.")
             }
-          })]) {
-            Text("Review")
+          }
+          .padding(.top, 4)
+        } trailing: {
+          if !files.changes.isEmpty {
+            HStack(spacing: 8) {
+              Button("Delete All…") { isDeletingAll = true }
+                .enigmaButtonStyle(.text)
+                .disabled(files.isWorking)
+                .enigmaTestMarker("Delete all saved file changes")
+              EnigmaMenu("Review saved file changes", sections: [EnigmaMenuSection(items: files.changes.map { change in
+                EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {
+                  Task {
+                    selectedChange = await files.load(change.id)
+                    showsError = selectedChange == nil
+                  }
+                }
+              })]) {
+                Text("Review")
+              }
+            }
           }
         }
       }
     }
     .sheet(item: $selectedChange) { change in
-      VStack(alignment: .leading) {
-        FileChangesReview(changeSet: change) {
-          Task {
-            await files.undo(change)
-            if !files.changes.contains(where: { $0.id == change.id }) { selectedChange = nil }
-          }
-        }.disabled(files.isWorking)
-        if let error = files.error { EnigmaStatusLine(.problem, error).padding() }
+      FileChangesReview(changeSet: change, error: files.error, isWorking: files.isWorking, delete: {
+        Task {
+          await files.deleteRecords([change.id])
+          if !files.changes.contains(where: { $0.id == change.id }) { selectedChange = nil }
+        }
+      }) {
+        Task {
+          await files.undo(change.summary)
+          if !files.changes.contains(where: { $0.id == change.id }) { selectedChange = nil }
+        }
       }
-      .background(palette.background.color)
       .enigmaTheme(appearance)
+    }
+    .alert("Delete all saved copies?", isPresented: $isDeletingAll) {
+      Button("Delete All", role: .destructive) {
+        Task {
+          await files.deleteRecords(files.changes.map(\.id))
+          showsError = files.error != nil
+        }
+      }
+      Button("Cancel", role: .cancel) { }
+    } message: {
+      Text(FileChangesReview.deleteNote + (files.unreadableChanges > 0 ? " Records that couldn’t be read stay." : ""))
     }
   }
 }

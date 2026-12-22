@@ -443,6 +443,12 @@ extension ChatCopyTests {
     let box = EditBox()
     let host = CopyHost(EditHarness(box: box, message: message), pasteboard: scratchPasteboard(), test: self)
     try await waitForUI("the pencil", in: host.view) { host.shows(EnigmaUserMessage.editLabel) }
+    // Beside the bubble, centred on it, so the message is no taller for it.
+    let pencil = try XCTUnwrap(EnigmaMainWindowTests.Host.marker(EnigmaUserMessage.editLabel, in: host.view))
+    let bubble = try XCTUnwrap(EnigmaMainWindowTests.Host.marker("Your message", in: host.view))
+    let (pencilFrame, bubbleFrame) = (host.view.convert(pencil.bounds, from: pencil), host.view.convert(bubble.bounds, from: bubble))
+    XCTAssertEqual(pencilFrame.maxX, bubbleFrame.minX - 6, accuracy: 0.5)
+    XCTAssertEqual(pencilFrame.midY, bubbleFrame.midY, accuracy: 1)
     let plain = CopyHost(EnigmaUserMessage(message: message), pasteboard: scratchPasteboard(), test: self)
     try await waitForUI("the message", in: plain.view) { plain.shows("Your message") }
     XCTAssertFalse(plain.shows(EnigmaUserMessage.editLabel), "No pencil without an edit action")

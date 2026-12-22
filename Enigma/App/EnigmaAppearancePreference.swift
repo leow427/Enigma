@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The saved System / Paper / Ink choice. System follows the Mac. Every window
+/// The saved System / Light / Dark choice. System, the default, follows the Mac. Every window
 /// and sheet root applies it with `.enigmaTheme(_:)`, so a change shows
 /// everywhere at once.
 @MainActor
@@ -17,7 +17,7 @@ final class EnigmaAppearancePreference: ObservableObject {
 
   init(defaults: UserDefaults = EnigmaStorage.defaults) {
     self.defaults = defaults
-    appearance = defaults.string(forKey: Self.appearanceKey).flatMap(EnigmaAppearance.init(rawValue:)) ?? .paper
+    appearance = defaults.string(forKey: Self.appearanceKey).flatMap(EnigmaAppearance.init(rawValue:)) ?? .system
   }
 }
 

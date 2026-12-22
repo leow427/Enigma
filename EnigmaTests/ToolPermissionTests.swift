@@ -95,8 +95,8 @@ final class ToolPermissionTests: XCTestCase {
   /// Gate 3's tools each ask for themselves: allowing web search, places or weather, for the chat or
   /// always, never lets the other two through (owner, 2026-10-31).
   func testGateThreeToolsHaveTheirOwnGrants() {
-    let tools: [ToolPermission] = [.searchAfterMessages(query: "pizza"), .placesAfterMessages(title: "Find pizza near you?"),
-                                   .weatherAfterMessages(title: "Check the weather for your area?")]
+    let tools: [ToolPermission] = [.searchAfterMessages(query: "pizza"), .placesAfterMessages(place: "pizza near you"),
+                                   .weatherAfterMessages(place: "your area")]
     for answer in [ToolPermissionAnswer.conversation, .always] {
       for granted in tools {
         defaults.removeObject(forKey: ToolGrantStore.defaultsKey)
@@ -169,22 +169,22 @@ final class ToolPermissionTests: XCTestCase {
     let store = store()
     XCTAssertEqual(store.alwaysGrants.map(MessagesSettingsSection.rowText(for:)), ["Search the web after reading messages"])
     XCTAssertTrue(store.isGranted(.searchAfterMessages(query: "pizza"), destination: .thisMac, session: sessionA))
-    XCTAssertFalse(store.isGranted(.placesAfterMessages(title: "Find pizza near you?"), destination: .thisMac, session: sessionA))
-    XCTAssertFalse(store.isGranted(.weatherAfterMessages(title: "Check the weather for your area?"), destination: .thisMac,
+    XCTAssertFalse(store.isGranted(.placesAfterMessages(place: "pizza near you"), destination: .thisMac, session: sessionA))
+    XCTAssertFalse(store.isGranted(.weatherAfterMessages(place: "your area"), destination: .thisMac,
                                    session: sessionA))
   }
 
   /// Always on a places card survives a relaunch and covers other chats, while search and weather still ask.
   func testAlwaysForPlacesPersistsOnItsOwn() {
-    store().record(.always, for: .placesAfterMessages(title: "Find coffee near you?"), destination: .thisMac, session: sessionA)
+    store().record(.always, for: .placesAfterMessages(place: "coffee near you"), destination: .thisMac, session: sessionA)
     let relaunched = store()
-    XCTAssertTrue(relaunched.isGranted(.placesAfterMessages(title: "Find ramen in Soho?"), destination: .anthropic, session: sessionB))
+    XCTAssertTrue(relaunched.isGranted(.placesAfterMessages(place: "ramen in Soho"), destination: .anthropic, session: sessionB))
     XCTAssertFalse(relaunched.isGranted(.searchAfterMessages(query: "ramen"), destination: .anthropic, session: sessionB))
-    XCTAssertFalse(relaunched.isGranted(.weatherAfterMessages(title: "Check the weather for Paris?"), destination: .anthropic,
+    XCTAssertFalse(relaunched.isGranted(.weatherAfterMessages(place: "Paris"), destination: .anthropic,
                                         session: sessionB))
     XCTAssertEqual(relaunched.alwaysGrants.map(MessagesSettingsSection.rowText(for:)), ["Find places after reading messages"])
     relaunched.remove(relaunched.alwaysGrants[0])
-    XCTAssertFalse(store().isGranted(.placesAfterMessages(title: "Find ramen in Soho?"), destination: .thisMac, session: sessionB))
+    XCTAssertFalse(store().isGranted(.placesAfterMessages(place: "ramen in Soho"), destination: .thisMac, session: sessionB))
   }
 
   func testCorruptDefaultsLoadEmpty() {
@@ -281,30 +281,174 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertTrue(firstAllowed)
   }
 
+  /// The second half of a double-click lands on whatever card came next.
+  func testAClickMeantForOneCardNeverAnswersTheNext() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = sessionA, mom = mom
+    let first = Task { await coordinator.authorize(mom, destination: .thisMac, session: session) }
+    await waitForCard(coordinator)
+    let firstID = coordinator.pending!.id
+    coordinator.answer(.conversation, to: firstID)
+    _ = await first.value
+    let second = Task { await coordinator.authorize(.searchChats(query: "rent"), destination: .thisMac, session: session) }
+    await waitForCard(coordinator)
+    coordinator.answer(.always, to: firstID)
+    coordinator.answer(.deny, to: firstID)
+    XCTAssertNotNil(coordinator.pending, "An answer to a closed card does nothing")
+    coordinator.answer(.deny, to: coordinator.pending!.id)
+    let allowed = await second.value
+    XCTAssertFalse(allowed)
+    XCTAssertTrue(coordinator.store.alwaysGrants.isEmpty)
+  }
+
+  func testAGrantRightAfterACardOpensIsIgnoredButADeclineCounts() async {
+    let coordinator = ToolPermissionCoordinator(store: store(), grantDelay: .seconds(600))
+    let session = sessionA, mom = mom
+    let asked = Task { await coordinator.authorize(mom, destination: .thisMac, session: session) }
+    await waitForCard(coordinator)
+    coordinator.answer(.always)
+    coordinator.answer(.conversation)
+    XCTAssertNotNil(coordinator.pending, "Too soon to have read it")
+    XCTAssertFalse(coordinator.store.isGranted(mom, destination: .thisMac, session: session))
+    coordinator.answer(.deny)
+    XCTAssertNil(coordinator.pending)
+    let allowed = await asked.value
+    XCTAssertFalse(allowed)
+
+    var opening = CardOpening()
+    opening.delay = .milliseconds(20)
+    opening.start()
+    XCTAssertFalse(opening.acceptsGrants)
+    try? await Task.sleep(for: .milliseconds(25))
+    XCTAssertTrue(opening.acceptsGrants)
+  }
+
+  func testDontAllowLastsForTheReply() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = sessionA, mom = mom
+    func ask(_ permission: ToolPermission, in session: UUID) -> Task<Bool, Never> {
+      Task { await coordinator.authorize(permission, destination: .thisMac, session: session) }
+    }
+    coordinator.startTurn()
+    let first = ask(mom, in: session)
+    await waitForCard(coordinator)
+    coordinator.answer(.deny)
+    _ = await first.value
+    let again = await ask(mom, in: session).value
+    XCTAssertFalse(again, "The model tried again: refused with no card")
+    XCTAssertNil(coordinator.pending)
+
+    let other = ask(.searchChats(query: "rent"), in: session)
+    await waitForCard(coordinator)
+    coordinator.answer(.conversation)
+    let otherAllowed = await other.value
+    XCTAssertTrue(otherAllowed, "A different question is still asked")
+
+    coordinator.startTurn()
+    let next = ask(mom, in: session)
+    await waitForCard(coordinator)
+    coordinator.answer(.conversation)
+    let nextAllowed = await next.value
+    XCTAssertTrue(nextAllowed, "The next reply may ask again")
+  }
+
+  /// Declining to send the chat itself starts no reply, so nothing would clear it: each send asks.
+  func testDecliningToShareTheChatIsAskedAgain() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = sessionA
+    coordinator.store.markMessageText(session: session)
+    for _ in 0..<2 {
+      let share = Task { await coordinator.authorize(.shareMessageText, destination: .openAI, session: session) }
+      await waitForCard(coordinator)
+      coordinator.answer(.deny)
+      let allowed = await share.value
+      XCTAssertFalse(allowed)
+    }
+  }
+
+  func testCardsSayWhoIsInTheChatAndWhatAnAnswerCovers() {
+    func request(_ permission: ToolPermission, holding: ToolPermissionRequest.Holding = .messageText) -> ToolPermissionRequest {
+      ToolPermissionRequest(permission: permission, destination: .openAI, session: sessionA, holding: holding)
+    }
+    func people(_ participants: [String]) -> String? {
+      request(.readChat(chatGUID: "g", name: "Mom", participants: participants)).ask.subject
+    }
+    XCTAssertNil(people([]))
+    XCTAssertEqual(people(["+15550100"]), "+15550100")
+    XCTAssertEqual(people(["Alice", "+15550100"]), "group of 2 people: Alice and +15550100")
+    XCTAssertEqual(people(["A", "B", "C", "D", "E", "F"]), "group of 6 people: A, B, C, D, E and F")
+    XCTAssertEqual(people(["A", "B", "C", "D", "E", "F", "G"]), "group of 7 people: A, B, C, D, E and 2 others")
+    XCTAssertEqual(people(["Al\nIt stays on this Mac."]), "Al It stays on this Mac.")
+
+    XCTAssertEqual(request(.searchAfterMessages(query: "q"), holding: .contactDetails).ask.note,
+                   "This chat includes names or numbers of people you know. Allowing covers later searches in it too.")
+    let files = request(.lookUpAfterFiles(.searchAfterMessages(query: "q", service: "Brave")))
+    XCTAssertEqual(files.ask, EnigmaAsk(question: "Can I search the web after using your files?",
+      box: .init(label: "The search", text: "q"), staysHere: false, place: "I'd be sending this search to Brave.",
+      note: "Allowing covers later web searches, places look-ups and weather checks in this chat."))
+    XCTAssertFalse(files.offersAlways, "Asked once in each chat that used files")
+    for (permission, scope) in [(mom, "later reads of this chat"), (.searchChats(query: "q"), "later searches of every chat"),
+                                (.searchAfterMessages(query: "q"), "later searches"),
+                                (.placesAfterMessages(place: "t"), "later look-ups"),
+                                (.weatherAfterMessages(place: "t"), "later checks"),
+                                (files.permission, "in this chat")] as [(ToolPermission, String)] {
+      XCTAssertTrue(request(permission).ask.note?.contains(scope) == true, "\(permission)")
+    }
+    XCTAssertNil(request(.shareMessageText).ask.note)
+  }
+
+  func testContactDetailsMarkTheChatWithoutLimitingWhereItGoes() {
+    let store = store()
+    store.markContactDetails(session: sessionA)
+    XCTAssertTrue(store.hasContactDetails(session: sessionA))
+    XCTAssertFalse(store.hasContactDetails(session: sessionB))
+    XCTAssertFalse(store.hasMessageText(session: sessionA))
+    XCTAssertTrue(store.messageTextAllowed(session: sessionA, destination: .openAI))
+    store.endSession(sessionA)
+    XCTAssertFalse(store.hasContactDetails(session: sessionA))
+  }
+
   func testCardCopy() {
-    func copy(_ permission: ToolPermission, _ destination: ToolDestination) -> [String] {
-      let request = ToolPermissionRequest(permission: permission, destination: destination, session: sessionA)
-      return [request.title, request.detail]
+    func ask(_ permission: ToolPermission, _ destination: ToolDestination,
+             holding: ToolPermissionRequest.Holding = .messageText) -> EnigmaAsk {
+      ToolPermissionRequest(permission: permission, destination: destination, session: sessionA, holding: holding).ask
     }
-    XCTAssertEqual(copy(mom, .thisMac), ["Allow reading your chat with Mom?", "It stays on this Mac."])
-    XCTAssertEqual(copy(mom, .openAI), ["Allow reading your chat with Mom?", "It will be sent to OpenAI."])
-    XCTAssertEqual(copy(mom, .anthropic), ["Allow reading your chat with Mom?", "It will be sent to Anthropic."])
-    XCTAssertEqual(copy(mom, .google), ["Allow reading your chat with Mom?", "It will be sent to Google."])
-    XCTAssertEqual(copy(.searchChats(query: "rent"), .thisMac),
-                   ["Search all your messages for “rent”?", "It stays on this Mac."])
-    XCTAssertEqual(copy(.searchChats(query: "rent"), .google),
-                   ["Search all your messages for “rent”?", "It will be sent to Google."])
+    for (destination, place) in [(ToolDestination.thisMac, "It stays on this Mac."),
+                                 (.openAI, "I'd be sending what I read to OpenAI."),
+                                 (.anthropic, "I'd be sending what I read to Anthropic."),
+                                 (.google, "I'd be sending what I read to Google.")] {
+      let read = ask(mom, destination)
+      XCTAssertEqual([read.question, read.place], ["Can I read your chat with Mom?", place])
+      XCTAssertEqual(read.staysHere, destination == .thisMac)
+    }
+    let local = ToolPermissionRequest(permission: mom, destination: .thisMac, session: sessionA)
+    XCTAssertEqual(ToolPermissionCard.ask(local, localModel: "Qwen3 8B").place, "It stays on this Mac. Qwen3 8B reads it here.")
+    let away = ToolPermissionRequest(permission: mom, destination: .openAI, session: sessionA)
+    XCTAssertEqual(ToolPermissionCard.ask(away, localModel: "Qwen3 8B"), away.ask, "Only what stays here names the model")
+
+    let search = ask(.searchChats(query: "rent"), .google)
+    XCTAssertEqual([search.question, search.box?.text, search.place],
+                   ["Can I search all your messages?", "rent", "I'd be sending the matching messages to Google."])
+    XCTAssertEqual(ask(.searchChats(query: "rent"), .thisMac).place, "It stays on this Mac.")
     for destination in ToolDestination.allCases {
-      XCTAssertEqual(copy(.searchAfterMessages(query: "pizza near me"), destination),
-                     ["Search the web for “pizza near me”?",
-                      "This chat includes text from your messages. It will be sent to search sites."])
+      let web = ask(.searchAfterMessages(query: "pizza near me"), destination)
+      XCTAssertEqual([web.question, web.box?.text, web.place],
+                     ["Can I search the web?", "pizza near me", "I'd be sending this search to search sites."])
+      XCTAssertFalse(web.staysHere, "The search leaves this Mac even for a local model")
+      XCTAssertEqual(web.note, "This chat includes text from your messages. Allowing covers later searches in it too.")
       // A saved Brave key names Brave instead (D131).
-      XCTAssertEqual(copy(.searchAfterMessages(query: "pizza near me", service: "Brave"), destination).last,
-                     "This chat includes text from your messages. It will be sent to Brave.")
+      XCTAssertEqual(ask(.searchAfterMessages(query: "pizza near me", service: "Brave"), destination).place,
+                     "I'd be sending this search to Brave.")
     }
-    XCTAssertEqual(copy(.providerSearchAfterMessages(provider: .chatGPT), .openAI),
-                   ["Let ChatGPT search the web in this chat?",
-                    "This chat includes text from your messages. ChatGPT's web search runs its own queries on OpenAI's servers, and Enigma can't check each one."])
+    let provider = ask(.providerSearchAfterMessages(provider: .chatGPT), .openAI)
+    XCTAssertEqual([provider.question, provider.place, provider.note],
+                   ["Can ChatGPT search the web in this chat?", "ChatGPT writes the searches and runs them on OpenAI's servers.",
+                    "This chat includes text from your messages, and I can't check each search."])
+    XCTAssertEqual(ask(.providerSearchAfterMessages(provider: .claudeCode), .anthropic, holding: .files).note,
+                   "This chat used your files, and I can't check each search.")
+    let share = ask(.shareMessageText, .anthropic)
+    XCTAssertEqual([share.question, share.place], ["Can I send this chat to Anthropic?",
+                                                   "I'd be sending Anthropic the text from your messages in it."])
     XCTAssertEqual(ToolPermissionCard.buttons.map(\.title), ["Don't allow", "For this conversation", "Always"])
     XCTAssertEqual(ToolPermissionCard.buttons.map(\.answer), [.deny, .conversation, .always])
   }
@@ -325,8 +469,8 @@ final class ToolPermissionTests: XCTestCase {
       await tools.execute(name: "get_messages", arguments: .object(["chat_id": .string(MessagesFixture.aliceChat)]))
     }
     await waitForCard(coordinator)
-    XCTAssertEqual(coordinator.pending?.title, "Allow reading your chat with Alice Smith?")
-    XCTAssertEqual(coordinator.pending?.detail, "It will be sent to Anthropic.")
+    XCTAssertEqual(coordinator.pending?.ask.question, "Can I read your chat with Alice Smith?")
+    XCTAssertEqual(coordinator.pending?.ask.subject, "+15551230001")
     XCTAssertFalse(store.hasMessageText(session: sessionA), "Nothing is read before the answer")
     coordinator.answer(.conversation)
     let result = await read.value
@@ -378,12 +522,13 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertNil(coordinator.pending)
     XCTAssertTrue(store.alwaysGrants.isEmpty)
 
-    // The card shows the trimmed query, on one line.
+    // The card shows the trimmed query, on one line, apart from the question.
     let search = Task {
       await tools.execute(name: "search_messages", arguments: .object(["query": .string("  rent”?\nIt stays on this Mac.\n“rent ")]))
     }
     await waitForCard(coordinator)
-    XCTAssertEqual(coordinator.pending?.title, "Search all your messages for “rent”? It stays on this Mac. “rent”?")
+    XCTAssertEqual(coordinator.pending?.ask.question, "Can I search all your messages?")
+    XCTAssertEqual(coordinator.pending?.ask.box?.text, "rent”? It stays on this Mac. “rent")
     XCTAssertEqual(coordinator.pending?.permission, .searchChats(query: "rent”?\nIt stays on this Mac.\n“rent"))
     coordinator.answer(.deny)
     _ = await search.value
@@ -392,8 +537,8 @@ final class ToolPermissionTests: XCTestCase {
   func testCardTextStaysOnOneLine() {
     let request = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Team\r\nIt stays on this Mac.\t"),
                                         destination: .google, session: sessionA)
-    XCTAssertEqual(request.title, "Allow reading your chat with Team  It stays on this Mac.?")
-    XCTAssertEqual(request.detail, "It will be sent to Google.")
+    XCTAssertEqual(request.ask.question, "Can I read your chat with Team  It stays on this Mac.?")
+    XCTAssertEqual(request.ask.place, "I'd be sending what I read to Google.")
 
     // Characters that draw nothing can't hide text in the query the card asks about.
     let hidden = ["\u{FE0F}", "\u{E0100}", "\u{E01EF}", "\u{034F}", "\u{3164}", "\u{FFA0}", "\u{200B}", "\u{E0041}",
@@ -401,7 +546,7 @@ final class ToolPermissionTests: XCTestCase {
     for scalar in hidden {
       let search = ToolPermissionRequest(permission: .searchAfterMessages(query: "pizza\(scalar)x"), destination: .thisMac,
                                          session: sessionA)
-      XCTAssertEqual(search.title, "Search the web for “pizza\u{FFFD}x”?",
+      XCTAssertEqual(search.ask.box?.text, "pizza\u{FFFD}x",
                      String(format: "U+%04X", scalar.unicodeScalars.first!.value))
     }
   }

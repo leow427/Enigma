@@ -233,7 +233,7 @@ final class FileModeReliabilityEvaluationTests: XCTestCase {
             try await LocalFileAgent(inference: FileEvaluationInference(engine: engine, trace: trace),
               diagnostics: { await trace.event($0) }).run(
               messages: [.init(role: .user, content: fixture.prompt)], model: model,
-              tools: AgentFileTools(workspace: workspace, confirmDeletion: { _ in true })) { await trace.text($0) }
+              tools: AgentFileTools(workspace: workspace, confirm: { _ in true })) { await trace.text($0) }
           } catch let caught { error = caught.localizedDescription }
           await engine.unload()
           let seconds = ProcessInfo.processInfo.systemUptime - started

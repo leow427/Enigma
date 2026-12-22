@@ -10,6 +10,21 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   // MARK: Flow logic
 
+  /// The last page while a model is still on its way.
+  @MainActor
+  func testTheLastPageSaysAModelIsDownloading() {
+    let downloading = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
+    XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: nil))
+    XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: downloading))
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.isBusy, true)
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.text,
+                   "Your model is still downloading. You can chat as soon as it's ready.")
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: nil)?.isBusy, false)
+    XCTAssertTrue(WelcomeSetup.canGoBack(downloading, canChangeModels: false))
+    XCTAssertFalse(WelcomeSetup.canGoBack(.installing, canChangeModels: false))
+    XCTAssertTrue(WelcomeSetup.canGoBack(nil, canChangeModels: true))
+  }
+
   /// VoiceOver reads the counter in words and each checklist step's state.
   @MainActor
   func testTourCardSpeaksItsCounterAndSteps() {
@@ -189,24 +204,6 @@ final class EnigmaWelcomeTests: XCTestCase {
     XCTAssertFalse(WelcomeSetup.returnPressesModelAction(.update))
     XCTAssertTrue(WelcomeSetup.returnPressesModelAction(.use))
     XCTAssertTrue(WelcomeSetup.returnPressesModelAction(.proceed))
-  }
-
-  @MainActor
-  func testSelectionShortcutLineFollowsTheSetting() {
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "option", isEnabled: true), "⌥⌥")
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "command", isEnabled: true), "⌘⌘")
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "nonsense", isEnabled: true), "⌥⌥")
-    XCTAssertNil(WelcomeSetup.selectionShortcut(modifier: "option", isEnabled: false))
-  }
-
-  @MainActor
-  func testSelectionTextsNameTheChosenKey() {
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "option", isEnabled: true), "double-tap Option or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "command", isEnabled: true), "double-tap Command or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "shift", isEnabled: true), "double-tap Shift or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "nonsense", isEnabled: true), "double-tap Option or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "command", isEnabled: false), "press ⇧⌥Space",
-                   "The backup shortcut is always registered")
   }
 
   @MainActor
@@ -394,6 +391,62 @@ final class EnigmaWelcomeTests: XCTestCase {
     XCTAssertEqual(probes.count, 2, "Once per setup")
     fixture.setup.replay()
     XCTAssertFalse(fixture.setup.hasCheckedMac, "Replaying setup checks again")
+  }
+
+  /// Closing setup during launch's own check used to spin until that check ended.
+  @MainActor
+  func testCancellingTheMacCheckStopsWaitingForLaunchsCheck() async throws {
+    let fixture = try await Fixture(test: self)
+    let release = DispatchSemaphore(value: 0)
+    let profile = hardware(memory: 32)
+    let root = FileManager.default.temporaryDirectory.appending(path: "EnigmaWelcomeTests-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let slow = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: fixture.defaults, trust: nil,
+                                 detect: { _ in release.wait(); return profile })
+    let launch = Task { await slow.detectHardware() }
+    try await waitForUI("launch's check") { slow.isDetecting }
+    let check = Task { await fixture.setup.checkMac(with: slow) }
+    check.cancel()
+    await check.value
+    XCTAssertTrue(slow.isDetecting, "It returned without waiting")
+    XCTAssertFalse(fixture.setup.hasCheckedMac)
+    release.signal()
+    await launch.value
+  }
+
+  /// The tour can start while setup's model is still installing.
+  @MainActor
+  func testATourExamplePlaysWhileAModelInstalls() async throws {
+    let fixture = try await Fixture(test: self)
+    fixture.chat.installModel(from: FileManager.default.temporaryDirectory.appending(path: "missing-\(UUID()).gguf"))
+    XCTAssertEqual(fixture.chat.modelOperation?.blocksChat, true)
+    var finished = false
+    fixture.chat.playTourExchange(TourDemo(prompt: "cafes near me", script: TourScript(reply: "Here are three.", phases: [])),
+                                  onFinish: { finished = true })
+    XCTAssertEqual(fixture.chat.messages.first?.content, "cafes near me")
+    XCTAssertFalse(finished, "It plays rather than being skipped")
+    try await waitForUI("the example's end") { finished }
+    XCTAssertEqual(fixture.chat.messages.last?.content, "Here are three.")
+  }
+
+  @MainActor
+  func testEndingTheTourMidSummonOpensNothing() async throws {
+    let tour = GuidedTour()
+    let summon = expectation(forNotification: .guidedTourSummon, object: nil)
+    summon.isInverted = true
+    tour.go(.selection)
+    defer { tour.end() }
+    tour.press()
+    try await waitForUI("the summon step") { tour.currentStep?.kind == .summon && tour.beat == .ready }
+    // Return is taken once a quarter second.
+    try await Task.sleep(for: .milliseconds(300))
+    tour.press()
+    XCTAssertEqual(tour.beat, .playing)
+    // Between the two taps. A polling wait could miss it: Reduce Motion has no pauses.
+    while tour.scene.keys == 0 { await Task.yield() }
+    tour.end()
+    await fulfillment(of: [summon], timeout: 1)
+    XCTAssertEqual(tour.scene, TourScene())
   }
 
   @MainActor

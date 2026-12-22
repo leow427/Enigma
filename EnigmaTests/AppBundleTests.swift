@@ -71,6 +71,7 @@ final class AppBundleTests: XCTestCase {
     XCTAssertEqual(info["SUEnableAutomaticChecks"] as? Bool, true)
     XCTAssertEqual(info["SUAutomaticallyUpdate"] as? Bool, true)
     XCTAssertEqual(info["SUScheduledCheckInterval"] as? Int, 86400)
+    XCTAssertEqual(info["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
     XCTAssertNotEqual(info["SUEnableSystemProfiling"] as? Bool, true)
   }
 

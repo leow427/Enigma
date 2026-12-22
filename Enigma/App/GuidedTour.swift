@@ -193,6 +193,11 @@ final class GuidedTour: ObservableObject {
     }
   }
 
+  /// Return came too soon after the send card opened to count, so the step waits for another.
+  func approvalIgnored() {
+    if beat == .playing, currentStep?.kind == .approve { beat = .ready }
+  }
+
   /// The step played out: the next one starts, or the stop is done.
   func stepFinished() {
     guard let stop, beat != .finished else { return }
@@ -301,27 +306,31 @@ final class GuidedTour: ObservableObject {
   /// Selecting the line, and the two ⌥ taps that open the real panel under it.
   private func play(_ kind: TourStep.Kind) {
     playing = Task { [weak self] in
-      guard let self else { return }
+      // The tour can end before this starts.
+      guard let self, !Task.isCancelled else { return }
       func pause(_ milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(self.reduceMotion ? 0 : milliseconds)) }
       switch kind {
       case .select:
         self.scene.phase = .selected
         await pause(900)
+        guard !Task.isCancelled else { return }
       case .summon:
         self.scene.keys = 1
         await pause(260)
+        guard !Task.isCancelled else { return }
         self.scene.keys = 2
         await pause(320)
+        guard !Task.isCancelled else { return }
         self.scene.phase = .panel
         if let selection = TourDocumentWindow.shared.selectionOnScreen {
           NotificationCenter.default.post(name: .guidedTourSummon, object: NSValue(rect: selection))
         }
         await pause(700)
+        guard !Task.isCancelled else { return }
         self.scene.keys = 0
       case .send, .askSelection, .newChat, .replace, .approve:
         break
       }
-      guard !Task.isCancelled else { return }
       self.stepFinished()
     }
   }
@@ -394,7 +403,7 @@ struct TourScript: Equatable {
   var weatherCard: WeatherCardModel? = nil
   /// How long each activity step shows, in milliseconds.
   var phaseDuration = 900
-  /// A revision of the attached selection, for the reply's Revised text card.
+  /// A revision of the attached selection, for the reply's edit card.
   var revision: String? = nil
   /// A text the reply asks to send, on the real approval card. The reply
   /// waits for an answer, and nothing is ever sent.
@@ -477,10 +486,18 @@ enum TourPermission: CaseIterable {
     }
   }
 
+  /// The shortcuts Accessibility lets work in any app, each once.
+  static func shortcutList(_ summon: String?, _ selection: String?) -> String? {
+    let keys = [summon, summon == selection ? nil : selection].compactMap(\.self)
+    return keys.isEmpty ? nil : keys.joined(separator: " and ")
+  }
+
   /// What it unlocks.
-  var unlocks: String {
+  @MainActor var unlocks: String {
     switch self {
-    case .accessibility: "⌥⌃ and ⌥⌥ from any app, and putting edits back"
+    case .accessibility:
+      Self.shortcutList(ShortcutStore.shared.binding(.summon)?.display, ShortcutStore.shared.selectionBinding?.display)
+        .map { "\($0) from any app, and putting edits back" } ?? "Reading selected text, and putting edits back"
     case .fullDiskAccess: "/messages"
     case .screenRecording: "/screen and /snapshot, only when you ask"
     case .location: "Nearby places and weather, only when you ask"
@@ -514,7 +531,12 @@ enum TourPermission: CaseIterable {
 /// Restarts this copy of Enigma: a helper opens it again once this process has exited.
 @MainActor
 enum TourRelaunch {
-  static func restart() {
+  /// A downloaded update installs on quit, so it does the restart: opening the old app meanwhile would get in its way.
+  static func restart(updater: AppUpdater = .shared, reopen: @MainActor () -> Void = reopenAfterQuitting) {
+    if updater.pendingUpdate?.stage == .readyToInstall { updater.performPendingUpdate(asks: false) } else { reopen() }
+  }
+
+  private static func reopenAfterQuitting() {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = [
@@ -550,18 +572,19 @@ extension GuidedTour.Stop {
     }
   }
 
-  var detail: String {
-    switch self {
+  @MainActor var detail: String {
+    func keys(_ action: ShortcutAction) -> String? { ShortcutStore.shared.binding(action)?.display }
+    return switch self {
     case .ask: "Ask the way you’d ask a friend. I work out on my own when to search the web, find places or check the weather."
     case .code: "I write and explain code. When you want a specific tool, start with / to pick a command, like /think for a plan or a trade-off."
     case .keys: "I’m built for the keyboard."
     case .selection: "Here’s how it works in any app, like this draft."
-    case .files: "Attach files or folders with + or ⇧⌘A. I tidy notes and fix typos, ask before touching code, and you can undo every change."
+    case .files: "Attach files or folders with +\(keys(.panel(.fileMode)).map { " or \($0)" } ?? ""). I tidy notes and fix typos, ask before touching code, and you can undo every change."
     case .messages: "Ask about a chat or have me text someone. Nothing sends until you approve it."
-    case .newChat: "⌘N, or New chat in the sidebar. Recents keeps your last \(ChatSessionStore.maximumRetainedSessions) chats, and after 5 minutes away I start fresh on my own."
-    case .modes: "I answer on this Mac and use the cloud only when it helps. Switch for one chat from this menu or with ⌘K."
+    case .newChat: "\(keys(.panel(.newChat)).map { "\($0), or New chat" } ?? "Click New chat") in the sidebar. Recents keeps your last \(ChatSessionStore.maximumRetainedSessions) chats, and after 5 minutes away I start fresh on my own."
+    case .modes: "I answer on this Mac and use the cloud only when it helps. Switch for one chat from this menu\(keys(.panel(.modePalette)).map { " or with \($0)" } ?? "")."
     case .permissions: "All optional. Turn on what you’re comfortable with."
-    case .done: "Press ⌥⌃ in any app to bring me back. Forget a shortcut? Help, at the bottom of the sidebar, lists every one."
+    case .done: "\(keys(.summon).map { "Press \($0) in any app" } ?? "Click my menu bar icon") to bring me back. Forget a shortcut? Help, at the bottom of the sidebar, lists every one."
     }
   }
 
@@ -576,8 +599,14 @@ extension GuidedTour.Stop {
     }
   }
 
+  /// How the selection stop says to ask about a selection.
+  @MainActor static func selectionStep(_ binding: KeyBinding?) -> String {
+    let binding = binding ?? ShortcutStore.selectionBackup
+    return binding.kind == .doubleTap ? "Tap \(binding.keycaps[0]) twice" : "Press \(binding.display)"
+  }
+
   /// The stop's steps, in order. More than one shows as a checklist on the card.
-  var steps: [TourStep] {
+  @MainActor var steps: [TourStep] {
     switch self {
     case .ask:
       [TourStep(label: "Search the web", kind: .send(TourDemo(prompt: "who designed the Sears Tower?", script: .sears))),
@@ -590,7 +619,7 @@ extension GuidedTour.Stop {
          prompt: "/think Blue Line or drive to O’Hare at 5 on a Friday?", script: .think, thinks: true)))]
     case .selection:
       [TourStep(label: "Select text in any app", kind: .select),
-       TourStep(label: "Tap ⌥ twice", kind: .summon),
+       TourStep(label: Self.selectionStep(ShortcutStore.shared.selectionBinding), kind: .summon),
        TourStep(label: "Ask in your own words", kind: .askSelection),
        TourStep(label: "Put it back", kind: .replace)]
     case .files:
@@ -751,6 +780,8 @@ struct GuidedTourOverlay: View {
 
 struct GuidedTourCard: View {
   @ObservedObject var tour: GuidedTour
+  /// The steps name shortcuts.
+  @ObservedObject private var shortcuts = ShortcutStore.shared
   let stop: GuidedTour.Stop
   var onAdvance: () -> Void
   var onFinish: () -> Void
@@ -876,12 +907,13 @@ struct GuidedTourCard: View {
 /// The keyboard stop: the three keys that matter most, large, then where Enigma lives.
 struct GuidedTourKeys: View {
   @Environment(\.enigmaPalette) private var palette
+  @ObservedObject private var shortcuts = ShortcutStore.shared
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 10) {
-        row(["⌥", "⌃"], "Summon me from any app")
-        row(["⌥", "⌥"], "Ask about the text you’ve selected")
+        if let summon = shortcuts.binding(.summon) { row(summon.keycaps, "Summon me from any app") }
+        row((shortcuts.selectionBinding ?? ShortcutStore.selectionBackup).keycaps, "Ask about the text you’ve selected")
         row(["esc"], "Hide me again")
       }
       .padding(12)
@@ -946,9 +978,12 @@ struct GuidedTourKeycap: View {
 /// live state. Screen Recording, the only one that needs a restart, never
 /// restarts on its own: it waits for the next launch unless asked.
 struct GuidedTourPermissions: View {
+  /// The rows name the shortcuts Accessibility is for.
+  @ObservedObject private var shortcuts = ShortcutStore.shared
   @Environment(\.enigmaPalette) private var palette
   @State private var granted: Set<TourPermission> = []
   @State private var askedForScreen = false
+  @State private var isWindowVisible = true
   private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
   var body: some View {
@@ -969,7 +1004,12 @@ struct GuidedTourPermissions: View {
       LocationService.shared.refreshAuthorization()
       check()
     }
-    .onReceive(refresh) { _ in check() }
+    // Each check opens the Messages database, so none while Enigma is hidden.
+    .background(EnigmaWindowVisibilityReader { visible in
+      isWindowVisible = visible
+      if visible { check() }
+    })
+    .onReceive(refresh) { _ in if isWindowVisible { check() } }
   }
 
   private func row(_ permission: TourPermission) -> some View {
@@ -1031,7 +1071,8 @@ extension LocalChatViewModel {
   /// saved. A text it asks to send waits on `confirm`, the real approval card.
   func playTourExchange(_ demo: TourDemo, confirm: (@MainActor (MessagesSendApproval) async -> Bool)? = nil,
                         onFinish: @escaping @MainActor () -> Void) {
-    guard !isBusy else { onFinish(); return }
+    // A model may still be installing from setup; the example needs none.
+    guard !isChatActive else { onFinish(); return }
     if !isTemporaryChat { startTemporaryChat(context: nil) }
     var message = ChatMessage(role: .user, content: demo.prompt)
     message.attachments = demo.attachments.isEmpty ? nil : demo.attachments

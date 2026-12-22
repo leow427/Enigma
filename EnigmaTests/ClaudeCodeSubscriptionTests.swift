@@ -170,9 +170,128 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       input: nil, interactive: true)
     for await _ in process.output {}
     try await process.waitForExit()
-    XCTAssertThrowsError(try process.send(.object(["type": .string("user")]))) {
-      XCTAssertEqual($0 as? ClaudeCodeError, .exited(3, "bad flag"), "Not a file-saving error: \($0)")
+    await assertThrows(.exited(3, "bad flag")) { try await process.send(.object(["type": .string("user")])) }
+  }
+
+  /// The program chosen as Claude Code may never answer, such as an app that just opens.
+  func testAHungSignInCheckTimesOutAndCanBeCancelled() async throws {
+    let root = try temporaryDirectory()
+    let script = """
+      #!/bin/sh
+      trap '' TERM
+      /bin/sleep 8
+      """
+    let slow = try client(root: root, name: "slow", statusTimeout: .milliseconds(200), script: script)
+    let start = ContinuousClock.now
+    await assertThrows(.timedOut) { _ = try await slow.account() }
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+
+    let patient = try client(root: root, name: "patient", script: script)
+    let check = Task { try await patient.account() }
+    try await Task.sleep(for: .milliseconds(200))
+    let cancelled = ContinuousClock.now
+    check.cancel()
+    let result = await check.result
+    XCTAssertThrowsError(try result.get())
+    XCTAssertLessThan(ContinuousClock.now - cancelled, .seconds(3))
+  }
+
+  func testStopEndsAWriteTheCLIIsNotReading() async throws {
+    let root = try temporaryDirectory()
+    let process = try ClaudeCodeProcess(executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["10"],
+      environment: [:], currentDirectory: root, input: nil, interactive: true)
+    let write = Task { try await process.send(.object(["text": .string(String(repeating: "a", count: 1_000_000))])) }
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertTrue(process.isRunning)
+    let start = ContinuousClock.now
+    write.cancel()
+    let result = await write.result
+    XCTAssertThrowsError(try result.get())
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+    let deadline = start.advanced(by: .seconds(4))
+    while process.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(process.isRunning)
+  }
+
+  /// "Reconnecting…" ends as the next response starts, though the model may think for a while first.
+  func testReconnectingEndsBeforeTheModelsNextThinking() async throws {
+    let lines = [
+      #"{"type":"system","subtype":"init","tools":[]}"#,
+      #"{"type":"system","subtype":"api_retry","attempt":1}"#,
+      #"{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fine."}}}"#,
+      #"{"type":"result","subtype":"success","is_error":false,"result":"Fine."}"#,
+    ]
+    let client = try client(root: try temporaryDirectory(), script: """
+      #!/bin/sh
+      \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
+      exec /bin/sleep 10
+      """)
+    let expected: [ChatEvent] = [.activity(.phase(.reconnecting)), .activity(.phase(.thinking)), .token("Fine."), .completed]
+    let plain = try await events(client.stream(request()))
+    XCTAssertEqual(plain, expected)
+    let tools = try await events(client.stream(request(), toolbox: SampleToolbox()))
+    XCTAssertEqual(tools, expected)
+  }
+
+  /// Claude's own search is a break too: what comes after it is a new paragraph.
+  func testTextAroundClaudesOwnSearchIsSeparateParagraphs() async throws {
+    let lines = [
+      #"{"type":"system","subtype":"init","tools":["WebSearch","mcp__enigma__lookup"]}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"See https://a.example/page"}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu-1","name":"WebSearch","input":{}}}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"More follows."}}}"#,
+      #"{"type":"result","subtype":"success","is_error":false,"result":"More follows."}"#,
+    ]
+    let client = try client(root: try temporaryDirectory(), script: """
+      #!/bin/sh
+      \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
+      exec /bin/sleep 10
+      """)
+    let received = try await events(client.stream(searchRequest(), toolbox: RecordingToolbox()))
+    let reply = received.compactMap { if case .token(let text) = $0 { text } else { nil } }.joined()
+    XCTAssertEqual(reply, "See https://a.example/page\n\nMore follows.")
+  }
+
+  func testAChildThatIgnoresTerminationIsKilled() async throws {
+    let root = try temporaryDirectory()
+    let ready = root.appending(path: "ready")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "trap '' TERM; echo $$ > '\(ready.path)'; i=0; while [ $i -lt 100 ]; do /bin/sleep 0.1; i=$((i + 1)); done"]
+    try process.run()
+    _ = try await waitForPID(at: ready)
+    process.terminateThenKill(after: .milliseconds(300))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+    while process.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(process.isRunning)
+  }
+
+  func testTextAroundAToolCallIsSeparateParagraphsAndARetryShows() async throws {
+    let root = try temporaryDirectory()
+    func text(_ value: String) -> String {
+      #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\#(value)"}}}"#
     }
+    let lines = [
+      text("Let me "), text("check."),
+      #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"mcp__enigma__lookup","input":{}}}}"#,
+      #"{"type":"system","subtype":"api_retry","attempt":1}"#,
+      text("The weather"), text(" is fine."),
+      #"{"type":"result","subtype":"success","is_error":false,"result":"The weather is fine."}"#,
+    ]
+    let output = root.appending(path: "output.jsonl")
+    try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: output)
+    let client = try client(root: root, script: """
+      #!/bin/sh
+      /bin/cat '\(output.path)'
+      exec /bin/sleep 10
+      """)
+    let received = try await events(client.stream(request(), toolbox: SampleToolbox()))
+    let reply = received.compactMap { if case .token(let text) = $0 { text } else { nil } }.joined()
+    XCTAssertEqual(reply, "Let me check.\n\nThe weather is fine.")
+    let retry = try XCTUnwrap(received.firstIndex(of: .activity(.phase(.reconnecting))))
+    XCTAssertEqual(received[retry + 1], .activity(.phase(.generating)), "The next text ends it")
   }
 
   func testClosedInputReportsTheCLIsExitWhenItFollows() async throws {
@@ -182,7 +301,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       currentDirectory: root, input: nil, interactive: true)
     var sendError: ClaudeCodeError?
     for _ in 0..<50 where sendError == nil {
-      do { try process.send(.object(["type": .string("user")])) } catch { sendError = error as? ClaudeCodeError }
+      do { try await process.send(.object(["type": .string("user")])) } catch { sendError = error as? ClaudeCodeError }
       if sendError == nil { try await Task.sleep(for: .milliseconds(10)) }
     }
     XCTAssertEqual(sendError, .inputClosed, "Still running when the write fails")
@@ -319,6 +438,8 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     await settings.discoverModels(forceRefresh: true)
     XCTAssertEqual(settings.models.map(\.id), ["sonnet", "opus", "fable", "haiku"])
     XCTAssertEqual(settings.selectedModelCompatibility, .compatible)
+    XCTAssertEqual(settings.modelName("opus"), "Opus (latest)")
+    XCTAssertEqual(settings.modelName("unlisted"), "unlisted")
 
     settings.claudeCodeEffort = .max
     XCTAssertEqual(preferences.preferredClaudeCodeEffort(), .max)
@@ -428,6 +549,34 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     XCTAssertEqual(settings.claudeCodeAccount?.email, "person@example.com")
     XCTAssertEqual(settings.preferredProvider, .claudeCode)
     XCTAssertEqual(settings.models.map(\.id), ["sonnet", "opus", "fable", "haiku"])
+  }
+
+  @MainActor
+  func testSigningInWithConsoleBillingSaysSoInsteadOfWaiting() async throws {
+    let root = try temporaryDirectory()
+    let marker = root.appending(path: "signed-in")
+    let claudeCode = try client(root: root, script: """
+      #!/bin/sh
+      if [ -e '\(marker.path)' ]; then
+        /usr/bin/printf '%s\\n' '{"loggedIn":true,"authMethod":"api_key"}'
+      else
+        /usr/bin/printf '%s\\n' '{"loggedIn":false}'
+        : > '\(marker.path)'
+      fi
+      """)
+    let credentials = ClaudeCodeTestCredentials()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
+                                 cacheDirectory: root.appending(path: "cache"), claudeCode: claudeCode),
+      preferences: CloudPreferencesStore(defaults: try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeBilling-\(UUID())"))),
+      codexAvailable: { false }, claudeCode: claudeCode, claudeCodeSignInPollInterval: .milliseconds(20))
+    settings.signInToClaudeCode { _ in true }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while settings.isWaitingForClaudeCodeSignIn, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(settings.isWaitingForClaudeCodeSignIn)
+    XCTAssertEqual(settings.claudeCodeError, ClaudeCodeError.notSubscription.localizedDescription)
+    XCTAssertFalse(settings.hasCloudAccess(for: .claudeCode))
   }
 
   @MainActor
@@ -560,6 +709,89 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   @MainActor
+  func testChoosingAFileThatIsNotClaudeCodeKeepsTheLastChoice() async throws {
+    let root = try temporaryDirectory()
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeChoose-\(UUID())"))
+    let preferences = CloudPreferencesStore(defaults: defaults)
+    let suite = SendableDefaults(defaults)
+    let claudeCode = ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: {
+      CloudPreferencesStore(defaults: suite.value).chosenClaudeCodePath().map { URL(fileURLWithPath: $0) }
+    }))
+    let credentials = ClaudeCodeTestCredentials()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
+                                 cacheDirectory: root.appending(path: "cache"), claudeCode: claudeCode),
+      preferences: preferences, codexAvailable: { false }, claudeCode: claudeCode)
+    func program(_ name: String, printing output: String) throws -> URL {
+      let url = root.appending(path: name)
+      try Data("#!/bin/sh\n/usr/bin/printf '%s\\n' '\(output)'\n".utf8).write(to: url)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+      return url
+    }
+    var accepted = await settings.chooseClaudeCode(at: try program("wrong", printing: "hello"))
+    XCTAssertFalse(accepted)
+    XCTAssertNil(preferences.chosenClaudeCodePath())
+    XCTAssertFalse(settings.isClaudeCodeAvailable, "Install and Choose come back")
+    let right = try program("right", printing: #"{"loggedIn":true,"authMethod":"claude.ai","email":"person@example.com"}"#)
+    accepted = await settings.chooseClaudeCode(at: right)
+    XCTAssertTrue(accepted)
+    accepted = await settings.chooseClaudeCode(at: try program("other", printing: "hello"))
+    XCTAssertFalse(accepted)
+    XCTAssertEqual(preferences.chosenClaudeCodePath(), right.path)
+    XCTAssertTrue(settings.claudeCodeError?.contains("other didn't answer") == true)
+    XCTAssertTrue(settings.hasCloudAccess(for: .claudeCode))
+    // Signed in with Console billing: still Claude Code, and definitely not a plan.
+    accepted = await settings.chooseClaudeCode(at: try program("billing", printing: #"{"loggedIn":true,"authMethod":"api_key"}"#))
+    XCTAssertTrue(accepted)
+    XCTAssertFalse(settings.hasCloudAccess(for: .claudeCode))
+  }
+
+  func testPromptFilesLeftByACrashGoAtLaunchAndTheRestAtQuit() throws {
+    let runtime = ClaudeCodeRuntime(directory: try temporaryDirectory())
+    let folder = runtime.directory.appending(path: "prompts")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let launch = Date()
+    for (name, age) in [("left.txt", -60.0), ("running.txt", 60)] {
+      let file = folder.appending(path: name)
+      try Data("prompt".utf8).write(to: file)
+      try FileManager.default.setAttributes([.modificationDate: launch.addingTimeInterval(age)], ofItemAtPath: file.path)
+    }
+    runtime.removePromptFiles(before: launch)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["running.txt"])
+    runtime.removePromptFiles()
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+  }
+
+  /// Other accounts on the Mac can read a process's arguments.
+  func testTheSystemPromptIsInAPrivateFileThatGoesWithTheProcess() async throws {
+    let root = try temporaryDirectory()
+    let seen = root.appending(path: "seen")
+    let claudeCode = try client(root: root, script: """
+      #!/bin/sh
+      echo "$@" > '\(seen.path)'
+      while [ $# -gt 0 ]; do
+        if [ "$1" = "--system-prompt-file" ]; then /usr/bin/stat -f %Lp "$2" >> '\(seen.path)'; /bin/cat "$2" >> '\(seen.path)'; fi
+        shift
+      done
+      /usr/bin/printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Hi"}'
+      """)
+    _ = try await events(claudeCode.stream(request()))
+    let text = try String(contentsOf: seen, encoding: .utf8)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    XCTAssertTrue(lines[0].contains("--system-prompt-file "))
+    XCTAssertFalse(lines[0].contains(String(ClaudeCodeRuntime.systemPrompt.prefix(30))))
+    XCTAssertEqual(lines[1], "600")
+    XCTAssertTrue(text.contains(ClaudeCodeRuntime.systemPrompt))
+    let prompts = claudeCode.runtime.directory.appending(path: "prompts").path
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while try !FileManager.default.contentsOfDirectory(atPath: prompts).isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: prompts), [])
+  }
+
+  @MainActor
   func testBackgroundRefreshSkipsTheShellWhenClaudeCodeIsFound() async throws {
     let root = try temporaryDirectory()
     let executable = root.appending(path: "fake-claude")
@@ -657,13 +889,14 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   // MARK: - Helpers
 
   private func client(
-    root: URL, name: String = "fake-claude", effort: ClaudeCodeEffort = .automatic, script: String
+    root: URL, name: String = "fake-claude", effort: ClaudeCodeEffort = .automatic, statusTimeout: Duration = .seconds(10),
+    script: String
   ) throws -> ClaudeCodeSubscriptionClient {
     let executable = root.appending(path: name)
     try Data(script.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     let runtime = ClaudeCodeRuntime(directory: root.appending(path: "runtime-\(name)"), executable: { executable })
-    return ClaudeCodeSubscriptionClient(runtime: runtime, effort: { effort }, statusTimeout: .seconds(10))
+    return ClaudeCodeSubscriptionClient(runtime: runtime, effort: { effort }, statusTimeout: statusTimeout)
   }
 
   private func request(modelID: String = "sonnet", latest: String = "Latest question") -> ChatRequest {
@@ -872,6 +1105,7 @@ extension ClaudeCodeSubscriptionTests {
         WebSearchSource(title: "untitled.example", url: URL(string: "https://untitled.example/page")!),
       ]),
       .searchResults([]),
+      .toolStarted,
     ])
   }
 
@@ -1014,7 +1248,7 @@ extension ClaudeCodeSubscriptionTests {
     }
     let found = [WebSearchSource(title: "Found", url: URL(string: "https://example.com/found")!)]
     XCTAssertEqual(received, [
-      .activity(.phase(.searching)), .activity(.sourcesDiscovered(found)), .token("Partly "),
+      .activity(.phase(.searching)), .activity(.sourcesDiscovered(found)), .token("Partly"),
       .activity(.sourcesSelected(found)),
     ])
   }
@@ -1056,7 +1290,8 @@ extension ClaudeCodeSubscriptionTests {
       exec /bin/sleep 10
       """)
     let received = try await events(client.stream(searchRequest(), toolbox: RecordingToolbox()))
-    XCTAssertEqual(received, [.token("Hello "), .token("there"), .completed])
+    // Trailing space waits for the text after it, as on the API-key routes.
+    XCTAssertEqual(received, [.token("Hello"), .token(" there"), .completed])
   }
 
   private func searchRequest() -> ChatRequest {
@@ -1078,4 +1313,9 @@ private final class RestartingToolbox: AgentToolbox, @unchecked Sendable {
     lock.withLock { count += 1 }
     return AgentToolResult(text: "The request was restarted.", success: false, terminal: true, stop: .restart)
   }
+}
+
+private final class SendableDefaults: @unchecked Sendable {
+  let value: UserDefaults
+  init(_ value: UserDefaults) { self.value = value }
 }

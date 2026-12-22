@@ -16,9 +16,10 @@ final class AppCommandTests: XCTestCase {
   }
 
   func testShowHideChordIgnoresKeysClicksAndExtraModifiers() {
-    var chord = PanelShortcutChord()
+    var counter: UInt32 = 5
+    var chord = PanelShortcutChord { counter }
     _ = chord.flagsChanged(modifiers: [.option, .control])
-    chord.cancel() // ⌃⌥→ or a click while held
+    counter += 1 // ⌃⌥→ or a click while held
     XCTAssertFalse(chord.flagsChanged(modifiers: .control))
     XCTAssertFalse(chord.flagsChanged(modifiers: []))
 
@@ -35,7 +36,7 @@ final class AppCommandTests: XCTestCase {
     XCTAssertFalse(chord.flagsChanged(modifiers: []), "Option alone")
     XCTAssertFalse(chord.flagsChanged(modifiers: .control))
     XCTAssertFalse(chord.flagsChanged(modifiers: []), "Control alone")
-    chord.cancel()
+    counter += 1
     XCTAssertFalse(chord.flagsChanged(modifiers: []))
   }
 
@@ -53,12 +54,19 @@ final class AppCommandTests: XCTestCase {
 
     _ = chord.flagsChanged(modifiers: [.option, .control])
     XCTAssertTrue(chord.flagsChanged(modifiers: .control), "Nothing pressed, so it fires")
+    XCTAssertFalse(chord.flagsChanged(modifiers: []))
+
+    _ = chord.flagsChanged(modifiers: .control)
+    counter += 1 // ⌃A, then ⌥ while Control is still held
+    _ = chord.flagsChanged(modifiers: [.option, .control])
+    XCTAssertFalse(chord.flagsChanged(modifiers: .control), "A key since the first modifier went down")
   }
 
   func testShowHideChordFiresAgainAfterACancelledChord() {
-    var chord = PanelShortcutChord()
+    var counter: UInt32 = 5
+    var chord = PanelShortcutChord { counter }
     _ = chord.flagsChanged(modifiers: [.option, .control])
-    chord.cancel()
+    counter += 1
     _ = chord.flagsChanged(modifiers: [])
     XCTAssertFalse(chord.flagsChanged(modifiers: [.option, .control]))
     XCTAssertTrue(chord.flagsChanged(modifiers: .control))
@@ -102,56 +110,6 @@ final class AppCommandTests: XCTestCase {
     XCTAssertFalse(StartPreferences(defaults: defaults).showsSidebar)
   }
 
-  func testPanelShortcutsRequireOnlyTheCommandModifier() {
-    XCTAssertEqual(
-      PanelShortcut.resolve(characters: "n", modifiers: .command),
-      .newChat
-    )
-    XCTAssertEqual(
-      PanelShortcut.resolve(characters: "K", modifiers: .command),
-      .modePalette
-    )
-    XCTAssertEqual(
-      PanelShortcut.resolve(characters: ".", modifiers: .command),
-      .stopStreaming
-    )
-    XCTAssertEqual(
-      PanelShortcut.resolve(characters: "\t", modifiers: .control),
-      .cycleRecentChat
-    )
-    XCTAssertEqual(
-      PanelShortcut.resolve(characters: ",", modifiers: .command),
-      .settings
-    )
-    XCTAssertNil(PanelShortcut.resolve(characters: ",", modifiers: [.command, .shift]))
-    XCTAssertNil(
-      PanelShortcut.resolve(characters: "n", modifiers: [.command, .shift])
-    )
-    XCTAssertEqual(
-      PanelShortcut.resolve(characters: "n", modifiers: [.command, .capsLock]),
-      .newChat
-    )
-    XCTAssertNil(PanelShortcut.resolve(characters: "n", modifiers: []))
-  }
-
-  func testSidebarOpenInWindowAndAttachShortcuts() {
-    // Control changes the characters, so S is matched by its key code.
-    XCTAssertEqual(PanelShortcut.resolve(characters: "\u{13}", modifiers: [.control, .command], keyCode: 1), .toggleSidebar)
-    XCTAssertNil(PanelShortcut.resolve(characters: "s", modifiers: .command, keyCode: 1))
-    XCTAssertNil(PanelShortcut.resolve(characters: "s", modifiers: [.control, .command, .shift], keyCode: 1))
-    XCTAssertEqual(PanelShortcut.resolve(characters: "o", modifiers: .command), .openInWindow)
-    XCTAssertNil(PanelShortcut.resolve(characters: "o", modifiers: [.command, .shift]))
-    XCTAssertEqual(PanelShortcut.resolve(characters: "A", modifiers: [.command, .shift]), .fileMode)
-    XCTAssertEqual(PanelShortcut.resolve(characters: nil, modifiers: [.command, .shift, .capsLock], keyCode: 0), .fileMode)
-    XCTAssertNil(PanelShortcut.resolve(characters: "q", modifiers: [.command, .shift], keyCode: 0), "AZERTY: this key is Q")
-    XCTAssertEqual(PanelShortcut.resolve(characters: "s", modifiers: [.control, .command], keyCode: 31), .toggleSidebar)
-    XCTAssertEqual(PanelShortcut.resolve(characters: "S", modifiers: [.control, .command], keyCode: 31), .toggleSidebar)
-    XCTAssertNil(PanelShortcut.resolve(characters: "o", modifiers: [.control, .command], keyCode: 1), "QWERTY S key, but an O on this layout")
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: .command))
-    XCTAssertNil(PanelShortcut.resolve(characters: "f", modifiers: [.shift, .option], keyCode: 3), "⇧⌥F is gone")
-    XCTAssertNil(PanelShortcut.resolve(characters: "h", modifiers: [.command, .shift], keyCode: 4), "⇧⌘H is gone")
-  }
-
   @MainActor
   func testOpenInWindowShortcutIsNotConsumedOutsideTheSelectionPanel() throws {
     let field = NSTextField(string: "Keep my unsent text")
@@ -183,12 +141,6 @@ final class AppCommandTests: XCTestCase {
     wait(for: [delivered], timeout: 1)
     XCTAssertEqual(field.stringValue, "Keep my unsent text")
     XCTAssertTrue(controller.isVisible)
-  }
-
-  func testOnlyTheSelectionBackupIsAGlobalHotKey() {
-    XCTAssertEqual(GlobalHotKey.allCases, [.selectionContext])
-    XCTAssertEqual(GlobalHotKey.selectionContext.keyCode, UInt32(kVK_Space))
-    XCTAssertEqual(GlobalHotKey.selectionContext.modifiers, UInt32(optionKey | shiftKey))
   }
 
   func testPanelSizeStoreUsesDefaultAndPersistsOnlySize() {
@@ -289,6 +241,14 @@ final class AppCommandTests: XCTestCase {
     NotificationCenter.default.post(name: .newChatRequested, object: nil)
     await fulfillment(of: [staysAfterReturn], timeout: 0.3)
     XCTAssertEqual(tour.stop, .newChat)
+    // A Return the send card opened too recently to count leaves the step waiting for the next one.
+    tour.go(.messages)
+    while let kind = tour.currentStep?.kind, kind != .approve { tour.stepFinished() }
+    try await Task.sleep(for: .milliseconds(300))
+    guard case .approveSend = tour.advance() else { return XCTFail("Return at the approval step approves the card") }
+    XCTAssertEqual(tour.beat, .playing)
+    tour.approvalIgnored()
+    XCTAssertEqual(tour.beat, .ready)
   }
 
   /// At the permissions stop the window shrinks to its card at the screen's
@@ -478,6 +438,19 @@ final class AppCommandTests: XCTestCase {
     XCTAssertEqual(window.sharingType, .none)
     XCTAssertTrue(window.isVisible)
     XCTAssertTrue(window.isKeyWindow)
+    XCTAssertTrue(window.collectionBehavior.isSuperset(of: [.moveToActiveSpace, .fullScreenAuxiliary]),
+                  "It opens on the Space you're in, over a full-screen app too")
+  }
+
+  /// Opening Enigma again from Finder or Spotlight brings its window back, whatever the menu bar hides.
+  @MainActor
+  func testOpeningTheAppAgainShowsTheWindow() throws {
+    let panel = SpotlightPanelController(contentView: NSView(), reduceMotion: { true })
+    let delegate = ApplicationDelegate(panelController: panel, settingsWindowController: try isolatedSettingsWindowController())
+    defer { panel.hide() }
+    XCTAssertFalse(panel.isVisible)
+    XCTAssertFalse(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false), "AppKit has nothing left to do")
+    XCTAssertTrue(panel.isVisible)
   }
 
   @MainActor
@@ -513,6 +486,45 @@ final class AppCommandTests: XCTestCase {
     panel.hide()
     delegate.openSettings()
     XCTAssertFalse(panel.isVisible, "Opening Settings must also respect an already hidden chat.")
+  }
+
+  @MainActor
+  func testAReopenedBugReportKeepsItsWords() async throws {
+    let panel = SpotlightPanelController(contentView: NSView())
+    let delegate = ApplicationDelegate(panelController: panel, settingsWindowController: try isolatedSettingsWindowController())
+    defer { delegate.bugReportWindowController?.close(); panel.hide() }
+    func editor() throws -> NSTextView {
+      func textViews(_ view: NSView) -> [NSTextView] {
+        ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap(textViews)
+      }
+      let content = try XCTUnwrap(delegate.bugReportWindowController?.window?.contentView)
+      content.layoutSubtreeIfNeeded()
+      return try XCTUnwrap(textViews(content).first)
+    }
+    delegate.openBugReport()
+    let first = delegate.bugReportWindowController
+    try editor().insertText("The reply stopped.", replacementRange: NSRange(location: 0, length: 0))
+    try await Task.sleep(for: .milliseconds(200))
+    first?.close()
+    delegate.openBugReport()
+    XCTAssertFalse(delegate.bugReportWindowController === first, "A closed form is a new one")
+    XCTAssertEqual(try editor().string, "The reply stopped.")
+  }
+
+  @MainActor
+  func testAnOpenBugReportDoesNotKeepItsOwner() throws {
+    weak var owner: ApplicationDelegate?
+    var window: SettingsWindowController?
+    try autoreleasepool {
+      let delegate = ApplicationDelegate(panelController: SpotlightPanelController(contentView: NSView()),
+                                         settingsWindowController: try isolatedSettingsWindowController())
+      delegate.openBugReport()
+      owner = delegate
+      window = delegate.bugReportWindowController
+    }
+    XCTAssertNotNil(window)
+    XCTAssertNil(owner)
+    window?.close()
   }
 
   /// The Settings window, whatever the installed app's appearance setting is.
@@ -558,6 +570,7 @@ final class AppCommandTests: XCTestCase {
     let store = ShortcutStore(defaults: defaults)
     let expected: [(UInt16, NSEvent.ModifierFlags, PanelShortcut)] = [
       (45, .command, .newChat), (40, .command, .modePalette), (47, .command, .stopStreaming),
+      (8, [.shift, .command], .copyReply), (15, .command, .regenerateReply),
       (48, .control, .cycleRecentChat), (43, .command, .settings), (1, [.control, .command], .toggleSidebar),
       (31, .command, .openInWindow), (0, [.shift, .command], .fileMode),
     ]
@@ -565,6 +578,19 @@ final class AppCommandTests: XCTestCase {
       XCTAssertEqual(store.action(for: try key(code, flags)), .panel(shortcut), "\(shortcut)")
     }
     XCTAssertNil(store.action(for: try key(45, [.command, .shift])), "⇧⌘N is not New chat")
+    XCTAssertNil(store.action(for: try key(8, .command)), "⌘C copies the selected text")
+    // Someone who gave ⌘R to a command before it had a meaning keeps it.
+    store.set(.keys("r", .command), for: .command(.search))
+    XCTAssertEqual(store.action(for: try key(15, .command)), .command(.search))
+    XCTAssertNil(store.binding(.panel(.regenerateReply)), "Shown as having no shortcut")
+    store.reset(.command(.search))
+    XCTAssertEqual(store.action(for: try key(15, .command)), .panel(.regenerateReply))
+    XCTAssertEqual(store.action(for: try key(45, [.command, .capsLock])), .panel(.newChat))
+    XCTAssertEqual(store.action(for: try key(0, [.command, .shift, .capsLock])), .panel(.fileMode))
+    let others: [(UInt16, NSEvent.ModifierFlags)] = [(45, []), (43, [.command, .shift]), (1, .command),
+      (1, [.control, .command, .shift]), (31, [.command, .shift]), (31, [.control, .command]), (0, .command),
+      (0, [.option, .shift, .command]), (3, [.shift, .option]), (4, [.command, .shift])]
+    for (code, flags) in others { XCTAssertNil(store.action(for: try key(code, flags)), "\(code) \(flags)") }
     XCTAssertEqual(store.binding(.summon)?.display, "⌃⌥")
 
     let think = KeyBinding.keys("t", [.control, .option])
@@ -608,6 +634,12 @@ final class AppCommandTests: XCTestCase {
     XCTAssertEqual(store.conflict(KeyBinding(kind: .chord, modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue),
                                   for: .selection)?.message, "⌃⌥ is already Open or hide Enigma.")
     XCTAssertNil(store.conflict(.keys("t", [.control, .option]), for: .command(.think)))
+    let types = ShortcutConflict(message: "⌥L also types a character. This shortcut takes its place.", blocks: false)
+    XCTAssertEqual(store.conflict(.keys("l", .option), for: .summon), types)
+    XCTAssertEqual(store.conflict(.keys("l", [.option, .shift]), for: .command(.think))?.blocks, false)
+    XCTAssertNil(store.conflict(.keys("l", [.control, .option]), for: .summon))
+    XCTAssertNil(store.conflict(.keys(" ", .option, keyCode: 49), for: .summon))
+    XCTAssertNil(store.conflict(.keys("\u{F703}", .option, keyCode: 124), for: .summon), "⌥→ types nothing")
     XCTAssertEqual(KeyBinding(kind: .doubleTap, modifiers: NSEvent.ModifierFlags.option.rawValue).display, "⌥⌥")
   }
 
@@ -653,6 +685,131 @@ final class AppCommandTests: XCTestCase {
     let shortcuts = KeyboardShortcutsHelp.windowShortcuts(store)
     XCTAssertTrue(shortcuts.contains(KeyboardShortcutsHelp.Shortcut("New chat", "⌘J")), "\(shortcuts)")
     XCTAssertEqual(KeyboardShortcutsHelp.summon(store).keys, "⌃⌥")
+  }
+
+  /// Labels name what asks about a selection now: a double tap, keys, the summon shortcut, or nothing.
+  @MainActor
+  func testSelectionLabelsFollowTheChosenShortcut() throws {
+    let suite = "ShortcutStoreTest-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let store = ShortcutStore(defaults: defaults)
+    func labels() -> [String] {
+      [KeyboardShortcutsHelp.selectionChat(store).keys, GuidedTour.Stop.selectionStep(store.selectionBinding)]
+    }
+    store.set(KeyBinding(kind: .doubleTap, modifiers: NSEvent.ModifierFlags.option.rawValue), for: .selection)
+    XCTAssertEqual(labels(), ["⌥ twice", "Tap ⌥ twice"])
+    XCTAssertEqual(store.selectionBinding?.keycaps, ["⌥", "⌥"])
+    let keys = KeyBinding.keys("j", [.control, .command], keyCode: 38)
+    store.set(keys, for: .selection)
+    XCTAssertEqual(labels(), ["⌃⌘J", "Press ⌃⌘J"])
+    XCTAssertEqual(keys.keycaps, ["⌃", "⌘", "J"])
+    store.selectionSameAsSummon = true
+    XCTAssertEqual(labels(), ["⌃⌥", "Press ⌃⌥"])
+    store.selectionSameAsSummon = false
+    store.set(nil, for: .selection)
+    XCTAssertEqual(labels(), ["None", "Press ⌥⇧Space"], "Only the backup is left")
+    XCTAssertEqual(ShortcutKeys.tip("New chat", "⌘N"), "New chat · ⌘N")
+    XCTAssertEqual(ShortcutKeys.tip("New chat", nil), "New chat")
+    XCTAssertEqual(TourPermission.shortcutList("⌃⌥", "⌥⌥"), "⌃⌥ and ⌥⌥")
+    XCTAssertEqual(TourPermission.shortcutList("⌃⌥", "⌃⌥"), "⌃⌥")
+    XCTAssertNil(TourPermission.shortcutList(nil, nil))
+  }
+
+  /// Recording a shortcut takes Enigma's own global keys, so they're off until it ends.
+  @MainActor
+  func testGlobalKeysAreOffWhileAShortcutIsRecorded() async throws {
+    let suite = "ShortcutStoreTest-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let store = ShortcutStore(defaults: defaults)
+    store.set(.keys("h", [.control, .option, .command], keyCode: 4), for: .summon)
+    let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}, .selection: {}])
+    hotKeys.start()
+    defer { hotKeys.stop() }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(hotKeys.monitors.count, 2, "Summon and the ⌥⇧Space backup")
+    store.isRecording = true
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(hotKeys.monitors.count, 0)
+    store.isRecording = false
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(hotKeys.monitors.count, 2)
+    XCTAssertTrue(store.failedActions.isEmpty)
+  }
+
+  /// ⌥⇧Space held by something else: Settings says the backup is off, until it registers again.
+  @MainActor
+  func testABackupThatFailsToRegisterSaysSo() async throws {
+    let suite = "ShortcutStoreTest-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let store = ShortcutStore(defaults: defaults)
+    let blocker = GlobalHotKeyMonitor(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey),
+                                      identifier: 97, name: "test") {}
+    try blocker.start()
+    defer { blocker.stop() }
+    let hotKeys = ShortcutHotKeys(store: store, handlers: [.selection: {}])
+    hotKeys.start()
+    defer { hotKeys.stop() }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(store.failedActions, [ShortcutStore.selectionBackupID])
+    blocker.stop()
+    store.isRecording = true
+    store.isRecording = false
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertTrue(store.failedActions.isEmpty)
+    XCTAssertEqual(hotKeys.monitors.count, 1)
+  }
+
+  /// A shortcut follows its letter on AZERTY and other layouts, not the key's place.
+  func testShortcutsFollowTheLetterOnOtherLayouts() {
+    let attach = KeyBinding.keys("a", [.command, .shift])
+    XCTAssertTrue(attach.matches(key: "a", flags: [.command, .shift], keyCode: 12), "AZERTY: A is where Q was")
+    XCTAssertFalse(attach.matches(key: "q", flags: [.command, .shift], keyCode: 0))
+    XCTAssertFalse(attach.matches(key: "a", flags: .command, keyCode: 0))
+    let sidebar = KeyBinding.keys("s", [.control, .command], keyCode: 1)
+    XCTAssertTrue(sidebar.matches(key: "s", flags: [.control, .command], keyCode: 31))
+    XCTAssertFalse(sidebar.matches(key: "o", flags: [.control, .command], keyCode: 1), "The S key, but an O on this layout")
+  }
+
+  /// A small display cuts the window to fit; the next one gets the size you chose back.
+  @MainActor
+  func testTheChosenSizeReturnsAfterASmallDisplay() throws {
+    let suite = "SmallDisplay-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = PanelSizeStore(defaults: defaults)
+    store.save(NSSize(width: 900, height: 610))
+    var visible = NSRect(x: 0, y: 0, width: 700, height: 500)
+    let view = NSView()
+    let controller = SpotlightPanelController(sizeStore: store, contentView: view, reduceMotion: { true },
+                                              activeVisibleFrame: { visible })
+    defer { controller.hide() }
+    let window = try XCTUnwrap(view.window)
+    controller.show()
+    XCTAssertEqual(window.frame.size, NSSize(width: 700, height: 500))
+    controller.hide()
+    visible = NSRect(x: 0, y: 0, width: 1400, height: 850)
+    controller.show()
+    XCTAssertEqual(window.frame.size, NSSize(width: 900, height: 610))
+    XCTAssertEqual(store.load(), NSSize(width: 900, height: 610))
+    // A size another app gave the window stays.
+    window.setContentSize(NSSize(width: 1000, height: 700))
+    controller.hide()
+    controller.show()
+    XCTAssertEqual(window.frame.size, NSSize(width: 1000, height: 700))
+  }
+
+  /// ⌘H hides the panel with the app, so the time away counts.
+  @MainActor
+  func testHidingTheAppCountsAsHidingThePanel() {
+    let controller = SpotlightPanelController(contentView: NSView(), reduceMotion: { true })
+    controller.show()
+    XCTAssertNil(controller.hiddenAt)
+    NotificationCenter.default.post(name: NSApplication.didHideNotification, object: NSApp)
+    XCTAssertNotNil(controller.hiddenAt)
+    XCTAssertFalse(controller.isVisible)
   }
 
   /// Changing the default ⌥⌃ to keys another app holds keeps ⌥⌃, and Reset

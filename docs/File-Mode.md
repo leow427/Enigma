@@ -22,7 +22,8 @@ same. A single image file goes to the image attachment instead (see
 images at once, all go to File Mode as files, with the note "The images were
 attached to File Mode as files." A typed or pasted path is just text: it never
 grants file access. Drops are refused while a reply runs, a screenshot is being
-read, or the picker is open.
+read, or the picker is open: the pointer shows no copy badge, and a paste says
+"Wait for Enigma to finish before attaching."
 
 A card above the composer lists each attachment with its access, **read & edit**
 or **read only**, and an **×** to remove it. Removing the last one returns to
@@ -43,7 +44,9 @@ notes.md" or "Summarize what this project does".
   **/messages**. Attaching files removes **/search** from the draft and any
   attached screenshot. **/think** works as usual, and **/translate** makes the
   request read-only. See [Slash commands](Slash-Commands.md).
-- File Mode never searches the web.
+- File Mode never searches the web. In a chat that used your files on this Mac, the
+  first web search, places lookup or weather check in a later message asks before
+  it goes out; **Allow** covers the rest of that chat.
 
 ## Local, Auto and Cloud
 
@@ -88,7 +91,7 @@ change before writing it. Any other local model reads only.
 
 When a protected edit comes up and Codex is available, the local task stops
 without changing that file and the card shows **Protected edit: …** with **Use
-Codex**. Choosing it opens **Use Codex for these files?**; confirming switches to
+Codex**. Choosing it opens a card, **Can Codex edit these files?**; **Use Codex** switches to
 Cloud with ChatGPT and an available Codex model, restores the attachments, and
 puts your original request back in the composer if it's empty. Nothing is sent
 until you press **Send**. **Cancel** sends nothing.
@@ -103,6 +106,12 @@ a note to a source file or writing JSON into a `.txt` file still counts as
 protected. Cloud requests through Codex skip this check: you already chose to use
 Codex.
 
+Some files can make your Mac run commands or decide who gets in, so a page the
+model reads could aim for them. Changing one, or moving it away, always asks first,
+**Change this settings file?**, once per file in a task, whichever model does it: shell
+startup files such as `.zshrc`, `.envrc`, `.mcp.json`, `.claude.json`, anything in `.claude`, `.cursor`,
+`.vscode`, `.idea`, `.ssh`, `.husky` or `LaunchAgents`, and GitHub workflows.
+
 ## Review and undo
 
 Deleting a file always asks first: **Delete this file?** with **Delete** and
@@ -111,16 +120,32 @@ Deleting a file always asks first: **Delete this file?** with **Delete** and
 After a task changes files, a line above the composer shows **N files changed**
 with **Review** and **Undo**, and an **Earlier changes** menu for older tasks in
 the same chat. **Review** lists each file as Created, Edited or Deleted (a move
-shows as both), with before and after previews, and **Undo Changes**.
+shows as both), with **Undo Changes**. Opening an edited file shows the lines that
+changed, with three unchanged lines around them; a new or deleted one shows its
+text. **Save Original…** saves the file as it was before the task, wherever you
+choose.
 
 ![Reviewing a task's file changes](design/ui-revamp/screenshots/phase-7/file-review-paper.png)
 
 Undo restores edited and deleted files, removes created ones, and puts moved files
 back, including permissions, ACLs and extended attributes such as Finder tags. If
 a file was changed outside Enigma since the task, Undo stops with a conflict
-instead of overwriting your newer work. Changes stay available after restarting
-or deleting the chat: **Settings → On this Mac → Files → Saved file changes →
-Review**.
+instead of overwriting your newer work. It also needs the folder where it was.
+When it can't run, the message says why, and **Save Original…** still works.
+Changes stay available after restarting or deleting the chat: **Settings → On
+this Mac → Files → Saved file changes → Review**. Changes made in a
+[temporary chat](Chat.md) can be undone only until that chat ends; the files
+themselves stay as they are.
+
+Each task has a folder in `~/Library/Application Support/AI Spotlight/File
+Changes`, readable only by your account: a small `index.json`, and one file per
+distinct content, named by its SHA-256 hash and checked against it before Undo
+uses it (`WorkspaceJournalStore`). The index is written last, so a crash leaves
+either the earlier record or the new one. A later edit writes only what it
+changed, and lists open only the indexes. Undoing a task deletes its folder. At
+launch, Enigma rewrites records from earlier versions (one JSON file each) in the
+background, deleting each only once its new form has been read back and matches.
+Records it can't read stay on disk, and Settings says how many there are.
 
 **Stop** ends the task's file access at once and cancels a pending delete
 confirmation. Edits made before Stop remain and can be undone.
@@ -142,6 +167,11 @@ confirmation. Edits made before Stop remain and can be undone.
   The rest of that chat stays here in Auto too, since the replies can quote your
   files; see [How Auto decides](Cloud-Model-Selection.md#how-auto-decides). Choosing **Cloud**
   sends the chat, those replies included.
+- **Secrets stay out of cloud searches.** When Codex searches your files, the text
+  of files that usually hold secrets isn't searched: `.env` files, `.pem`, `.key`
+  and `id_…` files, anything in `.ssh`, `.aws` or `.gnupg`, and files or folders
+  whose name contains secret, credential or password. The result says how many were skipped. Codex can
+  still read one it asks for by name.
 - **Cloud only when you choose it.** File contents go to Codex only in Cloud mode
   with ChatGPT, or after you approve **Use Codex** and send. Enigma never switches
   provider on its own.
@@ -150,8 +180,12 @@ confirmation. Edits made before Stop remain and can be undone.
   network tool.
 - **Recovery copies.** Before the first change to a file, Enigma saves its old and
   new contents in `~/Library/Application Support/AI Spotlight/File Changes`, in
-  files readable only by you. They can contain sensitive text, are kept until you
-  delete them yourself (even after Undo), and are separate from chat history.
+  files readable only by you. They can contain sensitive text and are
+  separate from chat history. A task's copies are deleted when you undo it, when
+  you delete them in **Settings → On this Mac → Saved file changes** (one task or
+  **Delete All…**), and, for a temporary chat, when that chat ends or Enigma
+  quits. A temporary task cut short by a crash keeps its copies, since its files
+  may be half changed.
 
 These checks stop the model from reaching outside your attachments. They don't
 protect against other software running as you, and they don't lock files against
@@ -176,9 +210,9 @@ flowchart TD
 
 - `Enigma/Files/FileModeCoordinator.swift`: `FileModeCoordinator` runs the picker
   (`FinderWorkspacePicker`), holds the attachments, starts and finishes a task,
-  asks to delete, records protected-write notices, and runs Undo.
+  asks before a delete or a settings change, records protected-write notices, and runs Undo.
 - `Enigma/Files/FileCards.swift` and `FileModeControls.swift`: the attachment card,
-  the changed-files line, the review sheet, and the Codex and delete alerts.
+  the changed-files line, the review sheet, and the Codex, delete and settings alerts.
 - `Enigma/Files/AgentFileTools.swift`: the ten tools (`list_files`, `read_file`,
   `search_files`, `get_file_metadata`, `apply_patch`, `write_file`,
   `append_file`, `create_file`, `move_file`, `delete_file`) and their
@@ -214,14 +248,18 @@ flowchart TD
 
 The local loop asks for one tool call at a time at temperature zero and runs only
 the first call in a response, so an edit can't run before the model has seen what
-it read. It counts the prompt's tokens before each step and keeps room for a
+it read. The chat's earlier messages take at most half the room beside the
+instructions and tools, and are summarized when they don't fit (see
+[Compaction](Chat.md#compaction)); the rest is for what the model reads. It counts the prompt's tokens before each step and keeps room for a
 1,024-token response (2,048 with **/think**). A patch must use text the model
 actually read, and `write_file` replaces a file only once all of its text has been
 read (or written) in the task; a refusal comes with the file's start. A run stops
 after 16 steps, a third failed edit, or the same call and result three times with
 no successful edit between them, and the model can't claim success while an edit
 has failed. A file that can't be read (an image, one over the limit, a missing
-folder) is refused, and the task goes on without it. After each change, the tool
+folder) is refused, and the task goes on without it. A file whose contents are only
+in iCloud starts downloading and can be read on a later try; a search skips it and
+says so. After each change, the tool
 reads that file back to confirm it reached disk.
 
 Edits keep a file's byte order mark, Windows line breaks, creation date, tags,
@@ -234,19 +272,27 @@ with their date.
 
 ## Limitations
 
-- Files up to 2 MiB. UTF-8 text and text-only RTF can be edited; PDF text (up to
-  200 pages) can be read and searched but not edited. Office and other binary
-  formats aren't supported; attach a text export instead.
+- Files up to 2 MiB, or 20 MiB for a PDF. UTF-8 text and text-only RTF can be
+  edited; PDF text (up to 200 pages) can be read but not edited, and searched up to
+  2 MiB; a search says how many larger files it left out. A PDF that is locked, damaged, too long or only a scan says so. Office and
+  other binary formats aren't supported; attach a text export instead.
+- Text isn't saved under an Office, iWork, PDF or image name, since such a file
+  wouldn't open. The model is told to use `.rtf`, `.md` or `.txt`.
 - RTF with images, embedded objects, fields or tables can't be edited.
-- `read_file` returns up to 2,000 characters per call. Listings return up to 500
-  entries; search stops at 100 matches, 2,000 entries, 500 per folder or 4 MiB of
-  text.
+- `read_file` returns up to 2,000 characters per call to a local model, 16,000 to
+  Codex. Listings return up to 500 entries; search stops at 100 matches, 2,000
+  entries, 500 per folder or 4 MiB read, the nearest folders first. Both say when
+  there is more.
 - New files need an existing parent folder. Moves and deletes work on single
   files, not folders. One task can journal up to 64 MiB.
 - Small local models can make wrong or incomplete edits, ask for clarification,
   or stop early. The checks confirm what was written, not that it was right, so
   review the changes.
-- Recovery copies are never pruned automatically.
+- Recovery copies are never pruned automatically, except a temporary chat's, which
+  go with the chat. If Enigma quits while a temporary chat's task is still running,
+  that task's copies stay until you delete them.
+- The recovery folder also holds an empty `.lock` file, made at launch, so two
+  copies of Enigma don't tidy it at once.
 - Files you drop or paste aren't checked against the 2 MiB limit when attached,
   only when read, as with the picker.
 

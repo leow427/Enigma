@@ -2,20 +2,37 @@ import Foundation
 
 enum LocalFileRuntime {
   static func executable(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
-    let candidates = [model.visionConfiguration?.serverExecutableURL.path, LocalFileRuntimeSetup.executable.path,
-      environment["AI_SPOTLIGHT_LLAMA_SERVER_PATH"]].compactMap { $0 }
-      + (TestHost.isIsolated ? [] : ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"])
-      + LocalModelInstallationStore().installedModels().compactMap { $0.visionConfiguration?.serverExecutableURL.path }
-    return candidates.first { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
-      .map { URL(fileURLWithPath: $0) }
+    let system = TestHost.isIsolated ? [] : ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+    // One Enigma installed comes first: Homebrew's may be any version.
+    return first(own(model, environment)) ?? first(ofInstalledModels()) ?? first(system)
   }
 
-  static func textArguments(model: LocalModel, port: UInt16, key: String, alias: String) throws -> [String] {
+  /// Whether a server Enigma installed can run it. One from Homebrew may be any version, so
+  /// Settings still offers Enigma's own.
+  static func hasOwnRuntime(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+    (first(own(model, environment)) ?? first(ofInstalledModels())) != nil
+  }
+
+  private static func own(_ model: LocalModel, _ environment: [String: String]) -> [String] {
+    [model.visionConfiguration?.serverExecutableURL.path, LocalFileRuntimeSetup.executable.path,
+     environment["AI_SPOTLIGHT_LLAMA_SERVER_PATH"]].compactMap { $0 }
+  }
+
+  /// Reads the library from the disk, so it is asked after the model's own.
+  private static func ofInstalledModels() -> [String] {
+    LocalModelInstallationStore().installedModels().compactMap { $0.visionConfiguration?.serverExecutableURL.path }
+  }
+
+  private static func first(_ candidates: [String]) -> URL? {
+    candidates.first { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+  }
+
+  static func textArguments(model: LocalModel, port: UInt16, alias: String) throws -> [String] {
     guard model.fileURL.isFileURL, model.fileURL.pathExtension.lowercased() == "gguf",
           FileManager.default.isReadableFile(atPath: model.fileURL.path), executable(for: model) != nil else {
       throw FileModeError.operation("Local File Mode needs llama-server. Open Settings → On this Mac → Files → Local file tools → Install, or choose a recommended model with its included runtime. Your files stay on this Mac.")
     }
-    return ["-m", model.fileURL.path, "--host", "127.0.0.1", "--port", String(port), "--api-key", key,
+    return ["-m", model.fileURL.path, "--host", "127.0.0.1", "--port", String(port),
       "--alias", alias, "--ctx-size", String(contextWindow(for: model)), "--parallel", "1", "--offline",
       "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "0", "--ctx-checkpoints", String(contextCheckpoints),
       "--reasoning-budget", "-1", "--fit", "off"]
@@ -79,12 +96,15 @@ struct LocalToolStreamAssembler {
   /// Whether the server finished its reply, usable or not.
   var isComplete: Bool { finishReason != nil }
 
+  /// Whether the reply ended at its length limit.
+  var wasCutOff: Bool { finishReason == "length" }
+
   /// Takes one server-sent event's data and returns the answer text it adds, if any.
   mutating func consume(_ data: String) throws -> String? {
     if data == "[DONE]" { return nil }
     let value = try JSONDecoder().decode(CodexValue.self, from: Data(data.utf8))
     guard value["error"] == .null else {
-      throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.")
+      throw LocalInferenceError.serverError()
     }
     guard let choice = value["choices"].array?.first else { return nil }
     if let reason = choice["finish_reason"].string { finishReason = reason }

@@ -16,8 +16,8 @@ final class EnigmaControlsTests: XCTestCase {
         XCTAssertNil(kind.fill(in: palette, isHovered: false), "\(kind) is plain at rest")
         XCTAssertEqual(kind.fill(in: palette, isHovered: true), palette.hover, "\(kind) shows the hover fill")
       }
-      XCTAssertEqual(EnigmaButtonKind.secondary.edge, .border)
-      XCTAssertEqual(EnigmaButtonKind.notice.edge, .border)
+      XCTAssertEqual(EnigmaButtonKind.secondary.edge, .control)
+      XCTAssertEqual(EnigmaButtonKind.notice.edge, .control)
       XCTAssertEqual(EnigmaButtonKind.notice.label(in: palette, isHovered: false), palette.accentText)
       XCTAssertNil(EnigmaButtonKind.primary.edge)
       XCTAssertNil(EnigmaButtonKind.text.edge)
@@ -46,6 +46,8 @@ final class EnigmaControlsTests: XCTestCase {
     for palette in palettes {
       XCTAssertEqual(EnigmaEdge.hairline.color(in: palette, increasedContrast: false), palette.hairline)
       XCTAssertEqual(EnigmaEdge.border.color(in: palette, increasedContrast: false), palette.border)
+      XCTAssertEqual(EnigmaEdge.control.color(in: palette, increasedContrast: false), palette.controlEdge)
+      XCTAssertEqual(EnigmaEdge.control.color(in: palette, increasedContrast: true), palette.textSecondary)
       for edge in [EnigmaEdge.hairline, .border] {
         let strong = edge.color(in: palette, increasedContrast: true)
         XCTAssertEqual(strong.withOpacity(1), palette.border.withOpacity(1))
@@ -64,7 +66,7 @@ final class EnigmaControlsTests: XCTestCase {
     XCTAssertEqual(EnigmaControlStyle.pressScale(isPressed: true, reduceMotion: false, amount: 0.99), 0.99)
     XCTAssertEqual(EnigmaControlStyle.pressScale(isPressed: false, reduceMotion: false), 1)
     XCTAssertEqual(EnigmaControlStyle.pressScale(isPressed: true, reduceMotion: true), 1)
-    XCTAssertEqual(EnigmaControlStyle.press, EnigmaMotion.menu, "Presses never overshoot")
+    XCTAssertEqual(EnigmaControlStyle.press.dampingFraction, 1, "Presses never overshoot")
   }
 
   func testCommandLinesSetKeySymbolsApartFromTheMonospaceText() {
@@ -79,12 +81,18 @@ final class EnigmaControlsTests: XCTestCase {
 
   func testStatusLinesUseGlyphsAndReadableColors() {
     typealias Status = EnigmaStatusLine.Status
-    XCTAssertEqual([Status.on, .off, .busy, .problem].map(\.glyph), ["●", "○", "◌", "!"])
+    let all = [Status.on, .off, .busy, .attention, .problem]
+    XCTAssertEqual(all.map(\.glyph), ["●", "○", "◌", "!", "!"])
+    XCTAssertEqual(all.filter(\.isSentence), [.attention, .problem], "Their words stay textPrimary")
     for palette in palettes {
-      XCTAssertEqual(Status.on.color(in: palette), palette.accentText)
+      XCTAssertEqual(Status.on.color(in: palette), palette.success)
       XCTAssertEqual(Status.off.color(in: palette), palette.textSecondary)
-      XCTAssertEqual(Status.problem.color(in: palette), palette.textPrimary)
-      for status in [Status.on, .off, .busy, .problem] {
+      XCTAssertEqual(Status.attention.color(in: palette), palette.attention)
+      XCTAssertEqual(Status.problem.color(in: palette), palette.error)
+      for status in all where status.isSentence {
+        XCTAssertEqual(EnigmaStatusLine.quietTextColor(for: status, in: palette), palette.textPrimary)
+      }
+      for status in all {
         for surface in [palette.background, palette.surface] {
           XCTAssertGreaterThanOrEqual(status.color(in: palette).contrastRatio(on: surface), 4.5, "\(status)")
         }

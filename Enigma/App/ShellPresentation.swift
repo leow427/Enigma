@@ -31,7 +31,7 @@ struct ShellPresentation: Equatable {
     isSidebarVisible = showsSidebar
   }
 
-  /// The selection shortcut (a double tap, or ⇧⌥Space) opens the compact selection
+  /// The selection shortcut (a double tap, or ⌥⇧Space) opens the compact selection
   /// panel.
   mutating func beginSelectionComposer(mode: ChatMode, showsSidebar: Bool) {
     isSelectionComposer = true
@@ -93,11 +93,6 @@ struct ShellPresentation: Equatable {
     isComposerFocused = true
   }
 
-  mutating func dismissModePalette() {
-    isModePalettePresented = false
-    isComposerFocused = true
-  }
-
   /// Settings opens in its own window, which takes focus.
   mutating func prepareForSettings() {
     isModePalettePresented = false
@@ -107,7 +102,11 @@ struct ShellPresentation: Equatable {
   /// A disabled editor can't take focus, so focus returns only once the request ends.
   /// One that stays editable while the chat is busy, as during a reply, takes it
   /// at once, so the next message can be typed even after clicking Send.
-  mutating func requestBusyChanged(_ isBusy: Bool, composerStaysEditable: Bool = false) {
+  /// While another field has focus (`isFocusElsewhere`) it stays there, when a reply ends and when
+  /// a queued message starts the next: the next keys would otherwise go into the draft, and Return
+  /// would send it.
+  mutating func requestBusyChanged(_ isBusy: Bool, composerStaysEditable: Bool = false, isFocusElsewhere: Bool = false) {
+    if isFocusElsewhere, !isBusy || composerStaysEditable { return }
     isComposerFocused = !isBusy || composerStaysEditable
   }
 

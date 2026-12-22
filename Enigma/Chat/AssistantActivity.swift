@@ -11,6 +11,12 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case cutOff(String)
   /// The free pool answered on a model other than the chosen one (F34): its display name.
   case answeredBy(String)
+  /// A tool gave the model what it asked for. One that was refused or failed says nothing.
+  case used(AssistantActivity.Phase)
+}
+
+extension AssistantActivityEvent {
+  static let lengthLimit = Self.cutOff("This reply reached its length limit.")
 }
 
 struct AssistantActivity: Sendable, Equatable, Identifiable {
@@ -19,6 +25,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case readingMessages, awaitingApproval
     /// Compacting the chat before it goes (F35).
     case summarizing
+    /// ChatGPT or Claude Code lost its connection and is trying again.
+    case reconnecting
     /// `find_places` and `get_weather` (F29): searching, with their own text (D82).
     case findingPlaces, checkingWeather
     case completed, cancelled, failed
@@ -35,6 +43,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       case .findingPlaces: "Finding places…"
       case .checkingWeather: "Checking the weather…"
       case .awaitingApproval: "Waiting for your approval…"
+      case .reconnecting: "Reconnecting…"
       case .summarizing: "Summarizing earlier messages…"
       case .completed: "Activity"
       case .cancelled: "Stopped"
@@ -43,6 +52,13 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     }
 
     var isTerminal: Bool { self == .completed || self == .cancelled || self == .failed }
+    /// The model's own work, which happens where it runs. A search or a look at Messages doesn't.
+    var isModelStep: Bool {
+      switch self {
+      case .analyzing, .thinking, .generating, .summarizing: true
+      default: false
+      }
+    }
     var isSearching: Bool { self == .searching || self == .findingPlaces || self == .checkingWeather }
   }
 
@@ -56,10 +72,32 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private(set) var selectedSourceIDs: Set<URL>?
   private(set) var notice: String?
   private(set) var answeredBy: String?
+  /// The steps whose tool worked, each once.
+  private(set) var used: [Phase] = []
 
   var sourceSummary: String { "\(sources.count) " + (sources.count == 1 ? "source" : "sources") }
 
+  /// The tools a finished request used that nothing else under the reply shows: a search, places and weather have their sources.
+  private var toolsUsed: String? {
+    let used = used.compactMap { phase -> String? in
+      switch phase {
+      case .readingMessages: "Checked Messages"
+      case .findingPlaces where sources.isEmpty: "Looked up places"
+      case .checkingWeather where sources.isEmpty: "Checked the weather"
+      case .searching where sources.isEmpty: "Searched the web"
+      default: nil
+      }
+    }
+    guard let first = used.first else { return nil }
+    return ([first] + used.dropFirst().map { $0.prefix(1).lowercased() + $0.dropFirst() }).joined(separator: ", ")
+  }
+
+  /// A finished request that only wrote its reply has nothing left to say.
+  /// Nor has a saved reply, whose activity is only its sources.
+  var showsStatus: Bool { !phases.isEmpty && (phase != .completed || toolsUsed != nil) }
+
   var status: String {
+    if phase == .completed, let toolsUsed { return toolsUsed }
     if phase == .readingSources { return sources.isEmpty ? "Reading sources…" : "Reading sources (\(sources.count))…" }
     if phase.isTerminal && !sources.isEmpty { return "\(phase.label) · \(sourceSummary)" }
     return phase.label
@@ -71,6 +109,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     // The line above a reply may already say why another model answers.
     if case .cutOff(let text) = event { notice = notice.map { $0 + " " + text } ?? text; return }
     if case .answeredBy(let model) = event { answeredBy = model; return }
+    if case .used(let step) = event { if !used.contains(step) { used.append(step) }; return }
     guard !phase.isTerminal else { return }
     switch event {
     case .phase(let next):
@@ -88,7 +127,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       sources = []
       selectedSourceIDs = Set(selected.filter(\.isSafeWebLink).map(\.id))
       apply(.sourcesDiscovered(selected))
-    case .notice, .cutOff, .answeredBy: break
+    case .notice, .cutOff, .answeredBy, .used: break
     }
   }
 

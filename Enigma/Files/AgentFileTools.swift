@@ -34,16 +34,17 @@ struct AgentToolResult: Sendable, Equatable {
   }
 }
 
-/// Reserved capability slots document the future extension point; command execution is not exposed.
-enum AgentCapability: Sendable { case readFiles, editFiles, runCommand, runTests }
-
 struct AgentFileTools: Sendable {
   let workspace: WorkspaceService
-  let confirmDeletion: @Sendable (String) async -> Bool
+  let confirm: @Sendable (WorkspaceConfirmation) async -> Bool
+  /// The most characters one `read_file` returns: small models keep short histories.
+  var pageLimit = localPageLimit
+  static let localPageLimit = 2_000
+  static let cloudPageLimit = 16_000
 
-  init(workspace: WorkspaceService, confirmDeletion: @escaping @Sendable (String) async -> Bool = { _ in false }) {
+  init(workspace: WorkspaceService, confirm: @escaping @Sendable (WorkspaceConfirmation) async -> Bool = { _ in false }) {
     self.workspace = workspace
-    self.confirmDeletion = confirmDeletion
+    self.confirm = confirm
   }
 
   static let instructions = """
@@ -68,22 +69,22 @@ struct AgentFileTools: Sendable {
   Never repeat a successful mutation. If the request is ambiguous, ask before editing.
   """
 
-  static func definitions(access: FileAccessLevel) -> [AgentToolDefinition] {
+  static func definitions(access: FileAccessLevel, pageLimit: Int = localPageLimit) -> [AgentToolDefinition] {
     let string: CodexValue = .object(["type": .string("string")])
     let integer: CodexValue = .object(["type": .string("integer")])
     let boolean: CodexValue = .object(["type": .string("boolean")])
     let excerptLimit: CodexValue = .object(["type": .string("integer"), "minimum": .number(1),
-      "maximum": .number(2_000), "description": .string("At most 2000 characters. Use query or offset for another excerpt.")])
+      "maximum": .number(Double(pageLimit)), "description": .string("At most \(pageLimit) characters. Use query or offset for another excerpt.")])
     let oldText: CodexValue = .object(["type": .string("string"),
       "description": .string("Exact nonempty text already present in the file, copied from read_file. It must occur once.")])
     let newText: CodexValue = .object(["type": .string("string"),
       "description": .string("Replacement for old_text only. Do not copy adjacent text outside that range. Preserve the requested spelling and newlines; never use a placeholder or a parameter name as the value.")])
     var tools = [
-      AgentToolDefinition(name: "list_files", description: "List one directory. Results are bounded; narrow the path for large projects.",
+      AgentToolDefinition(name: "list_files", description: "List one directory. has_more means some entries are missing; narrow the path for large projects.",
         properties: ["path": string, "limit": integer], required: []),
-      AgentToolDefinition(name: "read_file", description: "Read a text excerpt. Use query to locate specific text; offset continues reading. Returns at most 2000 characters; includes total_characters and has_more.",
+      AgentToolDefinition(name: "read_file", description: "Read a text excerpt. Use query to locate specific text; offset continues reading. Returns at most \(pageLimit) characters; includes total_characters and has_more.",
         properties: ["path": string, "offset": integer, "limit": excerptLimit, "query": string], required: ["path"]),
-      AgentToolDefinition(name: "search_files", description: "Search names and UTF-8/RTF/PDF text in an attached project. Bounded to 100 matches, 2000 entries, 500 per directory and 4 MiB text; narrow the path if needed.",
+      AgentToolDefinition(name: "search_files", description: "Search names and UTF-8/RTF/PDF text in an attached project. Bounded to 100 matches, 2000 entries, 500 per directory and 4 MiB; truncated means it stopped early, so narrow the path.",
         properties: ["query": string, "path": string, "names_only": boolean], required: ["query"]),
       AgentToolDefinition(name: "get_file_metadata", description: "Get file type, size and modification time without reading contents.",
         properties: ["path": string], required: ["path"]),
@@ -128,35 +129,42 @@ struct AgentFileTools: Sendable {
       var output: CodexValue
       switch name {
       case "list_files":
-        output = .array(try await workspace.listFiles(path, limit: arguments["limit"].integer ?? 200).map(CodexValue.string))
+        let listing = try await workspace.listFiles(path, limit: arguments["limit"].integer ?? 200)
+        output = .object(["entries": .array(listing.entries.map(CodexValue.string)), "has_more": .bool(listing.hasMore)])
       case "read_file":
         let offset = arguments["offset"].integer ?? 0
-        output = try await workspace.readExcerpt(path, offset: offset, limit: arguments["limit"].integer ?? 2_000,
+        guard (1...pageLimit).contains(arguments["limit"].integer ?? pageLimit) else { throw FileModeError.invalidArguments }
+        output = try await workspace.readExcerpt(path, offset: offset, limit: arguments["limit"].integer ?? pageLimit,
           query: arguments["query"].string)
       case "search_files":
-        output = .object(["matches": .array(try await workspace.searchFiles(arguments["query"].string!, path: path,
-          namesOnly: arguments["names_only"].bool ?? false).map(CodexValue.string)),
-          "scope": .string("Bounded search; narrow the path for large projects.")])
+        let result = try await workspace.searchFiles(arguments["query"].string!, path: path,
+          namesOnly: arguments["names_only"].bool ?? false)
+        var fields: [String: CodexValue] = ["matches": .array(result.matches.map(CodexValue.string)),
+          "truncated": .bool(result.isTruncated)]
+        if result.secretFilesSkipped > 0 { fields["skipped_files_that_may_hold_secrets"] = .number(Double(result.secretFilesSkipped)) }
+        if result.tooLarge > 0 { fields["skipped_files_over_2_mib"] = .number(Double(result.tooLarge)) }
+        if result.notDownloaded > 0 { fields["skipped_files_only_in_icloud"] = .number(Double(result.notDownloaded)) }
+        output = .object(fields)
       case "get_file_metadata": output = try await workspace.metadata(path)
       case "apply_patch":
-        try await workspace.apply([.patch(path: path, old: arguments["old_text"].string!, new: arguments["new_text"].string!)], requireObservedPatch: requireObservedPatch)
+        try await workspace.apply([.patch(path: path, old: arguments["old_text"].string!, new: arguments["new_text"].string!)], requireObservedPatch: requireObservedPatch, confirm: confirm)
         output = try await editReceipt(path: path, status: "edited", query: arguments["new_text"].string)
       case "write_file":
-        try await workspace.apply([.write(path: path, content: arguments["content"].string!)], requireFullRead: true)
+        try await workspace.apply([.write(path: path, content: arguments["content"].string!)], requireFullRead: true, confirm: confirm)
         output = try await editReceipt(path: path, status: "edited")
       case "append_file":
-        try await workspace.apply([.append(path: path, content: arguments["content"].string!)])
+        try await workspace.apply([.append(path: path, content: arguments["content"].string!)], confirm: confirm)
         output = try await editReceipt(path: path, status: "appended", fromEnd: true)
       case "create_file":
-        try await workspace.apply([.create(path: path, content: arguments["content"].string!)])
+        try await workspace.apply([.create(path: path, content: arguments["content"].string!)], confirm: confirm)
         output = try await editReceipt(path: path, status: "created")
       case "move_file":
-        try await workspace.apply([.move(from: arguments["from"].string!, to: arguments["to"].string!)])
+        try await workspace.apply([.move(from: arguments["from"].string!, to: arguments["to"].string!)], confirm: confirm)
         try await verifySaved([arguments["from"].string!, arguments["to"].string!])
         output = .object(["status": .string("moved"), "from": arguments["from"], "to": arguments["to"],
           "source_exists": .bool(false), "destination_exists": .bool(true), "verified": .bool(true), "undo_available": .bool(true)])
       case "delete_file":
-        try await workspace.apply([.delete(path: path)], confirmDeletion: confirmDeletion)
+        try await workspace.apply([.delete(path: path)], confirm: confirm)
         try await verifySaved([path])
         output = .object(["status": .string("deleted"), "path": .string(path), "exists": .bool(false),
           "verified": .bool(true), "undo_available": .bool(true)])
@@ -177,13 +185,13 @@ struct AgentFileTools: Sendable {
         message += " The target excerpt is shown below. Copy the complete text you intend to replace, not just its label.\n" + String(decoding: data, as: UTF8.self)
       }
       if error as? FileModeError == .partlyRead, let path = arguments["path"].string,
-         let excerpt = try? await workspace.readExcerpt(path), let data = try? encoder.encode(excerpt) {
+         let excerpt = try? await workspace.readExcerpt(path, limit: pageLimit), let data = try? encoder.encode(excerpt) {
         message += " Its start is shown below.\n" + String(decoding: data, as: UTF8.self)
       }
       if error as? FileModeError == .invalidArguments {
         switch name {
         case "apply_patch": message += " old_text must be nonempty. For append, use append_file with only the added text."
-        case "read_file": message += " Use path, an optional query, offset >= 0, and limit from 1 to 2000."
+        case "read_file": message += " Use path, an optional query, offset >= 0, and limit from 1 to \(pageLimit)."
         case "list_files": message += " Use path '.' for the attached folder, or an exact directory path from a previous listing."
         default: break
         }
@@ -203,7 +211,7 @@ struct AgentFileTools: Sendable {
   /// Whether the model can correct a failed edit itself. Nothing was changed.
   private static func isRecoverable(_ error: FileModeError) -> Bool {
     isNameMismatch(error) || [.invalidArguments, .patchNotFound, .patchAmbiguous, .patchUnobserved, .patchBoundary, .fileNotFound, .readOnly,
-            .partlyRead].contains(error)
+            .partlyRead, .notDownloaded, .unsupportedNewFile].contains(error)
   }
 
   private static func isNameMismatch(_ error: FileModeError) -> Bool {
@@ -234,6 +242,15 @@ struct AgentToolCall: Codable, Sendable, Equatable {
   let id: String
   var type = "function"
   let function: Function
+
+  /// The call as the next request repeats it. Chat templates read the arguments, and llama-server
+  /// refuses the whole request when they aren't a JSON object.
+  var readable: AgentToolCall {
+    guard case .object? = try? JSONDecoder().decode(CodexValue.self, from: Data(function.arguments.utf8)) else {
+      return AgentToolCall(id: id, type: type, function: .init(name: function.name, arguments: "{}"))
+    }
+    return self
+  }
 }
 
 struct AgentInferenceMessage: Codable, Sendable, Equatable {
@@ -252,6 +269,8 @@ struct AgentInferenceMessage: Codable, Sendable, Equatable {
 /// One streamed inference step: answer text as it arrives, then the finished message.
 enum LocalToolStreamEvent: Sendable {
   case text(String)
+  /// The reply reached its length limit. Comes before the message.
+  case cutOff
   /// The finished assistant message, with any tool calls. Sent only after a complete stream.
   case message(AgentInferenceMessage)
 }
@@ -307,17 +326,32 @@ struct LocalFileAgent: Sendable {
   var maximumRecoveries = 2
   var diagnostics: (@Sendable (CodexValue) async -> Void)? = nil
 
+  private static func systemPrompt(_ workspace: WorkspaceService) -> String {
+    ChatResponseStyle.instructions + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions
+      + "\nAccess: \(workspace.accessLevel.rawValue)\n" + workspace.selection.context
+  }
+
+  /// Drops older turns so the chat takes at most half the room beside the instructions and tools:
+  /// the rest is for what the model reads from the files.
+  static func prepare(_ messages: [ChatMessage], model: LocalModel, workspace: WorkspaceService) throws -> PreparedConversation {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let tools = (try? encoder.encode(CodexValue.array(AgentFileTools.definitions(access: workspace.accessLevel).map(\.llama))))
+      .map { String(decoding: $0, as: UTF8.self) } ?? ""
+    let thinks = ThinkCommand.enabled(in: messages)
+    let budget = ContextBudget(contextWindow: LocalFileRuntime.contextWindow(for: model), outputTokens: thinks ? 2_048 : 1_024,
+      overheadTokens: ContextEstimate.tokens(systemPrompt(workspace) + tools) + 64)
+    return try ChatContextPreparer.prepare(messages, budget: budget, reserving: .max,
+      countTokens: { $0.reduce(0) { $0 + ContextEstimate.tokens($1.content) + LocalToolAgent.messageTokens } })
+  }
+
   func run(messages: [ChatMessage], model: LocalModel, tools: AgentFileTools,
            onText: @Sendable (String) async -> Void) async throws {
-    let selection = tools.workspace.selection
     let level = tools.workspace.accessLevel
-    var history = [AgentInferenceMessage(role: "system", content:
-      ChatResponseStyle.instructions + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions + "\nAccess: \(level.rawValue)\n" + selection.context)]
+    var history = [AgentInferenceMessage(role: "system", content: Self.systemPrompt(tools.workspace))]
       + messages.map { AgentInferenceMessage(role: $0.role.rawValue, content: $0.content) }
-    if ThinkCommand.enabled(in: messages) {
-      history[0].extendedThinking = true
-      history[0].content = ThinkCommand.guidance + "\n\n" + (history[0].content ?? "")
-    }
+    // `prepare` put the guidance on the message itself.
+    if ThinkCommand.enabled(in: messages) { history[0].extendedThinking = true }
     let definitions = AgentFileTools.definitions(access: level)
     let mutationNames: Set<String> = ["apply_patch", "write_file", "append_file", "create_file", "move_file", "delete_file"]
     var successfulMutations = Set<Data>()
@@ -370,7 +404,7 @@ struct LocalFileAgent: Sendable {
       // first call, so a dependent edit cannot run before the model has seen the read result.
       // Discarded calls never enter history and are never executed, even if syntactically valid.
       let call = AgentToolCall(id: String(format: "file%05d", step), function: calls[0].function)
-      response.toolCalls = [call]
+      response.toolCalls = [call.readable]
       response.content = nil
       history.append(response)
       let mutating = mutationNames.contains(call.function.name)
@@ -417,7 +451,16 @@ struct LocalFileAgent: Sendable {
         // settled by creating it elsewhere.
         let created = "new:" + (path as NSString).lastPathComponent.lowercased()
         let key = call.function.name == "create_file" ? created : path.lowercased()
-        if result.success { unresolvedWrites.subtract([key, path.lowercased(), "*"]) }
+        if result.success {
+          unresolvedWrites.subtract([key, path.lowercased(), "*"])
+          // Asked for report.docx, which can't be written, the model saved report.rtf instead.
+          if call.function.name == "create_file" {
+            let stem = (created as NSString).deletingPathExtension
+            unresolvedWrites = unresolvedWrites.filter {
+              !(WorkspaceDocument.isStructured(path: $0) && ($0 as NSString).deletingPathExtension == stem)
+            }
+          }
+        }
         else { unresolvedWrites.insert(path == "*" ? path : key); canRecoverCompletion = result.canRecoverCompletion }
       }
       // Reads that fail aren't mistakes to correct; the step limit and the repeat check bound them.

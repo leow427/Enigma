@@ -21,7 +21,7 @@ struct SystemHostResolver: HostResolver {
   /// `getaddrinfo` can't be cancelled, so a cancelled caller is answered at once and the lookup's
   /// late result is dropped.
   func addresses(for host: String) async throws -> [String] {
-    let answer = OneAnswer()
+    let answer = OneAnswer<[String]>()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         answer.set(continuation)
@@ -31,35 +31,6 @@ struct SystemHostResolver: HostResolver {
       }
     } onCancel: {
       answer.resume(with: .failure(CancellationError()))
-    }
-  }
-
-  /// Resumes a continuation once, from whichever of the lookup or cancellation comes first.
-  private final class OneAnswer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<[String], any Error>?
-    private var early: Result<[String], any Error>?
-
-    func set(_ continuation: CheckedContinuation<[String], any Error>) {
-      let pending: Result<[String], any Error>? = lock.withLock {
-        if let early { return early }
-        self.continuation = continuation
-        return nil
-      }
-      if let pending { continuation.resume(with: pending) }
-    }
-
-    func resume(with result: Result<[String], any Error>) {
-      let waiting: CheckedContinuation<[String], any Error>? = lock.withLock {
-        guard let continuation else {
-          if early == nil { early = result }
-          return nil
-        }
-        self.continuation = nil
-        early = result
-        return continuation
-      }
-      waiting?.resume(with: result)
     }
   }
 
@@ -93,9 +64,21 @@ struct SystemHostResolver: HostResolver {
 /// between this lookup and URLSession's own is accepted (spec §4).
 struct NetworkGuard: Sendable {
   private let resolver: any HostResolver
+  private let isProxied: @Sendable (URL) -> Bool
 
-  init(resolver: any HostResolver = SystemHostResolver()) {
+  /// `isProxied` says whether a link would go through a proxy, which then looks its name up.
+  init(resolver: any HostResolver = SystemHostResolver(), isProxied: @escaping @Sendable (URL) -> Bool = { _ in false }) {
     self.resolver = resolver
+    self.isProxied = isProxied
+  }
+
+  /// True when macOS sends `url` through an HTTP or HTTPS proxy set in System Settings. An
+  /// automatic (PAC) configuration doesn't count: it may say to connect directly.
+  static func usesSystemProxy(_ url: URL) -> Bool {
+    guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+          let proxies = CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]],
+          let type = proxies.first?[kCFProxyTypeKey as String] as? String else { return false }
+    return type == kCFProxyTypeHTTP as String || type == kCFProxyTypeHTTPS as String
   }
 
   /// Name endings that exist only on local networks or never on the public web. D64 added the
@@ -137,7 +120,8 @@ struct NetworkGuard: Sendable {
     }
     guard Self.isAllowedName(host) else { return .refused }
     guard let addresses = try? await resolver.addresses(for: host), !addresses.isEmpty, !Task.isCancelled else {
-      return .unresolved
+      // Behind a proxy that looks names up itself, a Mac may not be able to.
+      return !Task.isCancelled && isProxied(url) ? .allowed : .unresolved
     }
     return addresses.allSatisfy(Self.isPublicAddress) ? .allowed : .refused
   }
@@ -172,7 +156,11 @@ struct NetworkGuard: Sendable {
     case (169, 254): return false                   // link-local
     case (172, 16...31): return false               // private
     case (192, 168): return false                   // private
+    case (192, 0) where b[2] == 0 || b[2] == 2: return false      // protocol assignments, documentation
+    case (198, 51) where b[2] == 100: return false                // documentation
+    case (203, 0) where b[2] == 113: return false                 // documentation
     case (224..., _): return false                  // multicast, reserved, broadcast
+    // 198.18.0.0/15 stays allowed: some VPNs answer lookups with it.
     default: return true
     }
   }
@@ -189,6 +177,9 @@ struct NetworkGuard: Sendable {
     if b[0] == 0x00, b[1] == 0x64, b[2] == 0xFF, b[3] == 0x9B, b[4..<12].allSatisfy({ $0 == 0 }) {
       return isPublicIPv4(Array(b[12..<16]))
     }
+    if b[0..<6].elementsEqual([0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01]) { return false }  // 64:ff9b:1::/48, local NAT64
+    if b[0] == 0x20, b[1] == 0x02 { return isPublicIPv4(Array(b[2..<6])) }           // 2002::/16, 6to4
+    if b[0] == 0x20, b[1] == 0x01, b[2] == 0x0D, b[3] == 0xB8 { return false }       // 2001:db8::/32, documentation
     if b[0] == 0xFF { return false }                           // ff00::/8 multicast
     if b[0] == 0xFE && (b[1] & 0xC0) == 0x80 { return false }  // fe80::/10 link-local
     if b[0] == 0xFE && (b[1] & 0xC0) == 0xC0 { return false }  // fec0::/10 old site-local (D64)
@@ -350,7 +341,7 @@ struct PageReader: Sendable {
       guard let encoding = encoding(named: name) else { continue }
       if encoding == .utf8 {
         if let text = mostlyUTF8(body) { return text }
-      } else if let text = String(data: body, encoding: encoding) {
+      } else if let text = nonASCIIUTF8(body) ?? String(data: body, encoding: encoding) ?? lenient(body, encoding: encoding) {
         return text
       }
     }
@@ -366,6 +357,24 @@ struct PageReader: Sendable {
     let text = String(decoding: body, as: UTF8.self)
     let replaced = text.unicodeScalars.reduce(0) { $0 + ($1 == "\u{FFFD}" ? 1 : 0) }
     return replaced * 2 <= nonASCII ? text : nil
+  }
+
+  /// UTF-8 that a page labelled as something else: text in another encoding almost never reads as
+  /// strict UTF-8, while the East Asian encodings take most UTF-8 bytes as their own characters.
+  private static func nonASCIIUTF8(_ body: Data) -> String? {
+    guard let text = decodeUTF8(body), text.utf8.contains(where: { $0 >= 0x80 }) else { return nil }
+    return text
+  }
+
+  /// Decodes around bytes `encoding` doesn't have, such as one stray byte or a character cut off by
+  /// the byte limit.
+  private static func lenient(_ body: Data, encoding: String.Encoding) -> String? {
+    var converted: NSString?
+    var lossy: ObjCBool = false
+    let used = NSString.stringEncoding(for: body, encodingOptions: [
+      .suggestedEncodingsKey: [NSNumber(value: encoding.rawValue)], .useOnlySuggestedEncodingsKey: true, .allowLossyKey: true,
+    ], convertedString: &converted, usedLossyConversion: &lossy)
+    return used == encoding.rawValue ? converted as String? : nil
   }
 
   /// UTF-16 with replacement characters, dropping a cut tail: an odd last byte, or the first half
@@ -423,8 +432,45 @@ struct PageReader: Sendable {
     let lowered = name.lowercased()
     // As browsers do (WHATWG), ISO-8859-1 and ASCII labels decode as Windows-1252.
     if ["iso-8859-1", "iso8859-1", "latin1", "us-ascii", "ascii"].contains(lowered) { return .windowsCP1252 }
-    let cfEncoding = CFStringConvertIANACharSetNameToEncoding(lowered as CFString)
+    // And the older East Asian labels decode as the larger sets that contain them.
+    let supersets: [String: CFStringEncodings] = [
+      "shift_jis": .dosJapanese, "shift-jis": .dosJapanese, "sjis": .dosJapanese, "x-sjis": .dosJapanese,
+      "euc-kr": .dosKorean, "ks_c_5601-1987": .dosKorean, "ksc5601": .dosKorean, "korean": .dosKorean,
+      "gb2312": .GB_18030_2000, "gbk": .GB_18030_2000, "x-gbk": .GB_18030_2000, "gb_2312-80": .GB_18030_2000,
+      "big5": .big5_HKSCS_1999, "big5-hkscs": .big5_HKSCS_1999, "x-x-big5": .big5_HKSCS_1999,
+    ]
+    let cfEncoding = supersets[lowered].map { CFStringEncoding($0.rawValue) }
+      ?? CFStringConvertIANACharSetNameToEncoding(lowered as CFString)
     guard cfEncoding != kCFStringEncodingInvalidId else { return nil }
     return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
+  }
+}
+
+/// Resumes a continuation once, from whichever comes first: the answer, or a cancellation.
+final class OneAnswer<Value: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Value, any Error>?
+  private var early: Result<Value, any Error>?
+
+  func set(_ continuation: CheckedContinuation<Value, any Error>) {
+    let pending: Result<Value, any Error>? = lock.withLock {
+      if let early { return early }
+      self.continuation = continuation
+      return nil
+    }
+    if let pending { continuation.resume(with: pending) }
+  }
+
+  func resume(with result: Result<Value, any Error>) {
+    let waiting: CheckedContinuation<Value, any Error>? = lock.withLock {
+      guard let continuation else {
+        if early == nil { early = result }
+        return nil
+      }
+      self.continuation = nil
+      early = result
+      return continuation
+    }
+    waiting?.resume(with: result)
   }
 }

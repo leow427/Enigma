@@ -46,6 +46,8 @@ struct SelectionPasteboardSnapshot {
 /// What the selection shortcut found, so it only replaces the open chat when it has something to show.
 enum SelectionCapture: Equatable {
   case attached(ConversationContext)
+  /// The text of the open chat, still selected: Enigma returns to that chat.
+  case unchanged
   /// Nothing to attach, with the line the main window shows if it keeps its chat instead.
   case nothing(String)
   /// Typing, clicking, scrolling or switching apps ended the capture.
@@ -129,6 +131,9 @@ final class SelectionContextService: ObservableObject {
   static let shared = SelectionContextService()
   @Published private(set) var isWorking = false
   @Published var notice: String?
+  /// Why the last replacement someone asked for wasn't sent, for its card, when there's more to say than
+  /// what to check.
+  private(set) var replacementProblem: String?
   private var target: Target?
   private var capturedBounds: NSRect?
   /// What the empty panel says when a capture attached nothing.
@@ -145,7 +150,9 @@ final class SelectionContextService: ObservableObject {
   }
 
   // The tour's pretend document can always take its replacement.
-  var canReplace: Bool { (target != nil || GuidedTour.shared.stop == .selection) && !isWorking }
+  var canReplace: Bool { hasTarget && !isWorking }
+  /// Whether there's still an app to put the text back into: it hasn't quit, and nothing was put back yet.
+  var hasTarget: Bool { target.map { !$0.app.isTerminated } ?? false || GuidedTour.shared.stop == .selection }
   func discardTarget() { target = nil; capturedBounds = nil; notice = nil }
 
   /// The panel opens without a selection, saying why. Until then the open chat keeps its
@@ -162,7 +169,9 @@ final class SelectionContextService: ObservableObject {
 
   /// One quick Accessibility read, then ⌘C in any app. Nothing waits for an app's
   /// accessibility tree: an app that doesn't answer at once is copied from instead.
-  func capture() async -> SelectionCapture {
+  ///
+  /// `openContextIDs` is what the chat to return to holds, when the same selection shouldn't start another.
+  func capture(openContextIDs: Set<UUID> = []) async -> SelectionCapture {
     guard !isWorking else { return .cancelled }
     isWorking = true
     defer { isWorking = false }
@@ -225,6 +234,7 @@ final class SelectionContextService: ObservableObject {
       return .nothing(SelectionCaptureNotice.tooLarge)
     }
     result = .attached
+    if isStillSelected(text, in: app, openContextIDs: openContextIDs) { return .unchanged }
     discardTarget()
     // A copy from an app with no readable focused element places the panel beside the pointer.
     switch outcome.selection?.source {
@@ -235,7 +245,7 @@ final class SelectionContextService: ObservableObject {
     case .selectedText?, .rangeText?, nil:
       if let element = outcome.element, let range, range.length > 0 { capturedBounds = bounds(element: element, range: range) }
     }
-    let context = ConversationContext(sourceName: app.localizedName ?? "Application", text: text)
+    let context = ConversationContext(sourceName: app.localizedName ?? ConversationContext.unnamedSource, text: text)
     remember(context, from: app, isReadable: !usedCopy)
 
     return .attached(context)
@@ -250,6 +260,12 @@ final class SelectionContextService: ObservableObject {
       selectedText: { self.selectedText($0) },
       rangeText: { node in self.selectedRange(node).flatMap { self.textForRange(node, range: $0) } },
       markerText: { self.markerText($0) }))
+  }
+
+  /// Whether `text` in `app` is the selection an open chat already holds.
+  func isStillSelected(_ text: String, in app: NSRunningApplication, openContextIDs: Set<UUID>) -> Bool {
+    guard let target, openContextIDs.contains(target.contextID) else { return false }
+    return target.pid == app.processIdentifier && target.text == text
   }
 
   func selectionBounds() -> NSRect? { capturedBounds }
@@ -292,9 +308,18 @@ final class SelectionContextService: ObservableObject {
     if contextID == TourScene.context.id, GuidedTour.shared.stop == .selection {
       return await GuidedTour.shared.replaceInDocument(text, automatic: automatic)
     }
-    guard !isWorking, let target, target.contextID == contextID else {
-      notice = "Replacement is unavailable. Select text and invoke Enigma again."
+    replacementProblem = nil
+    // The card says why the replacement it asked for wasn't sent; an automatic one has no card yet.
+    func refuse(_ reason: String) -> Bool {
+      if automatic { notice = reason } else { replacementProblem = reason }
       return false
+    }
+    guard !isWorking, let target, target.contextID == contextID else {
+      return refuse("Select the text again to replace it, or copy this.")
+    }
+    let name = target.app.localizedName ?? "the source app"
+    guard !target.app.isTerminated else {
+      return refuse("\(name) has quit. Select the text again to replace it, or copy this.")
     }
     // Empty text is refused below, before any Accessibility check.
     if automatic, !text.isEmpty, let reason = reasonNotToPaste(target) {
@@ -303,6 +328,8 @@ final class SelectionContextService: ObservableObject {
     }
     isWorking = true
     defer { isWorking = false }
+    // A held ⌘↩ repeats into whichever app is in front, where it may mean Send.
+    guard await Self.returnComesUp() else { return refuse("Return was still held down, so nothing was pasted.") }
     NotificationCenter.default.post(name: .selectionReplacementBegan, object: nil)
     var sent = false
     defer {
@@ -334,16 +361,33 @@ final class SelectionContextService: ObservableObject {
     case .sent:
       sent = true
       self.target = nil // No automatic or accidental second attempt at an ambiguous paste.
-      notice = "Replacement sent to \(target.app.localizedName ?? "the source app")."
       return true
     case .unavailable:
-      notice = "Replacement could not be sent. Check Accessibility permission and that the source app is open. Password fields cannot receive replacement."
+      // The card names what to check.
+      if automatic {
+        notice = "Replacement could not be sent. Check Accessibility permission and that \(name) is open. Password fields cannot receive replacement."
+      }
+      return false
     case .clipboardUnavailable:
-      notice = "The clipboard could not be preserved. Replacement was not sent."
+      return refuse("What’s on your clipboard couldn’t be kept safe, so nothing was pasted.")
     case .eventUnavailable:
-      notice = "The paste could not be sent to the source app."
+      return refuse("The paste couldn’t be sent to \(name).")
     }
-    return false
+  }
+
+  /// Whether Return is up, or comes up soon.
+  static func returnComesUp(isDown: @MainActor () -> Bool = { returnIsDown() }, attempts: Int = 100,
+                            wait: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(20)) }) async -> Bool {
+    for _ in 0..<attempts {
+      guard isDown() else { return true }
+      await wait()
+    }
+    return !isDown()
+  }
+
+  /// Return or the keypad's Enter.
+  private static func returnIsDown() -> Bool {
+    [36, 76].contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
   }
 
   /// Why an automatic paste shouldn't go ahead, if it shouldn't. The window stays as it is: the
@@ -461,6 +505,14 @@ final class SelectionContextService: ObservableObject {
 
 /// Pure geometry shared by placement tests. Prefer a side with no selection overlap.
 enum SelectionPanelPlacement {
+  /// The display the selection is on, by its middle, when none of it is on the pointer's.
+  static func screen(of selection: NSRect?, pointer: NSPoint, in screens: [NSRect]) -> Int? {
+    guard let selection else { return nil }
+    if let own = screens.first(where: { NSMouseInRect(pointer, $0, false) }), own.intersects(selection) { return nil }
+    let middle = NSPoint(x: selection.midX, y: selection.midY)
+    return screens.firstIndex { NSMouseInRect(middle, $0, false) }
+  }
+
   static func frame(size: NSSize, cursor: NSPoint, selection: NSRect?, visible: NSRect) -> NSRect {
     let size = NSSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
     let anchor = selection ?? NSRect(origin: cursor, size: .zero)
@@ -816,7 +868,7 @@ private final class SelectionInteractionGuard {
   private(set) var copied = false
   private var global: Any?
   private var local: Any?
-  /// Releasing the shortcut's modifiers (⇧⌥ after ⇧⌥Space) must not cancel the capture it started.
+  /// Releasing the shortcut's modifiers (⇧⌥ after ⌥⇧Space) must not cancel the capture it started.
   private var modifiers = SelectionModifierTracker(previous: NSEvent.modifierFlags)
   /// Where this keyboard layout has C and X.
   private let copyKeys: [CGKeyCode]
@@ -861,7 +913,7 @@ struct SelectionModifierTracker {
 /// Which events during a capture mean the user has moved on.
 enum SelectionInteractionPolicy {
   /// Any key, click or scroll interrupts, and so does pressing a modifier. Releasing
-  /// modifiers, such as letting go of ⇧⌥ after ⇧⌥Space, doesn't. Enigma's own
+  /// modifiers, such as letting go of ⇧⌥ after ⌥⇧Space, doesn't. Enigma's own
   /// tagged events never do.
   static func interrupts(type: NSEvent.EventType, flags: NSEvent.ModifierFlags,
                          previousFlags: NSEvent.ModifierFlags, isOwnEvent: Bool) -> Bool {
@@ -1014,7 +1066,11 @@ final class SelectionAccessibilityAccess: ObservableObject {
     isGranted = checkTrust()
   }
 
-  func refresh() { isGranted = checkTrust() }
+  /// Publishes only a change: it runs on every app switch.
+  func refresh() {
+    let granted = checkTrust()
+    if granted != isGranted { isGranted = granted }
+  }
 
   func requestAccess() {
     prompt()

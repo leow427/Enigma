@@ -85,6 +85,7 @@ The ordinary model picker decides; there is no separate screenshot model.
 |---|---|---|
 | **Local** | Selected local model | Selected local model, if it supports images. Pixels never leave your Mac. |
 | **Cloud** | Selected cloud model | Selected cloud model, if it supports images and you've allowed uploads |
+| **Cloud**, with every free model out of usage | Selected local model, with a notice above the reply | Selected local model with the same notice, if it supports images |
 | **Auto** | Whichever model Auto picks | Auto's pick. If that's a cloud model that can't take the image, or uploads aren't allowed, the selected local model is used instead when it supports images. |
 
 To read images on your Mac, install a recommended text-and-image package in
@@ -99,6 +100,8 @@ aliases. See [Cloud model selection](Cloud-Model-Selection.md#images).
 
 In Auto, if a cloud image request fails because the Mac is offline before any
 reply arrives, Enigma retries with the selected local model when it supports images.
+ChatGPT's and Claude's own tools report a lost connection only as their own failure, so
+one of those counts only while macOS says the Mac is offline.
 
 ### Screenshots and web search
 
@@ -226,7 +229,8 @@ The capture flow runs from the composer to the request:
    ` | ` between items side by side on a row, such as two windows; it's usable at 40+ non-whitespace
    characters and confidence 0.55 or higher.
 6. `AppShellView.submitScreenAttachment` (`Enigma/App/AppShellView.swift`) asks
-   `AutoRouter` for Auto's route, then `ScreenRoutingPolicy.decide`
+   `SendPlanner.screen` (`Enigma/App/SendPlanner.swift`), which asks `AutoRouter`
+   for Auto's route, then `ScreenRoutingPolicy.decide`
    (`Enigma/Screen/ScreenRoutingPolicy.swift`) returns `.text`, `.vision`,
    `.needsCloudPermission` or `.blocked`. `requiresVision` holds the visual
    keywords; `hasConfidentTextForLookup` allows short lookups (1–40 characters,
@@ -261,7 +265,7 @@ Recording rows used in Settings and the welcome setup.
 - Search queries derived from a screenshot may contain on-screen details.
 - Exclusion from screen sharing is best effort, as described above.
 - One image per message. Drops and image pastes are refused while a reply runs, an
-  image is being read, or File Mode is busy.
+  image is being read, or File Mode is busy; a refused paste says so.
 
 ## Tests
 

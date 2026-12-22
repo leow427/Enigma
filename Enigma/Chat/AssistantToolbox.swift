@@ -133,11 +133,12 @@ struct AssistantToolbox: AgentToolbox {
   func phase(for name: String) -> AssistantActivity.Phase { part(named: name)?.phase(for: name) ?? .thinking }
 
   func execute(name: String, arguments: CodexValue) async -> AgentToolResult {
-    NativeTools.logger.info("Native tool call: \(name, privacy: .public)")
     onCall?()
     guard let part = part(named: name) else {
       return AgentToolResult(text: "Unknown tool \(name). Use only the tools you were given.", success: false)
     }
+    // Only names from the definitions: any other is the model's own text.
+    NativeTools.logger.info("Native tool call: \(name, privacy: .public)")
     return await part.execute(name: name, arguments: arguments)
   }
 

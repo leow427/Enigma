@@ -27,7 +27,7 @@ final class WorkspaceTests: XCTestCase {
 
   func testSelectAndReadIndividualFileWithoutSiblingAccess() async throws {
     let workspace = try service(file: true)
-    let listing = try await workspace.listFiles()
+    let listing = try await workspace.listFiles().entries
     XCTAssertEqual(listing, ["notes.txt"])
     let text = try await workspace.readFile("notes.txt")
     XCTAssertTrue(text.contains("original"))
@@ -39,11 +39,11 @@ final class WorkspaceTests: XCTestCase {
 
   func testSelectFolderAndSearchNamesAndText() async throws {
     let workspace = try service()
-    let listing = try await workspace.listFiles()
+    let listing = try await workspace.listFiles().entries
     XCTAssertTrue(listing.contains("notes.txt"))
-    let results = try await workspace.searchFiles("needle")
+    let results = try await workspace.searchFiles("needle").matches
     XCTAssertEqual(results, ["notes.txt:2: needle"])
-    let names = try await workspace.searchFiles("notes", namesOnly: true)
+    let names = try await workspace.searchFiles("notes", namesOnly: true).matches
     XCTAssertEqual(names, ["notes.txt"])
   }
 
@@ -51,8 +51,86 @@ final class WorkspaceTests: XCTestCase {
     try Data((String(repeating: "first line filler ", count: 2_500) + "\nlate needle\n").utf8)
       .write(to: project.appendingPathComponent("long.txt"))
     let workspace = try service()
-    let results = try await workspace.searchFiles("late needle")
+    let results = try await workspace.searchFiles("late needle").matches
     XCTAssertEqual(results, ["long.txt:2: late needle"])
+  }
+
+  func testAListingSaysWhenThereIsMore() async throws {
+    let many = project.appendingPathComponent("many")
+    try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+    for index in 0..<250 { try Data().write(to: many.appendingPathComponent(String(format: "%03d.txt", index))) }
+    let workspace = try service()
+    let first = try await workspace.listFiles("many")
+    XCTAssertEqual(first.entries.count, 200)
+    XCTAssertTrue(first.hasMore)
+    let all = try await workspace.listFiles("many", limit: 250)
+    XCTAssertEqual(all.entries.count, 250)
+    XCTAssertFalse(all.hasMore)
+    let result = await AgentFileTools(workspace: workspace).execute(name: "list_files", arguments: .object(["path": .string("many")]))
+    XCTAssertTrue(result.text.contains(#""has_more":true"#), result.text)
+  }
+
+  /// One folder with more names than are read used to fail the whole search.
+  func testSearchGoesPastAHugeFolderAndSaysItStoppedEarly() async throws {
+    let huge = project.appendingPathComponent("huge")
+    try FileManager.default.createDirectory(at: huge, withIntermediateDirectories: true)
+    for index in 0...10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: huge.path + "/f\(index)", contents: nil)) }
+    try FileManager.default.createDirectory(at: project.appendingPathComponent("later"), withIntermediateDirectories: true)
+    try Data("a needle".utf8).write(to: project.appendingPathComponent("later/found.txt"))
+    let workspace = try service()
+    let result = try await workspace.searchFiles("needle")
+    XCTAssertEqual(result.matches, ["notes.txt:2: needle", "later/found.txt:1: a needle"])
+    XCTAssertTrue(result.isTruncated)
+    let whole = try await workspace.searchFiles("needle", path: "later")
+    XCTAssertFalse(whole.isTruncated)
+    do { _ = try await workspace.searchFiles("needle", path: "missing"); XCTFail("A mistyped folder is an error") } catch {}
+  }
+
+  func testSearchReadsOnlyTheStartOfBinaries() async throws {
+    for index in 0..<4 {
+      try Data(count: 1_500_000).write(to: project.appendingPathComponent("a\(index).bin"))
+    }
+    let workspace = try service()
+    let result = try await workspace.searchFiles("needle")
+    XCTAssertEqual(result.matches, ["notes.txt:2: needle"])
+    XCTAssertFalse(result.isTruncated)
+    XCTAssertLessThan(result.bytesRead, 100_000)
+  }
+
+  func testStopEndsASearchInsideAFolder() async throws {
+    for index in 0..<400 {
+      try Data(repeating: UInt8(ascii: "a"), count: 9_000).write(to: project.appendingPathComponent("a\(index).txt"))
+    }
+    let workspace = try service()
+    let started = expectation(description: "Reading files")
+    started.assertForOverFulfill = false
+    // Cancelled once the search is reading this one folder.
+    await workspace.onSearchRead { started.fulfill() }
+    let search = Task { try await workspace.searchFiles("needle") }
+    await fulfillment(of: [started], timeout: 5)
+    search.cancel()
+    let result = await search.result
+    XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
+  }
+
+  func testSearchSaysWhichFilesWereTooLargeToSearch() async throws {
+    try Data(repeating: UInt8(ascii: "a"), count: WorkspaceAccess.fileLimit + 1).write(to: project.appendingPathComponent("big.txt"))
+    let result = try await service().searchFiles("needle")
+    XCTAssertEqual(result.matches, ["notes.txt:2: needle"])
+    XCTAssertEqual(result.tooLarge, 1)
+  }
+
+  func testOnlyFilesWithoutTheirContentsCountAsNotDownloaded() {
+    XCTAssertTrue(WorkspaceAccess.isNotDownloaded(flags: UInt32(SF_DATALESS) | UInt32(UF_HIDDEN)))
+    XCTAssertFalse(WorkspaceAccess.isNotDownloaded(flags: UInt32(UF_HIDDEN)))
+  }
+
+  func testNewFilesAreReadableLikeAnyOther() async throws {
+    let workspace = try service()
+    try await workspace.apply([.create(path: "new.txt", content: "hello")])
+    let mask = umask(0); umask(mask)
+    let attributes = try FileManager.default.attributesOfItem(atPath: project.appendingPathComponent("new.txt").path)
+    XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.uint16Value, 0o666 & ~UInt16(mask))
   }
 
   func testRejectTraversalAbsolutePathsAndSymlinkEscapes() async throws {
@@ -65,7 +143,7 @@ final class WorkspaceTests: XCTestCase {
       do { try await workspace.apply([.write(path: path, content: "bad")]); XCTFail("Write escaped: \(path)") } catch {}
     }
     XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("private.txt"), encoding: .utf8), "private")
-    let listing = try await workspace.listFiles()
+    let listing = try await workspace.listFiles().entries
     XCTAssertEqual(listing, ["notes.txt"])
   }
 
@@ -99,13 +177,13 @@ final class WorkspaceTests: XCTestCase {
     try Data("move me".utf8).write(to: project.appendingPathComponent("move.txt"))
     let journalRoot = journal!
     let workspace = try service(failure: { _ in
-      XCTAssertEqual(WorkspaceService.savedChanges(in: journalRoot).count, 1, "Snapshot must exist before any write")
+      XCTAssertEqual(WorkspaceJournalStore(directory: journalRoot).summaries().records.count, 1, "Snapshot must exist before any write")
     })
     try await workspace.apply([.patch(path: "notes.txt", old: "original", new: "changed"),
       .delete(path: "delete.txt"), .create(path: "new.txt", content: "new"), .move(from: "move.txt", to: "moved.txt")])
     let changes = await workspace.changeSet()
     XCTAssertEqual(changes.count, 5)
-    XCTAssertEqual(WorkspaceService.savedChanges(in: journal).first, changes)
+    XCTAssertEqual(try WorkspaceJournalStore(directory: journal).load(changes.id), changes)
     // A fresh service simulates restoring a durable journal after app restart.
     let recovery = try WorkspaceService(selection: changes.selection, accessLevel: .readWrite, journalDirectory: journal)
     let undone = try await recovery.undo(changes)
@@ -157,8 +235,8 @@ final class WorkspaceTests: XCTestCase {
     } catch { XCTAssertTrue(error.localizedDescription.contains("could not be restored")) }
     XCTAssertEqual(try Data(contentsOf: file), Data("newer external edit".utf8))
     XCTAssertFalse(FileManager.default.fileExists(atPath: project.appendingPathComponent("z-new.txt").path))
-    let snapshot = await workspace.snapshotURL
-    let saved = try JSONDecoder().decode(WorkspaceChangeSet.self, from: Data(contentsOf: snapshot))
+    let id = await workspace.changeSet().id
+    let saved = try WorkspaceJournalStore(directory: journal).load(id)
     XCTAssertEqual(saved.changes.first { $0.path == "notes.txt" }?.before.data, original)
     do { _ = try await workspace.undo(saved); XCTFail("Undo must also preserve the external edit") }
     catch { XCTAssertEqual(error as? FileModeError, .conflict) }
@@ -302,18 +380,25 @@ final class WorkspaceTests: XCTestCase {
     }
     // One from before the date was saved: its file's date places it.
     records[1].createdAt = nil
+    // As versions before this one saved them: one JSON file each.
+    let store = WorkspaceJournalStore(directory: journal)
     for record in records {
+      try store.delete(record.id)
       let url = journal.appendingPathComponent(record.id.uuidString + ".json")
       try JSONEncoder().encode(record).write(to: url)
       if record.createdAt == nil {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2 * 86_400)], ofItemAtPath: url.path)
       }
     }
-    let saved = WorkspaceService.savedChanges(in: journal)
-    XCTAssertEqual(saved.map(\.id), records.reversed().map(\.id))
+    XCTAssertEqual(store.summaries().records.map(\.id), records.reversed().map(\.id))
+    _ = store.open()
+    let saved = store.summaries().records
+    XCTAssertEqual(saved.map(\.id), records.reversed().map(\.id), "And the same once rewritten")
     XCTAssertEqual(saved[0].menuTitle, "Project · 1 file")
     XCTAssertNotNil(saved[0].menuDetail)
-    let newest = await FileModeCoordinator(picker: NoFilePicker(), journalDirectory: journal).changes.first?.id
+    let files = await FileModeCoordinator(picker: NoFilePicker(), journalDirectory: journal)
+    await files.loadChanges()
+    let newest = await files.changes.first?.id
     XCTAssertEqual(newest, records[2].id)
   }
 
@@ -595,4 +680,501 @@ final class WorkspaceTests: XCTestCase {
 @MainActor
 private final class NoFilePicker: WorkspacePicking {
   func pick() async -> [URL]? { nil }
+}
+
+/// The records behind Review and Undo.
+final class WorkspaceJournalTests: XCTestCase {
+  private var root: URL!
+  private var project: URL!
+  private var journal: URL!
+  private var store: WorkspaceJournalStore { WorkspaceJournalStore(directory: journal) }
+
+  override func setUpWithError() throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    project = root.appendingPathComponent("Project")
+    journal = root.appendingPathComponent("Recovery")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    try write("one", to: "a.txt")
+    try write("two", to: "b.txt")
+    try write("three", to: "c.txt")
+  }
+
+  override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+
+  private func write(_ text: String, to name: String) throws {
+    try Data(text.utf8).write(to: project.appendingPathComponent(name))
+  }
+
+  private func read(_ name: String) -> String? { try? String(contentsOf: project.appendingPathComponent(name), encoding: .utf8) }
+
+  private func service(_ selection: WorkspaceSelection? = nil, conversation: UUID? = nil, isTemporary: Bool = false) throws -> WorkspaceService {
+    try WorkspaceService(selection: selection ?? WorkspaceSelection(attachments: [.select(project)]), accessLevel: .readWrite,
+      journalDirectory: journal, conversationID: conversation, isTemporary: isTemporary)
+  }
+
+  /// Every kind of change in one task.
+  private func changed() async throws -> WorkspaceChangeSet {
+    let workspace = try service()
+    try await workspace.apply([.write(path: "a.txt", content: "ONE"), .delete(path: "b.txt"),
+      .move(from: "c.txt", to: "moved.txt"), .create(path: "new.txt", content: "new")])
+    return await workspace.finish()
+  }
+
+  /// What's in the folder, besides its lock.
+  private func records() throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: journal.path).filter { $0 != ".lock" }.sorted()
+  }
+
+  private func names(_ id: UUID) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: journal.appendingPathComponent(id.uuidString).path).sorted()
+  }
+
+  /// As versions before this one saved it: one JSON file, contents included.
+  @discardableResult
+  private func saveOld(_ set: WorkspaceChangeSet) throws -> URL {
+    try store.delete(set.id)
+    try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+    let url = journal.appendingPathComponent(set.id.uuidString + ".json")
+    try JSONEncoder().encode(set).write(to: url)
+    return url
+  }
+
+  func testARecordComesBackWholeAndPrivate() async throws {
+    let set = try await changed()
+    XCTAssertEqual(try store.load(set.id), set)
+    XCTAssertEqual(store.summaries().records, [set.summary])
+    let folder = journal.appendingPathComponent(set.id.uuidString)
+    for name in try names(set.id) {
+      let mode = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.posixPermissions] as? Int
+      XCTAssertEqual(mode, 0o600, name)
+    }
+    XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, 0o700)
+  }
+
+  func testAnOldRecordIsRewrittenAndStillUndoes() async throws {
+    let set = try await changed()
+    let old = try saveOld(set)
+    XCTAssertEqual(store.summaries().records, [set.summary], "Listed before it is rewritten too")
+    _ = store.open()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+    XCTAssertEqual(try store.load(set.id), set)
+    _ = try await service(set.selection).undo(try store.load(set.id))
+    XCTAssertEqual(["a.txt", "b.txt", "c.txt", "moved.txt", "new.txt"].map(read), ["one", "two", "three", nil, nil])
+    XCTAssertTrue(store.summaries().records.isEmpty)
+    XCTAssertEqual(try records(), [], "Undone, so nothing is kept")
+  }
+
+  func testUndoneOldRecordsGoAndUnreadableOnesStayAndAreCounted() async throws {
+    var undone = try await changed()
+    undone.isUndone = true
+    let gone = try saveOld(undone)
+    let broken = journal.appendingPathComponent(UUID().uuidString + ".json")
+    try Data("{\"id\":".utf8).write(to: broken)
+    let other = journal.appendingPathComponent("notes.json")
+    try Data("mine".utf8).write(to: other)
+    _ = store.open()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
+    XCTAssertEqual(try Data(contentsOf: broken), Data("{\"id\":".utf8))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "Not one of its files")
+    XCTAssertEqual(store.summaries().unreadable, 1)
+    let files = await FileModeCoordinator(picker: NoFilePicker(), journalDirectory: journal)
+    await files.loadChanges()
+    let unreadable = await files.unreadableChanges
+    XCTAssertEqual(unreadable, 1)
+  }
+
+  /// A crash can stop the rewrite after any step.
+  func testAnInterruptedRewriteLosesNothing() async throws {
+    let set = try await changed()
+    // While the new form was being written.
+    let old = try saveOld(set)
+    let half = journal.appendingPathComponent(set.id.uuidString + ".tmp/" + set.id.uuidString)
+    try FileManager.default.createDirectory(at: half, withIntermediateDirectories: true)
+    try Data("half".utf8).write(to: half.appendingPathComponent("index.json"))
+    XCTAssertEqual(store.summaries().records.map(\.id), [set.id])
+    _ = store.open()
+    XCTAssertEqual(try store.load(set.id), set)
+    XCTAssertEqual(try records(), [set.id.uuidString])
+    // Before the old form was deleted.
+    try JSONEncoder().encode(set).write(to: old)
+    XCTAssertEqual(store.summaries().records.map(\.id), [set.id], "Listed once")
+    _ = store.open()
+    XCTAssertEqual(try records(), [set.id.uuidString])
+    XCTAssertEqual(try store.load(set.id), set)
+  }
+
+  /// An older Enigma, still open when this one rewrote its record, then saved the rest of its task.
+  func testAnOldRecordBesideANewOneIsTheNewerOfTheTwo() async throws {
+    let set = try await changed()
+    var stored: Set<String> = []
+    let start = WorkspaceChangeSet(id: set.id, selection: set.selection, changes: Array(set.changes.prefix(1)),
+                                   conversationID: set.conversationID, createdAt: set.createdAt)
+    try store.delete(set.id)
+    try store.save(start, finished: true, stored: &stored)
+    try JSONEncoder().encode(set).write(to: journal.appendingPathComponent(set.id.uuidString + ".json"))
+    _ = store.open()
+    XCTAssertEqual(try store.load(set.id), set)
+    XCTAssertEqual(try records(), [set.id.uuidString])
+    // A damaged new form is replaced too.
+    try JSONEncoder().encode(set).write(to: journal.appendingPathComponent(set.id.uuidString + ".json"))
+    try Data().write(to: journal.appendingPathComponent(set.id.uuidString + "/index.json"))
+    _ = store.open()
+    XCTAssertEqual(try store.load(set.id), set)
+    // Undone in the older copy, so nothing is left to undo.
+    var undone = set
+    undone.isUndone = true
+    try JSONEncoder().encode(undone).write(to: journal.appendingPathComponent(set.id.uuidString + ".json"))
+    _ = store.open()
+    XCTAssertEqual(try records(), [])
+  }
+
+  func testATasksNextSaveBringsBackARecordAnotherCopyDeleted() async throws {
+    let workspace = try service()
+    try await workspace.apply([.write(path: "a.txt", content: "ONE")])
+    let id = await workspace.changeSet().id
+    try store.delete(id)
+    try await workspace.apply([.write(path: "b.txt", content: "TWO")])
+    let set = await workspace.finish()
+    XCTAssertEqual(try store.load(id), set)
+    _ = try await service(set.selection).undo(try store.load(id))
+    XCTAssertEqual(["a.txt", "b.txt"].map(read), ["one", "two"])
+  }
+
+  func testChangesThatCancelOutLeaveNoCopies() async throws {
+    let workspace = try service(conversation: UUID(), isTemporary: true)
+    try await workspace.apply([.write(path: "a.txt", content: "ONE")])
+    try await workspace.apply([.write(path: "a.txt", content: "one")])
+    XCTAssertEqual(try records().count, 1)
+    let set = await workspace.finish()
+    XCTAssertEqual(set.count, 0)
+    XCTAssertEqual(try records(), [])
+  }
+
+  /// Two copies of Enigma opened together both used to rewrite, and each deleted what the other had moved.
+  func testCopiesOpenedTogetherLoseNoOldRecords() async throws {
+    let set = try await changed()
+    try store.delete(set.id)
+    var ids: Set<UUID> = []
+    for _ in 0..<12 {
+      let copy = WorkspaceChangeSet(id: UUID(), selection: set.selection, changes: set.changes, conversationID: nil, createdAt: Date())
+      ids.insert(copy.id)
+      try saveOld(copy)
+    }
+    let store = store
+    let locks = await withTaskGroup(of: WorkspaceJournalLock?.self) { group in
+      for _ in 0..<4 { group.addTask { store.open() } }
+      return await group.reduce(into: []) { $0.append($1) }
+    }
+    XCTAssertEqual(locks.compactMap(\.self).count, 4)
+    XCTAssertEqual(Set(store.summaries().records.map(\.id)), ids)
+    XCTAssertEqual(try records(), ids.map(\.uuidString).sorted())
+    for id in ids { XCTAssertEqual(try store.load(id).changes, set.changes) }
+  }
+
+  func testAnotherCopyLeavesAnOpenOnesTemporaryRecords() async throws {
+    let lock = try XCTUnwrap(store.open())
+    let workspace = try service(conversation: UUID(), isTemporary: true)
+    try await workspace.apply([.write(path: "a.txt", content: "ONE")])
+    let id = await workspace.finish().id
+    _ = store.open()
+    XCTAssertTrue(store.exists(id), "Its chat is still open in the first copy")
+    withExtendedLifetime(lock) {}
+  }
+
+  func testAFolderWithoutAnIndexIsNoRecordAndGoesOnceItIsOld() async throws {
+    let set = try await changed()
+    let folder = journal.appendingPathComponent(set.id.uuidString)
+    try FileManager.default.removeItem(at: folder.appendingPathComponent("index.json"))
+    XCTAssertTrue(store.summaries().records.isEmpty)
+    XCTAssertEqual(store.summaries().unreadable, 0)
+    _ = store.open()
+    XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), "A task may be saving it")
+    _ = store.open(now: Date(timeIntervalSinceNow: 7_200))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+  }
+
+  func testDamagedContentsAreNeverRestored() async throws {
+    let set = try await changed()
+    let name = try XCTUnwrap(names(set.id).first { $0 != "index.json" })
+    try Data("damaged".utf8).write(to: journal.appendingPathComponent(set.id.uuidString + "/" + name))
+    XCTAssertThrowsError(try store.load(set.id))
+    XCTAssertEqual(store.summaries().records.count, 1, "Listing opens no contents")
+    let files = await FileModeCoordinator(picker: NoFilePicker(), journalDirectory: journal)
+    await files.loadChanges()
+    await files.undo(set.summary)
+    let error = await files.error
+    XCTAssertNotNil(error)
+    XCTAssertEqual(read("a.txt"), "ONE")
+  }
+
+  /// Every write used to save every file's contents again.
+  func testALaterEditWritesOnlyItsOwnContents() async throws {
+    let workspace = try service()
+    try await workspace.apply([.write(path: "a.txt", content: "first")])
+    let id = await workspace.changeSet().id
+    let folder = journal.appendingPathComponent(id.uuidString)
+    func numbers() throws -> [String: Int] {
+      try Dictionary(uniqueKeysWithValues: names(id).filter { $0 != "index.json" }.map {
+        ($0, try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent($0).path)[.systemFileNumber] as? Int ?? 0)
+      })
+    }
+    let before = try numbers()
+    try await workspace.apply([.write(path: "b.txt", content: "second")])
+    let after = try numbers()
+    XCTAssertEqual(after.filter { before[$0.key] != nil }, before, "Files already saved aren't written again")
+    XCTAssertGreaterThan(after.count, before.count)
+    for number in 1...8 { try await workspace.apply([.write(path: "b.txt", content: "version \(number)")]) }
+    let last = try names(id).count
+    XCTAssertLessThanOrEqual(last, after.count + 1, "Contents no longer needed go")
+    let set = await workspace.changeSet()
+    XCTAssertEqual(try store.load(id), set)
+  }
+
+  func testFilesEnigmaMadeAreKnownFromEarlierRecordsInEitherForm() async throws {
+    let set = try await changed()
+    let path = try XCTUnwrap(set.changes.first { $0.path == "new.txt" }?.absolutePath)
+    let expected = [path: Set([WorkspaceChange.hash(Data("new".utf8))])]
+    XCTAssertEqual(store.origins().filter { $0.key == path }, expected)
+    try saveOld(set)
+    XCTAssertEqual(store.origins().filter { $0.key == path }, expected)
+  }
+
+  // MARK: Temporary chats
+
+  @MainActor
+  private func coordinator() async throws -> FileModeCoordinator {
+    let files = FileModeCoordinator(picker: ProjectPicker(url: project), journalDirectory: journal)
+    await files.loadChanges()
+    return files
+  }
+
+  @MainActor
+  func testATemporaryChatsRecordGoesWithIt() async throws {
+    let files = try await coordinator()
+    let chat = UUID()
+    files.conversationID = chat
+    await files.activate(from: .menu)
+    var tools = try files.begin(access: .readWrite, isTemporary: true)
+    try await tools.workspace.apply([.write(path: "a.txt", content: "ONE")])
+    await files.finish(workspace: tools.workspace)
+    XCTAssertEqual(files.changes.count, 1, "It can be undone while the chat is open")
+    files.discardChanges(inTemporaryChat: chat)
+    XCTAssertTrue(files.changes.isEmpty)
+    XCTAssertEqual(try records(), [])
+    // A task that ends after its chat is gone.
+    tools = try files.begin(access: .readWrite, isTemporary: true)
+    try await tools.workspace.apply([.write(path: "a.txt", content: "one more")])
+    await files.finish(workspace: tools.workspace)
+    XCTAssertTrue(files.changes.isEmpty)
+    XCTAssertEqual(try records(), [])
+    XCTAssertEqual(read("a.txt"), "one more", "The person's own files stay as they are")
+  }
+
+  @MainActor
+  func testATemporaryChatThatIsKeptKeepsItsRecord() async throws {
+    let files = try await coordinator()
+    let chat = UUID()
+    files.conversationID = chat
+    await files.activate(from: .menu)
+    let first = try files.begin(access: .readWrite, isTemporary: true)
+    try await first.workspace.apply([.write(path: "a.txt", content: "ONE")])
+    await files.finish(workspace: first.workspace)
+    // Kept while its second task is still running.
+    let second = try files.begin(access: .readWrite, isTemporary: true)
+    try await second.workspace.apply([.write(path: "b.txt", content: "TWO")])
+    files.keepChanges(ofTemporaryChat: chat)
+    await files.finish(workspace: second.workspace)
+    files.discardChanges(inTemporaryChat: chat)
+    XCTAssertEqual(store.summaries().records.map(\.isTemporary), [false, false], "So the next launch keeps them")
+    XCTAssertEqual(files.changes.count, 2)
+  }
+
+  @MainActor
+  func testAKeptChatsRecordThatCouldntBeMarkedIsMarkedBeforeQuitting() async throws {
+    let files = try await coordinator()
+    let chat = UUID()
+    files.conversationID = chat
+    await files.activate(from: .menu)
+    let tools = try files.begin(access: .readWrite, isTemporary: true)
+    try await tools.workspace.apply([.write(path: "a.txt", content: "ONE")])
+    await files.finish(workspace: tools.workspace)
+    let folder = journal.appendingPathComponent(try XCTUnwrap(files.changes.first).id.uuidString)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+    files.keepChanges(ofTemporaryChat: chat)
+    XCTAssertEqual(store.summaries().records.map(\.isTemporary), [true], "It couldn't be written")
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    files.saveBeforeQuit()
+    XCTAssertEqual(store.summaries().records.map(\.isTemporary), [false])
+  }
+
+  /// The list can still be loading when the first task starts.
+  @MainActor
+  func testLoadingTheListLeavesOutTheTaskThatIsRunning() async throws {
+    let files = FileModeCoordinator(picker: ProjectPicker(url: project), journalDirectory: journal)
+    try files.attach([project])
+    let tools = try files.begin(access: .readWrite)
+    try await tools.workspace.apply([.write(path: "a.txt", content: "ONE")])
+    await files.loadChanges()
+    XCTAssertTrue(files.changes.isEmpty)
+    try await tools.workspace.apply([.write(path: "a.txt", content: "one")])
+    await files.finish(workspace: tools.workspace)
+    XCTAssertTrue(files.changes.isEmpty, "Nothing changed in the end")
+  }
+
+  @MainActor
+  func testDeletingSavedCopiesLeavesTheFiles() async throws {
+    let workspace = try service()
+    try await workspace.apply([.write(path: "a.txt", content: "ONE")])
+    let set = await workspace.finish()
+    let files = try await coordinator()
+    await files.deleteRecords([set.id])
+    XCTAssertTrue(files.changes.isEmpty)
+    XCTAssertNil(files.error)
+    XCTAssertEqual(try records(), [])
+    XCTAssertEqual(read("a.txt"), "ONE")
+  }
+
+  func testATemporaryChatsRecordGoesAtTheNextLaunchUnlessItsTaskWasCutShort() async throws {
+    let done = try service(conversation: UUID(), isTemporary: true)
+    try await done.apply([.write(path: "a.txt", content: "ONE")])
+    let finished = await done.finish().id
+    let cut = try service(conversation: UUID(), isTemporary: true)
+    try await cut.apply([.write(path: "b.txt", content: "TWO")])
+    let unfinished = await cut.changeSet().id
+    _ = store.open()
+    XCTAssertFalse(store.exists(finished))
+    XCTAssertTrue(store.exists(unfinished), "Its files may be half changed")
+  }
+
+  // MARK: Review
+
+  @MainActor
+  func testAFailedUndoNamesTheWayToTheOriginalWhichIsExact() async throws {
+    let workspace = try service()
+    try await workspace.apply([.write(path: "a.txt", content: "ONE")])
+    let set = await workspace.finish()
+    let files = try await coordinator()
+    try write("newer", to: "a.txt")
+    await files.undo(set.summary)
+    XCTAssertEqual(read("a.txt"), "newer")
+    XCTAssertTrue(files.error?.contains("Save Original…") == true, files.error ?? "none")
+    try FileManager.default.moveItem(at: project, to: root.appendingPathComponent("Renamed"))
+    await files.undo(set.summary)
+    XCTAssertTrue(files.error?.contains("Save Original…") == true, files.error ?? "none")
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Renamed"))
+    await files.undo(set.summary)
+    XCTAssertTrue(files.error?.contains("Save Original…") == true, files.error ?? "none")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let copy = root.appendingPathComponent("copy.txt")
+    let loaded = await files.load(set.id)
+    try XCTUnwrap(loaded?.changes.first { $0.path == "a.txt" }).saveOriginal(to: copy)
+    XCTAssertEqual(try Data(contentsOf: copy), Data("one".utf8))
+    XCTAssertEqual(files.changes.count, 1)
+  }
+
+  func testReviewShowsTheLinesThatChangedWhereverTheyAre() {
+    let old = (1...6_000).map { "line \($0)" }
+    var new = old
+    new[4_999] = "changed"
+    let diff = FileLineDiff(from: old.joined(separator: "\n"), to: new.joined(separator: "\n"))
+    XCTAssertEqual(diff.hunks.count, 1)
+    XCTAssertFalse(diff.isShortened)
+    XCTAssertEqual(diff.hunks[0].map(\.number), [4_997, 4_998, 4_999, 5_000, 5_000, 5_001, 5_002, 5_003])
+    XCTAssertEqual(diff.hunks[0].filter { $0.kind == .removed }.map(\.text), ["line 5000"])
+    XCTAssertEqual(diff.hunks[0].filter { $0.kind == .added }.map(\.text), ["changed"])
+  }
+
+  func testNearbyChangesShareARunAndFarOnesDoNot() {
+    let old = (1...60).map { "line \($0)" }
+    var new = old
+    new[9] = "ten"
+    new[14] = "fifteen"
+    new.insert("added", at: 50)
+    let diff = FileLineDiff(from: old.joined(separator: "\n"), to: new.joined(separator: "\n"))
+    XCTAssertEqual(diff.hunks.count, 2)
+    let ids = diff.hunks.flatMap { $0.map(\.id) }
+    XCTAssertEqual(Set(ids).count, ids.count)
+    XCTAssertEqual(diff.hunks[1].map(\.text), ["line 48", "line 49", "line 50", "added", "line 51", "line 52", "line 53"])
+  }
+
+  func testLineEndingsAloneAreNotChangedLinesAndLongTextsAreShortened() {
+    XCTAssertTrue(FileLineDiff(from: "a\r\nb\r\n", to: "a\nb\n").hunks.isEmpty)
+    XCTAssertEqual(FileLineDiff(from: "a\r\nb", to: "a\nc").hunks.first?.map(\.kind), [.same, .removed, .added])
+    let long = FileLineDiff(from: "", to: (1...1_000).map { "\($0)" }.joined(separator: "\n"))
+    XCTAssertTrue(long.isShortened)
+    XCTAssertEqual(long.hunks.joined().count, FileLineDiff.lineLimit)
+    let wide = FileLineDiff(from: "a", to: String(repeating: "x", count: 5_000))
+    XCTAssertTrue(wide.isShortened)
+    XCTAssertEqual(wide.hunks.first?.last?.text.count, FileLineDiff.characterLimit)
+    let many = FileLineDiff(from: (1...3_000).map { "old \($0)" }.joined(separator: "\n"), to: (1...3_000).map { "new \($0)" }.joined(separator: "\n"))
+    XCTAssertEqual(many.hunks.count, 1)
+    XCTAssertTrue(many.isShortened)
+    for kind in [FileLineDiff.Line.Kind.removed, .added] {
+      XCTAssertEqual(many.hunks[0].filter { $0.kind == kind }.count, FileLineDiff.lineLimit / 2, "Some of each")
+    }
+  }
+
+  func testFarApartChangesInALongFileShowOnlyThemselves() {
+    let old = (1...5_000).map { $0 % 7 == 0 ? "" : "line \($0)" }
+    var new = old
+    new[4] = "early"
+    new[4_899] = "late"
+    let diff = FileLineDiff(from: old.joined(separator: "\n"), to: new.joined(separator: "\n"))
+    XCTAssertEqual(diff.hunks.count, 2)
+    XCTAssertFalse(diff.isShortened)
+    XCTAssertEqual(diff.hunks.joined().filter { $0.kind == .added }.map(\.text), ["early", "late"])
+    XCTAssertEqual(diff.hunks.joined().filter { $0.kind == .removed }.map(\.number), [5, 4_900])
+    // Moved to the other end: nothing in between is shown as changed.
+    var moved = old
+    moved.append(moved.removeFirst())
+    let move = FileLineDiff(from: old.joined(separator: "\n"), to: moved.joined(separator: "\n"))
+    XCTAssertEqual(move.hunks.joined().filter { $0.kind != .same }.map(\.text), ["line 1", "line 1"])
+  }
+
+  /// Every changed line, put back together, gives the other text.
+  func testTheComparisonIsExact() {
+    // The same texts every run. (SplitMix64)
+    struct Seeded: RandomNumberGenerator {
+      var state: UInt64
+      mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
+      }
+    }
+    var random = Seeded(state: 12)
+    // Over 1,000 lines it first matches the lines that appear once.
+    for (size, words, odds) in [(12, 20, 6), (60, 20, 6), (130, 20, 6), (1_500, 3_000, 100), (2_500, 800, 200)] {
+      for _ in 0..<40 {
+        let old = (0..<size).map { _ in "\(Int.random(in: 0..<words, using: &random))" }
+        let new = old.filter { _ in Int.random(in: 0..<odds, using: &random) > 0 }.flatMap { Int.random(in: 0..<odds, using: &random) > 0 ? [$0] : [$0, "new"] }
+        let diff = FileLineDiff(from: old.joined(separator: "\n"), to: new.joined(separator: "\n")), lines = diff.hunks.joined()
+        XCTAssertFalse(diff.isShortened, "All of it is compared")
+        let removed = Dictionary(uniqueKeysWithValues: lines.filter { $0.kind == .removed }.map { ($0.number, $0.text) })
+        let added = Dictionary(uniqueKeysWithValues: lines.filter { $0.kind == .added }.map { ($0.number, $0.text) })
+        XCTAssertTrue(removed.allSatisfy { old[$0.key - 1] == $0.value } && added.allSatisfy { new[$0.key - 1] == $0.value })
+        XCTAssertEqual(old.enumerated().filter { removed[$0.offset + 1] == nil }.map(\.element),
+                       new.enumerated().filter { added[$0.offset + 1] == nil }.map(\.element))
+      }
+    }
+  }
+
+  func testAChangeFarAlongALongLineIsShown() {
+    let start = String(repeating: "word ", count: 1_000)
+    let diff = FileLineDiff(from: start + "old end", to: start + "new end")
+    XCTAssertTrue(diff.isShortened)
+    XCTAssertEqual(diff.hunks.joined().map { String($0.text.suffix(7)) }, ["old end", "new end"])
+    let two = FileLineDiff(from: start + "old one\n" + start + "old two", to: start + "new one\n" + start + "new two")
+    XCTAssertEqual(two.hunks.joined().map { String($0.text.suffix(7)) }, ["old one", "old two", "new one", "new two"])
+  }
+}
+
+@MainActor
+private final class ProjectPicker: WorkspacePicking {
+  let url: URL
+  init(url: URL) { self.url = url }
+  func pick() async -> [URL]? { [url] }
 }

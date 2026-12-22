@@ -34,6 +34,13 @@ Gemini 3.8 Flash is the most capable but comes last: in a live check on
 2026-10-31 its free tier took 8 to 91 seconds to answer "hi", against under a
 second for 3.6 Flash and 3.5 Flash-Lite. Choose it in ⌘K to try it first.
 
+Once a day, for people who use Free models, Enigma sends "hi" to the newest Flash
+and the newest Flash-Lite in Gemini's list when they're newer than the ones above
+(`FreeModelCatalog.answersQuickly`). One that starts answering within 3 seconds
+goes in front of the version it follows, and a choice of that version moves to it.
+If it is slow on a later day, both go back. Each check uses one free request of
+that model.
+
 Each Gemini model has its own free limit, so stepping down buys more use. Older
 Gemini models are left out on purpose (owner, 2026-10-31). A saved choice
 of a model that's no longer offered moves to the top one.
@@ -58,9 +65,11 @@ When every model is busy, the reply ends with **The free models are busy right
 now. Try again in a moment.** "Free limits reached" is said only when every one
 has reached its daily limit.
 
-When every free model is out, Cloud requests to Free models answer on this Mac
-with **Free models are out until *time*. Answered on this Mac.** Free models
-never fall back to a paid provider.
+When every free model is out, chat and screenshots in Cloud answer on this Mac
+with **Free models are out until *time*. Answered on this Mac.** `/compact` uses
+this Mac's model too, without the notice. `/messages`, and a picture this Mac's
+model can't read, still go to Free models and say what's wrong. Free models never
+fall back to a paid provider.
 
 ## Auto
 

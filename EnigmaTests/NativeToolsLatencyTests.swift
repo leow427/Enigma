@@ -77,6 +77,7 @@ final class NativeToolsLatencyTests: XCTestCase {
             AgentInferenceMessage(role: "user", content: question)], tools: tools, model: model, requiredTool: nil) {
             switch event {
             case .text: if first == nil { first = start.duration(to: .now).evalSeconds }
+            case .cutOff: break
             case .message(let message):
               if let name = message.toolCalls?.first?.function.name { log.append(.init(name: name, arguments: "")) }
             }

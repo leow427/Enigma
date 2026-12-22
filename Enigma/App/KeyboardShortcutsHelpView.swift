@@ -63,12 +63,9 @@ struct KeyboardShortcutsHelpView: View {
 /// Settings → Shortcuts.
 struct KeyboardShortcutsList: View {
   @ObservedObject private var selectionAccess = SelectionAccessibilityAccess.shared
+  @ObservedObject private var shortcuts = ShortcutStore.shared
   @AppStorage(SelectionShortcutMonitor.intervalKey, store: EnigmaStorage.defaults) private var doubleTapInterval = 0.35
   @Environment(\.enigmaPalette) private var palette
-
-  private var modifier: SelectionModifier {
-    ShortcutStore.shared.binding(.selection).flatMap { SelectionModifier(flags: $0.flags) } ?? .option
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -83,7 +80,7 @@ struct KeyboardShortcutsList: View {
   private var anywhere: some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaSectionHeader("Anywhere on your Mac")
-      row(KeyboardShortcutsHelp.selectionChat(modifier: modifier))
+      row(KeyboardShortcutsHelp.selectionChat(shortcuts))
       row(KeyboardShortcutsHelp.selectionBackup)
       EnigmaRow("Double-tap interval") {
         EnigmaMenu("Double-tap interval", selection: $doubleTapInterval,
@@ -93,7 +90,7 @@ struct KeyboardShortcutsList: View {
       EnigmaNote("Change any shortcut in Settings → Shortcuts.").padding(.top, 10)
       EnigmaNote(KeyboardShortcutsHelp.selectionNote).padding(.top, 6)
       VStack(alignment: .leading, spacing: 8) {
-        EnigmaStatusLine(selectionAccess.isGranted ? .on : .off,
+        EnigmaStatusLine(selectionAccess.isGranted ? .on : .attention,
                          selectionAccess.isGranted ? "accessibility enabled" : "accessibility permission required")
         EnigmaNote(KeyboardShortcutsHelp.accessibilityNote(appName: SelectionAccessibilityAccess.appName))
         Button("Open Accessibility Settings…") { selectionAccess.requestAccess() }
@@ -101,16 +98,19 @@ struct KeyboardShortcutsList: View {
       }
       .padding(.top, 12)
       .padding(.bottom, 4)
-      row(KeyboardShortcutsHelp.summon(.shared))
+      row(KeyboardShortcutsHelp.summon(shortcuts))
       EnigmaHairline()
-      EnigmaNote(KeyboardShortcutsHelp.showOrHideNote).padding(.vertical, 10)
+      if shortcuts.binding(.summon)?.kind == .chord {
+        EnigmaNote(KeyboardShortcutsHelp.showOrHideNote).padding(.vertical, 10)
+      }
     }
   }
 
   private var inThePanel: some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaSectionHeader("In the chat panel")
-      ForEach(KeyboardShortcutsHelp.windowShortcuts(.shared), id: \.self) { row($0) }
+      ForEach(KeyboardShortcutsHelp.windowShortcuts(shortcuts), id: \.self) { row($0) }
+      ForEach(KeyboardShortcutsHelp.field, id: \.self) { row($0) }
       row(KeyboardShortcutsHelp.search)
       row(KeyboardShortcutsHelp.maps)
       EnigmaHairline()

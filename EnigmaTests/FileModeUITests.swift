@@ -9,6 +9,7 @@ final class FileModeUITests: XCTestCase {
   private var root: URL!
   private var project: URL!
   private var sessionWriters: [ChatSessionWriter] = []
+  private var coordinators: [FileModeCoordinator] = []
   override func setUp() async throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     project = root.appendingPathComponent("MyProject")
@@ -18,7 +19,16 @@ final class FileModeUITests: XCTestCase {
   override func tearDown() async throws {
     for writer in sessionWriters { await writer.waitForPendingWrites() }
     sessionWriters = []
+    // Each opens its folder of earlier changes in the background.
+    for files in coordinators { await files.loadChanges() }
+    coordinators = []
     try FileManager.default.removeItem(at: root)
+  }
+
+  private func coordinator(_ picker: any WorkspacePicking, journal: URL? = nil) -> FileModeCoordinator {
+    let files = FileModeCoordinator(picker: picker, journalDirectory: journal ?? root.appendingPathComponent("Recovery"))
+    coordinators.append(files)
+    return files
   }
 
   @MainActor
@@ -39,7 +49,7 @@ final class FileModeUITests: XCTestCase {
     XCTAssertTrue(panel.canChooseDirectories)
     XCTAssertTrue(panel.allowsMultipleSelection)
     let picker = FileTestPicker([project.appendingPathComponent("hello.txt")])
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     XCTAssertNil(files.selection)
     XCTAssertEqual(picker.count, 0)
     await files.activate(from: .menu)
@@ -55,7 +65,7 @@ final class FileModeUITests: XCTestCase {
 
   func testPickerCancelPreservesExistingAttachmentAndNeverActivatesOnItsOwn() async throws {
     let picker = FileTestPicker(nil)
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     await files.activate(from: .menu)
     XCTAssertNil(files.selection)
     picker.urls = [project]
@@ -68,7 +78,7 @@ final class FileModeUITests: XCTestCase {
 
   func testMoreThanSixteenAttachmentsShowTheLimitAndKeepTheSelection() async throws {
     let picker = FileTestPicker([project])
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     await files.activate(from: .menu)
     let previous = try XCTUnwrap(files.selection)
     let others = root.appendingPathComponent("Others")
@@ -84,7 +94,7 @@ final class FileModeUITests: XCTestCase {
   }
 
   func testAttachKeepsTheCapDedupeAndFolderCoverageAndRejectsNonFileURLs() throws {
-    let files = FileModeCoordinator(picker: FileTestPicker(nil), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker(nil))
     let hello = project.appendingPathComponent("hello.txt")
     var changes = 0
     files.onSelectionChange = { _ in changes += 1 }
@@ -125,7 +135,7 @@ final class FileModeUITests: XCTestCase {
   }
 
   func testDroppingImagesWithFilesNotesThatTheyWentToFileMode() throws {
-    let files = FileModeCoordinator(picker: FileTestPicker(nil), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker(nil))
     let image = project.appendingPathComponent("photo.png")
     try Data().write(to: image)
     try files.attach([image, project.appendingPathComponent("hello.txt")], imagesAsFiles: true)
@@ -194,8 +204,7 @@ final class FileModeUITests: XCTestCase {
       try Data("\(index)".utf8).write(to: url)
       return url
     }
-    let files = FileModeCoordinator(picker: FileTestPicker([project] + inside),
-      journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project] + inside))
     await files.activate(from: .menu)
     XCTAssertNil(files.error)
     XCTAssertEqual(files.selection?.attachments.count, 1)
@@ -203,11 +212,8 @@ final class FileModeUITests: XCTestCase {
   }
 
   func testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping() async throws {
-    XCTAssertEqual(PanelShortcut.resolve(characters: "A", modifiers: [.command, .shift], keyCode: 0), .fileMode)
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: [.command]))
-    XCTAssertNil(PanelShortcut.resolve(characters: "a", modifiers: [.option, .shift, .command]))
     let picker = FileTestPicker([project])
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     let screen = ScreenComposerCoordinator()
@@ -248,7 +254,7 @@ final class FileModeUITests: XCTestCase {
 
   func testAttachmentsPersistInConversationAndNewChatHasNoFileMode() async throws {
     let picker = FileTestPicker([project])
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     let store = ChatSessionStore(applicationSupportDirectory: root)
     // A chat with messages: one with none goes, files and all, with a new chat.
     let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier"), ChatMessage(role: .assistant, content: "Reply")])
@@ -354,7 +360,7 @@ final class FileModeUITests: XCTestCase {
   }
 
   private func makeChat(saved: [ChatSession] = []) -> (LocalChatViewModel, FileModeCoordinator, ChatSessionStore) {
-    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project]))
     let store = ChatSessionStore(applicationSupportDirectory: root)
     if !saved.isEmpty { try? store.save(saved) }
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: store)
@@ -372,7 +378,7 @@ final class FileModeUITests: XCTestCase {
 
   func testFileModeAutoUsesLocalAndOrdinaryChatDoesNotEnterAgentLoop() async throws {
     let picker = FileTestPicker([project])
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     let inference = FileUITestInference()
     let engine = FileTestEngine()
     let chat = LocalChatViewModel(engine: engine, files: files, fileInference: inference,
@@ -410,8 +416,73 @@ final class FileModeUITests: XCTestCase {
     XCTAssertTrue(chat.messages.contains { $0.content == "Normal chat" })
   }
 
+  /// The chat, not only the file mode it drives: leaving, keeping and quitting each reach the saved copies.
+  func testATemporaryChatsSavedCopiesGoWithItUnlessItIsKept() async throws {
+    let recovery = root.appendingPathComponent("Recovery")
+    func saved() throws -> Int { try FileManager.default.contentsOfDirectory(atPath: recovery.path).filter { $0 != ".lock" }.count }
+    for (name, end, expected) in [("leaving", { $0.newChat() }, 0), ("quitting", { $0.saveBeforeQuit() }, 0),
+                                  ("keeping", { $0.openTemporaryChatInWindow(); $0.newChat(); $0.saveBeforeQuit() }, 1)]
+      as [(String, (LocalChatViewModel) -> Void, Int)] {
+      try Data("Hello".utf8).write(to: project.appendingPathComponent("hello.txt"))
+      let files = coordinator(FileTestPicker([project]), journal: recovery)
+      let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(),
+        sessionStore: .init(applicationSupportDirectory: root))
+      sessionWriters.append(chat.sessionWriter)
+      await chat.refreshInstalledModel()
+      chat.startTemporaryChat(context: nil)
+      await files.activate(from: .menu)
+      let finished = expectation(description: name)
+      let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+      chat.submitFiles("Please edit hello.txt", mode: .auto, cloudProvider: .chatGPT, cloudModelID: "unused")
+      await fulfillment(of: [finished], timeout: 3)
+      token.cancel()
+      XCTAssertEqual(files.changes.map(\.isTemporary), [true], name)
+      XCTAssertEqual(try saved(), 1, name)
+      end(chat)
+      XCTAssertEqual(try saved(), expected, name)
+      XCTAssertEqual(try String(contentsOf: project.appendingPathComponent("hello.txt"), encoding: .utf8), "Updated locally")
+    }
+  }
+
+  /// A chat too long for the local window is summarized, as on every other route, instead of failing.
+  func testALongChatWithAFileIsSummarizedFirst() async throws {
+    for (turns, summarizes) in [(1, false), (30, true)] {
+      let support = root.appendingPathComponent("Support\(turns)")
+      let files = coordinator(FileTestPicker([project]))
+      let inference = SummarizingFileInference()
+      let store = ChatSessionStore(applicationSupportDirectory: support)
+      var session = ChatSession(title: "Long")
+      for turn in 0..<turns {
+        session.append(ChatMessage(role: .user, content: "Q\(turn) " + String(repeating: "q", count: 900)))
+        session.append(ChatMessage(role: .assistant, content: "A\(turn) " + String(repeating: "a", count: 900)))
+      }
+      try store.save([session])
+      let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference, sessionStore: store)
+      sessionWriters.append(chat.sessionWriter)
+      chat.selectSession(id: session.id)
+      await chat.refreshInstalledModel()
+      await files.activate(from: .menu)
+      chat.submitFiles("What does hello.txt say?", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+      let deadline = ContinuousClock.now + .seconds(5)
+      while chat.isBusy || chat.activeRequest != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertNil(files.error, "\(turns)")
+      XCTAssertTrue(chat.messages.last?.content.hasSuffix("It says Hello.") == true, "\(turns)")
+      let sent = await inference.sent
+      XCTAssertEqual(sent.count, 1)
+      let messages = try XCTUnwrap(sent.first).dropFirst().compactMap(\.content)
+      if summarizes {
+        XCTAssertEqual(chat.selectedSession?.summary?.text, "Notes.")
+        XCTAssertTrue(messages.first?.hasPrefix(ChatCompactor.summaryPrefix) == true)
+      } else {
+        XCTAssertNil(chat.selectedSession?.summary)
+        XCTAssertEqual(messages, session.messages.map(\.content) + ["What does hello.txt say?"], "A short chat goes as it is")
+      }
+      XCTAssertNotNil(chat.contextUsage)
+    }
+  }
+
   func testTranslateKeepsFileAccessReadOnlyEvenWithEditCommand() async throws {
-    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project]))
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileTranslationInference(),
       sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
@@ -430,7 +501,7 @@ final class FileModeUITests: XCTestCase {
   }
 
   func testLocalModeEditsThroughProductionGrantAndSupportsUndo() async throws {
-    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project]))
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(),
       sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
@@ -477,7 +548,7 @@ final class FileModeUITests: XCTestCase {
 
   func testProtectedEditOffersCloudDraftWithoutSendingOrChangingFiles() async throws {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
-    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project]))
     let inference = FileUITestInference(path: "code.swift")
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference,
       fileCloudAvailability: { .available(modelID: "configured-codex") }, sessionStore: .init(applicationSupportDirectory: root))
@@ -504,6 +575,88 @@ final class FileModeUITests: XCTestCase {
     XCTAssertNil(chat.activeRequest)
     XCTAssertFalse(files.isWorking)
     XCTAssertNil(files.protectedWrite)
+  }
+
+  /// The task's send took its files from the composer, and the question is still about them.
+  func testAProtectedEditAsksAboutCodexAndRestoresItsRequest() async throws {
+    try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
+    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
+      fileCloudAvailability: { .available(modelID: "configured-codex") }, sessionStore: .init(applicationSupportDirectory: root))
+    sessionWriters.append(chat.sessionWriter)
+    await chat.refreshInstalledModel()
+    let suite = "FileModeCodexCard-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.set(true, forKey: WelcomeSetup.completedKey)
+    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let mac = LocalHardwareProfile(physicalMemory: 32 * LocalHardwareProfile.gib, isAppleSilicon: true, hasMetal: true,
+      hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
+      availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
+      metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in mac })
+    let screen = ScreenComposerCoordinator()
+    let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat, screen: screen,
+      modelAdvisor: advisor, searchSettings: .offline(defaults: defaults), startPreferences: StartPreferences(defaults: defaults),
+      welcomeSetup: WelcomeSetup(defaults: defaults), appearance: EnigmaAppearancePreference(defaults: defaults))
+      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }))
+    let controller = SpotlightPanelController(contentView: view)
+    controller.show()
+    addTeardownBlock { @MainActor in controller.hide(); view.window?.contentView = nil }
+    func shows(_ name: String) -> Bool { EnigmaMainWindowTests.Host.marker(name, in: view) != nil }
+    await files.activate(from: .menu)
+    chat.submitFiles("Update code.swift", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+    try await waitForUI("the offer to use Codex", in: view) { !chat.isBusy && shows("Use Codex for protected edits") }
+
+    try await clickTestControl("Use Codex for protected edits", in: view)
+    try await waitForUI("the question", in: view) { shows("Asks Can Codex edit these files?") }
+    try await clickTestControl("Cancel", in: view)
+    try await waitForUI("the question gone", in: view) { !shows("Asks Can Codex edit these files?") }
+    XCTAssertNotNil(files.protectedWrite, "Cancel keeps the offer")
+    XCTAssertNil(files.selection)
+
+    try await clickTestControl("Use Codex for protected edits", in: view)
+    try await waitForUI("the question again", in: view) { shows("Asks Can Codex edit these files?") }
+    try await clickTestControl("Use Codex", in: view)
+    try await waitForUI("the request back in the field", in: view) {
+      screen.draft == "Update code.swift" && files.selection != nil && !shows("Asks Can Codex edit these files?")
+    }
+    XCTAssertNil(files.protectedWrite)
+    XCTAssertNil(chat.activeRequest, "Only the person's own Send sends it")
+
+    // The answered question doesn't come back for the next files.
+    files.restoreSelection(nil)
+    await files.activate(from: .menu)
+    try await waitForUI("the files attached again", in: view) { files.selection != nil && shows("Remove MyProject") }
+    XCTAssertFalse(shows("Asks Can Codex edit these files?"))
+  }
+
+  func testAClickMeantForOneFilesCardNeverApprovesTheNext() async throws {
+    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"),
+                                    grantDelay: .milliseconds(300))
+    for name in ["a.txt", "b.txt"] { try Data(name.utf8).write(to: project.appendingPathComponent(name)) }
+    await files.activate(from: .menu)
+    let tools = try files.begin(access: .readWrite)
+    func delete(_ name: String) async throws -> (task: Task<AgentToolResult, Never>, asked: WorkspaceConfirmation) {
+      let task = Task { await tools.execute(name: "delete_file", arguments: .object(["path": .string(name)])) }
+      try await waitForUI("the question about \(name)") { files.confirmation != nil }
+      return (task, try XCTUnwrap(files.confirmation))
+    }
+    let first = try await delete("a.txt")
+    files.answerConfirmation(true, to: first.asked)
+    XCTAssertEqual(files.confirmation, first.asked, "It only just opened")
+    files.answerConfirmation(false, to: first.asked)
+    let kept = await first.task.value
+    XCTAssertFalse(kept.success, "Keep File always counts")
+    let second = try await delete("b.txt")
+    try await Task.sleep(for: .milliseconds(400))
+    files.answerConfirmation(true, to: first.asked)
+    XCTAssertEqual(files.confirmation, second.asked, "A click on the card before it")
+    files.answerConfirmation(true, to: second.asked)
+    let deleted = await second.task.value
+    XCTAssertTrue(deleted.success)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: project.appendingPathComponent("a.txt").path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: project.appendingPathComponent("b.txt").path))
+    await files.finish(workspace: tools.workspace)
   }
 
   // MARK: Auto after a file task
@@ -535,7 +688,7 @@ final class FileModeUITests: XCTestCase {
   private static let attachment = [MessageAttachment(name: "notes.txt", isDirectory: false)]
 
   func testAutoKeepsAChatThatUsedLocalFilesOnThisMac() async throws {
-    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project]))
     let provider = FileTestCloud()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let chat = LocalChatViewModel(engine: FileTestEngine(),
@@ -609,7 +762,7 @@ final class FileModeUITests: XCTestCase {
 
   func testProtectedLocalFallbackIsVisibleAndUndoableWhenCloudIsUnavailable() async throws {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
-    let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(FileTestPicker([project]))
     let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
       fileCloudAvailability: { .unavailable(reason: "No compatible cloud model.") }, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
@@ -630,7 +783,7 @@ final class FileModeUITests: XCTestCase {
 
   func testFileCardsAndReviewStatesRender() async throws {
     let picker = FileTestPicker([project])
-    let files = FileModeCoordinator(picker: picker, journalDirectory: root.appendingPathComponent("Recovery"))
+    let files = coordinator(picker)
     await files.activate(from: .menu)
     let tools = try files.begin(access: .readWrite)
     try await tools.workspace.apply([.write(path: "hello.txt", content: "Updated"),
@@ -649,7 +802,12 @@ final class FileModeUITests: XCTestCase {
     view.frame = NSRect(x: 0, y: 0, width: 660, height: 310)
     view.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
-    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    // Two pixels a point on any screen, so the count below means the same everywhere.
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 2, pixelsHigh: Int(view.bounds.height) * 2,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB))
+    bitmap.size = view.bounds.size
     view.cacheDisplay(in: view.bounds, to: bitmap)
     // The cards' folder glyphs draw in the palette's accent text.
     let accent = EnigmaPalette.ink.accentText
@@ -715,6 +873,16 @@ private actor FileUITestInference: LocalToolInference {
     XCTAssertEqual(receipt["result"]["verified"].bool, true)
     XCTAssertEqual(receipt["result"]["read_back"]["text"].string, "Updated locally")
     return AgentInferenceMessage(role: "assistant", content: "Updated the file locally. Undo is available.")
+  }
+}
+
+/// Writes "Notes." for a summary request, which has no tools, and answers a file task at once.
+private actor SummarizingFileInference: LocalToolInference {
+  private(set) var sent: [[AgentInferenceMessage]] = []
+  func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
+    if tools.isEmpty { return AgentInferenceMessage(role: "assistant", content: "Notes.") }
+    sent.append(messages)
+    return AgentInferenceMessage(role: "assistant", content: "It says Hello.")
   }
 }
 

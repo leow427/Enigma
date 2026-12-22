@@ -17,6 +17,10 @@ struct ConversationContext: Equatable, Sendable, Identifiable {
     self.text = text
   }
 
+  /// The app the text came from, or nil when it gave no name.
+  var appName: String? { sourceName == Self.unnamedSource ? nil : sourceName }
+  static let unnamedSource = "Application"
+
   var title: String { "\(kind == .selectedText ? "Selected text" : "Context") · \(sourceName)" }
   var preview: String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(180)) }
 }
@@ -212,6 +216,8 @@ struct SelectionRevision: Equatable, Identifiable {
   var text: String
   var automatic: Bool
   var status: Status = .ready
+  /// Why it wasn't sent, when that is known.
+  var problem: String?
 }
 
 @MainActor
@@ -237,8 +243,8 @@ final class SelectionEditingSettings: ObservableObject {
   }
 
   static let privateChatsTitle = "Keep selection chats private"
-  static func privateChatsSubtitle(isOn: Bool) -> String {
+  static func privateChatsSubtitle(isOn: Bool, openKeys: String?) -> String {
     isOn ? "Chats you start from a selection are never saved, even after they move to the window."
-      : "A selection chat is saved to history once it moves to the window, when you send a question or press ⌘O."
+      : "A selection chat is saved to history once it moves to the window, when you send a question or \(openKeys.map { "press \($0)" } ?? "open it there")."
   }
 }

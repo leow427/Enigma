@@ -33,18 +33,13 @@ final class EnigmaCompactPanelTests: XCTestCase {
   /// Every hint names a shortcut the panel handles today.
   @MainActor
   func testHintsNameOnlyShortcutsThatWork() {
-    XCTAssertEqual(CompactPanelHints.hints(isResponding: false).map(\.text), ["/ commands", "⌘O open in window", "esc close"])
-    XCTAssertEqual(CompactPanelHints.hints(isResponding: true).map(\.text), ["⌘. stop", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: false, stop: "⌘.", open: "⌘O").map(\.text), ["/ commands", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: true, stop: "⌘.", open: "⌘O").map(\.text), ["⌘. stop", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: true, stop: nil, open: nil).map(\.text), ["esc close"], "No shortcut, no hint")
     // Key glyphs are drawn in the system font, as the welcome's command lines draw them.
     XCTAssertEqual(EnigmaCommandLine.runs("⌘O open in window").map(\.text), ["⌘", "O open in window"])
     XCTAssertEqual(EnigmaCommandLine.runs("⌘O open in window").map(\.isSymbol), [true, false])
     XCTAssertEqual(EnigmaCommandLine.runs("⌘. stop").map(\.isSymbol), [true, false])
-    let panelKeys = Set(KeyboardShortcutsHelp.panel.map(\.keys))
-    XCTAssertTrue(panelKeys.contains("Esc"))
-    XCTAssertTrue(panelKeys.contains("⌘ O"), "⌘O opens the panel's chat in the window")
-    XCTAssertTrue(panelKeys.contains("⌘ ."))
-    XCTAssertEqual(PanelShortcut.resolve(characters: ".", modifiers: .command), .stopStreaming)
-    XCTAssertEqual(PanelShortcut.resolve(characters: "o", modifiers: .command), .openInWindow)
     XCTAssertFalse(SlashCommand.available().isEmpty, "/ opens the commands")
   }
 
@@ -103,9 +98,9 @@ final class EnigmaCompactPanelTests: XCTestCase {
     // The spring starts still and settles without overshooting.
     XCTAssertEqual(SelectionPanelMotion.springProgress(at: 0), 0)
     let settle = SelectionPanelMotion.settlingDuration()
-    XCTAssertEqual(settle, SelectionPanelMotion.settlingDuration(EnigmaMotion.screenChange))
+    XCTAssertEqual(settle, SelectionPanelMotion.settlingDuration(EnigmaMotion.panelToWindow))
     XCTAssertGreaterThan(settle, 0.3)
-    XCTAssertLessThan(settle, 1)
+    XCTAssertLessThan(settle, 0.55, "The question's reply is waiting for it")
     XCTAssertEqual(SelectionPanelMotion.springProgress(at: settle), 1, accuracy: 0.002)
     let samples = stride(from: 0.0, through: settle, by: 0.01).map { SelectionPanelMotion.springProgress(at: $0) }
     XCTAssertLessThan(samples.max() ?? 2, 1.001, "A screen change never overshoots")
@@ -231,6 +226,23 @@ final class EnigmaCompactPanelTests: XCTestCase {
     }
   }
 
+  /// Return with no model used to do nothing: the details now say what's missing and offer it.
+  @MainActor
+  func testReturnWithNoModelOpensTheDetailsOnWhatIsMissing() async throws {
+    let fixture = try await Fixture(test: self, model: nil)
+    let host = try await CompactPanelHost(fixture, test: self)
+    host.present("Please send the report today.")
+    try await host.waitForComposer()
+    XCTAssertFalse(host.shows("Selection details panel"))
+    fixture.screen.draft = "What does it mean?"
+    try await waitForUI("the question typed", in: host.view) { composerEditor(in: host.view)?.string == "What does it mean?" }
+    composerEditor(in: host.view)?.submit?()
+    try await waitForUI("the details with a way", in: host.view) {
+      host.shows("Selection details panel") && host.shows("Choose a model…")
+    }
+    XCTAssertEqual(fixture.screen.draft, "What does it mean?", "The question stays")
+  }
+
   @MainActor
   func testEscapeClosesTheDetailsFirstAndThePanelStays() async throws {
     let fixture = try await Fixture(test: self)
@@ -251,6 +263,43 @@ final class EnigmaCompactPanelTests: XCTestCase {
     // With nothing left open, Escape hides the panel, as before.
     XCTAssertTrue(host.window.performKeyEquivalent(with: try host.escape()))
     XCTAssertFalse(host.window.isVisible)
+  }
+
+  /// A card in the details answers Escape before they close, and a question no one can see any more
+  /// must not hold the field.
+  @MainActor
+  func testAQuestionInTheDetailsTakesEscapeFirstAndGoesWithThem() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = try await CompactPanelHost(fixture, test: self)
+    let messages = fixture.chat.appleMessages
+    host.present("Please send the report today.")
+    try await host.waitForComposer()
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the details", in: host.view) { host.shows("Selection details panel") }
+    func ask() async throws {
+      messages.requestDisclosure(for: .openAI, prompt: "what did Sam say")
+      try await waitForUI("the card", in: host.view) {
+        host.shows("Continue") && composerEditor(in: host.view)?.isEditable == false
+      }
+    }
+    try await ask()
+    XCTAssertTrue(host.window.performKeyEquivalent(with: try host.escape()))
+    try await waitForUI("the question answered", in: host.view) {
+      messages.cloudDisclosure == nil && composerEditor(in: host.view)?.isEditable == true
+    }
+    XCTAssertTrue(host.shows("Selection details panel"), "The details stay")
+    try await ask()
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the question gone with the details", in: host.view) {
+      messages.cloudDisclosure == nil && !host.shows("Selection details panel")
+        && composerEditor(in: host.view)?.isEditable == true
+    }
+    try await clickTestControl("Selection details", in: host.view)
+    try await waitForUI("the details again", in: host.view) { host.shows("Selection details panel") }
+    try await ask()
+    host.controller.hide()
+    try await waitForUI("the question gone with the panel", in: host.view) { messages.cloudDisclosure == nil }
+    XCTAssertFalse(messages.hasDisclosed(.openAI))
   }
 
   /// Low on the screen, the command list and the menu open above the input,
@@ -456,9 +505,10 @@ final class EnigmaCompactPanelTests: XCTestCase {
 
     // Once the selection's app is remembered, Replace text pastes the revision.
     fixture.selectionContext.remember(ConversationContext(sourceName: "Test editor", text: "send report now"), from: .current)
-    try await waitForUI("Replace text clear of the composer", in: host.view) {
-      testControlIsUncovered("Replace text", in: host.view)
+    try await waitForUI("Replace text on", in: host.view) {
+      (host.marker("Replace text") as? TestControlMarker.Marker)?.isEnabled == true
     }
+    try await waitForControlToSettle("Replace text", in: host.view)
     try await clickTestControl("Replace text", in: host.view)
     try await waitForUI("the paste", in: host.view) { fixture.pastes.texts == [revision] }
     XCTAssertEqual(fixture.pastes.automatic, [false], "Pasted by hand, so the window comes back after it")

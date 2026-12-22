@@ -5,6 +5,8 @@ import SwiftUI
 /// Nothing is boxed; a hairline runs down the left of the open list.
 struct AssistantActivityView: View {
   let activity: AssistantActivity
+  /// Where a running request goes, which its line says too.
+  var runsIn: ChatMode? = nil
   var expanded: Binding<Bool>? = nil
   @State private var locallyExpanded = false
   @FocusState private var isFocused: Bool
@@ -24,6 +26,12 @@ struct AssistantActivityView: View {
     }
   }
 
+  /// "Thinking… · in the cloud" while the model works; how it ended, or what it used, afterwards.
+  static func text(_ activity: AssistantActivity, runsIn mode: ChatMode?) -> String {
+    guard activity.phase.isModelStep, let mode, mode != .auto else { return activity.status }
+    return activity.status + (mode == .cloud ? " · in the cloud" : " · on this Mac")
+  }
+
   /// The open list's rows. How the request ended isn't a step: the status line
   /// says it, and the step it ended in shows it. The current step is busy and
   /// the others are done.
@@ -41,12 +49,6 @@ struct AssistantActivityView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if let notice = activity.notice {
-        Text(notice)
-          .font(EnigmaTypography.mono(11))
-          .foregroundStyle(palette.textSecondary.color)
-          .fixedSize(horizontal: false, vertical: true)
-      }
       toggle
       if isExpanded.wrappedValue {
         panel.transition(.opacity)
@@ -57,15 +59,16 @@ struct AssistantActivityView: View {
 
   private var toggle: some View {
     let status = Self.status(of: activity.phase)
+    let text = Self.text(activity, runsIn: runsIn)
     return Button {
       withAnimation(reduceMotion ? nil : EnigmaMotion.pageChange.animation) {
         isExpanded.wrappedValue.toggle()
       }
     } label: {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
-        Text(status.glyph).fontWeight(status == .problem ? .bold : .regular)
+        Text(status.glyph).fontWeight(status.isSentence ? .bold : .regular)
           .foregroundStyle(status.color(in: palette).color)
-        Text(activity.status)
+        Text(text)
           .foregroundStyle((isHovered ? palette.textPrimary : palette.textSecondary).color)
         Image(systemName: "chevron.right")
           .font(EnigmaTypography.disclosureSymbol)
@@ -81,7 +84,7 @@ struct AssistantActivityView: View {
     .focusEffectDisabled()
     .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 4, outset: 3)
     .onHover { isHovered = $0 }
-    .accessibilityLabel(activity.status)
+    .accessibilityLabel(text)
     .accessibilityValue(isExpanded.wrappedValue ? "Expanded" : "Collapsed")
     .accessibilityHint("Show or hide request activity")
     .accessibilityIdentifier("assistant-activity-toggle")
@@ -152,7 +155,7 @@ struct ReplySourcesButton: View {
         Capsule().fill(palette.userBubble.color)
         if isLit { Capsule().fill(palette.hover.color) }
       }
-      .overlay { Capsule().strokeBorder(palette.hairline.color, lineWidth: 1) }
+      .overlay { Capsule(style: .circular).strokeBorder(palette.hairline.color, lineWidth: 1) }
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)

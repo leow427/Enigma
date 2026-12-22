@@ -51,7 +51,12 @@ These don't search automatically:
 - Text in quotes, backticks or code blocks
 - Rewriting, translating, summarizing "this", writing code, and other tasks on
   text you supply
-- Questions about your own work, such as "the current file" or "my latest draft"
+- Questions about your own work, such as "the current file" or "my latest draft",
+  and about something in front of you: "what's new in this function"
+- Questions about you, your day or your people that only have a time word, such
+  as "how are you today" or "what should my goals be for this week". A word such
+  as "latest", "news", "scores", "price", "open", "tickets" or "where can I
+  watch" still searches
 - Historical questions, and requests such as "don't search" or "stay offline"
 - File Mode and Messages requests, typed or recognized
 - Questions about this chat, such as "the first message I sent you"
@@ -109,19 +114,50 @@ searched; it never adds a search the old reply didn't have. See
 **On models without native tools,** Enigma sorts each searched question on this
 Mac into one of three routes, from its wording alone:
 
-- **Weather** ("will it rain tomorrow", "weather in Lisbon this weekend"):
-  Open-Meteo's forecast for your approximate location, or for the named place,
-  which Open-Meteo's geocoder finds (an exact name preferred). No search site is
-  asked. If the place can't be found or Open-Meteo fails, a web search for
-  "weather ‹place›" runs instead. Questions such as "what is the temperature to
-  bake salmon" aren't weather.
-- **Places** ("cafes near me", "ramen in Soho"): Apple Maps and a web search run
+- **Weather** ("will it rain tomorrow", "weather in Lisbon this weekend",
+  "weather tokyo tomorrow", "do I need a jacket today"): Open-Meteo's forecast
+  for your approximate location, or for the named place (see
+  [Finding a named place](#finding-a-named-place)). No search site is asked. If
+  the place can't be found or Open-Meteo fails, a web search for "weather
+  ‹place›" runs instead. Questions such as "what is the temperature to bake
+  salmon" or "snow boots sale this week" aren't weather.
+- **Places** ("cafes near me", "nearest gas station", "ramen in Soho"): Apple Maps and a web search run
   side by side, and the places list comes first. Apple Maps looks within 5 km,
-  widening to 20 km when it finds fewer than 3 places, and returns at most 10,
-  with their category, address, distance, phone and website. If Apple Maps
+  widening to 20 km and then without a limit when it finds fewer than 3 places,
+  and returns the nearest 10 at most, with their category, address, distance, phone and website. If Apple Maps
   fails or finds nothing, the web results answer alone. For example,
-  `/search cafe near me` takes this route.
+  `/search cafe near me` takes this route. A question about places in general
+  ("gym culture in Japan", "why did restaurants in Chicago close") is a web
+  search.
 - **Web:** everything else.
+
+### Finding a named place
+
+Open-Meteo's geocoder matches names only, so Enigma asks it for 30 matches and
+picks one on this Mac:
+
+- A state, province, county or country after the name must match: "Portland, ME",
+  "Portland Maine", "Paris, TX", "Sydney New South Wales". US, Canadian and
+  Australian abbreviations work, and a state comes before a country code, so
+  "Richmond, CA" is in California. When nothing matches, there's no forecast for
+  another town of the same name; the web search runs instead.
+- An exact name wins, unless the first match has over 10 times the people:
+  "Washington" is Washington D.C. A match with no population on record gives way
+  only to a place of over 100,000.
+- A whole country or state ("the UK", "Texas") has no single forecast, so the web
+  search answers. The exceptions are a city of the same name with over 100,000
+  people ("New York") and a capital named like its country ("Luxembourg").
+- Short and older names such as LA, NYC, DC and Bombay are known, and so are
+  everyday country names Open-Meteo spells its own way, such as "Istanbul,
+  Turkey".
+- Without "in", "at" or "near", only a well-known city names a place ("weather
+  boston", "chicago snow this week"; `LocationIntent.knownCities`), then at most
+  its state or country. "Later", "Hard" and "Wedding" are towns too, so any
+  other word means your own area.
+- On a Mac in another language Enigma also asks in English, since "Florence" is
+  a town in South Carolina in the German list.
+
+### Commands and cards
 
 **/maps** asks for places directly: type `/maps bookshops` to look up bookshops
 near you, or name an area (`/maps ramen in Soho`). On small models it takes the
@@ -147,7 +183,7 @@ grey for overcast and rain, pale for snow, dark for storms), with slow, cheap
 motion: drifting clouds, falling rain or snow, a turning sun, twinkling stars,
 rare dim lightning. It stops off screen, while the window is hidden, and under
 Reduce Motion. The place, the big temperature and the condition sit on the sky;
-the details sit on the card's surface, so they follow Paper and Ink.
+the details sit on the card's surface, so they follow Light and Dark.
 
 - **Today:** now, feels like, high and low, chance of rain and wind, and the
   next 6 hours.
@@ -163,10 +199,14 @@ example reply (`TourScript.weather`), so the character dresses for it there too.
 
 Capable models pick the days with `get_weather`'s dates; on the wording route
 they come from the question's time words: "tomorrow", "this weekend", "this
-week" or a weekday, and otherwise today. Each place looked up gets its own
-card ("Lisbon or Porto this weekend?" shows two). A lookup that fails or falls
-back to a web search, or dates outside the 7-day forecast, show no card. Units
-follow the forecast's. VoiceOver reads a card as one summary, such as "Lisbon,
+week", "next week", "next weekend", a weekday, "in 3 days", "the next 3 days" or
+a date ("December 25", "on the 25th"), and otherwise today. Each place looked up
+gets its own card ("Lisbon or Porto this weekend?" shows two), also when two
+towns share a name, and the card of a named place shows its region. A lookup
+that fails or falls back to a web search, or days outside the 7-day forecast,
+show no card, and the model is told where the forecast ends. A day without a
+sunrise or sunset shows none. Units follow this Mac's region and its temperature
+setting: miles and inches in the US, miles, millimetres and °C in the UK. VoiceOver reads a card as one summary, such as "Lisbon,
 18 degrees, partly cloudy, high 21, low 14". Like the map card, it's for this
 session only: a chat reopened from Recents shows the text only.
 
@@ -222,8 +262,10 @@ about 1 km; the distances the model sees are measured from your exact location.
 - In Auto, a question that needs a lookup no longer stops with "Use /search…",
   since the model can search for itself.
 
-Enigma doesn't rewrite the model's query. A "near me" query gets your city added
-on this Mac before it goes to the search sites. Each call's results are sized
+Enigma doesn't rewrite the model's query. A "near me" query,
+"nearest gas station" included, gets your city added
+on this Mac before it goes to the search sites; no other `web_search` query asks
+for your location, and with location off the search runs without a city. Each call's results are sized
 to the room left in the turn's request: half of it, at most 2,048 tokens on
 local routes and 8,192 on cloud routes, so later calls in a long turn get less.
 With under 256 tokens to give, no search runs and the model is told:
@@ -234,17 +276,23 @@ returned so far. A provider's own search sizes its results itself.
 
 **After message text enters a chat** (a Messages read, a search hit, an allowed
 preview, or an earlier `/messages` turn), each `web_search`, `find_places` and
-`get_weather` call in that chat asks first. For a search: **Search the web for
-“‹query›”?** *This chat includes text from your messages. It will be sent to
-search sites.* (to Brave, while a Brave key is saved), with **Don't allow**,
-**For this conversation** and **Always**. The card shows the exact query on one
-line, and the search goes out exactly as the card showed it. Places and weather
-calls ask with **Find ‹what› near you?** or **Find ‹what› in ‹area›?**, and
-**Check the weather for ‹place›?** or **Check the weather for your area?**,
-naming Apple Maps or Open-Meteo. Each of the three has its own permission:
+`get_weather` call in that chat asks first. For a search: **Can I search the
+web?** *I'd be sending this search to search sites.* (to Brave, while a Brave key
+is saved), with **Don't allow**, **For this conversation** and **Always**. The
+card shows the exact query in a box, on one line, and the search goes out exactly
+as the card showed it. Places and weather calls ask with **Can I look this up in
+Apple Maps?** and **Can I check the weather?** (Open-Meteo), with what the model
+wrote, or *your area*, in the box. Each of the three has its own permission:
 allowing web searches, for the chat or always, doesn't allow places lookups or
-weather checks, which ask on their own cards. Don't allow tells the model "The
-user declined." See [Messages](Messages.md#permission-cards).
+weather checks, which ask on their own cards. Don't allow tells the model you
+declined, and that kind of lookup isn't asked about again in the same reply. See
+[Messages](Messages.md#permission-cards).
+
+The same cards appear once names or numbers of people you know are in the chat,
+from a Messages listing or a contact lookup. **In a chat that used your files
+on this Mac**, the first lookup of any kind asks, such as **Can I search the
+web after using your files?** **Allow** then covers every web search, places
+lookup and weather check in that chat; there is no **Always**.
 
 ## Cloud models' own search
 
@@ -259,14 +307,15 @@ plan. The same switch and `/search` apply as above. `find_places` and
 `get_weather` are offered beside the provider's search and run on this Mac as
 above.
 
-**In chats with message text, after a card.** The provider writes and runs its
+**In chats with something private, after a card.** The provider writes and runs its
 own queries on its servers, so no card can show each one. In a chat that holds
 text from your messages (a Messages read, a search hit, an allowed preview, or
-an earlier `/messages` turn, including one reopened from Recents), and on a
-typed `/messages` turn, Enigma asks once before the request: **Let ‹provider›
-search the web in this chat?** *This chat includes text from your messages.
-‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma
-can't check each one.*, with **Don't allow**, **For this conversation** and
+an earlier `/messages` turn, including one reopened from Recents), names or
+numbers of people you know, or replies about your files on this Mac, and on a
+typed `/messages` turn, Enigma asks once before the request: **Can ‹provider›
+search the web in this chat?** *‹provider› writes the searches and runs them on
+‹company›'s servers. This chat includes text from your messages* (or what else it
+holds)*, and I can't check each search.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code; a grant covers that provider
 only, and **Always** grants are listed, and removable, under **Settings →
 Approvals**. **Don't allow** sends the question with
@@ -299,9 +348,9 @@ other.
 
 **Nearby questions.** For a question about places or weather near you, with
 **Use location for nearby questions** on, Enigma first finds your area on this
-Mac and asks: **Share your location with ‹provider›?** *‹provider›'s web search
-will use ‹City, Region, Country› to find nearby results. Enigma never sends
-your exact position.*, with **Don't allow**, **For this conversation** and
+Mac and asks: **Can I share your area?** with ‹City, Region, Country› in a box.
+*I'd be sending it to ‹provider›, for its web search. Only this area, never your
+coordinates.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code. With a grant, the city,
 region, country and time zone go with that question (Codex's search location
 setting; on Claude Code, a sentence in the instructions); coordinates never
@@ -336,7 +385,7 @@ turns are unchanged.
 While a search runs, the reply's activity line moves through **Preparing search
 query…** (only when the query is written from attached text, below),
 **Searching…**, **Reading sources…**, **Finding places…** and **Checking the
-weather…**. When the answer is done, the line reads **Activity · N sources**.
+weather…**. When the answer is done, the line goes.
 Once the reply finishes, its sources sit under it, collapsed: a **Sources** bubble
 on its meta line, led by up to three sites' letter badges (the site's initial on a
 colour that site keeps), labelled "3 sources, collapsed" for VoiceOver.
@@ -379,11 +428,11 @@ and the answer.
 | DuckDuckGo | The query (commands removed, at most 50 words and 400 characters, your city for nearby questions), the region and language, Safari's user agent, your IP address | Every web search |
 | Wikipedia | The query, Enigma's user agent, your IP address | Every web search (not for today or this-week questions) |
 | Wikidata | The entity name the query rewrite wrote, or the title of the Wikipedia article the search found; Enigma's user agent; your IP address | Web searches about a named thing |
-| Google News | The first keyword query, the language and region codes, Enigma's user agent, your IP address. No cookies and no location: a search that carries your city skips Google News. No article link is followed. Nothing once you've blocked Google News | News and recency questions |
+| Google News | The first keyword query, the language and region codes, Enigma's user agent, your IP address. No cookies and no location: a search that carries your city skips Google News. No article link is followed, only a redirect to the same feed for your region. Nothing once you've blocked Google News | News and recency questions |
 | Result sites, up to 6 at a time; more when a read fails or the "enough?" check reads again | One GET each, over HTTPS, following up to 5 redirects, with no cookies, `Referer`, images, scripts or other subresources | Every web search |
 | Open-Meteo | Coordinates rounded to about 1 km, or a named place to geocode | Weather questions |
 | Apple (MapKit) | The place query and your approximate area or the named area; your coordinates rounded to about 1 km, to find your city; map tiles for the card's region | Places questions, and any nearby question |
-| Brave, only while a key is saved | The query and, for nearby questions, your city only; your key; your IP address | Web searches only |
+| Brave, only while a key is saved | The query and, for nearby questions, your city only; how recent the pages should be; your Mac's region and language, where Brave lists them; your key; your IP address | Web searches only; a second time without the date limit when nothing that recent is found |
 | The model's provider, on cloud routes | The excerpts, places list or forecast; for a nearby question, your exact location and places' distances measured from it | Every search a cloud model makes |
 
 - **The query.** Normally it's your current question, trimmed to 50 words and
@@ -407,7 +456,8 @@ and the answer.
 - **Your chat and files.** A model that chooses its own tools writes its queries
   after reading the conversation, including its replies about files or messages,
   so a query can repeat words from them. In a chat that read your messages,
-  Enigma asks before the first search. With other models the query comes from
+  listed your chats or contacts, or used your files on this Mac, Enigma asks before the first
+  search. With other models the query comes from
   your question and any attached material, as above.
 - **Never sent as they are:** conversation history, attached files, Messages
   content, model-provider credentials, precise coordinates (except to the model answering), and whole selections or
@@ -445,7 +495,9 @@ and the answer.
 default. It's used only for a nearby question without a named place: places and
 weather near you. macOS asks for permission the first time, or when you choose
 **Turn on…** for Location in Settings → Permissions. The area is used for that
-question only, is not saved, and requests give up after 20 seconds (a minute
+question only and is not saved. A location within 100 m is used at once, otherwise
+the best one of the next 2 seconds; finding its city may take 2 seconds more, after
+which the answer goes on without it. Requests give up after 20 seconds (a minute
 while macOS's prompt waits for an answer). The
 model answering, local or cloud, can get your exact location: when Enigma
 searches for a nearby question, the model gets your area and exact
@@ -493,8 +545,11 @@ A web search on this Mac goes through these steps:
    results arriving, stopping once 5 pass the checks, or once 3 have passed and
    no other does for 0.7 seconds. Each page is fetched over
    HTTPS only (at most 3 MB and 5 redirects; addresses on your local network are
-   refused), and Readability extracts its text in a sealed WebKit view with
-   scripts, images and every other subresource blocked, within 0.8 seconds.
+   refused; the body of an error or a file that isn't text is never downloaded;
+   behind a proxy set in System Settings, a name this Mac can't look up is left
+   to the proxy), and Readability extracts its text in a sealed WebKit view with
+   scripts, images and every other subresource blocked, within 0.8 seconds,
+   the shortest waiting page first.
    Pages that are too short, walled, duplicates, in another language or off
    topic are dropped; stale pages count half for recency questions. When too
    few pages can be read, results' snippets stand in, up to 4 sources in all.
@@ -506,7 +561,7 @@ A web search on this Mac goes through these steps:
    DuckDuckGo search runs with the missing words (at most 6), and its new pages
    are read within 1.5 seconds. Any failure or timeout means no retry.
 7. **Fitting.** The facts come first, then the headlines, then the page
-   passages: up to 8 sources, 2,048 tokens each and 8,192 in all, then fitted to
+   passages: up to 8 sources, about 2,048 tokens each and 8,192 in all, then fitted to
    the selected model's context.
 
 The files:

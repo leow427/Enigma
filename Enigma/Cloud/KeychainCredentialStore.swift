@@ -34,7 +34,7 @@ struct KeychainCredentialStore: CloudCredentialStore {
     query[kSecUseAuthenticationContext] = authentication
     let status = copyMatching(query as CFDictionary, nil)
     if status == errSecItemNotFound || status == errSecInteractionNotAllowed { return false }
-    guard status == errSecSuccess else { throw KeychainError(status: status) }
+    guard status == errSecSuccess else { throw KeychainError(status: status, isRead: true) }
     return true
   }
 
@@ -53,7 +53,7 @@ struct KeychainCredentialStore: CloudCredentialStore {
     guard status == errSecSuccess,
           let data = result as? Data,
           let apiKey = String(data: data, encoding: .utf8) else {
-      throw KeychainError(status: status)
+      throw KeychainError(status: status, isRead: true)
     }
     return apiKey
   }
@@ -77,7 +77,6 @@ struct KeychainCredentialStore: CloudCredentialStore {
 
     var newItem = query
     newItem[kSecValueData] = data
-    newItem[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
     let addStatus = SecItemAdd(newItem as CFDictionary, nil)
     guard addStatus == errSecSuccess else {
       throw KeychainError(status: addStatus)
@@ -107,9 +106,10 @@ struct KeychainCredentialStore: CloudCredentialStore {
 
 private struct KeychainError: LocalizedError {
   let status: OSStatus
+  var isRead = false
 
   var errorDescription: String? {
     let detail = SecCopyErrorMessageString(status, nil) as String? ?? "Unknown Keychain error"
-    return "Unable to update the Keychain: \(detail)."
+    return "Unable to \(isRead ? "read" : "update") the Keychain: \(detail)."
   }
 }

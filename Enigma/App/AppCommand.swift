@@ -43,5 +43,7 @@ extension Notification.Name {
   static let panelHidden = Notification.Name("aiSpotlight.panelHidden")
   static let panelPresented = Notification.Name("aiSpotlight.panelPresented")
   static let stopStreamingRequested = Notification.Name("aiSpotlight.stopStreamingRequested")
+  static let copyReplyRequested = Notification.Name("enigma.copyReplyRequested")
+  static let regenerateReplyRequested = Notification.Name("enigma.regenerateReplyRequested")
   static let recentChatCycleRequested = Notification.Name("aiSpotlight.recentChatCycleRequested")
 }

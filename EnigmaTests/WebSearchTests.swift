@@ -53,6 +53,8 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(manager.locationRequests, 1)
     XCTAssertTrue(service.isAllowed)
     service.locationManager(manager, didFailWithError: CLError(.locationUnknown))
+    XCTAssertEqual(service.status, "Finding your location…", "Unknown for now isn't an answer")
+    service.locationManager(manager, didFailWithError: CLError(.network))
     do {
       _ = try await request.value
       XCTFail("A failed fix must fail the request")
@@ -81,8 +83,106 @@ final class WebSearchTests: XCTestCase {
     try await waitUntil { manager.locationRequests == 1 }
     XCTAssertEqual(manager.authorizationRequests, 1, "Answered: macOS isn't asked again")
     XCTAssertEqual(made, 1)
-    service.locationManager(manager, didFailWithError: CLError(.locationUnknown))
+    service.locationManager(manager, didFailWithError: CLError(.network))
     _ = try? await next.value
+  }
+
+  private func fix(_ latitude: Double, accuracy: CLLocationAccuracy, age: TimeInterval = 0) -> CLLocation {
+    CLLocation(coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: -87.63), altitude: 0,
+               horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: Date(timeIntervalSinceNow: -age))
+  }
+
+  private func locationService(_ manager: FakeLocationManager, settle: Duration = .seconds(60), addressTimeout: Duration = .seconds(60),
+                               address: @escaping @MainActor (CLLocation) async -> LocationService.Address? = { _ in .init(area: "Chicago, IL", city: "Chicago") })
+    -> LocationService {
+    manager.status = .authorizedAlways
+    return LocationService(defaults: makeDefaults(), makeManager: { manager }, settleTime: settle, addressTimeout: addressTimeout,
+                           address: address)
+  }
+
+  /// A Mac locates by Wi-Fi, to about 65 m: that's enough, without waiting for 10 m.
+  func testAGoodFixAnswersAtOnceAndOnlyTheRoundedPointIsLookedUp() async throws {
+    let manager = FakeLocationManager()
+    var lookedUp: [CLLocationDegrees] = []
+    let service = locationService(manager) { location in
+      lookedUp.append(location.coordinate.latitude)
+      return .init(area: "Chicago, IL", city: "Chicago")
+    }
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.8712, accuracy: 40, age: 200), fix(41.8781, accuracy: 65)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.8781)
+    XCTAssertEqual(location.city, "Chicago")
+    XCTAssertEqual(lookedUp, [41.88])
+  }
+
+  func testACoarseFixWaitsBrieflyForABetterOne() async throws {
+    let manager = FakeLocationManager()
+    let service = locationService(manager, settle: .milliseconds(100))
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.1, accuracy: 3_000)])
+    service.locationManager(manager, didUpdateLocations: [fix(41.2, accuracy: 500)])
+    service.locationManager(manager, didUpdateLocations: [fix(41.3, accuracy: 2_000)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.2, "The best of them")
+  }
+
+  func testTheTimeLimitUsesACoarseFixThatWasWaiting() async throws {
+    let manager = FakeLocationManager()
+    manager.status = .authorizedAlways
+    let service = LocationService(defaults: makeDefaults(), makeManager: { manager }, fixTimeout: .milliseconds(300),
+                                  settleTime: .seconds(60), address: { _ in nil })
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.2, accuracy: 500)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.2)
+  }
+
+  /// MapKit never calls back for a request that was cancelled. No network: it is cancelled before it starts.
+  func testACancelledAddressLookupEnds() async throws {
+    let ended = expectation(description: "The lookup ended")
+    let lookup = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      let address = await LocationService.liveAddress(CLLocation(latitude: 41.88, longitude: -87.63))
+      XCTAssertNil(address)
+      ended.fulfill()
+    }
+    await fulfillment(of: [ended], timeout: 5)
+    lookup.cancel()
+  }
+
+  func testASlowAddressLeavesTheCoordinates() async throws {
+    let manager = FakeLocationManager()
+    let service = locationService(manager, addressTimeout: .milliseconds(50)) { _ in
+      try? await Task.sleep(for: .seconds(60))
+      return nil
+    }
+    let request = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    service.locationManager(manager, didUpdateLocations: [fix(41.8781, accuracy: 65)])
+    let location = try await request.value
+    XCTAssertEqual(location.exactCoordinate.latitude, 41.8781)
+    XCTAssertNil(location.city)
+  }
+
+  func testQuestionsAskedTogetherShareOneRequest() async throws {
+    let manager = FakeLocationManager()
+    let service = locationService(manager)
+    let stopped = Task { try await service.currentLocation() }
+    let kept = Task { try await service.currentLocation() }
+    try await waitUntil { manager.locationRequests == 1 }
+    stopped.cancel()
+    do {
+      _ = try await stopped.value
+      XCTFail("Expected cancellation")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    service.locationManager(manager, didUpdateLocations: [fix(41.8781, accuracy: 65)])
+    let location = try await kept.value
+    XCTAssertEqual(location.city, "Chicago")
+    XCTAssertEqual(manager.locationRequests, 1)
   }
 
   func testDeniedLocationFailsAtOnceWithoutAsking() async {
@@ -460,6 +560,40 @@ final class WebSearchTests: XCTestCase {
     for prompt in ["whats a closure in swift", "whats the difference between a set and an array",
                    "whatsapp vs imessage, which is more private"] {
       XCTAssertFalse(WebSearchPolicy.needsFreshInformation(prompt, now: date), prompt)
+    }
+  }
+
+  /// V10-3: a time word alone doesn't make a question about the person, their day or their work
+  /// one for the web.
+  func testAutomaticSearchLeavesPersonalQuestionsAlone() {
+    let date = Date(timeIntervalSince1970: 1_788_825_600)
+    for prompt in ["how are you today", "what should my goals be for this week", "how do you feel today",
+                   "tell me a joke to brighten my day today", "what can i make with eggs and spinach tonight",
+                   "do you remember what we talked about yesterday", "write a haiku about today",
+                   "what's new in this file", "what's going on with me lately", "how do i improve my current resume",
+                   "a 27\" monitor or a 32\" one", "i lost my dad today what do i do", "what does this function in my code do today",
+                   "how do i open up to my therapist today", "how do i win her back this week",
+                   "sarah broke up with us yesterday, what should i say", "write a story about today",
+                   "my dad recently died, how do i cope", "we lost the baby last night, how do i cope",
+                   "i got bad news from my doctor today, what should i do", "what's the latest on my divorce",
+                   "latest news on my divorce", "i was recently diagnosed with cancer what should i do",
+                   "what should i get my wife for tonight", "when can i see my kids this weekend", "is mom down",
+                   "catch me up on what my team said today"] {
+      XCTAssertFalse(WebSearchPolicy.needsFreshInformation(prompt, now: date), prompt)
+    }
+    for prompt in ["what's new with openai", "what's going on in the middle east", "where can i watch the game tonight",
+                   "do i need a visa for brazil this year", "is github down", "what's the price of gold",
+                   "who is the uk prime minister", "how did my stocks do today", "is a 27\" monitor on sale today",
+                   // "us" is the country here, not the person.
+                   "who is the us secretary of state right now", "what did the us congress pass yesterday",
+                   "is tiktok banned in the us right now", "what are the us tariffs this year",
+                   "explain the supreme court ruling from yesterday", "give me a recap of last night's game",
+                   "what can i do this weekend in austin", "what movies can i see this weekend",
+                   "can i travel to japan right now", "gold price", "did the lakers win last night",
+                   "find me a hotel in rome tonight", "catch me up on the news today", "let me know who won today",
+                   "which iphone should i buy this year", "who is our governor right now", "when is our next election",
+                   "what's happening in my city this weekend", "news in my city", "when can i see the aurora tonight"] {
+      XCTAssertTrue(WebSearchPolicy.needsFreshInformation(prompt, now: date), prompt)
     }
   }
 
@@ -1131,6 +1265,43 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(results.first?.snippets, ["Fresh fact", "Second excerpt"])
   }
 
+  func testBraveSendsRecencyRegionAndLanguage() async throws {
+    let reply = Data(#"{"grounding":{"generic":[{"url":"https://example.com/a","snippets":["Fact"]}]}}"#.utf8)
+    func body(_ request: WebSearchRequest, _ region: SearchRegion) async throws -> [String: Any] {
+      let transport = SearchTransport(data: reply)
+      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport, region: region).search(request)
+      let requests = await transport.requests
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(requests.first?.httpBody)) as? [String: Any])
+    }
+    let news = try await body(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048), SearchRegion(country: "de", language: "de"))
+    XCTAssertEqual(news["freshness"] as? String, "pd")
+    XCTAssertEqual(news["country"] as? String, "DE")
+    XCTAssertEqual(news["search_lang"] as? String, "de")
+    // Brave refuses values it doesn't list, so they're left out.
+    let plain = try await body(WebSearchRequest(query: "news", maximumTokens: 2_048), SearchRegion(country: "is", language: "ga"))
+    for field in ["freshness", "country", "search_lang"] { XCTAssertNil(plain[field], field) }
+    for (country, language, code) in [("br", "pt", "pt-br"), ("pt", "pt", "pt-pt"), ("tw", "zh", "zh-hant"), ("no", "no", "nb")] {
+      XCTAssertEqual(BraveSearchClient.language(SearchRegion(country: country, language: language)), code)
+    }
+    // A long question keeps the city.
+    let long = try await body(WebSearchRequest(query: String(repeating: "word ", count: 60), city: "Chicago",
+      coordinate: SearchCoordinate(latitude: 41.88, longitude: -87.63), maximumTokens: 2_048), SearchRegion(country: "us", language: "en"))
+    let query = try XCTUnwrap(long["q"] as? String)
+    XCTAssertTrue(query.hasSuffix(" Approximate current location: Chicago"), query)
+    XCTAssertEqual(query.split(separator: " ").count, 50)
+  }
+
+  func testBraveSearchesOlderPagesWhenNothingIsThatRecent() async throws {
+    let transport = SearchTransport(data: Data(#"{"grounding":{"generic":[]}}"#.utf8))
+    do {
+      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+        .search(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048))
+      XCTFail("Expected no results")
+    } catch { XCTAssertEqual(error as? WebSearchError, .noResults) }
+    let bodies = await transport.requests.compactMap { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } }
+    XCTAssertEqual(bodies.map { $0.contains("freshness") }, [true, false])
+  }
+
   func testQueryLimitsAndCommandBoundaries() {
     XCTAssertEqual(BraveSearchClient.query(from: String(repeating: "word ", count: 70)).split(separator: " ").count, 50)
     XCTAssertEqual(BraveSearchClient.query(from: String(repeating: "ø", count: 500)).count, 400)
@@ -1274,7 +1445,11 @@ final class WebSearchTests: XCTestCase {
       WebSearchResult(source: WebSearchSource(title: name, url: URL(string: "https://\(name).example/")!),
                       snippets: [(0..<words).map { "w\($0)" }.joined(separator: " ")], site: name, kind: .article)
     }
-    let results = [result("long", words: 600), result("short", words: 20), result("mid", words: 300)]
+    var long = result("long", words: 600)
+    long.weatherCard = WeatherCardModel(place: "London", caption: "Now", code: 61, light: .day,
+      content: .now(temperature: 11, feelsLike: 8, high: 12, low: 7, rainChance: 80, wind: 24, hours: []))
+    long.places = [testPlace(1).place]
+    let results = [long, result("short", words: 20), result("mid", words: 300)]
     // 700 tokens ÷ 1.4 = 500 words: the short one keeps its 20, the other two share 480.
     let fitted = WebSearchExcerpts.fitted(results, maximumTokens: 700)
     let counts = fitted.map { TextWords.count(in: $0.snippets.joined()) }
@@ -1284,6 +1459,8 @@ final class WebSearchTests: XCTestCase {
     XCTAssertTrue(fitted[0].snippets[0].hasSuffix("w239"), "Cut at a word boundary")
     XCTAssertEqual(fitted[0].source, results[0].source)
     XCTAssertEqual(fitted[0].site, "long")
+    XCTAssertEqual(fitted[0].weatherCard, long.weatherCard, "A cut result keeps its card")
+    XCTAssertEqual(fitted[0].places, long.places)
     // Within the budget, nothing changes.
     XCTAssertEqual(WebSearchExcerpts.fitted(results, maximumTokens: 8_192), results)
   }
@@ -1779,6 +1956,94 @@ final class WebSearchTests: XCTestCase {
     }
   }
 
+  /// Each exact count renders and tokenizes the whole prompt, so sizing uses a handful whatever the
+  /// tokenizer makes of the text, and still never goes over its half of the room.
+  func testSizingExcerptsTakesAHandfulOfCounts() async throws {
+    let texts = ["ascii": "Detailed evidence about the plan. ", "cjk": "潮汐屏障計劃的詳細證據。", "digits": "2026-12-22 4,096.5 \"x\"\n"]
+    // Characters per token: a tokenizer that is far kinder, or far harsher, to some text than to other.
+    let tokenizers: [String: @Sendable (String) -> Int] = [
+      "even": { ($0.utf8.count + 3) / 4 },
+      "bytes": { $0.utf8.count },
+      "uneven": { text in text.unicodeScalars.reduce(0.0) { $0 + ($1.isASCII ? (CharacterSet.decimalDigits.contains($1) ? 1 : 0.22) : 1.6) }.rounded(.up).asInt },
+    ]
+    for (name, text) in texts {
+      let results = (0..<8).map { index in
+        WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
+                        snippets: [String(repeating: text, count: index == 0 ? 1 : 900)])
+      }
+      for (kind, tokens) in tokenizers {
+        let budget = ContextBudget(contextWindow: 8_192, outputTokens: 512, overheadTokens: 256)
+        var counts = 0
+        let current = ChatMessage(role: .user, content: "Explain the evidence.")
+        let prepare: ([ChatMessage]) async throws -> PreparedConversation = {
+          counts += 1
+          return try ChatContextPreparer.prepare($0, budget: budget) { $0.reduce(0) { $0 + tokens($1.content) + 16 } }
+        }
+        let base = try await prepare([current]).inputTokenCount
+        counts = 0
+        let grounded = try await WebSearchContext.prepare(messages: [current], results: results, using: prepare)
+        XCTAssertLessThanOrEqual(counts, WebSearchContext.maximumExactCounts + 3, "\(name) \(kind)")
+        let room = (budget.availableInputTokens - base) / 2, used = grounded.prepared.inputTokenCount - base
+        XCTAssertLessThanOrEqual(used, room, "\(name) \(kind)")
+        XCTAssertGreaterThan(used, room * 3 / 4, "\(name) \(kind): the room is used")
+      }
+    }
+  }
+
+  /// Cut shorter, an excerpt that opens with a table is mostly figures, which cost far more per byte.
+  func testExcerptsThatOpenWithFiguresStillFit() async throws {
+    let figures = "1994 512,204,118 18.25% ", prose = "The plan was agreed after a long debate in the city. "
+    let tokens: @Sendable (String) -> Int = { text in
+      text.unicodeScalars.reduce(0.0) { $0 + (CharacterSet.decimalDigits.contains($1) || $1 == "," || $1 == "." ? 1 : 0.2) }.rounded(.up).asInt
+    }
+    for window in [1_400, 2_048, 4_096, 8_192] {
+      for opening in [20, 40, 80, 160, 320] {
+        for tables in 1...8 {
+          let results = (0..<8).map { index in
+            WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
+                            snippets: [(index < tables ? String(repeating: figures, count: opening) : "") + String(repeating: prose, count: 120)])
+          }
+          let budget = ContextBudget(contextWindow: window, outputTokens: 512, overheadTokens: 256)
+          let prepare: ([ChatMessage]) async throws -> PreparedConversation = {
+            try ChatContextPreparer.prepare($0, budget: budget) { $0.reduce(0) { $0 + tokens($1.content) + 16 } }
+          }
+          let current = ChatMessage(role: .user, content: "Explain the evidence.")
+          let base = try await prepare([current]).inputTokenCount
+          let name = "\(window) \(opening) \(tables)"
+          do {
+            let grounded = try await WebSearchContext.prepare(messages: [current], results: results, using: prepare)
+            XCTAssertLessThanOrEqual(grounded.prepared.inputTokenCount - base, (budget.availableInputTokens - base) / 2, name)
+            XCTAssertFalse(grounded.sources.isEmpty, name)
+          } catch { XCTFail("\(name): \(error)") }
+        }
+      }
+    }
+  }
+
+  /// On a local server each measurement is two requests, before the reply can start.
+  func testFittingEvidenceTakesFewMeasurements() async throws {
+    for (window, text) in [(8_192, "Useful evidence. "), (16_384, "東京の天気は晴れです。"), (4_096, "Mixed 🌍 \"quoted\"\n"), (32_768, "a")] {
+      let results = (0..<8).map { index in
+        WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
+                        snippets: [String(repeating: text, count: 200 * (index + 1))])
+      }
+      let budget = ContextBudget(contextWindow: window, outputTokens: 512, overheadTokens: 256)
+      var calls = 0
+      let count: ([ChatMessage]) -> Int = { $0.reduce(0) { $0 + ($1.content.utf8.count + 3) / 4 + 16 } }
+      let question = ChatMessage(role: .user, content: "Question")
+      let grounded = try await WebSearchContext.prepare(messages: [question], results: results) {
+        calls += 1
+        return try ChatContextPreparer.prepare($0, budget: budget, countTokens: count)
+      }
+      let base = count([question]), limit = base + (budget.availableInputTokens - base) / 2
+      XCTAssertLessThanOrEqual(calls, 20, text)
+      XCTAssertLessThanOrEqual(grounded.prepared.inputTokenCount, limit, text)
+      // Room left over is room wasted, unless every excerpt is whole.
+      let whole = try decodedExcerpts(grounded).map { $0["text"]?.count ?? 0 }.reduce(0, +) == text.count * 200 * 36
+      XCTAssertTrue(whole || grounded.prepared.inputTokenCount > limit * 9 / 10, "\(text): \(grounded.prepared.inputTokenCount) of \(limit)")
+    }
+  }
+
   func testQuestionOutputAndImageReservesReduceEvidenceWithoutClassifyingQuestion() async throws {
     let results = (0..<10).map { index in
       WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
@@ -2135,6 +2400,10 @@ private final class FakeLocationManager: CLLocationManager {
   var locationRequests = 0
   override var authorizationStatus: CLAuthorizationStatus { status }
   override func requestWhenInUseAuthorization() { authorizationRequests += 1 }
-  override func requestLocation() { locationRequests += 1 }
+  override func startUpdatingLocation() { locationRequests += 1 }
   override func stopUpdatingLocation() {}
+}
+
+private extension Double {
+  var asInt: Int { Int(self) }
 }

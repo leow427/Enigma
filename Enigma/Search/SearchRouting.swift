@@ -29,7 +29,7 @@ enum SearchRouting {
     }
     let nearby = needsLocation && LocationIntent.hasNearbyCue(normalized: text)
     // "local bars in brooklyn" names an area too, unless it's a developer question ("local library in python").
-    let namedArea = !WebSearchPolicy.isOfflineOrTransformation(text) && !LocationIntent.matches(howTo, text)
+    let namedArea = !LocationIntent.matches(aboutPlacesNotFinding, text) && !WebSearchPolicy.isOfflineOrTransformation(text) && !LocationIntent.matches(howTo, text)
       && (LocationIntent.matches(placeInArea, text)
         || LocationIntent.matches(localAmbiguousInArea, text) && !LocationIntent.isDeveloperQuestion(text))
     return Decision(route: nearby || namedArea ? .places : .web, needsCurrentLocation: needsLocation, namedPlace: nil)
@@ -38,26 +38,36 @@ enum SearchRouting {
   /// The query for search sites: nearby cues become "near <city>", or are dropped without one.
   /// Coordinates never go to a search site. Without a city, a query of only a cue becomes empty.
   static func webQuery(_ query: String, city: String?) -> String {
-    let city = city.flatMap { $0.isEmpty ? nil : NSRegularExpression.escapedTemplate(for: $0) }
-    guard let city else {
+    guard let plainCity = city.flatMap({ $0.isEmpty ? nil : $0 }) else {
       // "local <place word>" stays as written: it still asks for somewhere nearby.
       // Tidy only where a cue was: the spaces before it, and the start of the query.
-      let removed = nearbyWithSpace.stringByReplacingMatches(in: query,
+      let cue = LocationIntent.hasNearestCue(query.lowercased()) ? nearbyOrHereWithSpace : nearbyWithSpace
+      let removed = cue.stringByReplacingMatches(in: query,
         range: NSRange(query.startIndex..., in: query), withTemplate: "")
       return removed.trimmingCharacters(in: .whitespaces)
     }
+    let city = NSRegularExpression.escapedTemplate(for: plainCity)
     let local = localPlace.stringByReplacingMatches(in: query, range: NSRange(query.startIndex..., in: query),
       withTemplate: "$1 near \(city)")
-    return nearbyPhrase.stringByReplacingMatches(in: local, range: NSRange(local.startIndex..., in: local),
+    // "Around here" says where only beside a place: "typo around here" keeps its words.
+    let cue = LocationIntent.hasNearestCue(query.lowercased()) ? nearbyOrHerePhrase : nearbyPhrase
+    let placed = cue.stringByReplacingMatches(in: local, range: NSRange(local.startIndex..., in: local),
       withTemplate: "near \(city)")
+    // "nearest gas station" says nearby without a cue to replace.
+    guard placed == query, LocationIntent.hasNearestCue(query.lowercased()) else { return placed }
+    return query.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + " near " + plainCity
   }
 
   // Compiled once. All patterns are fixed, tested source literals, never user-provided regexes.
   // Cues are whole words: "locally-sourced" isn't one.
   static let nearbyPhrase = try! NSRegularExpression(
     pattern: #"(?<![\w-])(?:near me|nearby|around me|in my area|locally)(?![\w-])"#, options: .caseInsensitive)
+  private static let nearbyOrHerePhrase = try! NSRegularExpression(
+    pattern: #"(?<![\w-])(?:near me|nearby|around me|near here|around here|in my area|locally)(?![\w-])"#, options: .caseInsensitive)
   private static let nearbyWithSpace = try! NSRegularExpression(
     pattern: #"[ \t]*(?<![\w-])(?:near me|nearby|around me|in my area|locally)(?![\w-])"#, options: .caseInsensitive)
+  private static let nearbyOrHereWithSpace = try! NSRegularExpression(
+    pattern: #"[ \t]*(?<![\w-])(?:near me|nearby|around me|near here|around here|in my area|locally)(?![\w-])"#, options: .caseInsensitive)
   /// Place words that are rarely about a place before "in": "progress bars in swiftui", "json library in
   /// python", "bar exam in california", "atm in spanish". They route only with a nearby cue.
   private static let ambiguousPlaceWords = #"(?:bars?|parks?|atms?|library|libraries)"#
@@ -84,6 +94,8 @@ enum SearchRouting {
   /// "local bars in brooklyn": an ambiguous word names an area only after "local".
   private static let localAmbiguousInArea = try! NSRegularExpression(
     pattern: #"(?<![\w-])local \#(ambiguousPlaceWords)(?: [\w'-]+){0,2} \#(area)"#)
+  /// A question about such places, not a search for one: news, history, figures, yes-or-no facts.
+  static let aboutPlacesNotFinding = try! NSRegularExpression(pattern: #"\b(?:news|headlines|cases|attack(?:s|ed)?|bomb(?:ed|ing)|strikes?|statistics|average|invented|crisis|shortages?|laws?|sector|industry|workers|salary|population|percent(?:age)?)\b|\b\#(areaPlaceWords) (?:culture|history|staff|market)\b|\b(?:history|culture) of\b|^(?:do(?! you (?:know|have))|does|did|why|how (?:many|much|do|did)|when did|who|what percent)\b"#)
   static let howTo = try! NSRegularExpression(pattern: #"^how (?:to|do|does|can|should)\b"#)
   /// /maps: any words, then an area ("ramen in soho", "a haircut near union square").
   private static let mapsArea = try! NSRegularExpression(pattern: #"\b\#(area)"#)

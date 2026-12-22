@@ -5,6 +5,7 @@ enum FileModeError: LocalizedError, Equatable {
   case outsideWorkspace, unsafeFile, readOnly, invalidArguments, tooLarge, conflict, inactive
   case patchNotFound, patchAmbiguous, patchUnobserved, patchBoundary, incompleteResponse, contextExhausted, alreadyExists, fileNotFound, partlyRead, unsupportedText
   case protectedWriteRequiresCloud, tooManyAttachments
+  case notDownloaded, unsupportedNewFile
   case nameMismatch(String)
   case operation(String)
 
@@ -27,6 +28,8 @@ enum FileModeError: LocalizedError, Equatable {
     case .partlyRead: "Only part of this file has been read. No change was made. Use apply_patch or append_file, or read the rest of the file first."
     case .nameMismatch(let name): "This file is named \(name). Use that exact path."
     case .unsupportedText: "This file is not supported text. Choose a text export to work with it."
+    case .notDownloaded: "This file isn’t on this Mac yet, only in iCloud. It’s downloading now. Try again shortly."
+    case .unsupportedNewFile: "No file was changed. Enigma can’t write Office, PDF, iWork or image files. Use an .rtf, .md or .txt file instead."
     case .inactive: "File access has ended. Attach the location again to continue."
     case .protectedWriteRequiresCloud: "This protected edit requires the user's Codex cloud permission. No protected file was changed."
     case .tooManyAttachments: "You can attach up to \(WorkspaceSelection.attachmentLimit) files or folders."
@@ -152,6 +155,15 @@ final class WorkspaceAccess: @unchecked Sendable {
   let selection: WorkspaceSelection
   private let mounts: [Mount]
   static let fileLimit = 2 * 1_024 * 1_024
+  /// PDFs are only read, never edited or journaled.
+  static let pdfLimit = 20 * 1_024 * 1_024
+  /// What a new file may allow: like any other app's, never executable. Read once; the stricter
+  /// mask meanwhile can't open up a file another thread creates.
+  static let newFileMode: UInt16 = {
+    let mask = umask(0o077)
+    umask(mask)
+    return UInt16(0o666 & ~mask)
+  }()
 
   init(selection: WorkspaceSelection) throws {
     guard !selection.attachments.isEmpty, selection.attachments.count <= WorkspaceSelection.attachmentLimit else {
@@ -302,7 +314,12 @@ final class WorkspaceAccess: @unchecked Sendable {
     try readWithPath(location).data
   }
 
-  func readWithPath(_ location: Location) throws -> (data: Data, path: String) {
+  /// Whether only the cloud has the contents, such as a file iCloud removed to save space.
+  static func isNotDownloaded(flags: UInt32) -> Bool { flags & UInt32(SF_DATALESS) != 0 }
+
+  /// `skipsBinary` stops after the first bytes of a file that isn't text. `onRead` counts what was read.
+  func readWithPath(_ location: Location, limit: Int = WorkspaceAccess.fileLimit, skipsBinary: Bool = false,
+                    onRead: ((Int) -> Void)? = nil) throws -> (data: Data, path: String) {
     try withParent(location) { fd, name in
       let file = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
       guard file >= 0 else { throw errno == ENOENT ? FileModeError.fileNotFound : FileModeError.unsafeFile }
@@ -311,7 +328,8 @@ final class WorkspaceAccess: @unchecked Sendable {
       guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
         throw FileModeError.unsafeFile
       }
-      guard info.st_size <= Self.fileLimit else { throw FileModeError.tooLarge }
+      guard info.st_size <= limit else { throw FileModeError.tooLarge }
+      guard !Self.isNotDownloaded(flags: info.st_flags) else { throw FileModeError.notDownloaded }
       var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
       guard fcntl(file, F_GETPATH, &actual) == 0 else { throw FileModeError.inactive }
       let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
@@ -321,8 +339,10 @@ final class WorkspaceAccess: @unchecked Sendable {
         let count = Darwin.read(file, &bytes, bytes.count)
         if count == 0 { return (data, path) }
         if count < 0 { if errno == EINTR { continue }; throw posixError() }
+        onRead?(count)
+        if skipsBinary, data.isEmpty, bytes.prefix(count).contains(0) { throw FileModeError.unsupportedText }
         data.append(contentsOf: bytes.prefix(count))
-        guard data.count <= Self.fileLimit else { throw FileModeError.tooLarge }
+        guard data.count <= limit else { throw FileModeError.tooLarge }
       }
     }
   }
@@ -472,7 +492,8 @@ final class WorkspaceAccess: @unchecked Sendable {
     }
   }
 
-  func names(_ location: Location) throws -> [String] {
+  /// The names in a folder, sorted, and whether there were more than `limit`.
+  func names(_ location: Location, limit: Int = 10_000) throws -> (names: [String], isTruncated: Bool) {
     try withDirectory(mount: location.mount, parts: location.components) { fd in
       let copy = dup(fd)
       guard copy >= 0 else { throw posixError() }
@@ -485,10 +506,10 @@ final class WorkspaceAccess: @unchecked Sendable {
           $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
         }
         if name == "." || name == ".." { continue }
+        guard names.count < limit else { return (names.sorted(), true) }
         names.append(name)
-        guard names.count <= 10_000 else { throw FileModeError.tooLarge }
       }
-      return names.sorted()
+      return (names.sorted(), false)
     }
   }
 

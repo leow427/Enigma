@@ -4,7 +4,7 @@ Enigma's main window is a chat with a local or cloud model. Type a question in
 the composer and press **Return**; the reply streams in beside the Enigma
 character, and the conversation is saved to the sidebar's **Recents**.
 
-![A chat in Paper](design/ui-revamp/screenshots/phase-10/chat-paper.png)
+![A chat in Light](design/ui-revamp/screenshots/phase-10/chat-paper.png)
 
 ## Using chat
 
@@ -21,8 +21,8 @@ character, and the conversation is saved to the sidebar's **Recents**.
   the right end of that bar, which then shows with the sidebar up too, until
   it's opened. It shows the release notes since the last version you saw; see
   [Updates](Updates.md).
-- **Empty page.** A new chat shows the character, a greeting, the route's status
-  line (for example "Fixture 8B is ready · on this Mac"), the **Auto / Local /
+- **Empty page.** A new chat shows the character, a greeting, a status line when
+  something is missing or being set up, the **Auto / Local /
   Cloud** routing control, the composer, and a few slash commands as example
   lines. Clicking an example puts that command in the composer.
 - **Conversation.** After the first send the composer moves to the bottom and the
@@ -40,9 +40,14 @@ character, and the conversation is saved to the sidebar's **Recents**.
   under it; while it shows on the latest reply the character wears something
   for the weather, with a puff of smoke and a hop as it changes. Weather cards
   aren't saved either. See [Web Search](Web-Search.md#places-and-weather).
-- **Over the composer.** The route's status line, plus any notices and cards:
+- **Over the composer.** Any notices and cards:
   a trimmed-context notice, attached selection, screenshot, files, a Messages
-  send approval, or errors.
+  send approval, or errors. A status line joins them only when a route is
+  missing something, has reached a limit or waits for a model: a route that is
+  ready says so with the composer's `●` or `○`. With no model ready, in Local or
+  Auto, the line offers **Choose a model…**, which opens the sheet that recommends and downloads
+  one; while the first one downloads, it shows the progress, and if that fails,
+  why.
 
 ![The empty main page](design/ui-revamp/screenshots/phase-10/main-page-paper.png)
 
@@ -112,8 +117,7 @@ route can run). The empty page and the compact panel don't show it.
 - Choosing a mode or model while a request runs applies to the next request; the
   menu's mode section reads **Next request**. A local model picked then loads
   once the reply ends. A chat too long for the new model is compacted on it
-  (see [Compaction](#compaction)) instead of losing its oldest turns, except in
-  File Mode.
+  (see [Compaction](#compaction)) instead of losing its oldest turns.
 
 Other shortcuts in the window: **⌃Tab** opens the next recent chat, and **Esc**
 closes an open menu or, with none open, hides the window.
@@ -153,7 +157,8 @@ closes an open menu or, with none open, hides the window.
   kept, so a here-document's body (`$ cat <<EOF`, then its lines) is dropped
   with the output. Without a prompt line, Copy writes the block as shown, and
   `# ` is never a prompt because it is also a comment.
-  A finished reply has a **Copy reply** icon at the right of its meta line. It
+  A finished reply has a **Copy reply** icon at the start of its meta line,
+  and **⇧⌘C** copies the last reply. The icon
   rests dimmed and brightens when you point at the reply; it stays clickable
   and visible to VoiceOver and Tab (like any button, Tab reaches it with
   Keyboard navigation on). It writes the reply as plain text, without
@@ -162,7 +167,7 @@ closes an open menu or, with none open, hides the window.
   writes tables as tab-separated rows, empty cells included (a line break in a
   cell becomes a space). Rich text has
   fonts, paragraph breaks, list markers, links and monospace code (Menlo) but
-  no colours, so Ink's light text never pastes invisibly onto a white page.
+  no colours, so the dark theme's light text never pastes invisibly onto a white page.
   Copy reply copies the reply's own text only: after `/edit`, the revised
   text in the revision card under it isn't included, and a reply with only
   whitespace has no Copy reply icon.
@@ -189,7 +194,7 @@ budget or a higher reasoning effort.
 ### Regenerating a reply
 
 Every reply has a **Regenerate reply** icon (↻) right under it, at the start
-of its meta line, styled like **Copy reply**: dimmed at rest, brighter on hover, reachable with Tab and
+of its meta line, and **⌘R** regenerates the last one. The icon is styled like **Copy reply**: dimmed at rest, brighter on hover, reachable with Tab and
 VoiceOver. It gets a new answer to the same question. On an earlier reply, it
 also drops every message after that reply once the new one starts, and its label
 says so ("Regenerate reply and remove later messages"):
@@ -211,14 +216,15 @@ says so ("Regenerate reply and remove later messages"):
   new reply's first token; meanwhile it's hidden. A failure, or Stop, before that token puts it
   back and shows the error as usual. Once the new reply starts, the old one is
   gone; earlier versions aren't kept.
-- There's no shortcut, and nothing in the compact panel. A temporary chat still
+- It isn't in the compact panel, icon or shortcut. A temporary chat still
   writes nothing. Actions a dropped reply took (File Mode edits, sent iMessages)
   aren't undone.
 
 ### Editing a message
 
-Hover a message you sent and click the pencil (**Edit message**) under its right edge to
-change its text in place. Editing is how you go back in a chat: there's no
+Hover a message you sent and click the pencil (**Edit message**) at its left to
+change its text in place. The pencil shows only while you point at the message or
+Tab to it. Editing is how you go back in a chat: there's no
 separate Rewind. Shift-Return starts a new line, as in the composer. **Send**,
 or Return, replaces that message and everything
 after it with the edited message and a new reply to it. **Cancel**, or Escape,
@@ -249,11 +255,14 @@ leaves the chat exactly as it was.
 
 ### Activity and sources
 
-Each reply has a monospace status line that opens into its activity. While a
-request runs it shows the current step, such as **Analyzing query…**,
-**Searching…**, **Reading sources (3)…**, **Thinking…** or **Generating
-response…**. When it ends it reads **Activity**, **Stopped** or **Request
-failed**, with the source count if web search was used.
+While a request runs, a monospace status line under its reply shows the current
+step and where it runs, such as **Analyzing query…**,
+**Searching…**, **Reading sources (3)…**, **Thinking… · in the cloud** or
+**Generating response… · on this Mac**, or **Reconnecting…** while ChatGPT or
+Claude Code tries a lost connection again. Click it for the steps so far. A
+request that only wrote its reply leaves no line behind. Otherwise the line then
+says what the reply used that nothing else shows (**Checked Messages**, **Looked
+up places**), or **Stopped** or **Request failed**.
 
 On a model that chooses its own tools, the status line also shows each tool as
 it runs (**Searching…** for a web search, a Messages step for a read), and the
@@ -283,17 +292,19 @@ listed source means its excerpt was sent, not that the full page was read.
 ### Permission cards
 
 On a model that chooses its own tools, a reply can pause on a card in the chat
-before a tool reads private data: **Allow reading your chat with ‹name›?**,
-**Search all your messages for “‹query›”?**, or, once message text is in the
-chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
-you?** or **Check the weather for ‹place›?**, or **Let ‹provider› search the web
-in this chat?** (ChatGPT's or Claude Code's own search). The detail line says
-where the data goes (**It stays on this Mac.**, **It will be sent to ‹company›.**,
-**It will be sent to search sites.**, or Brave, Apple Maps or Open-Meteo), and the
-buttons are **Don't allow** (Escape), **For this conversation** and **Always**.
+before a tool reads private data: **Can I read your chat with ‹name›?** or
+**Can I search all your messages?**, or, once message text, names or numbers of
+people you know, or your files on this Mac are in the chat, **Can I search the
+web?** (Enigma's search), **Can I look this up in Apple Maps?** or **Can I check
+the weather?**, or **Can ‹provider› search the web in this chat?** (ChatGPT's or
+Claude Code's own search). The character steps onto the card to ask, and goes back
+to its reply once you answer. The line under the question says where the data goes:
+● **It stays on this Mac.** or ○ **I'd be sending what I read to ‹company›.** What a
+model wrote, like a search, is in its own box. The answers are **Don't allow**
+(Escape), **For this conversation** and **Always**.
 One card is open at a time; the reply carries on once you answer, and Stop or
 a new chat answers Don't allow. Other chats can't be opened while it waits. A chat holding message text
-can also ask **Send text from your messages to ‹company›?** before a cloud
+can also ask **Can I send this chat to ‹company›?** before a cloud
 model gets it. See [Messages](Messages.md#permission-cards).
 
 ### Attachments in the chat
@@ -325,7 +336,12 @@ model gets it. See [Messages](Messages.md#permission-cards).
   the first-message title stays. Temporary chats aren't titled, unless one
   moves to the window as an ordinary chat.
 - Enigma keeps the **10 most recently active chats**. Older chats are dropped
-  for good. A chat with no messages is never saved or counted.
+  for good. A chat with no messages is never saved or counted. With ten in
+  Recents, a line under them says so.
+- **Delete Chat…** in a chat's right-click menu deletes it, after asking.
+  Deleting the open chat opens a new one; typed text and a screenshot stay in the
+  composer, and attached files, attached selected text and queued messages go.
+  Copies File Mode kept for recovery stay (see [File Mode](File-Mode.md)).
 - **New chats.** Launch and **New chat** both open the empty chat page with no
   chat selected in Recents. A chat with no messages, as when you've only
   attached files, exists in memory only: it isn't written, listed in Recents
@@ -336,7 +352,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
   on its way, though it's written only once that question lands.
 - **Coming back.** Summoning Enigma after more than **5 minutes** away opens a
   new chat; within 5 minutes it comes back to the chat you left. Away means
-  hidden (Escape, the show/hide shortcut, or the menu bar's **Privacy Hide**)
+  hidden (Escape, the show/hide shortcut, ⌘H, or the menu bar's **Privacy Hide**)
   and not used: a request that ended while the window was hidden, finished or
   failed, counts as use, and the 5 minutes run from then. A window left open
   behind other apps is not away, and keeps its chat however long it stays
@@ -360,7 +376,9 @@ model gets it. See [Messages](Messages.md#permission-cards).
   selection chat, or Enigma quits.
 - **Temporary chats.** A chat started from selected text in the compact panel is
   temporary: it's marked **temporary · not saved** and nothing of it is written
-  to disk. Sending its first question, or ⌘O, moves it to the main window and
+  to disk, except what **Undo** needs if a task in it changes your files, which is
+  deleted when the chat ends or Enigma quits (or, after a crash, at the next
+  launch). A task cut short partway keeps it, and is listed in Settings. Sending its first question, or ⌘O, moves it to the main window and
   lists it at the top of Recents, written once its first question lands, unless
   **Keep selection chats private** is on in **Settings → Selection**. A private chat stays temporary, stays out of
   Recents, and is gone when you start another chat.
@@ -509,13 +527,20 @@ their own paths.
   step), the turn's earlier `web_search` results shrink: each source keeps its
   title, site and URL, and its excerpt becomes `(excerpt removed to save space)`.
   The newest results stay whole, as the model hasn't read them; other tools'
-  results are kept. If that still isn't enough, the step goes without tools:
+  results are kept, but what the Messages tools return is cut to half the room
+  left (see [Messages.md](Messages.md)). If that still isn't enough, the step goes without tools:
   local steps omit them, API steps keep them defined (so earlier calls stay
   valid) with a "none" tool choice, and the system prompt gains `You can't call
   any more tools in this turn. Answer now from the results you already have, and
-  say if something you needed is missing.` The step limit still applies. The
-  same budget sizes each `web_search` result (see Web Search). Codex's and
-  Claude Code's own loops, and a provider's own search, are outside it.
+  say if something you needed is missing.` The last of a turn's 12 steps goes
+  the same way, so it answers with what the tools found instead of failing at the
+  limit. The same budget sizes each `web_search` result (see Web Search). Codex
+  and Claude Code run their own loops, so Enigma counts their calls instead:
+  after 24 in a turn each is refused with the same instruction, and after 4 more
+  the turn ends. Codex's calls run one at a time, as only one card can
+  be open. A provider's own search is outside all this.
+- A tool call whose arguments aren't a JSON object fails, and later steps repeat
+  it with empty arguments: `llama-server` refuses a request it can't parse.
 - As on plain turns, the question shows as pending and the draft clears only
   once the request is under way: a cloud turn once it's prepared, a local turn
   at the model's first text or tool call. A failure before that keeps the draft.
@@ -623,7 +648,8 @@ their own paths.
 sources-discovered and sources-selected updates from search, local orchestration
 and cloud adapters (`ChatEvent.activity`). `AssistantActivity` reduces them into
 the snapshot that `AssistantActivityView` (`Enigma/Chat/AssistantActivityView.swift`)
-draws, independent of provider. Only safe http(s) links are listed, each URL once.
+draws, independent of provider. `showsStatus` decides whether a finished
+request's line stays. Only safe http(s) links are listed, each URL once.
 Once sources are selected, only those appear. The sources open from the reply's
 meta line (`ReplySourcesButton`, `ReplySourceList`), once the reply finishes.
 Activity is session-only; a saved reply's `searchSources` show only there, with
@@ -673,7 +699,8 @@ cleans the output (a `<think>` block, quotes, a "Title:" label and trailing
 punctuation removed; 1–8 words, at most 48 characters, or nothing), and
 `applyGeneratedTitle` replaces only the first-question title. `beginGeneration`
 cancels a title still running, and a local send's `waitBeforeEngine` waits for
-it to let go of the engine; a model switch cancels it too, and idle unload
+it to let go of the engine; switching, importing, installing, deleting or checking
+a model cancels it too, and idle unload
 waits for it. A temporary chat's first exchange is remembered, in memory, and
 titled only if `openTemporaryChatInWindow` makes it an ordinary chat. The
 title call follows the chat's Messages-text rule (`messageTextMayGo`) and is
@@ -740,18 +767,21 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   Imported models use their vision configuration, then a 4,096-token
   fallback.
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
-  model may think with 1,024, so there is always room for an answer.
+  model may think with 1,024, so there is always room for an answer. A llama-server
+  reply that ends at its limit says "This reply reached its length limit." beside it.
 - Text-only models run in the embedded engine (`LlamaCPPModelEngine.swift` and
   `Packages/LlamaBridge`). Tokens are counted exactly with the model's chat
   template, the context is capped at the model's training context, and one spare
   token is reserved. A model without a usable chat template is refused. Each
   completion clears the KV cache and replays only the prepared conversation.
 - Vision-capable models run in a local llama-server (`LlamaServerVisionEngine.swift`,
-  `LocalMultimodalClient.swift`) with a 256-token protocol reserve and 4,096 extra
-  tokens for an image. Tokens are counted with the server's `apply-template` and
+  `LocalMultimodalClient.swift`) with a 256-token protocol reserve and, for an image,
+  the most tokens the model gives one: 1,024 for the Gemma 4 models whose images are
+  capped there, 4,096 for the others. Tokens are counted with the server's `apply-template` and
   `tokenize` endpoints, using the same system message and thinking settings as
   generation. If those endpoints aren't available, it falls back to a byte
-  estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. Context
+  estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. One count that
+  is slow or fails is estimated from its bytes, and the next is exact again. Context
   shifting is off. Prompt caching is on, except for a turn with a picture, so
   the server reads only what's new since the last turn (see
   [Local models](Local-Model-Selection.md#runtimes)).
@@ -808,9 +838,10 @@ evidence fits. See [Web-Search.md](Web-Search.md).
 When a chat doesn't fit, `ChatCompactor` (`Enigma/Chat/ChatCompaction.swift`)
 compacts the request copy the way Codex and Claude Code do (owner, 2026-11-03:
 as small as stays useful, so a long local chat keeps working). Every send path
-(local, local with tools, cloud, cloud with tools, Screen and search grounding)
-runs it through one preparation in `LocalChatViewModel`, with the route's own
-count, so compaction and the request always agree.
+(local, local with tools, local files, cloud, cloud with tools, Screen and search
+grounding) runs it through one preparation in `LocalChatViewModel`, with the
+route's own count, so compaction and the request always agree. Only files with
+Codex drop the oldest turns instead, with the omitted-messages notice.
 
 1. **Summarize everything.** Every turn, the newest too, is summarized by the
    route's own model, with no tools, into handoff notes of at most 300 words:
@@ -821,10 +852,10 @@ count, so compaction and the request always agree.
    their usual allowance). The status reads "Summarizing earlier messages…". When
    the turns are too many for one summary request, they go in at most two
    chunks of the newest turns, run oldest first, the second folding in the
-   first; older turns past them, or past a turn too big for a summary request
-   on its own, are left out, as Codex trims what it summarizes (when the newest
-   turn is that big, nothing is summarized). If a chunk fails, the summary covers
-   only the turns before it.
+   first; older turns past them are left out, as Codex trims what it summarizes.
+   A turn too big for a summary request is a chunk of its own, sent with the
+   middle of its long messages left out. If a chunk fails, the summary covers only
+   the turns before it.
    A summary that is empty, over 900 tokens by the route's count (beyond what a
    one-character message counts, so a system prompt or an image isn't charged to
    it), or fails is not used.
@@ -874,7 +905,8 @@ mode and model menu, fills clockwise from the top with the exact
 share of the input budget the chat's last prepared request used: green below
 70%, `contextHigh` yellow from 70%, `contextFull` red from 90%, the rest grey.
 Hovering shows "<N>% of context left", adding "Earlier messages will be
-summarized." from 90%; clicking it opens a popover with "<U> of <L> tokens
+summarized." once the chat fills 90% of what it may (less than the whole budget
+on a tool turn, which keeps room for results); clicking it opens a popover with "<U> of <L> tokens
 used" above the same line. VoiceOver reads "Context" with both lines. It
 updates after each send and compaction (animated over 0.25 s, at once with
 Reduce Motion), and is hidden on the empty page and in the tour.
@@ -882,8 +914,8 @@ Reduce Motion), and is hidden on the empty page and in the tour.
 ![The context ring before the mode and model menu](images/conversation-context-ring-paper.png)
 
 **In the background.** After a reply finishes normally (not on Stop or an
-error), a chat at 90% or more of its input budget is summarized right away, on
-the route that answered, so the next send needn't wait. One compaction runs per
+error), a chat that fills 90% or more of what it may, the reply included, is
+summarized right away, on the route that answered, so the next send needn't wait. One compaction runs per
 chat at a time. Its summary is kept only if the chat still exists and still
 starts with the messages it summarized; otherwise it's discarded silently. A
 send made while it runs waits for it with "Summarizing earlier messages…", for
@@ -900,8 +932,9 @@ only.
   read are left out, and the unreadable file is kept beside it as
   `chats-unreadable.json`, replacing any earlier copy, until the first launch
   more than 7 days later.
-- Only the 10 most recently active chats are kept. Chats can't be renamed,
-  deleted individually, or searched.
+- Only the 10 most recently active chats are kept. Chats can't be renamed or
+  searched. Deleting a chat doesn't touch `chats-unreadable.json`, the copy kept
+  for up to 7 days after a damaged file.
 - Queued messages can't be edited, can't carry attachments or captures, and
   aren't available in the compact panel. A held queue stays held after a
   message sent directly from the field succeeds; choose **Send now** to resume

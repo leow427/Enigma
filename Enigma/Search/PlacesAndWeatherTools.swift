@@ -71,6 +71,9 @@ struct PlaceSearchTool: AgentToolbox {
     let website: String?
   }
 
+  /// Ends the words of a look-up that also sends the rounded location.
+  static let nearYou = " near you"
+
   func execute(name: String, arguments: CodexValue) async -> AgentToolResult {
     guard name == "find_places", case .object(let fields) = arguments,
           fields.keys.allSatisfy({ $0 == "query" || $0 == "area" }), let raw = fields["query"]?.string,
@@ -86,8 +89,7 @@ struct PlaceSearchTool: AgentToolbox {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       guard near != nil else { return AgentToolResult(text: PlacesAndWeatherTools.locationUnavailable, success: false) }
     }
-    let title = area.map { "Find \(query) in \($0)?" } ?? "Find \(query) near you?"
-    guard await mayQuery(title) else {
+    guard await mayQuery(area.map { "\(query) in \($0)" } ?? "\(query)\(Self.nearYou)") else {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       return AgentToolResult(text: MessagesTools.declinedResult, success: false)
     }
@@ -99,13 +101,11 @@ struct PlaceSearchTool: AgentToolbox {
       return PlacesAndWeatherTools.stopped
     } catch {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
-      return AgentToolResult(text: (error as? PlaceSearchError)?.localizedDescription ?? PlacesAndWeatherTools.noPlaces,
-                             success: false)
+      return AgentToolResult(text: ((error as? PlaceSearchError) ?? .unreachable).localizedDescription, success: false)
     }
     guard !found.isEmpty else { return AgentToolResult(text: PlacesAndWeatherTools.noPlaces, success: false) }
     // Apple Maps searched around the rounded location; the model gets distances from the exact one.
-    let listed = found.prefix(MapKitPlaceSearch.maximumResults)
-      .map { MapKitPlaceSearch.measured($0, from: near?.exactCoordinate) }
+    let listed = MapKitPlaceSearch.nearest(found, from: near?.exactCoordinate)
     // The saved source names the query only: never the area, which a model could fill with the
     // user's city, nor coordinates.
     await onSources([WebSearchSource(title: PlaceSearch.sourceTitle, url: Self.sourceURL(query: query, city: near?.searchCity ?? area))])
@@ -221,12 +221,13 @@ struct WeatherTool: AgentToolbox {
   }
 
   /// What the model reads beside the forecast: the card already shows the figures.
-  static func cardNote(_ card: WeatherCardModel?, forecast: WeatherForecast) -> String {
+  static func cardNote(_ card: WeatherCardModel?, days: WeatherDays, forecast: WeatherForecast) -> String {
+    let dates = forecast.daily.time
     guard let card else {
-      let dates = forecast.daily.time
       return "No weather card is shown: those dates are outside the forecast, which covers \(dates.first ?? "") to \(dates.last ?? "")."
     }
-    return "A weather card above your reply already shows the figures for \(card.place), \(card.caption.replacingOccurrences(of: " · ", with: ", ")). Write a short, friendly description under it: what it's like, and what to bring or plan for. Don't recite every figure."
+    let end = days.runPast(dates) ? " The forecast ends on \(dates.last ?? ""), so the later days asked about aren't known: say so." : ""
+    return "A weather card above your reply already shows the figures for \(card.fullPlace), \(card.caption.replacingOccurrences(of: " · ", with: ", ")). Write a short, friendly description under it: what it's like, and what to bring or plan for. Don't recite every figure." + end
   }
 
   private struct Answer: Encodable {
@@ -250,7 +251,7 @@ struct WeatherTool: AgentToolbox {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       guard near != nil else { return AgentToolResult(text: PlacesAndWeatherTools.locationUnavailable, success: false) }
     }
-    guard await mayQuery("Check the weather for \(place ?? "your area")?") else {
+    guard await mayQuery(place ?? "your area") else {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       return AgentToolResult(text: MessagesTools.declinedResult, success: false)
     }
@@ -270,10 +271,10 @@ struct WeatherTool: AgentToolbox {
       try Task.checkCancellation()
       await onSources([WeatherLookup.source])
       let moment = now()
-      let card = WeatherCardModel(forecast: forecast, placeName: placeName, days: days, now: moment)
+      let card = WeatherCardModel(forecast: forecast, placeName: placeName, isNamed: near == nil, days: days, now: moment)
       if let card { await onCard(card) }
       let report = WeatherLookup.report(forecast, placeName: placeName, now: moment)
-      return AgentToolResult(text: PlacesAndWeatherTools.json(Answer(card: Self.cardNote(card, forecast: forecast),
+      return AgentToolResult(text: PlacesAndWeatherTools.json(Answer(card: Self.cardNote(card, days: days, forecast: forecast),
                                                                      forecast: report)), success: true)
     } catch is CancellationError {
       return PlacesAndWeatherTools.stopped

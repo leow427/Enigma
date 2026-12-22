@@ -1,9 +1,9 @@
 import Foundation
 
 /// Finds a command-line tool such as `codex` or `claude`. An app opened from
-/// Finder gets a minimal `PATH`, so besides each tool's usual folders this also
-/// checks the folders Node version managers, npm and Bun install into, the
-/// login shell's answer, a file the person chose, and finally `PATH`.
+/// Finder gets a minimal `PATH`, so after a file the person chose and the tool's
+/// usual folders this also checks the folders Node version managers, npm and Bun
+/// install into, the login shell's answer, and finally `PATH`.
 struct CommandLineToolSearch: Sendable {
   let name: String
   /// Full paths checked first and never listed in "looked in", such as a
@@ -15,7 +15,7 @@ struct CommandLineToolSearch: Sendable {
   var environment: [String: String]
   /// What `$SHELL -ilc 'command -v name'` found, if it has been asked.
   var loginShellPath: String?
-  /// A file the person chose, as a last resort.
+  /// A file the person chose, which comes before every folder.
   var chosenPath: String?
 
   /// Version-manager folders; each manager's newest Node version comes first.
@@ -30,9 +30,9 @@ struct CommandLineToolSearch: Sendable {
   }
 
   var candidates: [String] {
-    preferred
+    preferred + [chosenPath].compactMap { $0 }
       + (usualFolders + managerFolders).map { "\($0)/\(name)" }
-      + [loginShellPath, chosenPath].compactMap { $0 }
+      + [loginShellPath].compactMap { $0 }
       + (environment["PATH"] ?? "").split(separator: ":").map { "\($0)/\(name)" }
   }
 
@@ -116,6 +116,11 @@ final class LoginShellToolLookup: @unchecked Sendable {
     lock.withLock { answers[tool] ?? nil }
   }
 
+  /// Whether the shell gave a definite answer, "not found" included, instead of timing out or failing.
+  func hasAnswered(_ tool: String) -> Bool {
+    !isEnabled || lock.withLock { answers[tool] != nil }
+  }
+
   /// Forgets a cached "not found", so an explicit check asks the shell again,
   /// for example after the person installed the tool. A found path is kept.
   func forgetNotFound(_ tool: String) {
@@ -147,6 +152,11 @@ final class LoginShellToolLookup: @unchecked Sendable {
       if let id, lookups[tool]?.id == id { lookups[tool] = nil }
     }
     return answer ?? nil
+  }
+
+  /// Asks only for tools the usual folders don't have: starting the person's shell runs their whole profile.
+  func resolveMissing(_ tools: [(name: String, isFound: Bool)]) async {
+    for tool in tools where !tool.isFound { await resolve(tool.name) }
   }
 
   /// Accepts only an absolute path to an executable file named `tool`; a
@@ -204,5 +214,17 @@ private final class ResumeOnce: @unchecked Sendable {
       return continuation
     }
     pending?.resume(returning: value)
+  }
+}
+
+extension Process {
+  /// Ends a child that may ignore a polite request: SIGTERM, then SIGKILL if it's still running.
+  func terminateThenKill(after delay: Duration = .seconds(2)) {
+    guard isRunning else { return }
+    terminate()
+    Task.detached {
+      try? await Task.sleep(for: delay)
+      if self.isRunning { Darwin.kill(self.processIdentifier, SIGKILL) }
+    }
   }
 }

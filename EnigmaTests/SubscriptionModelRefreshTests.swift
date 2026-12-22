@@ -64,11 +64,44 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(log.events, ["local", "account", "maintain(true)", "refresh(chatgpt-codex)"])
   }
 
+  /// Before the lists are read, so a version refused yesterday is moved to again today.
+  func testEveryRunFirstForgetsWhichNewModelsWereRefused() async {
+    let log = EventLog()
+    var run = refresh(log, codexInstalled: false, claudeInstalled: true)
+    run.forgetRefusedModels = { log.record("forget") }
+    _ = await run.run()
+    XCTAssertEqual(log.events, ["forget", "refresh(claude-code)"])
+  }
+
+  func testProvidersWithAKeyRefreshAndThenFreeModelsAreChecked() async {
+    let log = EventLog()
+    var run = refresh(log, codexInstalled: false, claudeInstalled: false)
+    run.providersWithKeys = { [.openAI, .gemini] }
+    run.checkFreeModels = { log.record("free") }
+    _ = await run.run()
+    XCTAssertEqual(log.events, ["refresh(openai)", "refresh(gemini)", "free"], "Anthropic has no key, so it isn't contacted")
+
+    let offline = EventLog()
+    run = refresh(offline, codexInstalled: false, refreshSucceeds: false, claudeInstalled: false)
+    run.providersWithKeys = { [.gemini] }
+    run.checkFreeModels = { offline.record("free") }
+    let succeeded = await run.run()
+    XCTAssertFalse(succeeded)
+    XCTAssertEqual(offline.events, ["refresh(gemini)"], "The check waits for a list, so the retry still has it")
+  }
+
   func testCodexIsNotStartedWithoutALocalSignOfChatGPT() async {
     let log = EventLog()
     let succeeded = await refresh(log, codexInstalled: true, mayUseChatGPT: false, signedIn: true, claudeInstalled: false).run()
     XCTAssertTrue(succeeded)
     XCTAssertEqual(log.events, ["local"], "No account/read, so no resident app server")
+  }
+
+  func testAFailedSignInCheckIsTriedAgain() async {
+    let log = EventLog()
+    let succeeded = await refresh(log, codexInstalled: true, signedIn: nil, claudeInstalled: false).run()
+    XCTAssertFalse(succeeded)
+    XCTAssertEqual(log.events, ["local", "account", "maintain(false)"])
   }
 
   func testAFailedRefreshMakesTheRunFail() async {
@@ -252,7 +285,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     let now = Date()
     let failing: @Sendable (URL) async throws -> Void = { _ in
       attempts.record("install")
-      throw URLError(.notConnectedToInternet)
+      throw CodexRuntimeError.invalidArchive
     }
     let first = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, now: now, usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/usr/local/bin/codex"), systemVersion: { _ in [0, 153, 4] }, systemSignedByOpenAI: { _ in true }, upgrade: failing)
@@ -288,6 +321,10 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(upgrade.step, .upgrade, "The launch upgrade is retried daily")
 
     _ = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex"))
+    let damaged = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: false,
+      systemExecutable: nil, systemVersion: { _ in XCTFail("Not asked"); return nil }, upgrade: { _ in })
+    XCTAssertEqual(damaged.step, .upgrade, "Without its helper the pinned copy is installed again")
+    _ = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex-code-mode-host"))
     let current = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/opt/homebrew/bin/codex"), systemVersion: { _ in [0, 1, 0] },
       upgrade: { _ in XCTFail("Already installed") })
@@ -623,7 +660,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
                   now: { clock.now }, sleep: { try clock.sleep($0) })
   }
 
-  private func refresh(_ log: EventLog, codexInstalled: Bool, mayUseChatGPT: Bool = true, signedIn: Bool = false,
+  private func refresh(_ log: EventLog, codexInstalled: Bool, mayUseChatGPT: Bool = true, signedIn: Bool? = false,
                        installs: Bool = false, codexIsCurrent: Bool = true, refreshSucceeds: Bool = true,
                        claudeInstalled: Bool, mayUseClaudeCode: Bool = true) -> SubscriptionModelRefresh {
     SubscriptionModelRefresh(
@@ -635,7 +672,10 @@ final class SubscriptionModelRefreshTests: XCTestCase {
       codexIsCurrent: { codexIsCurrent },
       claudeCodeIsInstalled: { claudeInstalled },
       mayUseClaudeCode: { mayUseClaudeCode },
-      refreshModels: { log.record("refresh(\($0.rawValue))"); return refreshSucceeds })
+      refreshModels: { log.record("refresh(\($0.rawValue))"); return refreshSucceeds },
+      providersWithKeys: { [] },
+      checkFreeModels: {},
+      forgetRefusedModels: {})
   }
 
   @MainActor

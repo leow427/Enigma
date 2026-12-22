@@ -31,7 +31,7 @@ extension SettingsWindowContent where Settings == SettingsView {
 /// Settings. The window it sits in applies the theme.
 struct SettingsView: View {
   /// A Settings page. `.settingsDestinationRequested` with one of these opens it.
-  /// A page with its "› Advanced" already open, like the model menu's Advanced settings….
+  /// A page with its "› Advanced" already open, like the model menu's Manage models… in Cloud.
   struct SettingsRequest {
     let destination: SettingsDestination
     let opensAdvanced: Bool

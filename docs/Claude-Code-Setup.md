@@ -50,15 +50,17 @@ route falls back to the other.
 
 Enigma looks for `claude` in this order and uses the first executable it finds:
 `AI_SPOTLIGHT_CLAUDE_PATH` (an absolute path for developers, for example in
-the Xcode scheme's Run environment); `~/.local/bin` (where the official
+the Xcode scheme's Run environment); the file chosen with **Choose Claude
+Code…**; `~/.local/bin` (where the official
 installer puts it), `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`;
 the folders Node version managers, npm and Bun install into
 (`~/.nvm/versions/node/*/bin` newest first, `~/.volta/bin`, fnm's
 `node-versions/*/installation/bin`, `~/.asdf/shims`, `~/.npm-global/bin`,
 `~/.bun/bin`); where your shell finds it (`$SHELL -ilc 'command -v claude'`,
-asked in the background with a 5-second limit, as for
-[Codex](ChatGPT-Setup.md#which-codex-enigma-uses)); the
-file chosen with **Choose Claude Code…**; and the app's `PATH`. Enigma doesn't
+asked in the background with a 5-second limit and only when none of the above
+has it, as for [Codex](ChatGPT-Setup.md#which-codex-enigma-uses)); and the
+app's `PATH`. A chosen file that doesn't answer `auth status` as Claude Code
+does is refused, and the choice before it stays. Enigma doesn't
 look in `~/Applications`, because Claude Code has no app-bundle layout there.
 
 ![The ChatGPT and Claude rows on a Mac with neither tool installed](images/cloud-connections-not-installed-paper.png)
@@ -91,8 +93,10 @@ out of both Enigma and the CLI.
 ## Privacy and data handling
 
 - Enigma never reads or copies Claude Code's credentials; Claude Code keeps them
-  and Enigma only runs the CLI. The only thing Enigma saves for Claude Code is
-  the path chosen with **Choose Claude Code…**.
+  and Enigma only runs the CLI. Enigma saves the path chosen with **Choose
+  Claude Code…**, and whether the last check that got an answer said you were
+  signed in, so a check that fails (offline, or a slow start) doesn't sign you
+  out of Enigma.
 - The account check runs `claude auth status` and accepts only a `claude.ai`
   subscription sign-in. If Claude Code is signed in with Anthropic Console
   billing, Enigma shows an error and sends nothing.
@@ -105,7 +109,11 @@ out of both Enigma and the CLI.
   `--safe-mode` (no CLAUDE.md files, skills, plugins, hooks, or custom agents),
   `--tools ""`, `--strict-mcp-config` with no MCP servers,
   `--disable-slash-commands`, and `--no-session-persistence`. Enigma's system
-  prompt replaces Claude Code's own.
+  prompt replaces Claude Code's own. It is passed as a file only your account
+  can read (`--system-prompt-file`), deleted when the process ends (or when
+  Enigma quits, or next opens after a crash), because every account on a Mac can read a process's arguments.
+- macOS treats Claude Code as part of Enigma while it runs, so it has the
+  privacy permissions you gave Enigma. Its built-in tools are off.
 - Enigma sends the conversation on standard input as a bounded JSON transcript,
   up to 65,536 input tokens, and reads streamed text deltas. **Stop**
   terminates the process. Anthropic's data policies apply.
@@ -122,7 +130,7 @@ Messages tools are allowed. See [Messages.md](Messages.md).
 
 When a model that chooses its own tools may search (automatic search on, or
 `/search` typed), and, once the chat holds message text or you've typed
-`/messages`, you've allowed it on the card **Let Claude Code search the web in this chat?**, the process gets
+`/messages`, you've allowed it on the card **Can Claude Code search the web in this chat?**, the process gets
 `--tools WebSearch` instead of `--tools ""`, and `WebSearch` joins the allowed
 tools beside Enigma's. `WebFetch`, which would download pages from this Mac,
 stays off. Anthropic runs the searches; they count toward your Claude plan.

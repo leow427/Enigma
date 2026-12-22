@@ -160,22 +160,42 @@ final class ChatCompactionTests: XCTestCase {
     XCTAssertEqual(result.tier, .summarized)
   }
 
-  func testATurnTooBigToSummarizeEndsTheChunksThere() async throws {
-    // Turn 3 alone is too big for a summary request: the turns after it are summarized, and it and
-    // the turns before it are left out.
+  func testATurnTooBigToSummarizeIsCutShort() async throws {
+    // Turn 3 alone is too big for a summary request: it takes one to itself, with the middle of
+    // each message left out. The turns after it take the other.
     let turns = chat(3, bytes: 300) + [turn(3, bytes: 2_600)] + (4..<6).map { turn($0, bytes: 300) }
     let calls = Calls()
     let result = try await compactor.compact(Array(turns.joined()) + [current], existing: nil, prepare: preparer(window: 5_100),
                                              summarize: summarizer(calls))
-    XCTAssertEqual(Array(calls.inputs.joined()), Array(turns[4...].joined()))
+    XCTAssertEqual(calls.inputs.count, 2)
+    let short = try XCTUnwrap(calls.inputs.first)
+    XCTAssertEqual(short.map(\.id), turns[3].map(\.id))
+    for (message, whole) in zip(short, turns[3]) {
+      let parts = message.content.components(separatedBy: ChatCompactor.clipMark)
+      XCTAssertEqual(parts.count, 2)
+      XCTAssertTrue(whole.content.hasPrefix(parts[0]) && whole.content.hasSuffix(parts[1]))
+      XCTAssertGreaterThan(message.content.count, 1_000, "As much as fits, to within half")
+    }
+    XCTAssertEqual(calls.inputs.last, Array(turns[4...].joined()))
     XCTAssertEqual(result.newSummary?.throughMessageID, turns[5][1].id)
     XCTAssertEqual(result.tier, .summarized)
+    XCTAssertFalse(result.messages.contains { $0.content.contains(ChatCompactor.clipMark) }, "Only the summary request is cut")
 
-    // The newest turn too big: nothing to summarize, so the request drops turns as before.
-    let newest = Array(chat(2, bytes: 300).joined()) + turn(2, bytes: 2_600) + [current]
-    let dropped = try await compactor.compact(newest, existing: nil, prepare: preparer(window: 5_100), summarize: summarizer(Calls()))
-    XCTAssertEqual(dropped.tier, .dropped)
-    XCTAssertNil(dropped.newSummary)
+    // The newest turn too big: the chat is still summarized.
+    let older = chat(2, bytes: 300), big = turn(2, bytes: 2_600)
+    let newest = try await compactor.compact(Array(older.joined()) + big + [current], existing: nil, prepare: preparer(window: 5_100),
+                                             summarize: summarizer(Calls()))
+    XCTAssertEqual(newest.tier, .summarized)
+    XCTAssertEqual(newest.newSummary?.throughMessageID, big[1].id)
+  }
+
+  func testATurnThatNeverFitsASummaryIsLeftOut() async throws {
+    let calls = Calls()
+    let messages = turn(0, bytes: 2_600) + [current]
+    // A route too small for the instruction and even the shortest cut.
+    let result = try await compactor.compact(messages, existing: nil, prepare: preparer(window: 900), summarize: summarizer(calls))
+    XCTAssertEqual(result.tier, .dropped)
+    XCTAssertTrue(calls.inputs.isEmpty)
   }
 
   func testUnusableSummaryFallsBackToDropping() async throws {
@@ -714,6 +734,17 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertEqual(engine.summaryRequests, 0)
   }
 
+  /// The next send carries this reply too, so it counts.
+  func testALongReplyStartsCompactionBeforeNinetyPercent() async throws {
+    let engine = GatedEngine(reply: String(repeating: "r", count: 600))
+    let chat = try await chat(engine, bytes: 460)
+    try await reply(chat)
+    XCTAssertLessThan(try XCTUnwrap(chat.contextUsage?.fraction), 0.9)
+    XCTAssertTrue(chat.isCompacting)
+    await engine.summaryGate.open()
+    try await waitUntil { !chat.isCompacting }
+  }
+
   func testNoCompactionAfterStopOrError() async throws {
     let failing = GatedEngine(replyFails: true)
     let failed = try await chat(failing)
@@ -770,6 +801,51 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertNil(chat.contextNotice, "The run's summary counts")
   }
 
+  /// A failed /compact isn't followed by a background run doing the same work, and each model change stops one.
+  func testAFailedCompactIsNotTriedAgainInTheBackground() async throws {
+    let engine = GatedEngine(summaryFails: true)
+    let chat = try await chat(engine)
+    await engine.summaryGate.open()
+    await chat.compactNow(route: Self.route)
+    XCTAssertEqual(chat.contextNotice, LocalChatViewModel.summaryFailed)
+    XCTAssertEqual(chat.contextUsage?.level, .full, "Still full, which would start one")
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(engine.summaryRequests, 1)
+    XCTAssertFalse(chat.isCompacting)
+  }
+
+  func testDeletingAModelStopsTheRunFirst() async throws {
+    let engine = GatedEngine()
+    let chat = try await chat(engine)
+    try await reply(chat)
+    try await waitUntil { engine.summaryRequests == 1 }
+    chat.deleteModel(id: "other")
+    try await waitUntil { !chat.isManagingModels && !chat.isCompacting }
+    XCTAssertNil(chat.selectedSession?.summary)
+  }
+
+  /// The summary never ends by itself here, so only the model change can stop it.
+  func testEveryOtherModelChangeStopsTheRunFirstToo() async throws {
+    let file = root.appending(path: "imported.gguf")
+    let descriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first)
+    let changes: [(String, (LocalChatViewModel) -> Void)] = [
+      ("import", { $0.installModel(from: file) }),
+      ("download", { $0.downloadModel(descriptor, checkPerformance: false) }),
+      ("check", { $0.runModelBenchmark() }),
+      ("switch", { $0.selectModel(id: "other") }),
+    ]
+    for (name, change) in changes {
+      let engine = GatedEngine()
+      let chat = try await chat(engine)
+      try Data("GGUF\u{3}\0\0\0".utf8).write(to: file)
+      try await reply(chat)
+      try await waitUntil { engine.summaryRequests == 1 }
+      change(chat)
+      try await waitUntil { !chat.isManagingModels && !chat.isCompacting }
+      XCTAssertNil(chat.selectedSession?.summary, name)
+    }
+  }
+
   /// A send in the same chat shows the status at once, though the run holds the engine.
   func testSendWaitsWithStatusWhileTheRunHoldsTheEngine() async throws {
     let engine = SerialEngine()
@@ -792,10 +868,26 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertNil(chat.sessions.first { $0.id == first }?.summary)
   }
 
+  /// `/compact` in a second chat makes the first chat's run give way too, instead of queueing behind it.
+  func testCompactInAnotherChatCancelsTheRunHoldingTheEngine() async throws {
+    let engine = SerialEngine()
+    let chat = try await serialChat(engine, others: [session(bytes: 300)])
+    let first = chat.selectedSessionID
+    chat.selectSession(id: try XCTUnwrap(chat.historySessions.first { $0.id != first }?.id))
+    let command = Task { await chat.compactNow(route: Self.route) }
+    try await waitUntil { chat.sessions.first { $0.id == first }?.summary == nil && engine.inner.summaryRequests == 2 }
+    XCTAssertEqual(chat.chatSwitchBlock, "You can switch chats once Enigma is done", "No reply to stop")
+    XCTAssertFalse(chat.isWritingReply)
+    await engine.inner.summaryGate.open()
+    await command.value
+    XCTAssertEqual(chat.selectedSession?.summary?.text, GatedEngine.summary)
+    XCTAssertNil(chat.sessions.first { $0.id == first }?.summary)
+  }
+
   /// A reply that reaches 90% on `SerialEngine`, its run holding the engine.
-  private func serialChat(_ engine: SerialEngine) async throws -> LocalChatViewModel {
+  private func serialChat(_ engine: SerialEngine, others: [ChatSession] = []) async throws -> LocalChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: root)
-    try store.save([session(bytes: 470)])
+    try store.save([session(bytes: 470)] + others)
     let chat = LocalChatViewModel(engine: engine, sessionStore: store, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) })
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
@@ -1000,7 +1092,10 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
   var summaryRequests: Int { requests.filter(Self.summarizes).count }
   var replies: Int { requests.count - summaryRequests }
 
-  init(summaryFails: Bool = false, replyFails: Bool = false, replyWaits: Bool = false) {
+  private let reply: String
+
+  init(reply: String = "Reply.", summaryFails: Bool = false, replyFails: Bool = false, replyWaits: Bool = false) {
+    self.reply = reply
     (self.summaryFails, self.replyFails, self.replyWaits) = (summaryFails, replyFails, replyWaits)
   }
 
@@ -1016,16 +1111,22 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     throw LocalInferenceError.noModelInstalled
   }
+  func download(_ model: LocalModelDescriptor, beforeCommit: @escaping @Sendable () async throws -> Void,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    try await beforeCommit()
+    throw LocalInferenceError.noModelInstalled
+  }
+  func deleteModel(id: String) async throws {}
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { recorded.append(request) }
     let summarizes = Self.summarizes(request)
     let (gate, fails, waits) = summarizes ? (summaryGate, summaryFails, true) : (replyGate, replyFails, replyWaits)
-    return AsyncThrowingStream { continuation in
+    return AsyncThrowingStream { [reply] continuation in
       let task = Task {
         if waits { await gate.wait() }
         if Task.isCancelled { return continuation.finish(throwing: CancellationError()) }
         if fails { return continuation.finish(throwing: LocalInferenceError.bridgeFailure("failed")) }
-        continuation.yield(summarizes ? Self.summary : "Reply.")
+        continuation.yield(summarizes ? Self.summary : reply)
         continuation.finish()
       }
       continuation.onTermination = { _ in task.cancel() }

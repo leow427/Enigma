@@ -86,6 +86,15 @@ struct EnigmaPalette: Equatable, Sendable {
   let codeComment: EnigmaColor
   let codeType: EnigmaColor
   let codeVariable: EnigmaColor
+  /// Outlined buttons, the message field and a switch that's off: 3:1, so a control's edge can be seen.
+  let controlEdge: EnigmaColor
+  // What a glyph and its short word mean, never a whole card: where words go, what's on, what a rule
+  // or a setting stopped, and what failed. Each always comes with its glyph.
+  let statusLocal: EnigmaColor
+  let statusCloud: EnigmaColor
+  let success: EnigmaColor
+  let attention: EnigmaColor
+  let error: EnigmaColor
 
   /// Under Increase Contrast the faintest text reads as well as `textSecondary`.
   func increasingContrast(_ isIncreased: Bool) -> EnigmaPalette {
@@ -121,40 +130,54 @@ struct EnigmaPalette: Equatable, Sendable {
     codeNumber: EnigmaColor(hex: 0xA04A12),
     codeComment: EnigmaColor(hex: 0x6E685C),
     codeType: EnigmaColor(hex: 0x1D6375),
-    codeVariable: EnigmaColor(hex: 0x3A4FA0)
+    codeVariable: EnigmaColor(hex: 0x3A4FA0),
+    controlEdge: EnigmaColor(hex: 0x857E6E),
+    statusLocal: EnigmaColor(hex: 0x4A6A14),
+    statusCloud: EnigmaColor(hex: 0x1F5C99),
+    success: EnigmaColor(hex: 0x4A6A14),
+    attention: EnigmaColor(hex: 0x87560A),
+    error: EnigmaColor(hex: 0xB3261E)
   )
 
+  /// Dark: a neutral charcoal, so the lime character and the status colours are the only bright things.
   static let ink = EnigmaPalette(
-    background: EnigmaColor(hex: 0x121411),
-    sidebar: EnigmaColor(hex: 0x0D0F0C),
-    surface: EnigmaColor(hex: 0x1A1D19),
-    menu: EnigmaColor(hex: 0x232721),
-    userBubble: EnigmaColor(hex: 0x21251F),
-    textPrimary: EnigmaColor(hex: 0xC8CCBF),
-    textSecondary: EnigmaColor(hex: 0x959B8D),
-    textTertiary: EnigmaColor(hex: 0x737968),
-    hairline: EnigmaColor(hex: 0xC8CCBF, opacity: 0.08),
-    border: EnigmaColor(hex: 0xC8CCBF, opacity: 0.15),
-    hover: EnigmaColor(hex: 0xC8CCBF, opacity: 0.05),
-    accent: EnigmaColor(hex: 0x7E9C6B),
-    onAccent: EnigmaColor(hex: 0x0F160B),
-    accentText: EnigmaColor(hex: 0x9CB687),
-    characterBody: EnigmaColor(hex: 0x8FAA6A),
-    characterInk: EnigmaColor(hex: 0xBFC3B3),
-    warning: EnigmaColor(hex: 0xE0A33B),
-    contextHigh: EnigmaColor(hex: 0xE0A33B),
-    contextFull: EnigmaColor(hex: 0xE06C5F),
-    contextTrack: EnigmaColor(hex: 0xC8CCBF, opacity: 0.16),
-    codeKeyword: EnigmaColor(hex: 0xC09AB6),
-    codeString: EnigmaColor(hex: 0xA7BF86),
-    codeNumber: EnigmaColor(hex: 0xD2A57E),
-    codeComment: EnigmaColor(hex: 0x828879),
-    codeType: EnigmaColor(hex: 0x88B8AE),
-    codeVariable: EnigmaColor(hex: 0xA6B0D6)
+    background: EnigmaColor(hex: 0x151716),
+    sidebar: EnigmaColor(hex: 0x0F1110),
+    surface: EnigmaColor(hex: 0x212524),
+    menu: EnigmaColor(hex: 0x2C302F),
+    userBubble: EnigmaColor(hex: 0x2B2F2D),
+    textPrimary: EnigmaColor(hex: 0xECEEEA),
+    textSecondary: EnigmaColor(hex: 0xAEB4AE),
+    textTertiary: EnigmaColor(hex: 0x949A94),
+    hairline: EnigmaColor(hex: 0xECEEEA, opacity: 0.09),
+    border: EnigmaColor(hex: 0xECEEEA, opacity: 0.16),
+    hover: EnigmaColor(hex: 0xECEEEA, opacity: 0.06),
+    accent: EnigmaColor(hex: 0xC6E85A),
+    onAccent: EnigmaColor(hex: 0x14180A),
+    accentText: EnigmaColor(hex: 0xC3DF6E),
+    characterBody: EnigmaColor(hex: 0xA6C83E),
+    characterInk: EnigmaColor(hex: 0xECEFE6),
+    warning: EnigmaColor(hex: 0xE8A93A),
+    contextHigh: EnigmaColor(hex: 0xE8A93A),
+    contextFull: EnigmaColor(hex: 0xF28478),
+    contextTrack: EnigmaColor(hex: 0xECEEEA, opacity: 0.17),
+    codeKeyword: EnigmaColor(hex: 0xD9A3CC),
+    codeString: EnigmaColor(hex: 0xB4D480),
+    codeNumber: EnigmaColor(hex: 0xE3B083),
+    codeComment: EnigmaColor(hex: 0x949A94),
+    codeType: EnigmaColor(hex: 0x8CC6D6),
+    codeVariable: EnigmaColor(hex: 0xB2BCF0),
+    controlEdge: EnigmaColor(hex: 0x747A74),
+    statusLocal: EnigmaColor(hex: 0xC3DF6E),
+    statusCloud: EnigmaColor(hex: 0x8FBFF0),
+    success: EnigmaColor(hex: 0xC3DF6E),
+    attention: EnigmaColor(hex: 0xEBB24A),
+    error: EnigmaColor(hex: 0xF68F83)
   )
 }
 
 enum EnigmaAppearance: String, CaseIterable, Identifiable, Sendable {
+  // Saved by name, so the cases keep the names the palettes had before they read Light and Dark.
   case system
   case paper
   case ink
@@ -164,8 +187,8 @@ enum EnigmaAppearance: String, CaseIterable, Identifiable, Sendable {
   var title: String {
     switch self {
     case .system: "System"
-    case .paper: "Paper"
-    case .ink: "Ink"
+    case .paper: "Light"
+    case .ink: "Dark"
     }
   }
 
@@ -240,8 +263,11 @@ struct EnigmaSpring: Equatable, Sendable {
 
 enum EnigmaMotion {
   static let screenChange = EnigmaSpring(response: 0.5, dampingFraction: 1)
+  /// The compact panel growing into the window: quicker, since every question about a selection waits for it.
+  static let panelToWindow = EnigmaSpring(response: 0.34, dampingFraction: 1)
   static let composerDock = EnigmaSpring(response: 0.5, dampingFraction: 0.86)
-  static let menu = EnigmaSpring(response: 0.28, dampingFraction: 1)
+  static let menu = EnigmaSpring(response: 0.22, dampingFraction: 1)
+  static let press = EnigmaSpring(response: 0.28, dampingFraction: 1)
   static let pageChange = EnigmaSpring(response: 0.3, dampingFraction: 1)
   static let rowEnter = EnigmaSpring(response: 0.42, dampingFraction: 0.9)
   static let switchKnob = EnigmaSpring(response: 0.32, dampingFraction: 0.62)
