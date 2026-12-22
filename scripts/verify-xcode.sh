@@ -20,8 +20,8 @@ unregister_verification_apps() {
 }
 
 usage() {
-  echo "Usage: $0 build|test|analyze [--headless] [additional xcodebuild arguments]" >&2
-  echo "  test --headless: only the tests that never show a window" >&2
+  echo "Usage: $0 build|test|analyze [--windows] [additional xcodebuild arguments]" >&2
+  echo "  test: every test that shows no window; test --windows: every test, taking over the screen" >&2
   exit 64
 }
 
@@ -35,10 +35,42 @@ case "$verification_action" in
   *) usage ;;
 esac
 
-if [ "${1:-}" = --headless ]; then
+# The tests in the window-free plan's skip list, one per line, as Class or Class/testMethod.
+window_tests() {
+  sed -n '/"skippedTests"/,/]/s/^ *"\([^"]*\)",\{0,1\}$/\1/p' "$repository_root/EnigmaHeadless.xctestplan" |
+    sed 's/\\//g; s/()$//'
+}
+
+# xcodebuild runs nothing, and reports success, when asked for a test its plan skips.
+refuse_window_test() {
+  test_name=${1#EnigmaTests/}
+  test_name=${test_name%"()"}
+  if window_tests | grep -qxF -e "$test_name" -e "${test_name%%/*}"; then
+    cat >&2 <<EOF
+$test_name shows windows, so it doesn't run here by default. Push your branch and run it on GitHub:
+  gh workflow run stress.yml --ref <branch> -f runners=1 -f runs=1 -f only-testing=EnigmaTests/$test_name
+To run it on this Mac, taking over the screen and keyboard, add --windows after "test".
+EOF
+    exit 64
+  fi
+  left_out=$(window_tests | grep -c "^$test_name/" || true)
+  [ "$left_out" = 0 ] || echo "Tests left out of $test_name because they show windows: $left_out (see docs/Testing.md)." >&2
+}
+
+# The scheme's default test plan is the window-free one, so Xcode's Test action shows nothing either.
+if [ "${1:-}" = --windows ]; then
   [ "$verification_action" = test ] || usage
   shift
-  set -- -testPlan EnigmaHeadless "$@"
+  set -- -testPlan Enigma "$@"
+else
+  previous_argument=
+  for argument in "$@"; do
+    case "$argument" in
+      -only-testing:*) refuse_window_test "${argument#-only-testing:}" ;;
+      *) [ "$previous_argument" != -only-testing ] || refuse_window_test "$argument" ;;
+    esac
+    previous_argument=$argument
+  done
 fi
 
 # App-hosted tests can register their unsigned host even when ordinary product

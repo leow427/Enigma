@@ -52,7 +52,13 @@ scripts/verify-xcode.sh analyze
 The helper uses a per-checkout `/tmp/Enigma-Verification-<id>` folder, disables signing, avoids
 Launch Services registration, and unregisters any temporary test host before
 and after each action. Pass normal `xcodebuild` options after the action; for
-example, `scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests`.
+example, `scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaThemeTests`.
+
+`test` runs only the tests that show no window, so it leaves the screen and
+keyboard alone. Tests that show windows run on GitHub: in every pull request's CI,
+or one class at a time with the Stress tests workflow. Do not run them on the
+owner's Mac (`test --windows`) unless the owner asks. See
+[Tests that show windows](docs/Testing.md#tests-that-show-windows).
 
 Do not use the helper's unsigned product for interactive Screen Recording or
 accessibility testing: its changing code identity can invalidate macOS consent.
@@ -91,10 +97,10 @@ agents. Follow `docs/Agent-Workflow.md`.
 - Keep native llama.cpp integration within `Packages/LlamaBridge`; do not add
   C++ or binary-framework details to app feature code without a clear boundary.
 - While developing and between review rounds, run only the affected test
-  classes (`-only-testing:`); the full suite's hosted UI tests take over the
-  screen and keyboard focus. Run the full suite (`scripts/verify-xcode.sh
-  test`) once per change, right before pushing to `main`, plus `build` or
-  `analyze` when relevant. Docs-only changes need no local test run.
+  classes (`-only-testing:`). Run `scripts/verify-xcode.sh test` once per
+  change, right before pushing, plus `build` or `analyze` when relevant. The
+  pull request's CI runs the whole suite, including the tests that show
+  windows; merge only once it passes. Docs-only changes need no local test run.
 - Do not delete, disable, or weaken tests to make a check pass. Add regression
   coverage for fixes where practical, keeping tests deterministic and offline.
 - For permission-sensitive Screen, Files, selection, or cloud behavior, retain
@@ -105,15 +111,15 @@ agents. Follow `docs/Agent-Workflow.md`.
 A change is complete when the requested behavior is implemented, its relevant
 tests pass, the final diff contains no unrelated changes, and any limitation is
 explicitly reported. For a completed feature, also run the applicable local
-verification commands, publish the focused commit to `main` when repository
-rules permit it, and confirm the required GitHub Actions check passes on that
-commit. Do not claim completion while a change-caused required check is failing.
+verification commands, open a pull request, and merge it once its GitHub Actions
+checks pass. Do not claim completion while a change-caused required check is failing.
 
 ## Commit, Pull Request, and Repository Safety
 
-- The owner has authorized publishing completed work to `main`. Work may use a
-  feature branch and pull request when repository rules require it; do not
-  bypass required review or branch protection.
+- The owner has authorized publishing completed work to `main`, through a pull
+  request whose CI has passed: local runs leave out the tests that show windows.
+  Only docs-only changes, which CI skips, may be pushed straight to `main`. Do
+  not bypass required review or branch protection.
 - Keep commits focused and imperative, for example `Add selection revision card`.
   Inspect `git status` and the final diff before committing so untracked local
   design assets or generated output are not included accidentally.

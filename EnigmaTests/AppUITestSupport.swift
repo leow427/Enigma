@@ -238,7 +238,7 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
 
   func testCaseWillStart(_ testCase: XCTestCase) {
     rememberDeveloperApp()
-    if WindowGuard.isOn { _ = WindowGuard(testCase) }
+    if ApplicationDelegate.runsTestsWithoutWindows { _ = WindowGuard(testCase) }
   }
 
   func testCaseDidFinish(_ testCase: XCTestCase) {
@@ -259,7 +259,6 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
 /// It can miss a window that never becomes key and goes before the run loop turns.
 @MainActor
 private final class WindowGuard {
-  static let isOn = ProcessInfo.processInfo.environment["ENIGMA_HEADLESS_TESTS"] == "1"
   /// Already up, such as a window an earlier test failed for and left.
   private let earlier = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
   private var shown: String?
