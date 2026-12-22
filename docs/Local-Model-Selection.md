@@ -445,8 +445,10 @@ Each package's estimated runtime memory (`LocalMultimodalProfile.memory`) is
   27B doesn't); their small recurrent state is inside the reserve. Gemma's
   global layers are counted with separate K and V, which is
   conservative.
-- **Runtime reserve** is 1.5 GiB for the compute buffer, one image and the
-  server.
+- **Runtime reserve** is 1.5 GiB for the compute buffer, one image, the server
+  and its two copies of sliding-window or recurrent state (see
+  [Runtimes](#runtimes)). Gemma 4 31B's copies are 1.6 GiB, so a long chat on it
+  can use about 0.75 GiB more than the estimate.
 - **Gemma's image batch.** Since llama.cpp b11327, models whose image tokens
   attend to each other (Gemma 4 12B, 26B-A4B and 31B) cap an image at the
   physical batch. Enigma launches them with a 1,024-token batch so a full-screen
@@ -569,7 +571,11 @@ name is kept so existing installs carry over.
 Catalogue packages run in `llama-server` from llama.cpp build b11734
 (`LocalVisionRuntime`), launched on loopback with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
-`--no-context-shift`, `--cache-ram 0`, `--reasoning-budget -1` and `--fit off`.
+`--no-context-shift`, `--cache-ram 0`, `--ctx-checkpoints 2`, `--reasoning-budget -1` and `--fit off`.
+The checkpoints are copies of a sliding-window or hybrid model's memory, which let
+the next turn reuse the prompt cache. The server's default of 32 could add several
+GB on Gemma 4 (320 MiB a copy on the 12B); the memory estimate's reserve covers two,
+except on the 31B.
 Gemma 4 12B, 26B-A4B and 31B add `--ubatch-size 1024 --image-max-tokens 1024`; every
 other model gets `--image-max-tokens 4096`. One process serves text, OCR, image
 and answer requests; every request carries its full prepared conversation, and

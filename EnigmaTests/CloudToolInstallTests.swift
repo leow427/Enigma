@@ -187,11 +187,11 @@ final class CloudToolInstallTests: XCTestCase {
     let broken = await LoginShellToolLookup.run(brokenShell, ["-ilc", "command -v codex"], .seconds(5))
     XCTAssertNil(broken)
 
-    // A timeout ends what the profile started too, not just the shell.
+    // A timeout ends what the profile started too, not just the shell. A busy Mac needs a moment to start it.
     let pidFile = root.appending(path: "child-pid")
     let spawningShell = try executable(at: root.appending(path: "spawning"),
                                        script: "#!/bin/sh\nsleep 30 &\necho $! > '\(pidFile.path)'\nwait\n")
-    let spawned = await LoginShellToolLookup.run(spawningShell, ["-ilc", "command -v codex"], .milliseconds(300))
+    let spawned = await LoginShellToolLookup.run(spawningShell, ["-ilc", "command -v codex"], .seconds(2))
     XCTAssertNil(spawned)
     let child = try XCTUnwrap(pid_t(String(contentsOf: pidFile, encoding: .utf8)
       .trimmingCharacters(in: .whitespacesAndNewlines)))

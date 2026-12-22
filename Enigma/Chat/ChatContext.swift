@@ -144,14 +144,21 @@ enum ChatContextPreparer {
     countTokens: ([ChatMessage]) async throws -> Int
   ) async throws -> PreparedConversation {
     var canonical = try prepare(messages, budget: budget, countTokens: { _ in 0 }).messages
-    var retained = [canonical[canonical.count - 1]]
+    // Each count renders and tokenizes the request, so a chat that fits whole, as most do, is counted once.
     try Task.checkCancellation()
-    var count = try await countTokens(retained)
+    let whole = try await countTokens(canonical)
+    if whole >= 0, whole <= budget.availableInputTokens {
+      return PreparedConversation(messages: canonical, inputTokenCount: whole,
+        omittedMessageCount: messages.count - canonical.count, budget: budget)
+    }
+    var retained = [canonical[canonical.count - 1]]
+    var count = canonical.count == 1 ? whole : try await countTokens(retained)
     guard count >= 0, count <= budget.availableInputTokens else {
       throw ChatContextError.oversizedPrompt(inputLimit: budget.availableInputTokens)
     }
     // As in `prepare`, a compacted chat's summary turn is the last thing dropped.
     var head: [ChatMessage] = []
+    var droppedSummary = false
     if canonical.count > 2, ChatCompactor.isSummaryTurn(Array(canonical.prefix(2))) {
       let summary = Array(canonical.prefix(2))
       canonical.removeFirst(2)
@@ -159,15 +166,27 @@ enum ChatContextPreparer {
       if candidateCount >= 0, candidateCount <= budget.availableInputTokens {
         head = summary
         count = candidateCount
+      } else {
+        droppedSummary = true
       }
     }
-    for start in stride(from: canonical.count - 3, through: 0, by: -2) {
+    // The most turns that fit, as more turns never count fewer tokens. All of them were too many
+    // above, unless that was with a summary that has since been dropped.
+    let turns = (canonical.count - 1) / 2
+    var fits = 0
+    var tooMany = droppedSummary ? turns + 1 : turns
+    while tooMany - fits > 1 {
       try Task.checkCancellation()
-      let candidate = Array(canonical[start...])
+      let middle = (fits + tooMany) / 2
+      let candidate = Array(canonical.suffix(middle * 2 + 1))
       let candidateCount = try await countTokens(head + candidate)
-      guard candidateCount >= 0, candidateCount <= budget.availableInputTokens else { break }
-      retained = candidate
-      count = candidateCount
+      if candidateCount >= 0, candidateCount <= budget.availableInputTokens {
+        fits = middle
+        retained = candidate
+        count = candidateCount
+      } else {
+        tooMany = middle
+      }
     }
     retained = head + retained
     try Task.checkCancellation()

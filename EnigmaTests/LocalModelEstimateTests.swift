@@ -80,6 +80,10 @@ final class LocalModelEstimateTests: XCTestCase {
     XCTAssertEqual(twelve, 10_103_784_928)
     XCTAssertGreaterThanOrEqual(twelve, 9_206_136_832)
     XCTAssertLessThanOrEqual(Double(twelve), 9_206_136_832 * 1.25)
+    // The peak was one question's; a longer chat adds the server's copies of the sliding layers.
+    let layout = LocalMultimodalProfile.gemma4_12B.cacheLayout
+    let copy = Int64(layout.slidingLayers * layout.slidingKVHeads * layout.slidingHeadDimension * 4 * layout.slidingWindow)
+    XCTAssertGreaterThanOrEqual(twelve, 9_206_136_832 + Int64(LocalFileRuntime.contextCheckpoints) * copy)
     let e4b = LocalMultimodalProfile.gemma4E4B.memory(weights: 5_154_941_280, projector: 991_552_256, context: 8192)
     XCTAssertEqual(e4b, 8_065_387_616)
     XCTAssertGreaterThanOrEqual(e4b, 7_132_168_192)

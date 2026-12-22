@@ -204,17 +204,26 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--api-key", "--alias", "--ctx-size", "--parallel",
       "--offline", "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "--reasoning-budget", "--fit",
-      "--image-max-tokens", "--ubatch-size"]
+      "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints"]
     for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] {
       var model = try fixture(in: directory)
       model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
       let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+      XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2", id)
       for (index, argument) in args.enumerated() where argument.hasPrefix("-") {
         if index > 0 && args[index - 1] == "--reasoning-budget" { continue }
         XCTAssertTrue(known.contains(argument), "\(id): \(argument)")
       }
       for removed in ["--mmap", "--no-mmap", "--mlock", "-dio"] { XCTAssertFalse(args.contains(removed)) }
     }
+  }
+
+  /// Text models reach the server by another list of arguments.
+  func testATextModelKeepsTheSameTwoCheckpoints() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let args = try LocalFileRuntime.textArguments(model: try fixture(in: directory), port: 1, key: "k", alias: "a")
+    XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2")
   }
 
   func testInvalidOrMissingProjectorCannotBecomeAVisionProfile() throws {

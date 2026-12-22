@@ -123,6 +123,29 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(templates[1], streamed)
   }
 
+  func testThinkingLimitAndTemperatureReachTheRequest() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    var thinking = messages()
+    thinking[0].extendedThinking = true
+    _ = try await Self.collect(runtime.streamTools(messages: thinking, tools: [weather], model: model, requiredTool: nil))
+    _ = try await Self.collect(runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil,
+                                                   temperature: 0.7))
+    await runtime.unload()
+
+    let completions = try requestLog().filter { $0["path"].string == "/v1/chat/completions" }.map { $0["body"] }
+    XCTAssertEqual(completions.count, 2)
+    XCTAssertEqual(completions[0]["reasoning_budget_tokens"], .number(1_024))
+    XCTAssertEqual(completions[0]["temperature"], .number(0))
+    XCTAssertEqual(completions[1]["temperature"], .number(0.7))
+    guard case .object(let plain) = completions[1] else { return XCTFail("No body") }
+    XCTAssertNil(plain["reasoning_budget_tokens"], "enable_thinking is enough without /think")
+    for body in completions {
+      guard case .object(let keys) = body else { return XCTFail("No body") }
+      XCTAssertNil(keys["reasoning_budget"], "llama-server ignores this name")
+    }
+  }
+
   func testNoReloadBetweenTurns() async throws {
     let model = try stubModel(serving: "call")
     let runtime = LlamaServerVisionEngine()

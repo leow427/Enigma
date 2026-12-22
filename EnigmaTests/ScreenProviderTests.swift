@@ -129,7 +129,8 @@ final class ScreenProviderTests: XCTestCase {
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: wire.httpBody!) as? [String: Any])
       XCTAssertEqual((body["chat_template_kwargs"] as? [String: Bool])?["enable_thinking"], enabled)
       XCTAssertEqual(body["max_tokens"] as? Int, enabled ? 2048 : 512)
-      XCTAssertEqual(body["reasoning_budget"] as? Int, enabled ? 1024 : 0)
+      XCTAssertEqual(body["reasoning_budget_tokens"] as? Int, enabled ? 1024 : nil)
+      XCTAssertNil(body["reasoning_budget"], "llama-server ignores this name")
     }
     let stored = try JSONEncoder().encode(thinking)
     XCTAssertNil(try JSONDecoder().decode(ChatMessage.self, from: stored).extendedThinking)
