@@ -93,6 +93,8 @@ struct LocalModelOperationView: View {
   @ObservedObject var advisor: LocalModelAdvisor
   /// Closes the sheet once its download is ready.
   var use: (() -> Void)?
+  /// Whether Return presses **Use it**.
+  var useTakesReturn = false
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
@@ -139,7 +141,18 @@ struct LocalModelOperationView: View {
               EnigmaPlaceLine(staysHere: true, text: "\(name) is ready. It answers on this Mac.")
                 .enigmaTestMarker("Model ready")
               Spacer(minLength: 0)
-              if let use { Button("Use it", action: use).enigmaAnswerStyle().enigmaTestMarker("Use it") }
+              if let use {
+                Button(action: use) {
+                  HStack(spacing: 7) {
+                    Text("Use it")
+                    if useTakesReturn { EnigmaKeycap("↵") }
+                  }
+                }
+                .enigmaAnswerStyle()
+                .keyboardShortcut(useTakesReturn ? .defaultAction : nil)
+                .accessibilityLabel("Use it")
+                .enigmaTestMarker("Use it")
+              }
             }
           }
           if let notice = chat.benchmarkNotice { note(notice) }
@@ -164,7 +177,8 @@ struct LocalModelOperationView: View {
 
   /// The model that just finished installing, while it is the one in use.
   static func readyModel(in chat: LocalChatViewModel) -> String? {
-    chat.downloadedModelName.flatMap { $0 == chat.installedModel?.displayName ? $0 : nil }
+    guard chat.modelFailure == nil else { return nil }
+    return chat.downloadedModelName.flatMap { $0 == chat.installedModel?.displayName ? $0 : nil }
   }
 
   static func text(for progress: ModelDownloadProgress) -> String {
@@ -285,7 +299,8 @@ struct LocalModelOnboardingView: View {
       }
       .padding(.horizontal, -10)
       .padding(.top, 4)
-      LocalModelOperationView(chat: chat, advisor: advisor, use: use).padding(.top, 12)
+      LocalModelOperationView(chat: chat, advisor: advisor, use: use,
+                              useTakesReturn: selected?.id == chat.installedModel?.id).padding(.top, 12)
       Text("One download includes the model, matching image support and runtime. Every component is verified before installation.")
         .font(EnigmaTypography.ui(12))
         .foregroundStyle(palette.textSecondary.color)

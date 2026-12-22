@@ -29,7 +29,8 @@ struct BugReportView: View {
   }
   static let subtitle = "Sent straight from Enigma. It’s anonymous unless you add your email."
   /// Who gets the report and what is in it, as the switches stand.
-  static func place(_ report: BugReport, hasChat: Bool) -> String {
+  /// `byEmail` is from the person's own address, which the developer sees.
+  static func place(_ report: BugReport, hasChat: Bool, byEmail: Bool = false) -> String {
     let sendsChat = report.includesConversation && hasChat
     let extra = switch (report.includesLogs, sendsChat) {
     case (false, false): "Logs and this chat are off."
@@ -37,9 +38,10 @@ struct BugReportView: View {
     case (false, true): "The chat is in it. Logs are off."
     case (true, true): "Logs and the chat are in it."
     }
-    let words = report.replyTo == nil ? "your words" : "your words, your email address"
+    let isAnonymous = report.replyTo == nil && !byEmail
+    let words = isAnonymous ? "your words" : "your words, your email address"
     return "Goes to Enigma's developer: \(words), and which Mac, version and models you use. \(extra)"
-      + (report.replyTo == nil ? " It's anonymous unless you add your email." : "")
+      + (isAnonymous ? " It's anonymous unless you add your email." : "")
   }
   static let sentNote = "Sent. Thank you for the report."
   static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead."
@@ -78,7 +80,7 @@ struct BugReportView: View {
         .accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 28)
         .padding(.top, 24)
-      EnigmaPlaceLine(staysHere: false, text: Self.place(report, hasChat: chosenChat != nil))
+      EnigmaPlaceLine(staysHere: false, text: Self.place(report, hasChat: chosenChat != nil, byEmail: emails))
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 28)
         .padding(.top, 6)

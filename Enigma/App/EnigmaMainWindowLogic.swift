@@ -71,6 +71,7 @@ struct ChatRouteStatus: Equatable {
     var autoDecision: AutoRouter.Decision?
     /// Auto has a configured cloud model to fall back on.
     var hasAutoCloud = false
+    var autoMayUseFreeGemini = false
   }
 
   static func make(_ context: Context) -> ChatRouteStatus? {
@@ -145,6 +146,16 @@ struct ChatRouteStatus: Equatable {
     if hasRoute { return nil }
     // The model that was to be the first one didn't arrive.
     if let failure = context.modelFailure { return ChatRouteStatus(kind: .problem, text: failure, action: .chooseModel) }
+    // A provider is connected, but Auto can't use it as it is.
+    if context.hasCloudAccess {
+      if context.cloudProvider == .free, !context.autoMayUseFreeGemini {
+        return ChatRouteStatus(kind: .limit, text: "Auto uses free Gemini models only if you allow it. You can also switch to Cloud.",
+                               action: .openSettings)
+      }
+      if !context.isCloudConfigured {
+        return ChatRouteStatus(kind: .limit, text: context.cloudCompatibility.message, action: .openModelSettings)
+      }
+    }
     return ChatRouteStatus(kind: .missing, text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel)
   }
 

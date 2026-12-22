@@ -42,6 +42,8 @@ final class BugReportTests: XCTestCase {
     report.includesConversation = true
     XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs and the chat are in it." + anonymous)
     XCTAssertEqual(BugReportView.place(report, hasChat: false), always + "Logs are in it. This chat is off." + anonymous, "No chat to send")
+    XCTAssertFalse(BugReportView.place(report, hasChat: true, byEmail: true).contains("anonymous"), "An email shows who sent it")
+    XCTAssertTrue(BugReportView.place(report, hasChat: true, byEmail: true).contains("your email address"))
     report.contactEmail = "sam@example.com"
     XCTAssertEqual(BugReportView.place(report, hasChat: false), "Goes to Enigma's developer: your words, your email address, "
       + "and which Mac, version and models you use. Logs are in it. This chat is off.")

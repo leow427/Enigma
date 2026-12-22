@@ -28,7 +28,9 @@ character, and the conversation is saved to the sidebar's **Recents**.
   model is installed and no provider is connected, a card asks **Where should I
   think?** instead of the status line and routing control: **On this Mac**
   (**Choose a model…**, with the recommended download's size) or **With a
-  provider** (**Sign in…**). Neither is preferred.
+  provider** (**Sign in…**). Neither is preferred. A provider you connect after **Sign
+  in…** becomes the one in use, and Local becomes Auto, since Local can't use it. Auto and
+  Cloud stay as they are, and so does Local if you chose a mode or a local model meanwhile.
 - **Conversation.** After the first send the composer moves to the bottom and the
   conversation fills the space above it. Your messages are right-aligned bubbles
   in the system font. Replies are set in a serif, with a monospace meta line

@@ -133,7 +133,7 @@ hiding anything. If it's missing, macOS asks; if access is still not available, 
 card explains what to do and offers to open that page of System Settings. After
 granting access Enigma may need to reopen; the card then has **Reopen Enigma**,
 which asks first if that would lose an unsent message, a reply or a download.
-Your draft is kept in every case.
+Until you reopen it, your draft stays where it is.
 
 The permission's status and an **Open Settings…** button are also in
 **Settings → Permissions** and on the welcome tour's permissions stop. See

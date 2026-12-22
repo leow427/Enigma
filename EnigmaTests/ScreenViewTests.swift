@@ -1095,7 +1095,7 @@ final class ScreenViewTests: XCTestCase {
       try await waitForUI("the card that says uploads are off", in: fixture.view) { isOff() }
       // Turned on in Settings meanwhile: the picture would go now.
       fixture.settings.allowCloudScreenshots = true
-      try await waitForUI("no card once uploads are on", in: fixture.view) { !isOff() }
+      try await waitForUI("no card once uploads are on", in: fixture.view) { !isOff() && fixture.screen.error == nil }
     }
   }
 

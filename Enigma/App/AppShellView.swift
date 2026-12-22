@@ -57,11 +57,12 @@ struct AppShellView: View {
   @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
   /// Recognized commands turned off for the current draft. Cleared when the draft empties.
   @State private var dismissedInferences: Set<SlashCommand> = []
+  /// **Sign in…** on the empty page's question was pressed, no provider is connected yet, and nothing
+  /// else was chosen since.
+  @State private var choseProvider = false
   /// The draft as it was sent, and the pending message it became: while that
   /// message waits to be accepted, the field shows blank for the draft, but
   /// keeps anything typed meanwhile.
-  /// **Sign in…** on the empty page's question was pressed, and no provider is connected yet.
-  @State private var choseProvider = false
   @State private var sentDraft: (text: String, messageID: UUID)?
   /// What the composer last tried to send. A failure's card sends only that again.
   @State private var lastAttempt: DraftAttempt?
@@ -182,7 +183,9 @@ struct AppShellView: View {
           MacPermissionRows.openScreenSettings()
         } reopen: {
           // Asks first when that would lose a message, a reply or a download.
-          if ChatReturnState.unfinishedWork(chat: localChat, screen: screen).confirmsRestart(forUpdate: false) { AppRelaunch.restart() }
+          var work = ChatReturnState.unfinishedWork(chat: localChat, screen: screen)
+          if isEditingMessage { work.hasUnsentMessage = true }
+          if work.confirmsRestart(forUpdate: false) { AppRelaunch.restart() }
         }
       }
       // Only the panel has the card; the window shows the selection as a bubble once sent (B22).
@@ -199,7 +202,7 @@ struct AppShellView: View {
       }
       // The decision is the last send's, so not once uploads are on or the picture stays here anyway.
       if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage),
-         shell.selectedMode != .local, !(screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission) {
+         !screenshotsMayGo {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
       }
@@ -641,6 +644,13 @@ struct AppShellView: View {
     .onChange(of: cloudSettings.hasAnyCloudAccess) { _, connected in
       if connected { useConnectedProvider() }
     }
+    // A mode or a model for this Mac chosen after **Sign in…** is the newer answer.
+    .onChange(of: shell.selectedMode) { _, _ in choseProvider = false }
+    .onChange(of: localChat.modelOperation != nil) { _, _ in choseProvider = false }
+    .onChange(of: screenshotsMayGo) { _, may in
+      // What these say is no longer so.
+      if may, [ScreenRoutingPolicy.screenshotUploadDisabledMessage, Self.screenshotKeptMessage].contains(screen.error) { screen.error = nil }
+    }
     .onChange(of: screen.error) { _, error in
       SpokenStatus.announce(error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) })
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
@@ -1074,6 +1084,10 @@ struct AppShellView: View {
         context.cloudCompatibility = cloudSettings.selectedModelCompatibility
       } else {
         context.hasAutoCloud = autoCloudConfiguration != nil
+        context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
+        context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
+        context.cloudCompatibility = cloudSettings.selectedModelCompatibility
+        context.autoMayUseFreeGemini = cloudSettings.autoMayUseFreeGemini
       }
     }
     let status = ChatRouteStatus.make(context)
@@ -1093,19 +1107,26 @@ struct AppShellView: View {
     guard needsSetup else { return nil }
     let recommended = modelAdvisor.recommendations(installedModels: []).recommended
     return EnigmaSetupCard(download: recommended?.downloadByteCount, isEnabled: !localChat.isBusy,
-                           chooseModel: { performRouteAction(.chooseModel) }, signIn: {
+                           chooseModel: {
+                             choseProvider = false
+                             performRouteAction(.chooseModel)
+                           }, signIn: {
                              choseProvider = true
                              performRouteAction(.openSettings)
                            })
   }
 
-  /// "With a provider" was the answer to where to think, and one is connected now.
+  /// "With a provider" was the answer to where to think, and one is connected now. Local can't use it,
+  /// so it becomes Auto; Auto and Cloud stay as they are.
   private func useConnectedProvider() {
     guard choseProvider else { return }
     choseProvider = false
-    guard localChat.installedModels.isEmpty, shell.selectedMode != .cloud else { return }
-    // Auto may not use every provider's models, such as Gemini's free ones.
-    shell.selectedMode = autoCloudConfiguration != nil ? .auto : .cloud
+    guard localChat.installedModels.isEmpty else { return }
+    if !cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider),
+       let connected = CloudProviderID.allCases.first(where: cloudSettings.hasCloudAccess) {
+      cloudSettings.preferredProvider = connected
+    }
+    if shell.selectedMode == .local { shell.selectedMode = .auto }
   }
 
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
@@ -1910,6 +1931,13 @@ struct AppShellView: View {
     }
   }
 
+  /// A screenshot stays here in Local, or may go to a provider.
+  private var screenshotsMayGo: Bool {
+    shell.selectedMode == .local || (screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission)
+  }
+
+  private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."
+
   private func reviewScreenPermission(recognizesCommands: Bool = true) {
     guard shell.selectedMode != .local, let attachment = screen.attachment else { return }
     shell.isSelectionDetailsPresented = false
@@ -1927,7 +1955,7 @@ struct AppShellView: View {
       // Recheck the current route and permission before sending pixels.
       submitDraft(recognizesCommands: consent.recognizesCommands)
     } else {
-      screen.error = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."
+      screen.error = Self.screenshotKeptMessage
     }
   }
 
