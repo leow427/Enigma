@@ -65,6 +65,8 @@ final class AppUpdaterTests: XCTestCase {
     XCTAssertTrue(UnfinishedWork().confirmsRestart(), "Nothing to ask about")
     XCTAssertEqual(UnfinishedWork(isReplying: true, hasUnsentMessage: true).warning,
       "The reply being written will stop. The message you haven't sent will be cleared. The update also installs when you quit Enigma.")
+    XCTAssertEqual(UnfinishedWork(isReplying: true).losses, "The reply being written will stop.", "No update to speak of")
+    XCTAssertTrue(UnfinishedWork().confirmsRestart(forUpdate: false))
     let chat = LocalChatViewModel(engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
       sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
     let screen = ScreenComposerCoordinator()
@@ -121,10 +123,10 @@ final class AppUpdaterTests: XCTestCase {
     var installs = 0, reopens = 0
     updater.confirmsRestart = { XCTFail("Already agreed to"); return false }
     updater.backendUpdateAvailable(version: "0.10.1")
-    TourRelaunch.restart(updater: updater) { reopens += 1 }
+    AppRelaunch.restart(updater: updater) { reopens += 1 }
     XCTAssertEqual([installs, reopens], [0, 1])
     updater.backendUpdateReady(version: "0.10.1") { installs += 1 }
-    TourRelaunch.restart(updater: updater) { reopens += 1 }
+    AppRelaunch.restart(updater: updater) { reopens += 1 }
     XCTAssertEqual([installs, reopens], [1, 1])
   }
 

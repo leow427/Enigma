@@ -91,12 +91,18 @@ enum MeteredDownloadPrompt {
 struct LocalModelOperationView: View {
   @ObservedObject var chat: LocalChatViewModel
   @ObservedObject var advisor: LocalModelAdvisor
+  /// Closes the sheet once its download is ready.
+  var use: (() -> Void)?
+  /// Whether Return presses **Use it**.
+  var useTakesReturn = false
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       switch chat.modelOperation {
+      case .downloading(let progress) where !settingsStyle:
+        ModelDownloadLine(name: chat.downloadedModelName ?? "The model", progress: progress) { chat.cancelInstallation() }
       case .downloading(let progress):
         HStack(spacing: 12) {
           EnigmaStatusLine(.busy, Self.text(for: progress))
@@ -129,7 +135,28 @@ struct LocalModelOperationView: View {
               .disabled(!chat.canChangeModels)
               .enigmaTestMarker("Start a new list")
           }
-        } else if let notice = chat.benchmarkNotice { note(notice) }
+        } else {
+          if !settingsStyle, let name = Self.readyModel(in: chat) {
+            HStack(spacing: 12) {
+              EnigmaPlaceLine(staysHere: true, text: "\(name) is ready. It answers on this Mac.")
+                .enigmaTestMarker("Model ready")
+              Spacer(minLength: 0)
+              if let use {
+                Button(action: use) {
+                  HStack(spacing: 7) {
+                    Text("Use it")
+                    if useTakesReturn { EnigmaKeycap("↵") }
+                  }
+                }
+                .enigmaAnswerStyle()
+                .keyboardShortcut(useTakesReturn ? .defaultAction : nil)
+                .accessibilityLabel("Use it")
+                .enigmaTestMarker("Use it")
+              }
+            }
+          }
+          if let notice = chat.benchmarkNotice { note(notice) }
+        }
       }
       if let benchmark = advisor.latestBenchmark(for: chat.installedModel), chat.modelOperation == nil {
         VStack(alignment: .leading, spacing: 2) {
@@ -146,6 +173,12 @@ struct LocalModelOperationView: View {
       if let notice = advisor.notice { note(notice) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// The model that just finished installing, while it is the one in use.
+  static func readyModel(in chat: LocalChatViewModel) -> String? {
+    guard chat.modelFailure == nil else { return nil }
+    return chat.downloadedModelName.flatMap { $0 == chat.installedModel?.displayName ? $0 : nil }
   }
 
   static func text(for progress: ModelDownloadProgress) -> String {
@@ -166,10 +199,51 @@ struct LocalModelOperationView: View {
   }
 }
 
+/// A download as a line from Hugging Face to this Mac, filling toward this Mac.
+struct ModelDownloadLine: View {
+  let name: String
+  let progress: ModelDownloadProgress
+  let cancel: () -> Void
+  @Environment(\.enigmaPalette) private var palette
+
+  /// "43% of 4.9 GB", or what it waits for.
+  static func text(for progress: ModelDownloadProgress) -> String {
+    let size = ByteCountFormatter.string(fromByteCount: progress.expectedByteCount, countStyle: .file)
+    let done = "\(Int(progress.fractionCompleted * 100))% of \(size)"
+    if progress.fractionCompleted >= 1 { return "verifying and installing…" }
+    return switch progress.phase {
+    case .downloading: done
+    case .waitingForNetwork: "\(done), waiting to try again…"
+    case .verifying: "\(done), verifying…"
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        EnigmaSmallPlace(staysHere: false, text: "Hugging Face").fixedSize()
+        EnigmaProgressBar(fraction: progress.fractionCompleted, width: nil)
+        EnigmaSmallPlace(staysHere: true, text: "this Mac").fixedSize()
+      }
+      HStack(spacing: 12) {
+        (Text(name).fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
+          + Text(", \(Self.text(for: progress))").foregroundStyle(palette.textSecondary.color))
+          .font(EnigmaTypography.ui(13))
+          .monospacedDigit()
+        Spacer(minLength: 0)
+        Button("Cancel", action: cancel).enigmaButtonStyle(.text)
+      }
+    }
+    .accessibilityElement(children: .contain)
+  }
+}
+
 /// The model sheet: the recommended choices for this Mac and their actions.
 struct LocalModelOnboardingView: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
+  /// Makes questions go to the model chosen here.
+  let useThisMac: () -> Void
   @State private var selectedID: String?
   @Environment(\.enigmaPalette) private var palette
 
@@ -225,7 +299,8 @@ struct LocalModelOnboardingView: View {
       }
       .padding(.horizontal, -10)
       .padding(.top, 4)
-      LocalModelOperationView(chat: chat, advisor: advisor).padding(.top, 12)
+      LocalModelOperationView(chat: chat, advisor: advisor, use: use,
+                              useTakesReturn: selected?.id == chat.installedModel?.id).padding(.top, 12)
       Text("One download includes the model, matching image support and runtime. Every component is verified before installation.")
         .font(EnigmaTypography.ui(12))
         .foregroundStyle(palette.textSecondary.color)
@@ -239,23 +314,26 @@ struct LocalModelOnboardingView: View {
         if let selected {
           let existing = chat.installedModels.first { $0.id == selected.id }
           let installed = existing.map { !selected.model.requiresUpdate($0) } ?? false
-          Button {
-            if installed {
-              chat.selectModel(id: selected.id)
-              advisor.dismissOnboarding()
-            } else {
-              chat.downloadModel(selected.model)
+          // Once a model is ready, its own line has the button for it.
+          if !installed || chat.modelOperation != nil || selected.id != chat.installedModel?.id || LocalModelOperationView.readyModel(in: chat) == nil {
+            Button {
+              if installed {
+                chat.selectModel(id: selected.id)
+                use()
+              } else {
+                chat.downloadModel(selected.model)
+              }
+            } label: {
+              HStack(spacing: 10) {
+                Text(installed ? "Use Model" : "\(existing == nil ? "Download" : "Update") · \(ByteCountFormatter.string(fromByteCount: selected.downloadByteCount, countStyle: .file))")
+                if installed { EnigmaKeycap("↵") }
+              }
             }
-          } label: {
-            HStack(spacing: 10) {
-              Text(installed ? "Use Model" : "\(existing == nil ? "Download" : "Update") · \(ByteCountFormatter.string(fromByteCount: selected.downloadByteCount, countStyle: .file))")
-              if installed { EnigmaKeycap("↵") }
-            }
+            .enigmaButtonStyle(.primary)
+            // Return never starts a download.
+            .keyboardShortcut(installed ? .defaultAction : nil)
+            .disabled(!chat.canChangeModels)
           }
-          .enigmaButtonStyle(.primary)
-          // Return never starts a download.
-          .keyboardShortcut(installed ? .defaultAction : nil)
-          .disabled(!chat.canChangeModels)
         }
       }
       .padding(.top, 16)
@@ -265,5 +343,10 @@ struct LocalModelOnboardingView: View {
     .background(palette.background.color)
     .tint(palette.accent.color)
     .interactiveDismissDisabled(!LocalModelSettingsLogic.canDismissModelSheet(chat: chat))
+  }
+
+  private func use() {
+    useThisMac()
+    advisor.dismissOnboarding()
   }
 }

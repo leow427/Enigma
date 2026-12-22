@@ -30,26 +30,30 @@ struct UnfinishedWork: Equatable {
   var hasUnsentMessage = false
 
   static let title = "Restart to update now?"
+  static let reopenTitle = "Reopen Enigma now?"
 
   /// Nil when nothing would be lost.
-  var warning: String? {
+  var warning: String? { losses.map { $0 + " The update also installs when you quit Enigma." } }
+
+  /// What quitting now would lose, or nil.
+  var losses: String? {
     let losses = [
       isReplying ? "The reply being written will stop." : nil,
       isInstallingModel ? "The model download or install will stop." : nil,
       isTemporaryChat ? "The temporary chat will be gone." : nil,
       hasUnsentMessage ? "The message you haven't sent will be cleared." : nil,
     ].compactMap { $0 }
-    return losses.isEmpty ? nil : (losses + ["The update also installs when you quit Enigma."]).joined(separator: " ")
+    return losses.isEmpty ? nil : losses.joined(separator: " ")
   }
 
   /// Asks only when something would be lost.
-  @MainActor func confirmsRestart() -> Bool {
-    guard let warning else { return true }
+  @MainActor func confirmsRestart(forUpdate: Bool = true) -> Bool {
+    guard let warning = forUpdate ? warning : losses else { return true }
     NSApp.activate()
     let alert = NSAlert()
-    alert.messageText = Self.title
+    alert.messageText = forUpdate ? Self.title : Self.reopenTitle
     alert.informativeText = warning
-    alert.addButton(withTitle: "Restart")
+    alert.addButton(withTitle: forUpdate ? "Restart" : "Reopen")
     alert.addButton(withTitle: "Later").keyEquivalent = "\u{1b}"
     return alert.runModal() == .alertFirstButtonReturn
   }

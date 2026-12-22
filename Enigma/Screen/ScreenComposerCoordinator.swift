@@ -13,8 +13,11 @@ final class ScreenComposerCoordinator: ObservableObject {
   @Published private(set) var isCapturing = false
   @Published private(set) var isReading = false
   var isBusy: Bool { isCapturing || isReading }
-  @Published var error: String?
-  @Published private(set) var needsScreenRecordingSettings = false
+  @Published var error: String? {
+    didSet { permissionProblem = nil }
+  }
+  /// `error` is about Screen Recording, which the last capture lacked or can't use until Enigma reopens.
+  @Published private(set) var permissionProblem: ScreenCaptureError?
   private let captureService: any ScreenCapturing
   private let ocrService: any ScreenOCRReading
   private var revision = UUID()
@@ -43,7 +46,6 @@ final class ScreenComposerCoordinator: ObservableObject {
     revision = operation
     isCapturing = true
     error = nil
-    needsScreenRecordingSettings = false
     defer { isCapturing = false; isReading = false }
     do {
       guard let image = try await captureRegion(desktop: desktop) else { return nil }
@@ -62,13 +64,10 @@ final class ScreenComposerCoordinator: ObservableObject {
     } catch is CancellationError {
       return nil
     } catch {
-      if let captureError = error as? ScreenCaptureError {
-        switch captureError {
-        case .permissionDenied, .restartRequired: needsScreenRecordingSettings = true
-        default: break
-        }
-      }
       self.error = error.localizedDescription
+      if let captureError = error as? ScreenCaptureError, [.permissionDenied, .restartRequired].contains(captureError) {
+        permissionProblem = captureError
+      }
       return nil
     }
   }
@@ -88,7 +87,6 @@ final class ScreenComposerCoordinator: ObservableObject {
     let operation = UUID()
     revision = operation
     error = nil
-    needsScreenRecordingSettings = false
     isReading = true
     defer { isReading = false }
     do {
@@ -173,7 +171,6 @@ final class ScreenComposerCoordinator: ObservableObject {
     revision = UUID()
     attachment = nil
     error = nil
-    needsScreenRecordingSettings = false
   }
 
   /// Text and a screenshot taken out of the composer, in memory only.

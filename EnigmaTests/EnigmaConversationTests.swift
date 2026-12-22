@@ -1734,11 +1734,11 @@ final class EnigmaConversationTests: XCTestCase {
   func testScreenCardsCallTheSameActions() async throws {
     let attachment = try ScreenAttachment(image: Self.sampleImage(), source: .fullDesktop)
     var calls: [String] = []
-    let card = CardHost(ScreenAttachmentCard(attachment: attachment, isBusy: false,
+    let card = CardHost(ScreenAttachmentCard(attachment: attachment, place: .init(staysHere: false, text: "goes to ChatGPT when you send"), isBusy: false,
       remove: { calls.append("remove") }, retake: { calls.append("retake") }), test: self)
     try await clickTestControl("Retake", in: card.view)
     try await clickTestControl("Remove", in: card.view)
-    let busy = CardHost(ScreenAttachmentCard(attachment: attachment, isBusy: true,
+    let busy = CardHost(ScreenAttachmentCard(attachment: attachment, place: .init(staysHere: false, text: "goes to ChatGPT when you send"), isBusy: true,
       remove: { calls.append("busy remove") }, retake: { calls.append("busy retake") }), test: self)
     try await clickTestControl("Remove", in: busy.view)
 
@@ -1748,15 +1748,20 @@ final class EnigmaConversationTests: XCTestCase {
     try await clickTestControl("Keep Screenshots Local", in: sheet.view)
     try await clickTestControl("Allow & Send", in: sheet.view)
 
-    let off = CardHost(ScreenUploadsOffCard(review: { calls.append("review") }, openSettings: { calls.append("settings") }),
+    let off = CardHost(ScreenUploadsOffCard(recipient: "ChatGPT", review: { calls.append("review") }, openSettings: { calls.append("settings") }),
                        test: self)
-    try await clickTestControl("Review screenshot permission…", in: off.view)
-    try await clickTestControl("Open Screen Settings", in: off.view)
-    let error = CardHost(ScreenErrorCard(error: "Screen Recording is off.", needsScreenRecordingSettings: true) {
+    try await clickTestControl("Review permission…", in: off.view)
+    try await clickTestControl("Screen Settings", in: off.view)
+    let error = CardHost(ScreenErrorCard(error: "Screen Recording is off.", permission: .permissionDenied) {
       calls.append("recording")
-    }, test: self)
+    } reopen: {}, test: self)
     try await clickTestControl("Open Screen Recording Settings…", in: error.view)
-    XCTAssertEqual(calls, ["retake", "remove", "decline", "allow", "review", "settings", "recording"])
+    // On already: only reopening helps.
+    let reopen = CardHost(ScreenErrorCard(error: "Reopen it.", permission: .restartRequired) { calls.append("wrong") } reopen: {
+      calls.append("reopen")
+    }, test: self)
+    try await clickTestControl("Reopen Enigma", in: reopen.view)
+    XCTAssertEqual(calls, ["retake", "remove", "decline", "allow", "review", "settings", "recording", "reopen"])
   }
 
   @MainActor
@@ -1795,6 +1800,8 @@ final class EnigmaConversationTests: XCTestCase {
     }, test: self)
     try await clickTestControl("Use Codex", in: card.view)
     XCTAssertEqual(codex, 1)
+    let marker = { Host.marker($0, in: card.view) }
+    XCTAssertNotNil(marker("Place stays on this Mac"), "Nothing goes without Codex")
     try await clickTestControl("Review file changes", in: card.view)
     try await waitForUI("the review", in: card.view) { files.review != nil }
     XCTAssertEqual(files.review?.id, files.visibleChanges.first?.id)
@@ -1962,13 +1969,18 @@ final class EnigmaConversationTests: XCTestCase {
       .padding(24)
       .frame(width: 600, alignment: .topLeading)
     }
-    try EnigmaSnapshot.save("cards-screen-and-files", size: CGSize(width: 600, height: 460)) {
+    try EnigmaSnapshot.save("cards-screen-and-files", size: CGSize(width: 600, height: 900)) {
       VStack(alignment: .trailing, spacing: 12) {
-        ScreenAttachmentCard(attachment: attachment, isBusy: false, remove: {}, retake: {})
-        ScreenUploadsOffCard(review: {}, openSettings: {})
-        ScreenErrorCard(error: "Screen Recording is off for Enigma.", needsScreenRecordingSettings: true) {}
+        ScreenAttachmentCard(attachment: attachment, place: .init(staysHere: false, text: "goes to ChatGPT when you send"), isBusy: false, remove: {}, retake: {})
+        ScreenUploadsOffCard(recipient: "ChatGPT", review: {}, openSettings: {})
+        ScreenErrorCard(error: ScreenCaptureError.permissionDenied.localizedDescription, permission: .permissionDenied) {} reopen: {}
         FileAttachmentCard(files: files, access: .readWrite, isCloud: false, isBusy: false) {}
+        FileAttachmentCard(files: files, access: .readWrite, isCloud: true, isBusy: false) {}
         FileChangeSummary(files: files, isBusy: false)
+        TourInvite { _ in }
+        PermissionsAgainCard(permissions: [.accessibility, .screenRecording], openPermissions: {}, dismiss: {})
+        ModelDownloadLine(name: "Fixture 8B", progress: ModelDownloadProgress(receivedByteCount: 2_107_000_000,
+                                                                             expectedByteCount: 4_900_000_000)) {}
       }
       .padding(24)
       .frame(width: 600, alignment: .topLeading)
@@ -2198,7 +2210,6 @@ private final class CardHost {
       .frame(width: size.width, height: size.height, alignment: .top)
       .enigmaMenuHost()
       .environment(\.enigmaTestMarker, marker)
-      .environment(\.screenControlMarker, marker)
       .enigmaTheme(.paper)
       .transaction { $0.disablesAnimations = true })
     window = ConversationKeyableWindow(contentRect: NSRect(origin: .zero, size: size),

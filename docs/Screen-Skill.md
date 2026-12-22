@@ -20,9 +20,9 @@ type a question. Commands can go anywhere in the message and combine with
 `/screen /translate to Spanish`. Commands inside quotes or backticks stay literal
 text. See [Slash commands](Slash-Commands.md).
 
-The attached capture appears as a card with a thumbnail, its scope (**Full desktop ·
-All displays** or **Screen region**), a status line (`Attached · Reading text…`, then
-`Local OCR` or `Vision`), and two buttons:
+The attached capture appears as one row: a thumbnail, what it shows, where it would
+go on the mode picked now, and two buttons. `●` means it stays on this Mac; `○` names
+the provider that gets the picture, or only its text, when you send.
 
 - **Retake** captures again, using the same kind of capture.
 - **Remove** drops the image and its text from the next request. Your typed
@@ -130,9 +130,10 @@ before anything is added to the chat, and your draft and screenshot are kept.
 
 Captures need macOS **Screen Recording** permission. Enigma checks it before
 hiding anything. If it's missing, macOS asks; if access is still not available, a
-card explains what to do and offers **Open Screen Recording Settings…**. After
-granting access you may need to quit and reopen Enigma, and the card says so.
-Your draft is kept in every case.
+card explains what to do and offers to open that page of System Settings. After
+granting access Enigma may need to reopen; the card then has **Reopen Enigma**,
+which asks first if that would lose an unsent message, a reply or a download.
+Until you reopen it, your draft stays where it is.
 
 The permission's status and an **Open Settings…** button are also in
 **Settings → Permissions** and on the welcome tour's permissions stop. See
@@ -148,9 +149,8 @@ ends or is cancelled.
 Uploading screenshots to a cloud model is off by default. The first time a request
 needs to send an image to a cloud model, Enigma shows a sheet before anything is sent:
 
-- Its title names the scope and the provider, such as
-  **Send full desktop to Anthropic?**, **Send selected region to OpenAI?** or
-  **Send attached image to Gemini?**
+- It asks **Send this picture to Anthropic?**, with the provider's name, and says what
+  the picture is: all your displays, part of your screen, or an image you attached.
 - It previews the whole captured image.
 - It explains that the choice applies to future region and full-desktop
   screenshots and attached images, to whichever cloud provider you select in Auto or Cloud, not only to
@@ -163,8 +163,8 @@ If you replace the screenshot, change the cloud provider or switch to Local mode
 while the sheet is open, your answer saves nothing and sends nothing.
 
 Once you've declined, a request that needs a cloud upload shows a
-**Screenshot uploads are off** card with **Review screenshot permission…** (the
-sheet again) and **Open Screen Settings**. The setting itself is
+card that says so, with **Review permission…** (the sheet again) and
+**Screen Settings**. The setting itself is
 **Allow screenshots to be sent to cloud models** in **Settings → Screen**. It's checked again before every image is sent,
 including after a web search, and turning it off stops a cloud reply that is
 using an image.

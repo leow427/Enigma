@@ -50,14 +50,11 @@ struct EnigmaAskCard<Details: View>: View {
   /// More about the question, under its subject.
   @ViewBuilder var details: Details
   @State private var isNarrow = false
-  /// Whether allowing counts yet: the second half of a double-click must not answer.
-  @State private var isAwake = CardOpening.standardDelay == .zero
   @AccessibilityFocusState private var isRead: Bool
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// Under this width the lower half moves out under the character.
-  static var narrowWidth: CGFloat { 372 }
+  nonisolated static var narrowWidth: CGFloat { 372 }
   static var padding: CGFloat { 14 }
 
   var body: some View {
@@ -88,7 +85,7 @@ struct EnigmaAskCard<Details: View>: View {
             .foregroundStyle(palette.textSecondary.color)
             .frame(maxWidth: 420, alignment: .leading)
         }
-        answerRow.frame(maxWidth: .infinity, alignment: .trailing)
+        EnigmaAnswerRow(answers: answers).frame(maxWidth: .infinity, alignment: .trailing)
       }
       .padding(.leading, isNarrow ? Self.padding : edge)
     }
@@ -105,16 +102,20 @@ struct EnigmaAskCard<Details: View>: View {
     .accessibilityLabel("Enigma asks")
     // The panel takes Escape before a button's own shortcut could.
     .enigmaDismissesOnEscape(isQuestion: true) { answers.first { $0.kind == .safe }?.action() }
-    .task {
-      isRead = true
-      guard !isAwake else { return }
-      try? await Task.sleep(for: CardOpening.standardDelay)
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { isAwake = true }
-    }
+    .task { isRead = true }
   }
+}
 
-  /// In one row, or with the last answer under the others where they don't fit.
-  @ViewBuilder private var answerRow: some View {
+/// A card's answers in one row, or with the last under the others where they don't fit. Allowing wakes
+/// after half a second, and none is the button Return presses.
+struct EnigmaAnswerRow: View {
+  let answers: [EnigmaAnswer]
+  /// Whether allowing counts yet: the second half of a double-click must not answer.
+  @State private var isAwake = CardOpening.standardDelay == .zero
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
     ViewThatFits(in: .horizontal) {
       HStack(spacing: 7) { ForEach(answers) { button($0) } }
       VStack(alignment: .trailing, spacing: 7) {
@@ -122,6 +123,11 @@ struct EnigmaAskCard<Details: View>: View {
         if let last = answers.last { button(last) }
       }
       VStack(alignment: .trailing, spacing: 7) { ForEach(answers) { button($0) } }
+    }
+    .task {
+      guard !isAwake else { return }
+      try? await Task.sleep(for: CardOpening.standardDelay)
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { isAwake = true }
     }
   }
 
@@ -169,6 +175,102 @@ struct EnigmaPlaceLine: View {
   }
 }
 
+/// `EnigmaPlaceLine` in a row, beside what it is about.
+struct EnigmaSmallPlace: View {
+  let staysHere: Bool
+  let text: String
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    let route: ComposerRouteIndicator = staysHere ? .local : .cloud
+    HStack(alignment: .firstTextBaseline, spacing: 5) {
+      Text(route.glyph)
+        .font(EnigmaTypography.mono(11, weight: .semibold))
+        .foregroundStyle(route.color(in: palette).color)
+        .accessibilityHidden(true)
+      Text(text)
+        .font(EnigmaTypography.ui(12))
+        .foregroundStyle(palette.textSecondary.color)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .enigmaTestMarker("Place \(text)")
+  }
+}
+
+/// A card about something macOS or a setting decides: it says what that sends, and the character
+/// isn't on it.
+struct EnigmaPlainCard<Buttons: View>: View {
+  let title: String
+  let place: String
+  var note: String?
+  @ViewBuilder let buttons: Buttons
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(title)
+          .font(EnigmaTypography.ui(14, weight: .semibold))
+          .foregroundStyle(palette.textPrimary.color)
+          .accessibilityAddTraits(.isHeader)
+          .enigmaTestMarker(title)
+        EnigmaPlaceLine(staysHere: true, text: place)
+      }
+      if let note {
+        Text(note)
+          .font(EnigmaTypography.ui(12.5))
+          .foregroundStyle(palette.textSecondary.color)
+          .frame(maxWidth: 480, alignment: .leading)
+      }
+      HStack(spacing: 8) { buttons }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .enigmaCard()
+    .accessibilityElement(children: .contain)
+  }
+}
+
+/// An offer on the empty page, with two answers of equal weight. The character is already on the page.
+struct EnigmaOfferCard: View {
+  let title: String
+  var text: String?
+  /// What accepting sends, on this Mac's line.
+  var place: String?
+  let answers: [EnigmaAnswer]
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .center, spacing: 14) {
+        words
+        Spacer(minLength: 0)
+        EnigmaAnswerRow(answers: answers).fixedSize()
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        words
+        EnigmaAnswerRow(answers: answers).frame(maxWidth: .infinity, alignment: .trailing)
+      }
+    }
+    .enigmaCard()
+    .frame(maxWidth: 560)
+    .accessibilityElement(children: .contain)
+  }
+
+  private var words: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(title)
+        .font(EnigmaTypography.ui(14, weight: .semibold))
+        .foregroundStyle(palette.textPrimary.color)
+        .accessibilityAddTraits(.isHeader)
+      if let text {
+        Text(text).font(EnigmaTypography.ui(12.5)).foregroundStyle(palette.textSecondary.color)
+      }
+      if let place { EnigmaSmallPlace(staysHere: true, text: place) }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
 /// Words a model or a person wrote, apart from Enigma's own. It scrolls past `height`.
 private struct EnigmaAskBox: View {
   let box: EnigmaAsk.Box
@@ -176,7 +278,7 @@ private struct EnigmaAskBox: View {
   @State private var isCut = false
   @Environment(\.enigmaPalette) private var palette
 
-  private static let height: CGFloat = 128
+  nonisolated private static let height: CGFloat = 128
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)

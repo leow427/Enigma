@@ -889,7 +889,7 @@ final class ScreenViewTests: XCTestCase {
 
   private func renderPanel(_ view: NSView, state: String) async throws {
     let expected = switch state {
-    case "attached": ["screen region", "what is the answer"]
+    case "attached": ["part of your screen", "what is the answer"]
     case "loading": ["thinking", "what is the answer"]
     case "reply": ["the answer is", "generating response"]
     default: ["the answer is", "local ocr"]
@@ -947,10 +947,10 @@ final class ScreenViewTests: XCTestCase {
       XCTAssertEqual(fixture.screen.attachment?.source, command == "/screen" ? .fullDesktop : .screenRegion)
       let originalID = try XCTUnwrap(fixture.screen.attachment?.id)
       let text = try screenshotText(in: fixture.view, name: "compact-\(command.dropFirst())")
-      XCTAssertTrue(text.contains(command == "/screen" ? "all displays" : "screen region"), text)
-      XCTAssertTrue(text.contains("attached"), text)
+      XCTAssertTrue(text.contains(command == "/screen" ? "all your displays" : "part of your screen"), text)
+      XCTAssertTrue(text.contains("only its text goes to"), text)
       XCTAssertTrue(text.contains("retake"), text)
-      XCTAssertTrue(text.contains("remove"), text)
+      XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Remove", in: fixture.view))
       let editor = try composerField(in: fixture.view)
       XCTAssertTrue(fixture.view.bounds.contains(fixture.view.convert(editor.bounds, from: editor)))
 
@@ -1009,23 +1009,41 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertNotNil(attachedID)
   }
 
+  /// The picture's row may only say it stays when nothing of it, its text included, could go.
+  func testAnAttachedPictureSaysWhereItGoes() {
+    func place(_ mode: ChatMode, local: Bool = true, to recipient: String? = "OpenAI", pictures: Bool = true) -> ScreenAttachmentPlace {
+      .make(mode: mode, hasLocalModel: local, recipient: recipient, sendsPictures: pictures)
+    }
+    let here = ScreenAttachmentPlace(staysHere: true, text: "stays on this Mac")
+    XCTAssertEqual(place(.local), here)
+    XCTAssertEqual(place(.auto, to: nil), here)
+    XCTAssertEqual(place(.cloud), .init(staysHere: false, text: "goes to OpenAI when you send"))
+    XCTAssertEqual(place(.cloud, pictures: false), .init(staysHere: false, text: "only its text goes to OpenAI when you send"))
+    XCTAssertEqual(place(.auto), .init(staysHere: false, text: "may go to OpenAI when you send"))
+    XCTAssertEqual(place(.auto, local: false), .init(staysHere: false, text: "goes to OpenAI when you send"))
+    XCTAssertEqual(place(.auto, pictures: false), .init(staysHere: false, text: "only its text may go to OpenAI when you send"))
+  }
+
   func testAttachedImageLabelsNameTheImageAndTheCardHasNoRetake() async throws {
     let image = try XCTUnwrap(NSImage(data: try ScreenCaptureTests.png()))
     let attached = try ScreenAttachment(image: image, source: .attachedImage)
     XCTAssertEqual(attached.source.label, "Attached image")
     let consent = ScreenUploadConsent(attachment: attached, provider: .gemini)
-    XCTAssertEqual(consent.title, "Send attached image to Gemini?")
-    XCTAssertTrue(consent.explanation.hasPrefix("This image will be sent to Gemini for image analysis"), consent.explanation)
-    XCTAssertFalse(consent.explanation.contains("captures"), consent.explanation)
+    XCTAssertEqual(consent.title, "Send this picture to Gemini?")
+    XCTAssertEqual(consent.scope, "an image you attached")
+    XCTAssertEqual(consent.explanation, "Gemini will see this picture, under its own data policy.")
     XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("and attached images"))
     XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("Settings → Screen"), "Where the switch is")
     let region = ScreenUploadConsent(attachment: try ScreenAttachment(image: image, source: .screenRegion), provider: .gemini)
-    XCTAssertEqual(region.title, "Send selected region to Gemini?")
+    XCTAssertEqual(region.scope, "part of your screen")
+    let free = ScreenUploadConsent(attachment: attached, provider: .free)
+    XCTAssertTrue(free.explanation.hasSuffix("On the free tier, Google may use it to improve its products."))
 
     for source in [ScreenAttachment.Source.attachedImage, .screenRegion] {
-      let card = ScreenAttachmentCard(attachment: try ScreenAttachment(image: image, source: source), isBusy: false,
+      let card = ScreenAttachmentCard(attachment: try ScreenAttachment(image: image, source: source),
+        place: .init(staysHere: true, text: "stays on this Mac"), isBusy: false,
         remove: {}, retake: {})
-        .environment(\.screenControlMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
+        .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
       let view = NSHostingView(rootView: card.frame(width: 480))
       view.frame = NSRect(x: 0, y: 0, width: 480, height: 90)
       view.layoutSubtreeIfNeeded()
@@ -1048,11 +1066,11 @@ final class ScreenViewTests: XCTestCase {
       await settleScreenshotView(sheet)
       XCTAssertEqual(sheet.window?.sharingType, .none as NSWindow.SharingType)
       let text = try screenshotText(in: sheet, name: "consent-\(command.dropFirst())")
-      let scope = command == "/screen" ? "the full desktop, including all displays" : "the selected region"
       for words in [
-        command == "/screen" ? "Send full desktop to Gemini?" : "Send selected region to Anthropic?",
-        "This image captures \(scope). It will be sent to \(provider.recipientName) for image analysis, under that provider’s data policies.",
-        ScreenSettings.savedPermissionExplanation, ScreenSettings.ocrExplanation,
+        "Send this picture to \(provider.recipientName)?", command == "/screen" ? "all your displays" : "part of your screen",
+        command == "/screen" ? "Gemini will see this picture of all your displays, under its own data policy."
+          : "Anthropic will see this picture, under its own data policy.",
+        ScreenUploadConsent.lasts, ScreenUploadConsent.otherModes,
       ] {
         XCTAssertNotNil(EnigmaMainWindowTests.Host.marker(words, in: sheet), words)
       }
@@ -1073,6 +1091,11 @@ final class ScreenViewTests: XCTestCase {
       XCTAssertEqual(fixture.screen.attachment?.routingDecision, .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage))
       XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
       XCTAssertNil(fixture.window.attachedSheet)
+      let isOff = { EnigmaMainWindowTests.Host.marker("Screenshot uploads are off", in: fixture.view) != nil }
+      try await waitForUI("the card that says uploads are off", in: fixture.view) { isOff() }
+      // Turned on in Settings meanwhile: the picture would go now.
+      fixture.settings.allowCloudScreenshots = true
+      try await waitForUI("no card once uploads are on", in: fixture.view) { !isOff() && fixture.screen.error == nil }
     }
   }
 
@@ -1084,7 +1107,7 @@ final class ScreenViewTests: XCTestCase {
     try await waitForScreenshotState { fixture.window.attachedSheet != nil }
     let sheet = try XCTUnwrap(fixture.window.attachedSheet?.contentView)
     await settleScreenshotView(sheet)
-    XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Send full desktop to OpenAI?", in: sheet))
+    XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Send this picture to OpenAI?", in: sheet))
     try await pressScreenshotControl("Allow & Send", in: sheet)
     try await waitForScreenshotState { fixture.cloudProvider.requests.count == 1 && !fixture.chat.isBusy }
     XCTAssertTrue(fixture.settings.allowCloudScreenshots)
@@ -1141,10 +1164,10 @@ final class ScreenViewTests: XCTestCase {
     await settleScreenshotView(sheet)
     XCTAssertEqual(sheet.window?.sharingType, .none as NSWindow.SharingType)
     let text = try screenshotText(in: sheet)
-    XCTAssertTrue(text.contains("send full desktop to"), text)
-    XCTAssertTrue(text.contains("captures the full desktop, including all displays"), text)
-    XCTAssertTrue(text.contains("future region and full-desktop screenshots"), text)
-    XCTAssertTrue(text.contains("without uploading an image"), text)
+    XCTAssertTrue(text.contains("send this picture to gemini"), text)
+    XCTAssertTrue(text.contains("will see this picture of all your displays"), text)
+    XCTAssertTrue(text.contains("won't ask again for screenshots or attached images, with any cloud provider"), text)
+    XCTAssertTrue(text.contains("may be sent even if the image isn't"), text)
     XCTAssertTrue(text.contains("keep screenshots local") && text.contains("allow & send"), text)
     XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
     let attachmentID = fixture.screen.attachment?.id
@@ -1364,7 +1387,7 @@ final class ScreenViewTests: XCTestCase {
     fixture.capture.denied = true
     try await editScreenshotComposer("/screen What color is this?", in: fixture)
     try submitComposer(in: fixture.view)
-    try await waitForScreenshotState { fixture.screen.needsScreenRecordingSettings && !fixture.screen.isBusy }
+    try await waitForScreenshotState { fixture.screen.permissionProblem != nil && !fixture.screen.isBusy }
     XCTAssertTrue(fixture.controller.isSelectionComposer)
     XCTAssertTrue(fixture.window.isVisible)
     XCTAssertNil(fixture.screen.attachment)
@@ -1398,7 +1421,7 @@ final class ScreenViewTests: XCTestCase {
         } && EnigmaMainWindowTests.Host.marker("Compact panel", in: fixture.view) != nil
       }
       let text = try screenshotText(in: fixture.view, name: "new-compact-\(command.dropFirst())")
-      XCTAssertTrue(text.contains("attached"), text)
+      XCTAssertTrue(text.contains("only its text goes to"), text)
       XCTAssertTrue(text.contains("selected passage fixture"), text)
       let editor = try composerField(in: fixture.view)
       XCTAssertTrue(fixture.view.bounds.contains(fixture.view.convert(editor.bounds, from: editor)))
@@ -1437,10 +1460,10 @@ final class ScreenViewTests: XCTestCase {
     await settleScreenshotView(sheet)
     XCTAssertEqual(sheet.window?.sharingType, .none as NSWindow.SharingType)
     let text = try screenshotText(in: sheet)
-    XCTAssertTrue(text.contains("send selected region to"), text)
-    XCTAssertTrue(text.contains("captures the selected region"), text)
-    XCTAssertTrue(text.contains("future region and full-desktop screenshots"), text)
-    XCTAssertTrue(text.contains("without uploading an image"), text)
+    XCTAssertTrue(text.contains("send this picture to anthropic"), text)
+    XCTAssertTrue(text.contains("part of your screen"), text)
+    XCTAssertTrue(text.contains("won't ask again for screenshots or attached images, with any cloud provider"), text)
+    XCTAssertTrue(text.contains("may be sent even if the image isn't"), text)
     XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
     let attachmentID = fixture.screen.attachment?.id
     try await pressScreenshotControl("Keep Screenshots Local", in: sheet)
@@ -1467,7 +1490,7 @@ final class ScreenViewTests: XCTestCase {
     fixture.capture.denied = true
     try await editScreenshotComposer("/screen What color is this?", in: fixture)
     try submitComposer(in: fixture.view)
-    try await waitForScreenshotState { fixture.screen.needsScreenRecordingSettings && !fixture.screen.isBusy }
+    try await waitForScreenshotState { fixture.screen.permissionProblem != nil && !fixture.screen.isBusy }
     XCTAssertTrue(fixture.controller.isSelectionComposer)
     XCTAssertTrue(fixture.window.isVisible)
     XCTAssertNil(fixture.screen.attachment)
@@ -1599,7 +1622,6 @@ final class ScreenViewTests: XCTestCase {
       localChat: chat, screen: screen, screenSettings: settings, modelAdvisor: advisor, searchSettings: search,
       startPreferences: StartPreferences(defaults: defaults), welcomeSetup: WelcomeSetup(defaults: defaults),
       appearance: EnigmaAppearancePreference(defaults: defaults))
-      .environment(\.screenControlMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
       .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
       .transaction { $0.disablesAnimations = true })
     let sizes = PanelSizeStore(defaults: defaults)

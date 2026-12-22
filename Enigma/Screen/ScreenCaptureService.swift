@@ -17,9 +17,9 @@ enum ScreenCaptureError: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .permissionDenied:
-      "macOS is not granting Screen Recording to this copy of Enigma. If Enigma is already enabled in System Settings, remove that stale entry, add the currently running app, then quit and reopen Enigma. Your draft has been kept."
+      "Enigma can't see your screen without it. Turn on Enigma in System Settings, then quit and reopen Enigma. If it is already on, remove it and add it again. Copy an unsent message first."
     case .restartRequired:
-      "Screen Recording permission was granted. Quit and reopen Enigma to make screenshot pixels available, then try again. Your draft has been kept."
+      "Screen Recording is on, but macOS lets Enigma use it only after it reopens. Copy an unsent message first."
     case .invalidImage: "The screenshot could not be read. Please retake it."
     case .alreadyCapturing: "Finish the current screen selection first."
     case .unreadableImage: "This image couldn't be read. Try a PNG, JPEG or HEIC image."

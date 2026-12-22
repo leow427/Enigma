@@ -130,7 +130,7 @@ System Settings and come back to the same stop.
 - A fresh install shows setup on first launch.
 - An existing install with a local model, or one that had dismissed the older
   model onboarding, is marked as set up and doesn't see it. Instead, the empty
-  chat shows **See what Enigma can do** once, with **Take the tour** and
+  chat shows **See what Enigma can do?** once, with **Take the tour** and
   **Not now**; either answer retires it.
 - Quitting partway through resumes at the same step next time. Installation and
   account status are read from their own stores, so an interrupted model
@@ -214,7 +214,7 @@ Rarely needed settings are under a page's **› Advanced**.
 - **After an update from a differently signed copy** (anything before 0.13,
   which wasn't signed with a Developer ID): on the first launch, for someone
   who used Enigma before, the permissions that aren't working are cleared
-  once, and the empty page asks to turn them on again. Working permissions,
+  once, and a card on the empty page asks **Turn these on again?** Working permissions,
   new installs and debug builds are never touched; the signer is saved
   (`permissions.signer.v1`) so it never runs twice.
 - **Approvals:** everything you've answered with **Always**, each with where

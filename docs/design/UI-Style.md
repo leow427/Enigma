@@ -126,7 +126,13 @@ glyph is Stop, on the solid Send button.
   status line only when the route is missing something or a model is being set up,
   the Auto / Local / Cloud text
   control, the composer, and the slash commands as monospace example lines.
-  On short windows the examples drop first, then the character.
+  On short windows the examples drop first, then the character. With nothing
+  set up, the greeting moves above the character, which stands on the card that
+  asks where to think (`EnigmaSetupCard`); its two choices weigh the same.
+- **Plain cards.** Things that inform or offer, rather than ask for consent, use
+  `EnigmaPlainCard` or `EnigmaOfferCard`: a title, one `●`/`○` line, and
+  answers of equal weight, without the character. Attachments are single rows
+  with the same marks (`EnigmaSmallPlace`).
 - **Composer.** One rounded opaque `surface` box with the message field,
   Attach and `/` on the left, a monospace `● local` or `○ cloud` indicator,
   chips for any commands recognized from the wording, the context ring once
