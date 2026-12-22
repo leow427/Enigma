@@ -76,6 +76,11 @@ final class MessagesCoordinator: ObservableObject {
 
   func report(_ message: String) { issue = MessagesIssue(message: message, pane: nil) }
 
+  /// Takes back a hint about the draft once it no longer applies. Any other problem stays.
+  func withdraw(_ hints: Set<String>) {
+    if let issue, issue.pane == nil, hints.contains(issue.message) { self.issue = nil }
+  }
+
   func openPrivacySettings(_ pane: MessagesPrivacyPane) {
     NSWorkspace.shared.open(pane.url)
   }

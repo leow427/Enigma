@@ -215,6 +215,7 @@ struct EnigmaRouteStatusLine: View {
         Button(title) { performAction(action) }
           .enigmaButtonStyle(.text)
           .disabled(!isActionEnabled)
+          .enigmaTestMarker(title)
       }
     }
   }

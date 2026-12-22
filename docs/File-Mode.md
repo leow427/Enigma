@@ -22,7 +22,8 @@ same. A single image file goes to the image attachment instead (see
 images at once, all go to File Mode as files, with the note "The images were
 attached to File Mode as files." A typed or pasted path is just text: it never
 grants file access. Drops are refused while a reply runs, a screenshot is being
-read, or the picker is open.
+read, or the picker is open: the pointer shows no copy badge, and a paste says
+"Wait for Enigma to finish before attaching."
 
 A card above the composer lists each attachment with its access, **read & edit**
 or **read only**, and an **×** to remove it. Removing the last one returns to

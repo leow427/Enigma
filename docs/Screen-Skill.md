@@ -254,7 +254,7 @@ Recording rows used in Settings and the welcome setup.
 - Search queries derived from a screenshot may contain on-screen details.
 - Exclusion from screen sharing is best effort, as described above.
 - One image per message. Drops and image pastes are refused while a reply runs, an
-  image is being read, or File Mode is busy.
+  image is being read, or File Mode is busy; a refused paste says so.
 
 ## Tests
 
