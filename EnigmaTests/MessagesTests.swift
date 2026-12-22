@@ -281,6 +281,82 @@ final class MessagesDatabaseTests: XCTestCase {
   }
 }
 
+final class MessagesHandleTests: XCTestCase {
+  /// The same number as Messages stores it and as people write it, with the Mac's calling code.
+  func testOneNumberWrittenTwoWaysMatches() {
+    let same: [(home: String?, handle: String, written: String)] = [
+      ("33", "+33612345678", "06 12 34 56 78"), ("33", "+33612345678", "33612345678"),
+      ("1", "+33612345678", "0033 6 12 34 56 78"), ("1", "+33612345678", "011 33 6 12 34 56 78"),
+      ("34", "+34612345678", "612 345 678"), ("61", "+61412345678", "0412 345 678"),
+      ("64", "+64211234567", "021 123 4567"), ("47", "+4791234567", "912 34 567"),
+      ("45", "+4520123456", "20 12 34 56"), ("46", "+46701234567", "070-123 45 67"),
+      ("358", "+358401234567", "040 1234567"), ("65", "+6591234567", "9123 4567"),
+      ("852", "+85291234567", "9123 4567"), ("44", "+447700900123", "07700 900123"),
+      ("44", "+447700900123", "+44 (0)7700 900123"), ("49", "+4915123456789", "0151 23456789"),
+      ("39", "+393331234567", "333 123 4567"), ("39", "+390612345678", "06 1234 5678"),
+      ("1", "+15551234567", "(555) 123-4567"), ("1", "+15551234567", "1-555-123-4567"),
+      ("1", "+15551234567", "+1 (555) 123-4567 x89"), ("1", "+15551234567", "555-123-4567 ext. 89"),
+      ("91", "+919812345678", "98123 45678"), ("91", "+919123456789", "9123456789"),
+      ("91", "+919812345678", "91 98123 45678"), ("31", "+31612345678", "06-12345678"),
+      ("41", "+41791234567", "079 123 45 67"), ("43", "+436641234567", "0664 1234567"),
+      ("48", "+48501234567", "501 234 567"), ("353", "+353851234567", "085 123 4567"),
+      ("36", "+36201234567", "06 20 123 4567"), ("7", "+79161234567", "8 916 123-45-67"),
+      ("81", "+819012345678", "090-1234-5678"), ("82", "+821012345678", "010-1234-5678"),
+      ("86", "+8613812345678", "138 1234 5678"), ("55", "+5511912345678", "(11) 91234-5678"),
+      ("55", "+5555991234567", "(55) 99123-4567"), ("55", "+551132211234", "55 11 3221-1234"),
+      ("52", "+5215512345678", "55 1234 5678"), ("54", "+5491112345678", "+54 11 1234-5678"),
+      ("972", "+972501234567", "050-123-4567"), ("90", "+905321234567", "0532 123 45 67"),
+      (nil, "+33612345678", "+33 6 12 34 56 78"), (nil, "0612345678", "06 12 34 56 78"),
+      ("1", "22395", "223-95"), ("1", "Ann@Example.com", " ann@example.com"), ("1", "Club2", "club2"),
+      ("1", "+15551234567", "\u{202A}+1 555 123 4567\u{202C}"),
+    ]
+    for (home, handle, written) in same {
+      XCTAssertEqual(MessagesHandle.key(handle, home: home), MessagesHandle.key(written, home: home), "\(written) in \(home ?? "nowhere")")
+    }
+  }
+
+  func testDifferentNumbersNeverMatch() {
+    let different: [(home: String?, String, String)] = [
+      ("1", "(212) 555-1234", "(312) 555-1234"), ("1", "555-1234", "+12125551234"), ("1", "555-1234", "+3545551234"),
+      ("1", "+12125551234", "+522125551234"), ("1", "+19812345678", "+919812345678"),
+      ("1", "(981) 234-5678", "+919812345678"), ("1", "(333) 123-4567", "+393331234567"),
+      ("1", "(770) 090-0123", "+447700900123"), ("34", "612 345 678", "+33612345678"),
+      ("47", "912 34 567", "+6591234567"), ("65", "9123 4567", "+85291234567"), ("47", "912 34 567", "+19291234567"),
+      ("61", "0612 345 678", "+33612345678"), ("1", "22395", "+15551222395"), ("1", "555-1234", "(212) 555-1234"),
+      ("47", "+4591234567", "+4791234567"), ("55", "+5511912345678", "+5521912345678"),
+      ("49", "+4915123456789", "+49915123456789"), ("1", "Club2", "Shop2"),
+      ("1", "06 12 34 56 78", "+33612345678"), (nil, "06 12 34 56 78", "+33612345678"),
+    ]
+    for (home, one, other) in different {
+      XCTAssertNotEqual(MessagesHandle.key(one, home: home), MessagesHandle.key(other, home: home), "\(one) in \(home ?? "nowhere")")
+    }
+  }
+
+  func testANewConversationDialsTheNumberAlone() {
+    XCTAssertEqual(MessagesHandle.address("+44 (0)7700 900123"), "+447700900123")
+    XCTAssertEqual(MessagesHandle.address("+1 (555) 123-4567 x89"), "+15551234567")
+    XCTAssertEqual(MessagesHandle.address("(020) 7946-0000"), "02079460000")
+    XCTAssertEqual(MessagesHandle.address(" Ann@Example.com"), "ann@example.com")
+    XCTAssertEqual(MessagesHandle.address("٠٥٠ ١٢٣ ٤٥٦٧"), "0501234567")
+    XCTAssertEqual(MessagesHandle.address("＋８１ ９０"), "8190")
+    XCTAssertEqual(MessagesHandle.key("٠٥٠١٢٣٤٥٦٧", home: "966"), "+966501234567")
+    XCTAssertEqual(["FR", "US", "CA", "GB", "KZ", "ZZ"].map { MessagesHandle.callingCode(region: $0) }, ["33", "1", "1", "44", "7", nil])
+  }
+
+  func testANameIsAskedForByTheStartsOfItsWords() {
+    let names: [(asked: String, name: String, isNamed: Bool)] = [
+      ("Ann", "Joanna Smith", false), ("Ed", "Fred Reed", false), ("Al", "Hal Palmer", false),
+      ("Jo", "Joanna Smith", true), ("smith", "Joanna Smith", true), ("Jo Sm", "Joanna Smith", true),
+      ("Jose", "José Díaz", true), ("Brien", "Pat O'Brien", true), ("小明", "王小明", true), ("민수", "김민수", true),
+      ("S Smith", "Joanna Smith", false), ("J Jones", "Tom Jones", false), ("J Smith", "Joanna Smith", true),
+      ("J Jo", "Joanna Jones", true), ("王 小明", "王小明", true), ("Mom", "Mom ❤️", true), ("❤️", "Mom ❤️", true), ("❤️", "Dad", false),
+    ]
+    for (asked, name, isNamed) in names {
+      XCTAssertEqual(MessagesContact.isNamed(name, by: asked), isNamed, "\(asked) for \(name)")
+    }
+  }
+}
+
 final class MessagesSenderTests: XCTestCase {
   func testPassesTargetAndTextOnlyAsArguments() async throws {
     let runner = RecordingRunner()
@@ -310,6 +386,55 @@ final class MessagesSenderTests: XCTestCase {
     XCTAssertEqual(MessagesSender.error(from: "execution error: Messages got an error: Can’t get chat id \"x\". (-1728)"), .chatNotFound)
     XCTAssertEqual(MessagesSender.error(from: "12:30: execution error: Messages got an error: Service unavailable. (-1)"),
       .sendFailed("Messages got an error: Service unavailable. (-1)"))
+  }
+
+  func testATimeoutIsUncertainAndAnUnreachableHandleIsNamed() async {
+    XCTAssertEqual(MessagesSender.error(from: "execution error: Messages got an error: AppleEvent timed out. (-1712)"), .sendUncertain)
+    let runner = RecordingRunner()
+    runner.result = ProcessOutput(status: 1, output: "", error: "execution error: Messages got an error: Can’t get participant. (-1728)")
+    for (target, expected) in [(MessagesSender.Target.iMessage("+15559990000"), MessagesError.unreachable("+15559990000")),
+                               (.chat("x"), .chatNotFound)] {
+      do {
+        try await MessagesSender(run: runner.run).send("Hi", to: target)
+        XCTFail("Expected an error")
+      } catch { XCTAssertEqual(error as? MessagesError, expected) }
+    }
+  }
+
+  func testMessagesQuittingMidwayIsUncertain() {
+    XCTAssertEqual(MessagesSender.error(from: "execution error: Messages got an error: Connection is invalid. (-609)"), .sendUncertain)
+  }
+
+  /// The real runner: a send stopped while osascript works may have gone out.
+  func testAProcessStoppedMidwayIsUncertain() async throws {
+    let started = FileManager.default.temporaryDirectory.appending(path: "MessagesSender-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: started) }
+    let sender = MessagesSender { _, _, _ in
+      try await MessagesSender.runProcess(URL(fileURLWithPath: "/bin/sh"), ["-c", "touch '\(started.path)'; exec sleep 30"], "")
+    }
+    let task = Task { try await sender.send("Hi", to: .chat("x")) }
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    task.cancel()
+    do {
+      try await task.value
+      XCTFail("Expected an error")
+    } catch { XCTAssertEqual(error as? MessagesError, .sendUncertain) }
+  }
+
+  func testAProcessCancelledBeforehandNeverStarts() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "MessagesSender-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let task = Task {
+      while !Task.isCancelled { await Task.yield() }
+      return try await MessagesSender.runProcess(URL(fileURLWithPath: "/usr/bin/touch"), [file.path], "")
+    }
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("Expected cancellation")
+    } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
   }
 
   /// Runs the real osascript with a harmless script to prove arguments arrive verbatim.
@@ -405,6 +530,10 @@ final class MessagesToolsTests: XCTestCase {
     XCTAssertEqual(contacts["contacts"].array?.first?["handles"].array?.first?["chat_id"].string, MessagesFixture.aliceChat)
     let byPhone = try json(await tools.execute(name: "search_contacts", arguments: .object(["query": .string("555-123-0003")])))
     XCTAssertEqual(byPhone["other_handles"].array?.first?["handle"].string, MessagesFixture.carol)
+    for part in ["555-123-00", "0555 123"] {
+      let found = try json(await tools.execute(name: "search_contacts", arguments: .object(["query": .string(part)])))
+      XCTAssertEqual(found["contacts"].array?.first?["name"].string, "Alice Smith", part)
+    }
   }
 
   func testInvalidArgumentsAndPermissionErrorsAreReported() async throws {
@@ -460,6 +589,101 @@ final class MessagesToolsTests: XCTestCase {
     XCTAssertTrue(runner.invocations.isEmpty)
     tools.allowsSending = true
     XCTAssertTrue(tools.instructions.contains(MessagesTools.sendInstruction))
+  }
+
+  func testASendWithoutAnAnswerIsUncertainAndNotRepeated() async throws {
+    let runner = RecordingRunner()
+    runner.result = ProcessOutput(status: 1, output: "", error: "execution error: Messages got an error: AppleEvent timed out. (-1712)")
+    let tools = tools(runner: runner)
+    let arguments = CodexValue.object(["recipient": .string("+1 555 999 0000"), "text": .string("Running late")])
+    let output = try json(await tools.execute(name: "send_message", arguments: arguments))
+    XCTAssertEqual(output["status"].string, "handed_to_messages")
+    XCTAssertTrue(output["note"].string?.contains("may or may not have been sent") == true, output["note"].string ?? "")
+    // Messages created the chat meanwhile, so the same person is now reached through it.
+    MessagesFixture.execute("""
+      INSERT INTO handle VALUES (9, '+15559990000', 'iMessage');
+      INSERT INTO chat VALUES (9, 'iMessage;-;+15559990000', '+15559990000', NULL, 'iMessage', 45);
+      INSERT INTO chat_handle_join VALUES (9, 9);
+      """, at: database.url)
+    let again = await tools.execute(name: "send_message", arguments: arguments)
+    XCTAssertFalse(again.success)
+    XCTAssertTrue(again.text.contains("already handed to Messages"), again.text)
+    XCTAssertEqual(runner.invocations.count, 1)
+  }
+
+  func testASendWithoutAnAnswerIsConfirmedByMessagesHistory() async throws {
+    let url = database.url
+    let slow = MessagesSender { _, arguments, _ in
+      MessagesFixture.execute(Self.outgoing(arguments[3], id: 20), at: url)
+      return ProcessOutput(status: 1, output: "", error: "execution error: Messages got an error: AppleEvent timed out. (-1712)")
+    }
+    let output = try json(await tools(sender: slow).execute(name: "send_message",
+      arguments: .object(["recipient": .string("Alice Smith"), "text": .string("See you")])))
+    XCTAssertEqual(output["status"].string, "sent")
+  }
+
+  func testNumbersAreDialledWithoutWhatOnlyPeopleRead() async throws {
+    let runner = RecordingRunner()
+    var contacts = FixtureContacts()
+    contacts.list.append(MessagesContact(name: "Uma Reid", phones: ["+44 (0)7700 900456 x2"], emails: []))
+    let tools = tools(contacts: contacts, runner: runner)
+    for recipient in ["+44 (0)7700 900123", "Uma Reid"] {
+      _ = try json(await tools.execute(name: "send_message",
+        arguments: .object(["recipient": .string(recipient), "text": .string("Hi")])))
+    }
+    XCTAssertEqual(runner.invocations.map { $0.arguments[2] }, ["+447700900123", "+447700900456"])
+  }
+
+  /// A group is its own recipient, not its first person.
+  func testAGroupWithoutANameIsShownAndSentToAsAGroup() async throws {
+    MessagesFixture.execute("""
+      INSERT INTO chat VALUES (9, 'any;+;chat9', 'chat9', NULL, 'iMessage', 43);
+      INSERT INTO chat_handle_join VALUES (9, 1), (9, 2);
+      """, at: database.url)
+    let seen = ApprovalRecorder(), runner = RecordingRunner()
+    let tools = tools(runner: runner) { await seen.record($0); return true }
+    for chat in ["any;+;chat9", MessagesFixture.aliceChat] {
+      _ = try json(await tools.execute(name: "send_message",
+        arguments: .object(["recipient": .string(chat), "text": .string("Hi")])))
+    }
+    let approvals = await seen.approvals
+    XCTAssertEqual(approvals.map(\.isGroup), [true, false])
+    XCTAssertEqual(runner.invocations.count, 2)
+  }
+
+  func testASendThatCertainlyFailedCanBeTriedAgain() async throws {
+    let runner = RecordingRunner()
+    runner.result = ProcessOutput(status: 1, output: "", error: "execution error: Messages got an error: Service unavailable. (-1)")
+    let tools = tools(runner: runner)
+    let arguments = CodexValue.object(["recipient": .string(MessagesFixture.aliceChat), "text": .string("Hi")])
+    let failed = await tools.execute(name: "send_message", arguments: arguments)
+    XCTAssertFalse(failed.success)
+    runner.result = ProcessOutput(status: 0, output: "sent\n", error: "")
+    _ = try json(await tools.execute(name: "send_message", arguments: arguments))
+    XCTAssertEqual(runner.invocations.count, 2)
+  }
+
+  /// Two calls of one step can both be waiting for an answer: only the first goes out.
+  func testTwoApprovalsOfOneMessageSendItOnce() async throws {
+    let runner = RecordingRunner()
+    let gate = ApprovalGate()
+    let tools = tools(runner: runner) { _ in await gate.wait() }
+    let arguments = CodexValue.object(["recipient": .string(MessagesFixture.aliceChat), "text": .string("Hi")])
+    async let one = tools.execute(name: "send_message", arguments: arguments)
+    async let other = tools.execute(name: "send_message", arguments: arguments)
+    await gate.open(after: 2)
+    let results = await [one, other]
+    XCTAssertEqual(results.filter(\.success).count, 1)
+    XCTAssertEqual(runner.invocations.count, 1)
+  }
+
+  func testAPartOfANameNeverPicksSomeoneElse() async throws {
+    var contacts = FixtureContacts()
+    contacts.list.append(MessagesContact(name: "Joanna Smith", phones: ["+15550001234"], emails: []))
+    let result = await tools(contacts: contacts).execute(name: "send_message",
+      arguments: .object(["recipient": .string("Ann"), "text": .string("Hi")]))
+    XCTAssertFalse(result.success)
+    XCTAssertTrue(result.text.contains("No contact"), result.text)
   }
 
   func testDeclinedSendNeverRunsOsascript() async throws {
@@ -683,7 +907,7 @@ final class MessagesToolsTests: XCTestCase {
     for order in [[plain, labelled], [labelled, plain]] {
       let merged = MessagesContact.mergingDuplicates(order)
       XCTAssertEqual(merged.count, 1)
-      XCTAssertEqual(merged[0].mobilePhones.map(MessagesHandle.key), ["5550010001"])
+      XCTAssertEqual(merged[0].mobilePhones.map { MessagesHandle.key($0) }, ["+15550010001"])
       XCTAssertTrue(merged[0].distinguishingDescription().contains("mobile"), merged[0].distinguishingDescription())
     }
   }
@@ -923,6 +1147,17 @@ private final class PauseCounter: @unchecked Sendable {
   private var calls = 0
   var count: Int { lock.withLock { calls } }
   func next() -> Int { lock.withLock { calls += 1; return calls } }
+}
+
+/// Holds approvals until enough of them wait, then approves them all.
+private actor ApprovalGate {
+  private var waiting: [CheckedContinuation<Bool, Never>] = []
+  func wait() async -> Bool { await withCheckedContinuation { waiting.append($0) } }
+  func open(after count: Int) async {
+    while waiting.count < count { try? await Task.sleep(for: .milliseconds(5)) }
+    for continuation in waiting { continuation.resume(returning: true) }
+    waiting = []
+  }
 }
 
 actor ApprovalRecorder {

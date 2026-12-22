@@ -10,15 +10,17 @@ struct MessagesSendApproval: Identifiable, Sendable, Equatable {
   let id: UUID
   /// The group's name, when sending to a named group conversation.
   let conversationName: String?
+  let isGroup: Bool
   let recipients: [Recipient]
   let service: String
   let text: String
   let target: MessagesSender.Target
 
-  init(id: UUID = UUID(), conversationName: String?, recipients: [Recipient], service: String,
+  init(id: UUID = UUID(), conversationName: String?, isGroup: Bool = false, recipients: [Recipient], service: String,
        text: String, target: MessagesSender.Target) {
     self.id = id
     self.conversationName = conversationName
+    self.isGroup = isGroup || conversationName != nil
     self.recipients = recipients
     self.service = service
     self.text = text
@@ -26,12 +28,22 @@ struct MessagesSendApproval: Identifiable, Sendable, Equatable {
   }
 }
 
-/// Remembers sends within one request so a repeated call cannot send the same text twice.
+/// Remembers sends within one request so a repeated call cannot send the same text twice. A send
+/// is claimed before it starts and released only if it certainly didn't happen.
 actor MessagesSendLedger {
   private var sent = Set<String>()
   func contains(_ approval: MessagesSendApproval) -> Bool { sent.contains(Self.key(approval)) }
-  func record(_ approval: MessagesSendApproval) { sent.insert(Self.key(approval)) }
-  private static func key(_ approval: MessagesSendApproval) -> String { "\(approval.target)\u{0}\(approval.text)" }
+  /// False when the same send was already claimed.
+  func claim(_ approval: MessagesSendApproval) -> Bool { sent.insert(Self.key(approval)).inserted }
+  func release(_ approval: MessagesSendApproval) { sent.remove(Self.key(approval)) }
+
+  /// By person, not target: the first message to a new number creates the chat the next one finds.
+  private static func key(_ approval: MessagesSendApproval) -> String {
+    let recipient = if !approval.isGroup, approval.recipients.count == 1 {
+      MessagesHandle.key(approval.recipients[0].handle)
+    } else { "\(approval.target)" }
+    return recipient + "\u{0}" + approval.text
+  }
 }
 
 struct MessagesTools: AgentToolbox {
@@ -255,9 +267,14 @@ struct MessagesTools: AgentToolbox {
     let directChats = try directChatsByHandle()
     let queryKey = MessagesHandle.key(query)
     let isAddress = MessagesHandle.isAddress(query)
+    // Part of a number matches with or without the 0 its country dials first.
+    let queryDigits = MessagesHandle.dialable(query).filter(\.isNumber)
+    let partial = queryDigits.hasPrefix("0") ? String(queryDigits.dropFirst()) : queryDigits
     func matches(_ handle: String) -> Bool {
-      isAddress ? MessagesHandle.key(handle).contains(queryKey)
-        : handle.range(of: query, options: [.caseInsensitive]) != nil
+      guard isAddress else { return handle.range(of: query, options: [.caseInsensitive]) != nil }
+      let key = MessagesHandle.key(handle)
+      if query.contains("@") { return key.contains(queryKey) }
+      return key == queryKey || key.contains(partial) || MessagesHandle.dialable(handle).contains(partial)
     }
     var contacts: [CodexValue] = []
     var named = Set<String>()
@@ -297,11 +314,20 @@ struct MessagesTools: AgentToolbox {
     let approval = try await resolve(recipient, text: text)
     guard await !ledger.contains(approval) else { throw MessagesError.duplicateSend }
     guard await confirmSend(approval) else { throw MessagesError.sendDeclined }
-    try Task.checkCancellation()
+    guard await ledger.claim(approval) else { throw MessagesError.duplicateSend }
     // Without a starting point the history can't tell this send from earlier ones.
     let started = Date(), lastMessageID = try? database.latestMessageID()
-    try await sender.send(text, to: approval.target)
-    await ledger.record(approval)
+    var isUncertain = false
+    do {
+      // Last thing before the send, so a Stop until now sends nothing.
+      try Task.checkCancellation()
+      try await sender.send(text, to: approval.target)
+    } catch MessagesError.sendUncertain {
+      isUncertain = true
+    } catch {
+      await ledger.release(approval)
+      throw error
+    }
     let confirmed = if let lastMessageID {
       await waitForOutgoing(text, to: approval.target, after: lastMessageID, since: started)
     } else { false }
@@ -309,6 +335,7 @@ struct MessagesTools: AgentToolbox {
       "status": .string(confirmed ? "sent" : "handed_to_messages"),
       "recipients": .array(approval.recipients.map { .string($0.name.map { "\($0) (\(approval.service))" } ?? $0.handle) }),
       "note": .string(confirmed ? "Messages history shows the message as sent."
+        : isUncertain ? "Messages didn't answer in time, so this may or may not have been sent. Check Messages before sending it again."
         : "Messages accepted the message, but its history hasn't confirmed it as sent; it may still be sending or may have failed. Check Messages."),
     ])
   }
@@ -322,8 +349,7 @@ struct MessagesTools: AgentToolbox {
     if MessagesHandle.isAddress(recipient) {
       let key = MessagesHandle.key(recipient)
       if let chat = chats[key] { return try await approval(for: chat, text: text) }
-      let handle = recipient.contains("@") ? recipient.lowercased()
-        : recipient.filter { $0.isNumber || $0 == "+" }
+      let handle = MessagesHandle.address(recipient)
       return MessagesSendApproval(conversationName: nil,
         recipients: [.init(name: await names.name(for: handle), handle: handle)],
         service: "iMessage", text: text, target: .iMessage(handle))
@@ -332,9 +358,7 @@ struct MessagesTools: AgentToolbox {
     let people = await names.contacts().filter {
       $0.name.caseInsensitiveCompare(recipient) == .orderedSame
     }
-    let candidates = people.isEmpty ? await names.contacts().filter {
-      $0.name.range(of: recipient, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-    } : people
+    let candidates = people.isEmpty ? await names.contacts().filter { MessagesContact.isNamed($0.name, by: recipient) } : people
     // Each card is its own person, even when two share a name.
     let cards = MessagesContact.mergingDuplicates(candidates)
     if groups.count == 1, cards.isEmpty { return try await approval(for: groups[0], text: text) }
@@ -349,12 +373,12 @@ struct MessagesTools: AgentToolbox {
     // No conversation yet: a phone number beats an email, and a mobile beats other phones.
     let phones = person.phones, mobiles = person.mobilePhones
     let choices = phones.isEmpty ? handles : mobiles.isEmpty ? phones : mobiles
-    guard Set(choices.map(MessagesHandle.key)).count == 1, let handle = choices.first else {
+    guard Set(choices.map { MessagesHandle.key($0) }).count == 1, let handle = choices.first else {
       var seenKeys = Set<String>()
       let listed = (phones + person.emails).filter { seenKeys.insert(MessagesHandle.key($0)).inserted }
       throw MessagesError.ambiguousRecipient(recipient, candidates: listed)
     }
-    let normalized = handle.contains("@") ? handle.lowercased() : handle.filter { $0.isNumber || $0 == "+" }
+    let normalized = MessagesHandle.address(handle)
     return MessagesSendApproval(conversationName: nil, recipients: [.init(name: person.name, handle: normalized)],
       service: "iMessage", text: text, target: .iMessage(normalized))
   }
@@ -396,7 +420,8 @@ struct MessagesTools: AgentToolbox {
     for handle in chat.handles.isEmpty ? [chat.identifier] : chat.handles {
       recipients.append(.init(name: await names.name(for: handle), handle: handle))
     }
-    return MessagesSendApproval(conversationName: chat.isGroup ? chat.displayName : nil, recipients: recipients,
+    return MessagesSendApproval(conversationName: chat.isGroup ? chat.displayName : nil,
+      isGroup: chat.isGroup, recipients: recipients,
       service: chat.service ?? "Messages", text: text, target: .chat(chat.guid))
   }
 

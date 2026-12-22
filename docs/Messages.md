@@ -209,16 +209,27 @@ shows:
 - each recipient's name and handle (phone number or email), or the group name
   and every participant,
 - the service (iMessage, SMS, or RCS), and
-- the exact text.
+- the text. Characters that draw nothing or change the reading direction show as �, and
+  three or more blank lines in a row as "(n blank lines)", so nothing in a message is
+  hidden; what is sent is the exact text. If it doesn't fit, the card says **Scroll to
+  read all** with the message's length.
 
 Choose **Send** to send it, or **Don't Send** (Escape) to decline. Send has no
 keyboard shortcut. Stopping the request or starting a new chat also declines.
 There is no "always allow": every send needs its own approval, and one approval
 sends one message. If the model tries to send the same text to the same
-recipient twice in one request, the second send is refused.
+recipient twice in one request, the second send is refused, also when Messages
+didn't answer the first in time and it may or may not have been sent.
+
+A phone number in Contacts matches the one Messages uses when both are the same
+number in international form. A number saved without a country code is read as one
+of this Mac's region (**System Settings → General → Language & Region**), so save
+numbers from other countries with their `+` code. A seven-digit American number,
+without its area code, matches nothing else.
 
 When the model names a person rather than a handle, Enigma resolves it to one
-recipient without guessing. Each contact card is its own person, even when two
+recipient without guessing. Part of a name must begin its words: "Jo Sm" finds
+Joanna Smith, and "Ann" doesn't. Each contact card is its own person, even when two
 cards share a name; two cards with the same name and exactly the same numbers
 and emails count as one. If a name matches more than one person or group, the
 model is told to ask you which one, from at most 20 choices: groups first, then
@@ -237,10 +248,12 @@ ask you which, with phone numbers listed first. The card shows the exact handle
 before you approve.
 
 After a send, Enigma checks the Messages history for up to three seconds and
-reports either that the history shows the message as sent or that Messages
-accepted it.
+reports that the history shows the message as sent, that Messages accepted it, or,
+when Messages didn't answer or the send was stopped midway, that it may or may not
+have been sent. Enigma won't send the same text to the same person again in that
+request.
 For a handle with no conversation yet, it looks for the one-to-one
-conversation Messages creates, matching phone numbers on their last ten digits
+conversation Messages creates, matching phone numbers in their international form
 and emails in any case. A message that Messages marked as failed, or that is
 still being sent when the time runs out, is reported only as accepted. Only
 messages that appear in the history after Enigma starts the send, and are dated
@@ -349,7 +362,7 @@ The capability lives in `Enigma/Messages/`:
 | `MessagesDatabase.swift` | Opens `chat.db` through short-lived connections with a `mode=ro` URI, `SQLITE_OPEN_READONLY`, and `query_only`, and runs the conversation, message, and search queries. Distinguishes a missing database from one hidden by privacy controls. |
 | `AppleMessageDate.swift` | Converts Apple-epoch timestamps (nanoseconds since 2001-01-01, or seconds in older databases) and formats local ISO 8601 times. |
 | `AttributedBodyDecoder.swift` | Extracts the text from the `attributedBody` blob when `message.text` is empty. |
-| `MessagesContacts.swift` | Resolves handles to names with the Contacts framework, once per request, keeping each card's company and handle labels. Phone numbers are matched on their last ten digits. Without Contacts access, raw handles are used. |
+| `MessagesContacts.swift` | Resolves handles to names with the Contacts framework, once per request, keeping each card's company and handle labels. `MessagesHandle.key` compares phone numbers in international form, reading local ones as numbers of this Mac's region. Without Contacts access, raw handles are used. |
 | `MessagesSender.swift` | Runs `/usr/bin/osascript -` with a constant AppleScript on standard input. The target and text are passed only as `on run argv` arguments, never interpolated into the script. |
 | `MessagesTools.swift` | The tool definitions, instructions, argument validation, recipient resolution, and the send ledger. Shared by every model route. |
 | `MessagesCoordinator.swift` | Holds the pending send approval, the problem shown in chat, and the per-provider cloud consent. |
