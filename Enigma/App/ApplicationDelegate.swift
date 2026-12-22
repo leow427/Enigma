@@ -30,18 +30,24 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   #if DEBUG
-  /// Set by scripts/verify-xcode.sh (TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1). CI and
-  /// Xcode keep the foreground host that the timing-sensitive UI tests were tuned for.
+  /// Set by scripts/verify-xcode.sh (TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1). CI, and Xcode with the
+  /// Enigma plan, keep the foreground host that the timing-sensitive UI tests were tuned for.
   static var runsTestsInBackground: Bool {
-    TestHost.isActive && ProcessInfo.processInfo.environment["ENIGMA_BACKGROUND_TESTS"] == "1"
+    runsTestsWithoutWindows
+      || TestHost.isActive && ProcessInfo.processInfo.environment["ENIGMA_BACKGROUND_TESTS"] == "1"
+  }
+  /// Set by the EnigmaHeadless test plan, whose tests show nothing.
+  static var runsTestsWithoutWindows: Bool {
+    TestHost.isActive && ProcessInfo.processInfo.environment["ENIGMA_HEADLESS_TESTS"] == "1"
   }
   private var appActiveBeforeTests: NSRunningApplication?
 
   func applicationWillFinishLaunching(_ notification: Notification) {
     // Keep a local test host out of the Dock and hand focus back to the app the
     // developer was using, so a test run does not take over the Mac.
+    // Without windows it has no reason to come to the front, so macOS is told not to allow it.
     guard Self.runsTestsInBackground else { return }
-    NSApp.setActivationPolicy(.accessory)
+    NSApp.setActivationPolicy(Self.runsTestsWithoutWindows ? .prohibited : .accessory)
     let frontmost = NSWorkspace.shared.frontmostApplication
     if frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
       appActiveBeforeTests = frontmost

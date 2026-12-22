@@ -981,7 +981,6 @@ final class LocalVisionTests: XCTestCase {
     attachment.name = "Guided image-model downloads"
     attachment.lifetime = .keepAlways
     add(attachment)
-    try png.write(to: URL(fileURLWithPath: "/tmp/ai-spotlight-vision-download-preview.png"))
     let text = try await ScreenOCRService().recognize(try XCTUnwrap(bitmap.cgImage)).text
     XCTAssertTrue(text.contains("On this Mac"), text)
     XCTAssertFalse(text.contains("Image understanding"), text)
@@ -1048,7 +1047,6 @@ final class LocalVisionTests: XCTestCase {
     attachment.name = "Update the incompatible 2.2B package"
     attachment.lifetime = .keepAlways
     add(attachment)
-    try png.write(to: URL(fileURLWithPath: "/tmp/ai-spotlight-vision-update-preview.png"))
   }
 
   /// Settings' Local models page, as the Settings window shows it, with

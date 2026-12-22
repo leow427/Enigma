@@ -1403,12 +1403,19 @@ struct AppShellView: View {
       && (!localChat.isTemporaryChat || localChat.messages.isEmpty)
   }
 
-  /// The stop chosen in Help, now that its sheet is gone.
+  /// The stop chosen in Help, once its sheet is gone.
   private func showRequestedStop() {
     guard let stop = requestedStop else { return }
     requestedStop = nil
-    beforeStop = (localChat.isTemporaryChat ? nil : localChat.selectedSessionID, shell.selectedMode)
-    guidedTour.show(stop)
+    Task {
+      // macOS 26 calls a sheet dismissed while it is still attached to its window.
+      for _ in 0..<100 where NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+        try? await Task.sleep(for: .milliseconds(10))
+      }
+      guard canShowStops, !guidedTour.isActive else { return }
+      beforeStop = (localChat.isTemporaryChat ? nil : localChat.selectedSessionID, shell.selectedMode)
+      guidedTour.show(stop)
+    }
   }
 
   /// Leaves the tour for a fresh chat, or, after a stop from Help, for the chat and mode it was opened in.

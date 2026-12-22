@@ -288,16 +288,19 @@ they run offline without selecting a region or downloading a model.
 - `EnigmaTests/AppCommandTests.swift` and `EnigmaTests/EnigmaSettingsTests.swift`
   check the panel's and Settings window's sharing type.
 
-Run them with `scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests`
-(or another class). See [Testing](Testing.md).
+Run one class with `scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenCaptureTests`.
+`ScreenViewTests` and `AppCommandTests` show windows, so they run on GitHub; see
+[Tests that show windows](Testing.md#tests-that-show-windows).
 
 ### Optional real-model checks
 
-`EnigmaTests/ScreenNativeSmokeTests.swift` has two checks that run only when their
-config file exists; they're skipped otherwise, including in CI. They never download
-models or change your installed library. Remove the config files afterwards.
+`EnigmaTests/ScreenNativeSmokeTests.swift` has two checks that run only when you name
+their config file; they're skipped otherwise, including in CI. They never download
+models or change your installed library. Each writes its report beside the config
+file, as `<name>.result.txt`. Both hold paths from your Mac, so keep them outside
+the checkout.
 
-**Local vision engine.** Create `/tmp/AI-Spotlight-Vision-Smoke.json`:
+**Local vision engine.** Create a config file such as `vision-smoke.json`:
 
 ```json
 {
@@ -314,13 +317,13 @@ the prompt above; `expectedAnswerTerms` is optional, and each term must appear i
 every answer. The test installs the files into a temporary library, asks about a
 synthetic image of a red circle and a blue square, checks a text-only arithmetic
 answer, checks the model stays loaded between requests, and runs a short benchmark.
-It writes a report to `/tmp/AI-Spotlight-Vision-Smoke-Result.txt`.
 
 ```sh
-scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenNativeSmokeTests
+TEST_RUNNER_ENIGMA_VISION_SMOKE="$HOME/enigma-smoke/vision-smoke.json" \
+  scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenNativeSmokeTests
 ```
 
-**Screenshot search.** Create `/tmp/AI-Spotlight-Screen-Search-Smoke.json`:
+**Screenshot search.** Create a config file such as `search-smoke.json`:
 
 ```json
 {
@@ -334,14 +337,14 @@ scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenNativeSmokeTests
 seven synthetic screenshots (words, memory figures, HTTP errors) through OCR,
 query planning and an answer, and checks each query and answer. By default search
 returns fixed public evidence; `"liveSearch": true` runs real on-device searches
-instead. It writes a report to
-`/tmp/AI-Spotlight-Screen-Search-Smoke-Result.txt`.
+instead.
 
 ```sh
-scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenSearchNativeSmokeTests
+TEST_RUNNER_ENIGMA_SCREEN_SEARCH_SMOKE="$HOME/enigma-smoke/search-smoke.json" \
+  scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenSearchNativeSmokeTests
 ```
 
 The same file also holds an unrelated opt-in thinking check, driven by
-`/tmp/AI-Spotlight-Thinking-Smoke.json`.
+`TEST_RUNNER_ENIGMA_THINKING_SMOKE`.
 
 Older verification reports are in `docs/history/`.

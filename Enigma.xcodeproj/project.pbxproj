@@ -563,6 +563,7 @@
 		F25A00000000000000000003 /* WhatsNewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNewTests.swift; sourceTree = "<group>"; };
 		F1A2000000000000000D0003 /* TestIsolationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestIsolationTests.swift; sourceTree = "<group>"; };
 		B34E3DA6304D813D00A724CF /* Enigma.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Enigma.xctestplan"; sourceTree = "<group>"; };
+		B34E3DA6304D813D00A724D0 /* EnigmaHeadless.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = file; path = "EnigmaHeadless.xctestplan"; sourceTree = "<group>"; };
 		B60000000000000000000001 /* BraveSearchClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BraveSearchClient.swift; sourceTree = "<group>"; };
 		B60000000000000000000002 /* WebSearchSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSearchSettings.swift; sourceTree = "<group>"; };
 		B60000000000000000000003 /* WebSearchContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSearchContext.swift; sourceTree = "<group>"; };
@@ -836,6 +837,7 @@
 				E5BBB661FBA940A548E2537C /* WorkspaceDocumentTests.swift */,
 				933152B435FB0247758DB1B2 /* WorkspaceDocument.swift */,
 				B34E3DA6304D813D00A724CF /* Enigma.xctestplan */,
+				B34E3DA6304D813D00A724D0 /* EnigmaHeadless.xctestplan */,
 				0FCD3B0B99B28590527862FF /* EnigmaTests/WorkspaceWritePolicyTests.swift */,
 				139FA002CA94953FE2BB73CF /* Enigma/Files/WorkspaceWritePolicy.swift */,
 				E6FC52FEA0B2ED0E36AEE5AD /* EnigmaTests/FileModeRuntimeTests.swift */,

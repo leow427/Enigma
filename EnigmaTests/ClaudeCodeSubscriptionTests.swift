@@ -917,15 +917,6 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       allowsCloudImages: true)
   }
 
-  @MainActor
-  private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-  }
-
   private func events(_ stream: AsyncThrowingStream<ChatEvent, Error>) async throws -> [ChatEvent] {
     var events: [ChatEvent] = []
     for try await event in stream { events.append(event) }

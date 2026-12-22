@@ -1,8 +1,9 @@
 # Testing Enigma
 
 Enigma's tests are one XCTest target, `EnigmaTests`, hosted inside the app. The
-shared `Enigma` scheme runs them through the `Enigma.xctestplan` test plan. The
-normal suite is offline and needs no accounts, models, or macOS permissions.
+shared `Enigma` scheme has two test plans: `EnigmaHeadless`, the default, leaves out
+the tests that show windows, and `Enigma`, which CI runs, has every test. The
+suite is offline and needs no accounts, models, or macOS permissions.
 
 ## The verification helper
 
@@ -19,9 +20,9 @@ scheme and `platform=macOS` as the destination. It also:
 
 - puts derived data in `/tmp/Enigma-Verification-<id>`, away from Xcode's own,
   where `<id>` comes from the checkout's path, so two worktrees can verify at
-  once without building into each other's products. Their hosted UI tests
-  still share the screen and keyboard focus, so don't run two test actions at
-  the same time;
+  once without building into each other's products. They still share the
+  processor and, with `--windows`, the screen and keyboard, so don't run two
+  test actions at the same time;
 - sets `CODE_SIGNING_ALLOWED=NO`, so the product is unsigned;
 - sets `REGISTER_WITH_LAUNCH_SERVICES=NO`, and unregisters any `Enigma.app` left
   in its Debug or Release products from Launch Services before and after the
@@ -34,7 +35,7 @@ Any further arguments go straight to `xcodebuild`. To run one test class or one
 test:
 
 ```sh
-scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests
+scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaThemeTests
 scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaThemeTests/testContrastRatioMatchesWCAGExtremes
 ```
 
@@ -42,9 +43,44 @@ To repeat a suite across fresh launches of the test host, without retrying
 failures away:
 
 ```sh
-scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests \
+scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaThemeTests \
   -test-iterations 10 -test-repetition-relaunch-enabled YES
 ```
+
+### Tests that show windows
+
+About one test in six opens a real window and needs keyboard focus, because it checks
+clicks, shortcuts or where a window goes. Those take over the screen, so a local run
+leaves them out, and so do Xcode's Test action and a plain `xcodebuild test`. They run
+on GitHub instead: all of them in every pull request's CI, or one class or test on a
+branch you have pushed:
+
+```sh
+gh workflow run stress.yml --ref my-branch -f runners=1 -f runs=1 \
+  -f only-testing=EnigmaTests/ScreenViewTests
+```
+
+`xcodebuild` runs nothing, and reports success, when asked for a test that its plan
+skips, so the helper refuses such a request and prints that command. For a class with
+only some window tests, it runs the rest and says how many it left out.
+
+To run every test on your own Mac, which takes over the screen and keyboard until it
+ends, put `--windows` right after `test`:
+
+```sh
+scripts/verify-xcode.sh test --windows
+```
+
+In Xcode, choose the `Enigma` plan under Product > Test Plan.
+
+The `EnigmaHeadless` plan is the whole suite less its `skippedTests`, in random order. A
+new test is in it by default, except in a class that is skipped whole because most of its
+tests are about windows, such as `EnigmaMainWindowTests`: put logic that needs no window
+in another class. In that plan macOS never lets the test app come to the front, and
+`WindowGuard` (in `EnigmaTests/AppUITestSupport.swift`) fails a test that shows a window
+and says to add it to `skippedTests`; a view that is only laid out or drawn to an image is
+fine. The guard acts after the window has appeared, so list a new window test before you
+first run it. The **headless** choice in the Stress tests workflow runs this plan on GitHub.
 
 ### Isolated test host
 
@@ -62,21 +98,24 @@ directly; `TestIsolationTests` checks the defaults.
 
 By default the helper sets `TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1`. `xcodebuild`
 passes `TEST_RUNNER_`-prefixed variables to the test host without the prefix, so
-the app sees `ENIGMA_BACKGROUND_TESTS=1`. In a Debug test host, Enigma then uses
-the accessory activation policy (no Dock icon) and hands focus back to the app
-that was in front when the run started. Some tests activate the host on purpose,
-for example when Settings calls `NSApp.activate`. After each test,
-`TestFocusObserver` in `EnigmaTests/AppUITestSupport.swift` (the test bundle's
-principal class) returns focus to the app you were using.
+the app sees `ENIGMA_BACKGROUND_TESTS=1`. A Debug test host then hands focus back to
+the app that was in front when the run started, and shows no Dock icon: it uses the
+prohibited activation policy in the `EnigmaHeadless` plan, so it can't come to the
+front at all, and the accessory policy with `--windows`.
 
-Hosted UI tests still put Enigma's floating panels on screen, and some make a
+With `--windows`, some tests activate the host on purpose, for example when
+Settings calls `NSApp.activate`. After each test, `TestFocusObserver` in
+`EnigmaTests/AppUITestSupport.swift` (the test bundle's principal class) returns
+focus to the app you were using.
+
+Those tests still put Enigma's floating panels on screen, and some make a
 panel key, so a keystroke typed at that moment can briefly land in the panel.
 
-CI and Xcode's Test action keep the foreground host, which the timing-sensitive
-UI tests were tuned for. To reproduce that locally:
+CI, and Xcode with the `Enigma` plan, keep the foreground host, which the
+timing-sensitive UI tests were tuned for. To reproduce that locally:
 
 ```sh
-ENIGMA_FOREGROUND_TESTS=1 scripts/verify-xcode.sh test
+ENIGMA_FOREGROUND_TESTS=1 scripts/verify-xcode.sh test --windows
 ```
 
 ### What CI runs
@@ -97,7 +136,7 @@ runs on `main` always finish. It has three jobs:
 The test job runs:
 
 ```sh
-xcodebuild test -project Enigma.xcodeproj -scheme Enigma \
+xcodebuild test -project Enigma.xcodeproj -scheme Enigma -testPlan Enigma \
   -destination 'platform=macOS' -resultBundlePath "$RUNNER_TEMP/Enigma.xcresult" \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
   -maximum-test-execution-time-allowance 120 CODE_SIGNING_ALLOWED=NO
@@ -127,13 +166,15 @@ default, so 30 runs), with the same time allowances as CI and no retries.
 A summary job then lists every run and how many runs each test failed in.
 
 Start it from the repository's **Actions** tab: choose **Stress tests**, then
-**Run workflow**. The inputs are the number of runs per runner and an optional
-`-only-testing` filter, such as `EnigmaTests/ScreenViewTests`, to stress one
-class or test. With the GitHub CLI:
+**Run workflow**. The inputs are the number of runs per runner, whether to use
+five runners or one, and an optional `-only-testing` filter, such as
+`EnigmaTests/ScreenViewTests`, to stress one class or test. With the GitHub CLI:
 
 ```sh
 gh workflow run stress.yml -f runs=6 -f only-testing=EnigmaTests/ScreenViewTests
 ```
+
+`-f headless=true` runs only the tests that show no window, in random order.
 
 `-f thread-sanitizer=true` reports data races instead of flakiness. It makes
 tests several times slower, so give it a class without UI, such as
@@ -167,8 +208,11 @@ absolute path:
 
 ```sh
 TEST_RUNNER_ENIGMA_SNAPSHOT_DIR=/tmp/enigma-screenshots \
-  scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaMainWindowTests
+  scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaCharacterTests
 ```
+
+Classes that show windows, such as `EnigmaMainWindowTests`, also need `--windows`
+after `test`, which takes over the screen.
 
 The screenshot tests live in the `EnigmaMainWindowTests`, `EnigmaConversationTests`,
 `EnigmaSettingsTests`, `EnigmaWelcomeTests`, `EnigmaCharacterTests`,

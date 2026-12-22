@@ -323,14 +323,6 @@ final class ChatCompactionSendTests: XCTestCase {
     return session
   }
 
-  private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(5))
-    }
-  }
-
   func testLocalSendCompactsInsteadOfDropping() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([longSession()])
@@ -694,14 +686,6 @@ final class BackgroundCompactionTests: XCTestCase {
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     return chat
-  }
-
-  private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(5))
-    }
   }
 
   /// Sends "Now?" and waits for the reply; background compaction (gated) starts if usage is full.

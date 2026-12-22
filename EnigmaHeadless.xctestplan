@@ -1,0 +1,79 @@
+{
+  "configurations" : [
+    {
+      "id" : "6B0E4C52-7C1D-4B8F-9E5A-2D4F1A7C9E30",
+      "name" : "Without windows",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "environmentVariableEntries" : [
+      {
+        "key" : "ENIGMA_HEADLESS_TESTS",
+        "value" : "1"
+      }
+    ],
+    "performanceAntipatternCheckerEnabled" : true,
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Enigma.xcodeproj",
+      "identifier" : "A50000000000000000000001",
+      "name" : "Enigma"
+    },
+    "testExecutionOrdering" : "random"
+  },
+  "testTargets" : [
+    {
+      "skippedTests" : [
+        "AppCommandTests",
+        "BugReportTests\/testFailedSendOffersEmailAndASentReportCantBeSentTwice()",
+        "ChatCopyTests\/testAShortIconTakesClicksJustOutsideIt()",
+        "ChatCopyTests\/testCopyCodeButtonCopiesTheTerminalCommandsAndShowsACheckMarkBriefly()",
+        "ChatCopyTests\/testCopyReplyButtonRestsDimmedButClickableAndCopiesPlainAndRichText()",
+        "ChatCopyTests\/testNoCopyReplyButtonWhileTheReplyStreamsOrHasNoText()",
+        "ChatCopyTests\/testRegenerateShowsUnderEveryReply()",
+        "ChatCopyTests\/testThePencilEditsInPlaceAndCancelOrEscapeChangesNothing()",
+        "ChatReturnTests",
+        "ComposerIntentChipsTests\/testCompactComposerShowsRecognizedCommands()",
+        "ComposerIntentChipsTests\/testMainComposerShowsRecognizedCommandsAndDismissesThem()",
+        "ComposerIntentChipsTests\/testMainComposerWithoutRecognizedCommandsShowsNoChip()",
+        "ComposerIntentChipsTests\/testShellChipFollowsTheDraftAndDismissingTurnsItOff()",
+        "ComposerIntentChipsTests\/testShellHidesChipsWhenRecognitionIsOff()",
+        "ComposerIntentChipsTests\/testShellRecognizesNothingByDefault()",
+        "EnigmaCompactPanelTests",
+        "EnigmaConversationTests",
+        "EnigmaMainWindowTests",
+        "EnigmaSettingsTests",
+        "EnigmaTextFieldMultilineTests",
+        "EnigmaWelcomeTests",
+        "FileModeUITests\/testAProtectedEditAsksAboutCodexAndRestoresItsRequest()",
+        "FileModeUITests\/testInactiveFileButtonHasVisibleHitTarget()",
+        "FileModeUITests\/testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping()",
+        "LocalModelSelectionTests\/testChatBecomesEditableImmediatelyAfterEveryWelcomeExit()",
+        "ScreenCaptureTests\/testOverlappingCaptureIsRejectedAndCancellationBalancesPanelNotifications()",
+        "ScreenCaptureTests\/testPanelIsRemovedDuringCaptureAndRestoresItsContentAndFrame()",
+        "ScreenViewTests",
+        "SelectionContextTests\/testACaptureThatAttachedNothingLeavesReplaceTextWorking()",
+        "SelectionContextTests\/testAutomaticReplacementLeavesTheWindowHiddenUnlessItFails()",
+        "SelectionContextTests\/testOnlySummoningAsksForTheOpenChatsSelection()",
+        "SelectionContextTests\/testReducedMotionOpensInTheWindowImmediatelyAndOnlyOnce()",
+        "SelectionContextTests\/testReplacementReleasesPanelAndRestoresTheSameChatWindow()",
+        "SelectionContextTests\/testSelectionComposerOpensInTheWindowOnceTheRequestStartsAndRenders()",
+        "SelectionContextTests\/testSelectionPanelHideSettlesTheMoveAndNewChatRestoresNormalSize()",
+        "SelectionContextTests\/testSelectionPanelOpensInTheWindowAtItsNormalSizeOnItsScreen()",
+        "SelectionContextTests\/testSelectionShortcutKeepsAChatInUseUnlessItCapturedSomething()",
+        "SelectionContextTests\/testSummonFallsBackToANewQuestionWithNothingToComeBackTo()",
+        "SelectionContextTests\/testSummonFallsBackToTheWindowWithoutANewSelection()",
+        "SelectionContextTests\/testSummoningAfterALongAbsenceTreatsTheSelectionAsNew()",
+        "SelectionContextTests\/testTheWindowComesBackOnThePanelsDisplay()",
+        "WebSearchTests\/testActualComposersNeedNoKeyForAutomaticSearchAndSearchSuggestions()",
+        "WebSearchTests\/testActualComposersUseDefaultAutomaticSearchAndHonorSettingsOptOut()"
+      ],
+      "target" : {
+        "containerPath" : "container:Enigma.xcodeproj",
+        "identifier" : "A50000000000000000000002",
+        "name" : "EnigmaTests"
+      }
+    }
+  ],
+  "version" : 1
+}

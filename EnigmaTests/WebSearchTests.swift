@@ -217,11 +217,6 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(manager.locationRequests, 0)
   }
 
-  private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
-    XCTAssertTrue(condition(), "Timed out", file: file, line: line)
-  }
-
   func testNearbySearchUsesLocationAcrossRoutesWithoutPersistingIt() async throws {
     for route in ["local", "auto", "cloud"] {
       let location = SearchLocation()
@@ -1216,7 +1211,6 @@ final class WebSearchTests: XCTestCase {
     let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: bitmap)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-    try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Automatic-Search.png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = "Automatic web search settings"
     attachment.lifetime = .keepAlways
@@ -1884,7 +1878,6 @@ final class WebSearchTests: XCTestCase {
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
       let suffix = dark ? "dark" : "light"
-      try png.write(to: URL(fileURLWithPath: "/tmp/AI-Spotlight-Activity-\(suffix).png"))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
       attachment.name = "Expanded activity · \(suffix)"
       attachment.lifetime = .keepAlways
@@ -2164,7 +2157,6 @@ final class WebSearchTests: XCTestCase {
     let bitmap = try XCTUnwrap(composer.view.bitmapImageRepForCachingDisplay(in: composer.view.bounds))
     composer.view.cacheDisplay(in: composer.view.bounds, to: bitmap)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-    try png.write(to: URL(fileURLWithPath: "/tmp/Enigma-\(name).png"))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
     attachment.name = name
     attachment.lifetime = .keepAlways
