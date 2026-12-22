@@ -7,6 +7,9 @@ enum MessagesError: LocalizedError, Equatable {
   case databaseUnreadable(String)
   case automationDenied
   case sendFailed(String)
+  /// Messages didn't answer, so the message may have gone out.
+  case sendUncertain
+  case unreachable(String)
   case chatNotFound
   case recipientNotFound(String)
   case ambiguousRecipient(String, candidates: [String])
@@ -26,6 +29,10 @@ enum MessagesError: LocalizedError, Equatable {
       "Enigma isn't allowed to control Messages. Open System Settings → Privacy & Security → Automation, expand Enigma, and turn on Messages."
     case .sendFailed(let detail):
       "Messages could not send this message: \(detail)"
+    case .sendUncertain:
+      "Messages didn't answer in time, so this message may or may not have been sent. Check Messages before sending it again."
+    case .unreachable(let handle):
+      "Messages couldn't reach \(handle) over iMessage."
     case .chatNotFound:
       "No conversation matches that chat_id. Use an id returned by list_conversations or search_messages."
     case .recipientNotFound(let recipient):
@@ -35,7 +42,7 @@ enum MessagesError: LocalizedError, Equatable {
     case .sendDeclined:
       "The user declined this message, so it was not sent. Do not retry unless the user asks again."
     case .duplicateSend:
-      "This exact message was already sent in this request and was not sent again."
+      "This exact message was already handed to Messages in this request, so it was not sent again. Ask the user to check Messages."
     case .invalidArguments(let detail):
       "Invalid arguments: \(detail)"
     }
@@ -286,7 +293,7 @@ struct MessagesDatabase: Sendable {
         WHERE c.style IS NOT 43
         """, []) { row in
         if let guid = row.text(0), !guids.contains(guid),
-           [row.text(1), row.text(2)].contains(where: { $0.map(MessagesHandle.key) == key }) { guids.append(guid) }
+           [row.text(1), row.text(2)].contains(where: { $0.map { MessagesHandle.key($0) } == key }) { guids.append(guid) }
         return true
       }
       return guids

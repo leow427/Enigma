@@ -993,6 +993,40 @@ final class EnigmaConversationTests: XCTestCase {
   }
 
   @MainActor
+  func testSendApprovalShowsWhatAMessageHides() {
+    let shown = MessagesSendApprovalCard.displayText
+    XCTAssertEqual(shown("Hi\u{202E}there\u{200B}!"), "Hi\u{FFFD}there\u{FFFD}!")
+    XCTAssertEqual(shown("Hi" + String(repeating: "\n", count: 41) + "Send money"), "Hi\n(40 blank lines)\nSend money")
+    XCTAssertEqual(shown("One\n\n\nTwo\r\nThree"), "One\n\n\nTwo\nThree")
+    // Tag characters spell ASCII without drawing anything.
+    let hidden = String(String.UnicodeScalarView("pay".unicodeScalars.map { Unicode.Scalar($0.value + 0xE0000)! }))
+    XCTAssertEqual(shown("🏴" + hidden), "🏴\u{FFFD}\u{FFFD}\u{FFFD}")
+    XCTAssertEqual(shown("❤\u{FE0F}\u{FE0F}\u{FE0E}"), "❤\u{FE0F}\u{FFFD}\u{FFFD}")
+    for plain in ["❤️‍🔥 🏳️‍🌈 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿", "👨‍👩‍👧 ❤️ 1️⃣ 🏴󠁧󠁢󠁥󠁮󠁧󠁿", "می‌روم", "col\tcol"] { XCTAssertEqual(shown(plain), plain) }
+
+    func approval(_ name: String?, isGroup: Bool, _ people: Int) -> MessagesSendApproval {
+      MessagesSendApproval(conversationName: name, isGroup: isGroup,
+        recipients: (1...people).map { .init(name: "Person \($0)", handle: "+1 555 010\($0)") },
+        service: "SMS", text: "Hi", target: .chat("c"))
+    }
+    let label = MessagesSendApprovalCard.accessibilityLabel
+    XCTAssertEqual(label(approval("Family\n\u{202E}", isGroup: true, 2)),
+                   "To Group: Family \u{FFFD}: Person 1, +1 555 0101; Person 2, +1 555 0102. Via SMS")
+    XCTAssertEqual(MessagesSendApprovalCard.groupLabel(approval(nil, isGroup: true, 3)), "Group of 3 people")
+    XCTAssertEqual(label(approval(nil, isGroup: false, 1)), "To Person 1, +1 555 0101. Via SMS")
+  }
+
+  @MainActor
+  func testSendApprovalSaysWhenThereIsMoreToRead() async throws {
+    for (text, isCut) in [("Running late", false), ((1...30).map { "Line \($0)" }.joined(separator: "\n"), true)] {
+      let approval = MessagesSendApproval(conversationName: nil, recipients: [.init(name: "Alice", handle: "+1 555 0100")],
+                                          service: "iMessage", text: text, target: .chat("c"))
+      let card = CardHost(MessagesSendApprovalCard(approval: approval) { _ in }, test: self)
+      try await waitForUI("the card", in: card.view) { card.shows("Send") && card.shows("Scroll to read all") == isCut }
+    }
+  }
+
+  @MainActor
   func testToolPermissionCardButtonsAnswerInOrder() async throws {
     let request = ToolPermissionRequest(permission: .readChat(chatGUID: "c", name: "Mom"), destination: .anthropic,
                                         session: UUID())

@@ -56,7 +56,13 @@ struct MessagesSender: Sendable {
 
   func send(_ text: String, to target: Target) async throws {
     let result = try await run(Self.osascript, Self.arguments(for: target, text: text), Self.script)
-    guard result.status == 0 else { throw Self.error(from: result.error) }
+    guard result.status == 0 else {
+      // Stopped midway: Messages may already have the text.
+      if Task.isCancelled { throw MessagesError.sendUncertain }
+      let error = Self.error(from: result.error)
+      if error == .chatNotFound, case .iMessage(let handle) = target { throw MessagesError.unreachable(handle) }
+      throw error
+    }
   }
 
   static func error(from output: String) -> MessagesError {
@@ -66,6 +72,8 @@ struct MessagesSender: Sendable {
       return .automationDenied
     }
     if detail.contains("-1728") { return .chatNotFound }
+    // -1712: Messages didn't answer in time. -609: it quit midway. Neither says whether it sent.
+    if detail.contains("-1712") || detail.contains("-609") || detail.localizedCaseInsensitiveContains("timed out") { return .sendUncertain }
     let message = detail.replacingOccurrences(of: #"^.*execution error: "#, with: "", options: .regularExpression)
     return .sendFailed(message.isEmpty ? "osascript failed without a message." : String(message.prefix(300)))
   }
@@ -79,7 +87,8 @@ struct MessagesSender: Sendable {
     process.standardOutput = output
     process.standardError = error
     return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
+      try Task.checkCancellation()
+      return try await withCheckedThrowingContinuation { continuation in
         process.terminationHandler = { process in
           let out = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
           let err = String(decoding: error.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
@@ -87,6 +96,8 @@ struct MessagesSender: Sendable {
         }
         do {
           try process.run()
+          // Cancelled while it started, when there was nothing running to stop yet.
+          if Task.isCancelled, process.isRunning { process.terminate() }
           // If osascript exits early, the write fails with EPIPE instead of signalling Enigma.
           _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
           try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
