@@ -131,6 +131,9 @@ final class SelectionContextService: ObservableObject {
   static let shared = SelectionContextService()
   @Published private(set) var isWorking = false
   @Published var notice: String?
+  /// Why the last replacement someone asked for wasn't sent, for its card, when there's more to say than
+  /// what to check.
+  private(set) var replacementProblem: String?
   private var target: Target?
   private var capturedBounds: NSRect?
   /// What the empty panel says when a capture attached nothing.
@@ -147,7 +150,9 @@ final class SelectionContextService: ObservableObject {
   }
 
   // The tour's pretend document can always take its replacement.
-  var canReplace: Bool { (target != nil || GuidedTour.shared.stop == .selection) && !isWorking }
+  var canReplace: Bool { hasTarget && !isWorking }
+  /// Whether there's still an app to put the text back into: it hasn't quit, and nothing was put back yet.
+  var hasTarget: Bool { target.map { !$0.app.isTerminated } ?? false || GuidedTour.shared.stop == .selection }
   func discardTarget() { target = nil; capturedBounds = nil; notice = nil }
 
   /// The panel opens without a selection, saying why. Until then the open chat keeps its
@@ -240,7 +245,7 @@ final class SelectionContextService: ObservableObject {
     case .selectedText?, .rangeText?, nil:
       if let element = outcome.element, let range, range.length > 0 { capturedBounds = bounds(element: element, range: range) }
     }
-    let context = ConversationContext(sourceName: app.localizedName ?? "Application", text: text)
+    let context = ConversationContext(sourceName: app.localizedName ?? ConversationContext.unnamedSource, text: text)
     remember(context, from: app, isReadable: !usedCopy)
 
     return .attached(context)
@@ -303,9 +308,18 @@ final class SelectionContextService: ObservableObject {
     if contextID == TourScene.context.id, GuidedTour.shared.stop == .selection {
       return await GuidedTour.shared.replaceInDocument(text, automatic: automatic)
     }
-    guard !isWorking, let target, target.contextID == contextID else {
-      notice = "Replacement is unavailable. Select text and invoke Enigma again."
+    replacementProblem = nil
+    // The card says why the replacement it asked for wasn't sent; an automatic one has no card yet.
+    func refuse(_ reason: String) -> Bool {
+      if automatic { notice = reason } else { replacementProblem = reason }
       return false
+    }
+    guard !isWorking, let target, target.contextID == contextID else {
+      return refuse("Select the text again to replace it, or copy this.")
+    }
+    let name = target.app.localizedName ?? "the source app"
+    guard !target.app.isTerminated else {
+      return refuse("\(name) has quit. Select the text again to replace it, or copy this.")
     }
     // Empty text is refused below, before any Accessibility check.
     if automatic, !text.isEmpty, let reason = reasonNotToPaste(target) {
@@ -314,6 +328,8 @@ final class SelectionContextService: ObservableObject {
     }
     isWorking = true
     defer { isWorking = false }
+    // A held ⌘↩ repeats into whichever app is in front, where it may mean Send.
+    guard await Self.returnComesUp() else { return refuse("Return was still held down, so nothing was pasted.") }
     NotificationCenter.default.post(name: .selectionReplacementBegan, object: nil)
     var sent = false
     defer {
@@ -345,16 +361,33 @@ final class SelectionContextService: ObservableObject {
     case .sent:
       sent = true
       self.target = nil // No automatic or accidental second attempt at an ambiguous paste.
-      notice = "Replacement sent to \(target.app.localizedName ?? "the source app")."
       return true
     case .unavailable:
-      notice = "Replacement could not be sent. Check Accessibility permission and that the source app is open. Password fields cannot receive replacement."
+      // The card names what to check.
+      if automatic {
+        notice = "Replacement could not be sent. Check Accessibility permission and that \(name) is open. Password fields cannot receive replacement."
+      }
+      return false
     case .clipboardUnavailable:
-      notice = "The clipboard could not be preserved. Replacement was not sent."
+      return refuse("What’s on your clipboard couldn’t be kept safe, so nothing was pasted.")
     case .eventUnavailable:
-      notice = "The paste could not be sent to the source app."
+      return refuse("The paste couldn’t be sent to \(name).")
     }
-    return false
+  }
+
+  /// Whether Return is up, or comes up soon.
+  static func returnComesUp(isDown: @MainActor () -> Bool = { returnIsDown() }, attempts: Int = 100,
+                            wait: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(20)) }) async -> Bool {
+    for _ in 0..<attempts {
+      guard isDown() else { return true }
+      await wait()
+    }
+    return !isDown()
+  }
+
+  /// Return or the keypad's Enter.
+  private static func returnIsDown() -> Bool {
+    [36, 76].contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
   }
 
   /// Why an automatic paste shouldn't go ahead, if it shouldn't. The window stays as it is: the

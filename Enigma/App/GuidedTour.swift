@@ -403,7 +403,7 @@ struct TourScript: Equatable {
   var weatherCard: WeatherCardModel? = nil
   /// How long each activity step shows, in milliseconds.
   var phaseDuration = 900
-  /// A revision of the attached selection, for the reply's Revised text card.
+  /// A revision of the attached selection, for the reply's edit card.
   var revision: String? = nil
   /// A text the reply asks to send, on the real approval card. The reply
   /// waits for an answer, and nothing is ever sent.

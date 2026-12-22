@@ -85,6 +85,9 @@ enum CloudProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
     self == .free ? "Google (Gemini's free tier)" : displayName
   }
 
+  /// Signed in to through its own tool, rather than with an API key.
+  var isPlan: Bool { self == .chatGPT || self == .claudeCode }
+
   /// The providers Settings offers.
   static let selectableProviders = allCases
 }

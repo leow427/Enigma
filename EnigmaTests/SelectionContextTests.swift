@@ -121,12 +121,18 @@ final class SelectionContextTests: XCTestCase {
         replaceSelection: { _, _, _ in false },
         cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
         sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+      chat.replacementProblem = { "Editor has quit." }
       chat.startTemporaryChat(context: ConversationContext(sourceName: "Editor", text: "original"))
       await completeRevisionRequest(chat, cloud: true)
       let revisionID = try XCTUnwrap(chat.messages.last?.id)
       if !automatic { await chat.applySelectionRevision(messageID: revisionID) }
-      for _ in 0..<1_000 where chat.selectionRevisions[revisionID]?.status != .failed { await Task.yield() }
-      XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, .failed, "automatic \(automatic)")
+      // An automatic one waits for a click like any other: the notice says why.
+      let status: SelectionRevision.Status = automatic ? .ready : .failed
+      for _ in 0..<1_000 where chat.selectionRevisions[revisionID].map({ $0.status != status || $0.automatic }) ?? true {
+        await Task.yield()
+      }
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, status, "automatic \(automatic)")
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.problem, "Editor has quit.")
       XCTAssertEqual(chat.selectionRevisions[revisionID]?.automatic, false, "automatic \(automatic)")
       XCTAssertTrue(chat.hasPendingSelectionRevision, "automatic \(automatic)")
       XCTAssertTrue(ChatReturnState(chat: chat, screen: nil).hasUnsentWork, "automatic \(automatic)")
@@ -951,6 +957,16 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertFalse(interrupts(.flagsChanged, [.command], after: [], own: true))
   }
 
+  func testAPasteWaitsUntilReturnIsUp() async {
+    var checks = 0
+    let released = await SelectionContextService.returnComesUp(isDown: { checks += 1; return checks < 4 }, wait: {})
+    XCTAssertTrue(released)
+    XCTAssertEqual(checks, 4)
+    let held = await SelectionContextService.returnComesUp(isDown: { true }, wait: {})
+    XCTAssertFalse(held)
+  }
+
+  @MainActor
   func testRevisionCardRendersAcknowledgementSeparateFromEditableDraft() throws {
     let revision = SelectionRevision(id: UUID(), contextID: UUID(), text: "Hello team,\n\nCould you please send the report today? Thank you for your help.", automatic: false)
     let view = VStack(alignment: .leading, spacing: 16) {
@@ -965,6 +981,25 @@ final class SelectionContextTests: XCTestCase {
     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)
     try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/selection-revision-card.png"))
+  }
+
+  func testChangedWordsAreMarkedUntilMostOfThemChanged() {
+    func marked(_ original: String, _ text: String) -> [String] {
+      SelectionChangeMarks(from: original, to: text).ranges.map { String(text[$0]) }
+    }
+    XCTAssertEqual(marked("send the report now", "Please send the report today."), ["Please", "today."])
+    XCTAssertEqual(marked("we moved the launch", "we moved the big launch"), ["big"])
+    XCTAssertEqual(marked("one two three four five six", "one TWO THREE four five six"), ["TWO THREE"], "Side by side, one mark")
+    XCTAssertEqual(marked("a b c\n\nd e f", "a b c\n\nd e F"), ["F"])
+    XCTAssertEqual(marked("same words", "same   words"), [], "Spaces aren't words")
+    XCTAssertEqual(marked("one two three four", "one two"), [], "What went isn't there to mark")
+    XCTAssertEqual(marked("hey can u send it", "Hello team, could you please send it?"), [], "A rewrite would be all marks")
+    XCTAssertEqual(marked("", "New"), [])
+    let long = Array(repeating: "word", count: SelectionChangeMarks.wordLimit + 1).joined(separator: " ")
+    XCTAssertEqual(marked(long, long + " more"), [], "Too long to compare")
+    let marks = SelectionChangeMarks(from: "a b c d", to: "a b c D")
+    XCTAssertEqual(marks.marked("a b c D", with: .red).runs.count, 2)
+    XCTAssertEqual(marks.marked("another", with: .red).runs.count, 1, "They were of another text")
   }
 
   func testPasteUsesRememberedPIDAndCurrentSelectionThenRestoresAllClipboardItems() async throws {
@@ -1485,6 +1520,13 @@ final class SelectionContextTests: XCTestCase {
     let sent = await service.replace(with: "", contextID: context.id, automatic: true)
     XCTAssertFalse(sent)
     XCTAssertEqual(ends, [SelectionReplacementEnd(automatic: true, sent: false)])
+    XCTAssertNotNil(service.notice)
+    // One asked for on the card is explained there, not over the composer too.
+    service.notice = nil
+    let sentAgain = await service.replace(with: "text", contextID: UUID())
+    XCTAssertFalse(sentAgain)
+    XCTAssertNil(service.notice)
+    XCTAssertEqual(service.replacementProblem, "Select the text again to replace it, or copy this.")
   }
 
   func testACaptureThatAttachedNothingLeavesReplaceTextWorking() async throws {

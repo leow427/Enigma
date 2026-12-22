@@ -77,11 +77,14 @@ final class FileModeCoordinator: ObservableObject {
   private var notKept: Set<UUID> = []
   private var selectionRevision = UUID()
   private var confirmationContinuation: CheckedContinuation<Bool, Never>?
+  private var confirmationOpening = CardOpening()
   private var activeWorkspace: WorkspaceService?
 
   init(picker: any WorkspacePicking = FinderWorkspacePicker(),
-       journalDirectory: URL = WorkspaceService.defaultJournalDirectory) {
+       journalDirectory: URL = WorkspaceService.defaultJournalDirectory,
+       grantDelay: Duration = CardOpening.standardDelay) {
     self.picker = picker
+    confirmationOpening.delay = grantDelay
     self.journalDirectory = journalDirectory
     // Discovery reads app-owned recovery metadata only, never attached files.
     loading = Task { [weak self, journal] in
@@ -318,6 +321,12 @@ final class FileModeCoordinator: ObservableObject {
     protectedWritePrompt = prompt
   }
 
+  /// The files a Codex question is about: the attached ones, or those of the task a protected edit
+  /// stopped, which its send already took from the composer.
+  var codexSelection: WorkspaceSelection? {
+    if case .cloudRequired = protectedWrite { submittedSelection ?? selection } else { selection }
+  }
+
   /// Called only by the existing cloud consent action. Supplies a draft, never sends a request.
   func prepareProtectedCloudDraft() -> (prompt: String, modelID: String)? {
     guard !isWorking, case .cloudRequired(_, let modelID) = protectedWrite,
@@ -338,12 +347,16 @@ final class FileModeCoordinator: ObservableObject {
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         confirmation = change
+        confirmationOpening.start()
         confirmationContinuation = continuation
       }
     } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingConfirmation() } }
   }
 
-  func answerConfirmation(_ approved: Bool) {
+  /// The user's answer to the card for `asked`. As on permission cards, a click meant for the card
+  /// before it never approves this one.
+  func answerConfirmation(_ approved: Bool, to asked: WorkspaceConfirmation? = nil) {
+    guard asked == nil || asked == confirmation, !approved || confirmationOpening.acceptsGrants else { return }
     let continuation = confirmationContinuation
     confirmationContinuation = nil
     confirmation = nil

@@ -71,6 +71,9 @@ struct PlaceSearchTool: AgentToolbox {
     let website: String?
   }
 
+  /// Ends the words of a look-up that also sends the rounded location.
+  static let nearYou = " near you"
+
   func execute(name: String, arguments: CodexValue) async -> AgentToolResult {
     guard name == "find_places", case .object(let fields) = arguments,
           fields.keys.allSatisfy({ $0 == "query" || $0 == "area" }), let raw = fields["query"]?.string,
@@ -86,8 +89,7 @@ struct PlaceSearchTool: AgentToolbox {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       guard near != nil else { return AgentToolResult(text: PlacesAndWeatherTools.locationUnavailable, success: false) }
     }
-    let title = area.map { "Find \(query) in \($0)?" } ?? "Find \(query) near you?"
-    guard await mayQuery(title) else {
+    guard await mayQuery(area.map { "\(query) in \($0)" } ?? "\(query)\(Self.nearYou)") else {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       return AgentToolResult(text: MessagesTools.declinedResult, success: false)
     }
@@ -249,7 +251,7 @@ struct WeatherTool: AgentToolbox {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       guard near != nil else { return AgentToolResult(text: PlacesAndWeatherTools.locationUnavailable, success: false) }
     }
-    guard await mayQuery("Check the weather for \(place ?? "your area")?") else {
+    guard await mayQuery(place ?? "your area") else {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
       return AgentToolResult(text: MessagesTools.declinedResult, success: false)
     }

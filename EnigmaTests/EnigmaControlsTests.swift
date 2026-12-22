@@ -66,7 +66,7 @@ final class EnigmaControlsTests: XCTestCase {
     XCTAssertEqual(EnigmaControlStyle.pressScale(isPressed: true, reduceMotion: false, amount: 0.99), 0.99)
     XCTAssertEqual(EnigmaControlStyle.pressScale(isPressed: false, reduceMotion: false), 1)
     XCTAssertEqual(EnigmaControlStyle.pressScale(isPressed: true, reduceMotion: true), 1)
-    XCTAssertEqual(EnigmaControlStyle.press, EnigmaMotion.menu, "Presses never overshoot")
+    XCTAssertEqual(EnigmaControlStyle.press.dampingFraction, 1, "Presses never overshoot")
   }
 
   func testCommandLinesSetKeySymbolsApartFromTheMonospaceText() {

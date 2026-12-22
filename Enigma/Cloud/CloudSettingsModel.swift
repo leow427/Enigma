@@ -306,6 +306,9 @@ final class CloudSettingsModel: ObservableObject {
 
   @Published private(set) var models: [CloudModel] = []
   @Published private(set) var hasLoadedModelList = false
+  /// The last known models of connected providers other than the preferred one, for the model picker.
+  @Published private var otherModels: [CloudProviderID: [CloudModel]] = [:]
+  private var hasCheckedOtherAccounts = false
   @Published private(set) var discoveryError: String?
   @Published private(set) var isDiscovering = false
   @Published private(set) var credentialRevision = 0
@@ -437,6 +440,53 @@ final class CloudSettingsModel: ObservableObject {
   func chooseModel(_ modelID: String) {
     preferredModelID = modelID
     preferences.setIsTyped(false, for: preferredProvider)
+  }
+
+  /// A model picked from the model picker, which lists every connected provider's.
+  func chooseModel(_ modelID: String, from provider: CloudProviderID) {
+    guard provider != preferredProvider || modelID != preferredModelID else { return }
+    if provider != preferredProvider {
+      // Both lists stay on screen while the new provider's is read again.
+      if !models.isEmpty { otherModels[preferredProvider] = models }
+      preferredProvider = provider
+      if models.isEmpty { models = otherModels[provider] ?? [] }
+      Task { await checkAccount(of: provider) }
+    }
+    chooseModel(modelID)
+  }
+
+  /// Every connected provider with its last known models, always in the same order.
+  var pickerModels: [(CloudProviderID, [CloudModel])] {
+    CloudProviderID.selectableProviders.compactMap { provider in
+      if provider == preferredProvider, !models.isEmpty { return hasCloudAccess(for: provider) ? (provider, models) : nil }
+      if let list = otherModels[provider] { return (provider, list) }
+      return provider == preferredProvider && hasCloudAccess(for: provider) ? (provider, []) : nil
+    }
+  }
+
+  /// Reads the lists on this Mac, without a request. A plan's sign-in is only checked at launch for the
+  /// preferred provider, and not in Local; a saved list means it was signed in, so that is checked once.
+  func loadPickerModels() async {
+    var lists: [CloudProviderID: [CloudModel]] = [:]
+    var unchecked: [CloudProviderID] = []
+    for provider in CloudProviderID.selectableProviders {
+      let list = provider == .free
+        ? FreeModelCatalog.available(hasGeminiKey: hasAPIKey(for: .gemini), appleAvailable: isApplePCCAvailable)
+        : await catalog.lastModels(for: provider)
+      guard !list.isEmpty else { continue }
+      if hasCloudAccess(for: provider) { lists[provider] = list } else if provider.isPlan { unchecked.append(provider) }
+    }
+    if lists != otherModels { otherModels = lists }
+    guard !hasCheckedOtherAccounts else { return }
+    hasCheckedOtherAccounts = true
+    for provider in unchecked { await checkAccount(of: provider) }
+    await loadPickerModels()
+  }
+
+  private func checkAccount(of provider: CloudProviderID) async {
+    guard !hasCloudAccess(for: provider) else { return }
+    if provider == .chatGPT { await refreshChatGPTAccount() }
+    if provider == .claudeCode { await refreshClaudeCodeAccount() }
   }
 
   /// Uses a model ID typed by hand, exactly as typed. An empty one goes back to the provider's default.

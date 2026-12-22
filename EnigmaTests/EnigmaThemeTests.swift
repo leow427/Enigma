@@ -127,7 +127,7 @@ final class EnigmaThemeTests: XCTestCase {
   }
 
   func testSpringsMatchTheirRoleInTheSpec() {
-    let calm = [EnigmaMotion.screenChange, EnigmaMotion.menu, EnigmaMotion.pageChange]
+    let calm = [EnigmaMotion.screenChange, EnigmaMotion.panelToWindow, EnigmaMotion.menu, EnigmaMotion.pageChange]
     let settling = [EnigmaMotion.composerDock, EnigmaMotion.rowEnter]
     let physical = [EnigmaMotion.switchKnob, EnigmaMotion.characterFollow, EnigmaMotion.characterSquash]
     for spring in calm + settling + physical {

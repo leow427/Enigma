@@ -1205,7 +1205,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
     engine.finishDownload()
     try await until { chat.modelOperation == .waitingToInstall }
     XCTAssertFalse(LocalChatViewModel.ModelOperation.waitingToInstall.blocksChat, "Waiting must not hold chat")
-    XCTAssertEqual(ChatRouteStatus.make(.init(mode: .local, modelOperation: .waitingToInstall, localModelName: "Old")).text,
+    XCTAssertEqual(ChatRouteStatus.make(.init(mode: .local, modelOperation: .waitingToInstall, localModelName: "Old"))?.text,
                    "Installing after this reply…")
     continuation.finish()
     try await until { !chat.isManagingModels }
@@ -1325,7 +1325,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
   func testRouteStatusShowsTheHeldInstallInsteadOfAnOldChatError() {
     let status = ChatRouteStatus.make(.init(mode: .local, state: .failed("Old reply error"), modelOperation: .installing,
                                             localModelName: "Old"))
-    XCTAssertEqual(status, ChatRouteStatus(kind: .busy, text: "Installing local model…"))
+    XCTAssertEqual(status, ChatRouteStatus(kind: .modelWork, text: "Installing local model…"))
     let failure = ChatRouteStatus.make(.init(mode: .local, modelFailure: "The download couldn't be verified.", localModelName: "Old"))
     XCTAssertEqual(failure, ChatRouteStatus(kind: .problem, text: "The download couldn't be verified.", action: .chooseModel))
   }

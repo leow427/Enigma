@@ -178,6 +178,7 @@ final class CloudToolLoopTests: XCTestCase {
     XCTAssertEqual(events.compactMap { if case .token(let text) = $0 { text } else { nil } }, ["Checking.", "\n\nIt is 42."])
     XCTAssertEqual(events.last, .completed)
     XCTAssertTrue(events.contains(.activity(.phase(.readingMessages))))
+    XCTAssertTrue(events.contains(.activity(.used(.readingMessages))))
     XCTAssertEqual(toolbox.calls.map(\.0), ["lookup"])
     XCTAssertEqual(toolbox.calls.first?.1["query"].string, "answer")
     XCTAssertEqual((transport.bodies[0]["tools"] as? [[String: Any]])?.first?["name"] as? String, "lookup")

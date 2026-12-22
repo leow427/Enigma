@@ -1338,12 +1338,26 @@ final class MessagesCoordinatorTests: XCTestCase {
     addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     let coordinator = MessagesCoordinator(defaults: defaults)
     coordinator.requestDisclosure(for: .anthropic, prompt: "summarize")
-    XCTAssertNil(coordinator.answerDisclosure(allow: false))
+    XCTAssertNil(coordinator.answerDisclosure(allow: false, to: .anthropic))
     XCTAssertFalse(coordinator.hasDisclosed(.anthropic))
     coordinator.requestDisclosure(for: .anthropic, prompt: "summarize")
-    XCTAssertEqual(coordinator.answerDisclosure(allow: true), "summarize")
+    XCTAssertEqual(coordinator.answerDisclosure(allow: true, to: .anthropic), "summarize")
     XCTAssertTrue(coordinator.hasDisclosed(.anthropic))
     XCTAssertFalse(coordinator.hasDisclosed(.gemini))
+  }
+
+  func testAClickMeantForOneProvidersCardNeverAllowsTheNext() throws {
+    let suite = "MessagesCoordinatorTests-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let coordinator = MessagesCoordinator(defaults: defaults, grantDelay: .seconds(60))
+    coordinator.requestDisclosure(for: .anthropic, prompt: "summarize")
+    XCTAssertNil(coordinator.answerDisclosure(allow: true, to: .gemini), "Not the open card")
+    XCTAssertNil(coordinator.answerDisclosure(allow: true, to: .anthropic), "It only just opened")
+    XCTAssertEqual(coordinator.cloudDisclosure, .anthropic, "Still waiting")
+    XCTAssertFalse(coordinator.hasDisclosed(.anthropic))
+    XCTAssertNil(coordinator.answerDisclosure(allow: false, to: .anthropic))
+    XCTAssertNil(coordinator.cloudDisclosure, "Cancel always counts")
   }
 
   func testMessagesCommandIsRecognizedAndRemovedFromThePrompt() {

@@ -129,6 +129,8 @@ enum ShortcutAction: Hashable, Identifiable {
     case .panel(.newChat): "New chat"
     case .panel(.modePalette): "Choose a mode"
     case .panel(.stopStreaming): "Stop a reply"
+    case .panel(.copyReply): "Copy the last reply"
+    case .panel(.regenerateReply): "Regenerate the last reply"
     case .panel(.cycleRecentChat): "Next recent chat"
     case .panel(.settings): "Settings"
     case .panel(.toggleSidebar): "Show or hide the sidebar"
@@ -145,6 +147,8 @@ enum ShortcutAction: Hashable, Identifiable {
     case .panel(.newChat): .keys("n", .command)
     case .panel(.modePalette): .keys("k", .command)
     case .panel(.stopStreaming): .keys(".", .command)
+    case .panel(.copyReply): .keys("c", [.shift, .command])
+    case .panel(.regenerateReply): .keys("r", .command)
     case .panel(.cycleRecentChat): .keys("\t", .control)
     case .panel(.settings): .keys(",", .command)
     case .panel(.toggleSidebar): .keys("s", [.control, .command])
@@ -216,7 +220,9 @@ final class ShortcutStore: ObservableObject {
   func binding(_ action: ShortcutAction) -> KeyBinding? {
     if action == .selection, selectionSameAsSummon { return nil }
     if let override = overrides[action.id] { return override }
-    return action.defaultBinding
+    // A choice made before this action had a default keeps its keys.
+    guard let binding = action.defaultBinding, action.isGlobal || !overrides.values.contains(binding) else { return nil }
+    return binding
   }
 
   /// What asks about a selection: its own shortcut, or the summon one while they're the same.

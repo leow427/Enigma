@@ -42,11 +42,11 @@ enum ToolPermission: Sendable, Equatable {
   /// `service` names who receives the query on the card: Brave with a saved key, otherwise the
   /// search sites (D131).
   case searchAfterMessages(query: String, service: String = ToolPermission.searchSitesService)
-  /// `find_places` in a chat that holds message text (F29, spec §6.2): `title` is the card's question,
-  /// such as "Find ramen in Soho?". Each of gate 3's tools has its own grant (owner, 2026-10-31).
-  case placesAfterMessages(title: String)
-  /// `get_weather` in a chat that holds message text, such as "Check the weather for Paris?".
-  case weatherAfterMessages(title: String)
+  /// `find_places` in a chat that holds message text (F29, spec §6.2): `place` is what the model
+  /// wrote, such as "ramen in Soho". Each of gate 3's tools has its own grant (owner, 2026-10-31).
+  case placesAfterMessages(place: String)
+  /// `get_weather` in a chat that holds message text, for a place such as "Paris".
+  case weatherAfterMessages(place: String)
   /// Send a chat that holds message text to a destination its text wasn't allowed for.
   case shareMessageText
   /// Give a provider's own web search the approximate area (F30, spec §2a). Granted per provider,
@@ -56,15 +56,16 @@ enum ToolPermission: Sendable, Equatable {
   /// queries run on the provider's servers, where no card can ask, so this asks once, per provider.
   case providerSearchAfterMessages(provider: CloudProviderID)
   /// Any of Enigma's lookups in a chat that used files on this Mac (owner, 2026-12-21), asked once
-  /// per chat: `title` is the first one's question, and `service` who it goes to.
-  case lookUpAfterFiles(title: String, service: String)
+  /// per chat, about the first one.
+  indirect case lookUpAfterFiles(ToolPermission)
 }
 
 extension ToolPermission {
   /// Who gets the question of one of Enigma's own lookups.
   var lookUpService: String? {
     switch self {
-    case .searchAfterMessages(_, let service), .lookUpAfterFiles(_, let service): service
+    case .searchAfterMessages(_, let service): service
+    case .lookUpAfterFiles(let lookUp): lookUp.lookUpService
     case .placesAfterMessages: Self.placesService
     case .weatherAfterMessages: Self.weatherService
     case .readChat, .searchChats, .shareMessageText, .shareLocation, .providerSearchAfterMessages: nil

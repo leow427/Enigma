@@ -1,21 +1,10 @@
 import SwiftUI
 
-/// The sheet and alerts file mode needs: the change review, Codex consent, and
-/// the confirmations.
+/// The review of what a task changed, in a sheet.
 struct FileModeDialogs: ViewModifier {
   @ObservedObject var files: FileModeCoordinator
-  @Binding var isCloudConsentPresented: Bool
-  let isBusy: Bool
   /// The appearance the review sheet takes, since a sheet is its own window.
   let reviewAppearance: EnigmaAppearance
-  let useCodex: () -> Void
-
-  private var deletionPath: String? { if case .delete(let path) = files.confirmation { path } else { nil } }
-  private var settingsPath: String? { if case .changeSettings(let path) = files.confirmation { path } else { nil } }
-
-  private func isPresented(_ path: String?) -> Binding<Bool> {
-    Binding(get: { path != nil }, set: { if !$0 { files.answerConfirmation(false) } })
-  }
 
   func body(content: Content) -> some View {
     content
@@ -25,23 +14,58 @@ struct FileModeDialogs: ViewModifier {
         }
           .enigmaTheme(reviewAppearance)
       }
-      .alert("Use Codex for these files?", isPresented: $isCloudConsentPresented) {
-        Button("Use Codex", action: useCodex)
-        Button("Cancel", role: .cancel) { }
-      } message: {
-        Text("Codex can edit the attached files. Relevant file contents may be sent to the cloud when you send your next request. Your current local task will not be sent automatically.")
-      }
-      .alert("Delete this file?", isPresented: isPresented(deletionPath)) {
-        Button("Delete", role: .destructive) { files.answerConfirmation(true) }
-        Button("Keep File", role: .cancel) { files.answerConfirmation(false) }
-      } message: {
-        Text("\(deletionPath ?? "") will be deleted from your attached workspace. You can restore it with Undo.")
-      }
-      .alert("Change this settings file?", isPresented: isPresented(settingsPath)) {
-        Button("Change") { files.answerConfirmation(true) }
-        Button("Don’t Change", role: .cancel) { files.answerConfirmation(false) }
-      } message: {
-        Text("\(settingsPath ?? "") can make this Mac run commands or decide who gets in. Allow it only if you asked for this change. You can restore it with Undo.")
-      }
+  }
+}
+
+/// Asks before Codex takes over the attached files.
+struct CodexFilesCard: View {
+  let files: [String]
+  var slot: EnigmaCharacterSlotID?
+  let answer: (Bool) -> Void
+
+  static func ask(_ files: [String]) -> EnigmaAsk {
+    let others = files.count - 1
+    return EnigmaAsk(question: "Can Codex edit these files?",
+                     subject: files.first.map { ToolPermissionRequest.oneLine($0) + (others > 0 ? " and \(others) more" : "") },
+                     staysHere: false,
+                     place: "What it needs from them may be sent to OpenAI with your next request.",
+                     note: "Nothing is sent before then.")
+  }
+
+  var body: some View {
+    EnigmaAskCard(ask: Self.ask(files), answers: [
+      EnigmaAnswer(title: "Cancel", kind: .safe) { answer(false) },
+      EnigmaAnswer(title: "Use Codex") { answer(true) },
+    ], slot: slot)
+  }
+}
+
+/// Asks before a task deletes a file or changes one that can run commands. The character doesn't
+/// stand on it: something of the person's is at stake, and the card looks different on purpose.
+struct FileConfirmationCard: View {
+  let confirmation: WorkspaceConfirmation
+  let answer: (Bool) -> Void
+
+  static func ask(_ confirmation: WorkspaceConfirmation) -> EnigmaAsk {
+    switch confirmation {
+    case .delete(let path):
+      EnigmaAsk(question: "Delete this file?", box: .init(label: "The file", text: ToolPermissionRequest.oneLine(path)),
+                staysHere: true, place: "It is on this Mac. You can bring it back with Undo.")
+    case .changeSettings(let path):
+      EnigmaAsk(question: "Change this settings file?", box: .init(label: "The file", text: ToolPermissionRequest.oneLine(path)),
+                staysHere: true, place: "It is on this Mac. You can change it back with Undo.",
+                note: "It can make this Mac run commands or decide who gets in. Allow it only if you asked for this change.")
+    }
+  }
+
+  private var titles: (safe: String, allow: String) {
+    if case .delete = confirmation { ("Keep File", "Delete") } else { ("Don’t Change", "Change") }
+  }
+
+  var body: some View {
+    EnigmaAskCard(ask: Self.ask(confirmation), answers: [
+      EnigmaAnswer(title: titles.safe, kind: .safe) { answer(false) },
+      EnigmaAnswer(title: titles.allow, kind: .destructive) { answer(true) },
+    ], isPlain: true)
   }
 }

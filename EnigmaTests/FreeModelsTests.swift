@@ -675,13 +675,15 @@ final class FreeModelsTests: XCTestCase {
     let reset = now.addingTimeInterval(600)
     let menu = ModeAndModelMenu(mode: .cloud, isBusy: false, hasActiveRequest: false, localModels: [], selectedLocalID: nil,
       cloudProvider: .free,
-      cloudModels: [ModeAndModelMenu.CloudChoice(id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", supportsVision: true, outUntil: reset),
-                    ModeAndModelMenu.CloudChoice(id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", supportsVision: true)],
+      clouds: [ModeAndModelMenu.Cloud(provider: .free, models: [
+        ModeAndModelMenu.CloudChoice(id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", supportsVision: true, outUntil: reset),
+        ModeAndModelMenu.CloudChoice(id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", supportsVision: true)])],
       selectedCloudID: "gemini-2.5-flash")
-    let actions = ModeAndModelMenu.Actions(chooseMode: { _ in }, selectLocalModel: { _ in }, selectCloudModel: { _ in },
-                                           findModel: {}, importModel: {}, openSettings: {})
+    let actions = ModeAndModelMenu.Actions(chooseMode: { _ in }, selectLocalModel: { _ in }, selectCloudModel: { _, _ in },
+                                           findModel: {}, openSettings: {})
     let section = menu.sections(actions).first { $0.title == "Free models" }
-    XCTAssertEqual(section?.items.map(\.detail), ["out until \(reset.formatted(date: .omitted, time: .shortened))", "text + images"])
+    XCTAssertEqual(section?.items.map(\.detail), ["out until \(reset.formatted(date: .omitted, time: .shortened))", nil])
+    XCTAssertEqual(section?.items.map(\.isEnabled), [false, true])
   }
 
   func testCloudStatusAsksForAFreeGeminiKey() {

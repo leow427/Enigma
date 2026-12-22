@@ -276,14 +276,13 @@ returned so far. A provider's own search sizes its results itself.
 
 **After message text enters a chat** (a Messages read, a search hit, an allowed
 preview, or an earlier `/messages` turn), each `web_search`, `find_places` and
-`get_weather` call in that chat asks first. For a search: **Search the web for
-“‹query›”?** *This chat includes text from your messages. It will be sent to
-search sites.* (to Brave, while a Brave key is saved), with **Don't allow**,
-**For this conversation** and **Always**. The card shows the exact query on one
-line, and the search goes out exactly as the card showed it. Places and weather
-calls ask with **Find ‹what› near you?** or **Find ‹what› in ‹area›?**, and
-**Check the weather for ‹place›?** or **Check the weather for your area?**,
-naming Apple Maps or Open-Meteo. Each of the three has its own permission:
+`get_weather` call in that chat asks first. For a search: **Can I search the
+web?** *I'd be sending this search to search sites.* (to Brave, while a Brave key
+is saved), with **Don't allow**, **For this conversation** and **Always**. The
+card shows the exact query in a box, on one line, and the search goes out exactly
+as the card showed it. Places and weather calls ask with **Can I look this up in
+Apple Maps?** and **Can I check the weather?** (Open-Meteo), with what the model
+wrote, or *your area*, in the box. Each of the three has its own permission:
 allowing web searches, for the chat or always, doesn't allow places lookups or
 weather checks, which ask on their own cards. Don't allow tells the model you
 declined, and that kind of lookup isn't asked about again in the same reply. See
@@ -291,8 +290,8 @@ declined, and that kind of lookup isn't asked about again in the same reply. See
 
 The same cards appear once names or numbers of people you know are in the chat,
 from a Messages listing or a contact lookup. **In a chat that used your files
-on this Mac**, the first lookup of any kind asks: **Search the web for “‹query›”
-after using your files?** **Allow** then covers every web search, places
+on this Mac**, the first lookup of any kind asks, such as **Can I search the
+web after using your files?** **Allow** then covers every web search, places
 lookup and weather check in that chat; there is no **Always**.
 
 ## Cloud models' own search
@@ -313,10 +312,10 @@ own queries on its servers, so no card can show each one. In a chat that holds
 text from your messages (a Messages read, a search hit, an allowed preview, or
 an earlier `/messages` turn, including one reopened from Recents), names or
 numbers of people you know, or replies about your files on this Mac, and on a
-typed `/messages` turn, Enigma asks once before the request: **Let ‹provider›
-search the web in this chat?** *This chat includes text from your messages.* (or
-what else it holds) *‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma
-can't check each one.*, with **Don't allow**, **For this conversation** and
+typed `/messages` turn, Enigma asks once before the request: **Can ‹provider›
+search the web in this chat?** *‹provider› writes the searches and runs them on
+‹company›'s servers. This chat includes text from your messages* (or what else it
+holds)*, and I can't check each search.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code; a grant covers that provider
 only, and **Always** grants are listed, and removable, under **Settings →
 Approvals**. **Don't allow** sends the question with
@@ -349,9 +348,9 @@ other.
 
 **Nearby questions.** For a question about places or weather near you, with
 **Use location for nearby questions** on, Enigma first finds your area on this
-Mac and asks: **Share your location with ‹provider›?** *‹provider›'s web search
-will use ‹City, Region, Country› to find nearby results. Enigma never sends
-your exact position.*, with **Don't allow**, **For this conversation** and
+Mac and asks: **Can I share your area?** with ‹City, Region, Country› in a box.
+*I'd be sending it to ‹provider›, for its web search. Only this area, never your
+coordinates.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code. With a grant, the city,
 region, country and time zone go with that question (Codex's search location
 setting; on Claude Code, a sentence in the instructions); coordinates never
@@ -386,7 +385,7 @@ turns are unchanged.
 While a search runs, the reply's activity line moves through **Preparing search
 query…** (only when the query is written from attached text, below),
 **Searching…**, **Reading sources…**, **Finding places…** and **Checking the
-weather…**. When the answer is done, the line reads **Activity · N sources**.
+weather…**. When the answer is done, the line goes.
 Once the reply finishes, its sources sit under it, collapsed: a **Sources** bubble
 on its meta line, led by up to three sites' letter badges (the site's initial on a
 colour that site keeps), labelled "3 sources, collapsed" for VoiceOver.

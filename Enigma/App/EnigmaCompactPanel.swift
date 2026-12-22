@@ -292,7 +292,8 @@ struct EnigmaCompactComposer: View {
 
         EnigmaMenu("Mode and model", sections: menu.sections(menuActions), style: .plain,
                    accessibilityValue: menu.label, isPresented: $isMenuPresented, returnFocus: menuClosed,
-                   anchorBounds: rowFrame) {
+                   // The character is already beside the field.
+                   anchorBounds: rowFrame, picker: menu.header(hasLedge: false)) {
           HStack(spacing: 5) {
             if let route { Text(route.glyph).foregroundStyle(route.color(in: palette).color).fixedSize() }
             Text(chip)

@@ -135,6 +135,8 @@ final class LocalChatViewModel: ObservableObject {
   let selectionEditingSettings: SelectionEditingSettings
   /// Pastes a revision: its text, its selection, and whether it's automatic.
   private let replaceSelection: @MainActor (String, UUID, Bool) async -> Bool
+  /// Why the last replacement wasn't sent, when that is known.
+  var replacementProblem: @MainActor () -> String? = { SelectionContextService.shared.replacementProblem }
   private var selectionEditRequest: (id: UUID, contextID: UUID, automatic: Bool)?
   /// The source material the active request carries, for refining its search query.
   private var requestSource: (contexts: [ConversationContext], draft: String?) = ([], nil)
@@ -1458,14 +1460,14 @@ final class LocalChatViewModel: ObservableObject {
       }
       if plan.offeredParts.contains(.places) {
         parts.append(PlaceSearchTool(places: placeSearch, location: location, units: { .current },
-                                     mayQuery: { await mayLookUp(.placesAfterMessages(title: $0)) }, onSources: onSources,
+                                     mayQuery: { await mayLookUp(.placesAfterMessages(place: $0)) }, onSources: onSources,
                                      onPlaces: { @MainActor [weak self] places in
                                        self?.addReplyPlaces(places, messageID: responseID, requestID: requestID)
                                      }))
       }
       if plan.offeredParts.contains(.weather) {
         parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
-                                 mayQuery: { await mayLookUp(.weatherAfterMessages(title: $0)) }, onSources: onSources,
+                                 mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
                                  }))
@@ -1801,9 +1803,8 @@ final class LocalChatViewModel: ObservableObject {
                                             holding: hasMessageText ? .messageText : .contactDetails) else { return false }
     }
     guard sessions.first(where: { $0.id == sessionID })?.mayHoldLocalFileText == true,
-          let service = permission.lookUpService else { return true }
-    let question = ToolPermissionRequest(permission: permission, destination: destination, session: sessionID).title
-    return await toolPermissions.authorize(.lookUpAfterFiles(title: question, service: service), destination: destination,
+          permission.lookUpService != nil else { return true }
+    return await toolPermissions.authorize(.lookUpAfterFiles(permission), destination: destination,
                                            session: sessionID)
   }
 
@@ -3085,9 +3086,12 @@ final class LocalChatViewModel: ObservableObject {
     let sent = await replaceSelection(revision.text, revision.contextID, revision.automatic)
     guard selectionRevisions[messageID]?.contextID == revision.contextID else { return }
     selectionRevisions[messageID]?.status = sent ? .sent : .failed
+    selectionRevisions[messageID]?.problem = sent ? nil : replacementProblem()
     if !sent && revision.automatic {
-      // Its text would otherwise be hidden, and the request have to run again.
+      // Its text would otherwise be hidden, and the request have to run again. The notice says why it
+      // waits, often because the person moved on, so the card is a fresh one and not a failure.
       selectionRevisions[messageID]?.automatic = false
+      selectionRevisions[messageID]?.status = .ready
       contextNotice = "Automatic replacement was not sent. The revised text is in the card."
     }
   }
@@ -3251,6 +3255,9 @@ final class LocalChatViewModel: ObservableObject {
 
   static let nothingToSummarize = "Nothing to summarize yet."
   static let summaryFailed = "Couldn't summarize earlier messages. Try again."
+
+  /// The running request is `/compact`, which writes no reply.
+  var isCompactRequest: Bool { activeRequest != nil && trace?.isCompact == true }
 
   /// `/compact`: summarizes the selected chat's turns on `route`, whatever its usage. Nothing is sent to the model but the summary request.
   func compactNow(route: Route) async {

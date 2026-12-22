@@ -91,7 +91,7 @@ change before writing it. Any other local model reads only.
 
 When a protected edit comes up and Codex is available, the local task stops
 without changing that file and the card shows **Protected edit: …** with **Use
-Codex**. Choosing it opens **Use Codex for these files?**; confirming switches to
+Codex**. Choosing it opens a card, **Can Codex edit these files?**; **Use Codex** switches to
 Cloud with ChatGPT and an available Codex model, restores the attachments, and
 puts your original request back in the composer if it's empty. Nothing is sent
 until you press **Send**. **Cancel** sends nothing.

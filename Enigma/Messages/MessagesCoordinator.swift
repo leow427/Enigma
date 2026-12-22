@@ -20,12 +20,14 @@ final class MessagesCoordinator: ObservableObject {
   /// The open question, so a late cancellation can't answer the next one.
   private var questionID: UUID?
   private var opened = CardOpening()
+  private var disclosureOpened = CardOpening()
   private let defaults: UserDefaults
   private static let disclosedProvidersKey = "messages.cloudDisclosedProviders"
 
   init(defaults: UserDefaults = EnigmaStorage.defaults, grantDelay: Duration = CardOpening.standardDelay) {
     self.defaults = defaults
     opened.delay = grantDelay
+    disclosureOpened.delay = grantDelay
   }
 
   /// Suspends the tool call until the user answers. Stop, a new chat, or cancellation declines.
@@ -75,12 +77,20 @@ final class MessagesCoordinator: ObservableObject {
   func requestDisclosure(for provider: CloudProviderID, prompt: String) {
     cloudDisclosure = provider
     disclosedPrompt = prompt
+    disclosureOpened.start()
   }
 
-  /// Returns the prompt to submit when the user allows it.
-  func answerDisclosure(allow: Bool) -> String? {
-    defer { cloudDisclosure = nil; disclosedPrompt = nil }
-    guard allow, let provider = cloudDisclosure else { return nil }
+  func withdrawDisclosure() {
+    cloudDisclosure = nil
+    disclosedPrompt = nil
+  }
+
+  /// The user's answer to the card about `provider`, and the prompt to submit when they allow it. A
+  /// click meant for the card before it never allows this one, and leaves it open.
+  func answerDisclosure(allow: Bool, to provider: CloudProviderID) -> String? {
+    guard cloudDisclosure == provider, !allow || disclosureOpened.acceptsGrants else { return nil }
+    defer { withdrawDisclosure() }
+    guard allow else { return nil }
     var providers = defaults.stringArray(forKey: Self.disclosedProvidersKey) ?? []
     if !providers.contains(provider.rawValue) { providers.append(provider.rawValue) }
     defaults.set(providers, forKey: Self.disclosedProvidersKey)

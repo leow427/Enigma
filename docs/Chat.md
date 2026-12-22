@@ -21,8 +21,8 @@ character, and the conversation is saved to the sidebar's **Recents**.
   the right end of that bar, which then shows with the sidebar up too, until
   it's opened. It shows the release notes since the last version you saw; see
   [Updates](Updates.md).
-- **Empty page.** A new chat shows the character, a greeting, the route's status
-  line (for example "Fixture 8B is ready · on this Mac"), the **Auto / Local /
+- **Empty page.** A new chat shows the character, a greeting, a status line when
+  something is missing or being set up, the **Auto / Local /
   Cloud** routing control, the composer, and a few slash commands as example
   lines. Clicking an example puts that command in the composer.
 - **Conversation.** After the first send the composer moves to the bottom and the
@@ -40,10 +40,12 @@ character, and the conversation is saved to the sidebar's **Recents**.
   under it; while it shows on the latest reply the character wears something
   for the weather, with a puff of smoke and a hop as it changes. Weather cards
   aren't saved either. See [Web Search](Web-Search.md#places-and-weather).
-- **Over the composer.** The route's status line, plus any notices and cards:
+- **Over the composer.** Any notices and cards:
   a trimmed-context notice, attached selection, screenshot, files, a Messages
-  send approval, or errors. With no model ready, in Local or Auto, the line
-  offers **Choose a model…**, which opens the sheet that recommends and downloads
+  send approval, or errors. A status line joins them only when a route is
+  missing something, has reached a limit or waits for a model: a route that is
+  ready says so with the composer's `●` or `○`. With no model ready, in Local or
+  Auto, the line offers **Choose a model…**, which opens the sheet that recommends and downloads
   one; while the first one downloads, it shows the progress, and if that fails,
   why.
 
@@ -155,7 +157,8 @@ closes an open menu or, with none open, hides the window.
   kept, so a here-document's body (`$ cat <<EOF`, then its lines) is dropped
   with the output. Without a prompt line, Copy writes the block as shown, and
   `# ` is never a prompt because it is also a comment.
-  A finished reply has a **Copy reply** icon at the right of its meta line. It
+  A finished reply has a **Copy reply** icon at the start of its meta line,
+  and **⇧⌘C** copies the last reply. The icon
   rests dimmed and brightens when you point at the reply; it stays clickable
   and visible to VoiceOver and Tab (like any button, Tab reaches it with
   Keyboard navigation on). It writes the reply as plain text, without
@@ -191,7 +194,7 @@ budget or a higher reasoning effort.
 ### Regenerating a reply
 
 Every reply has a **Regenerate reply** icon (↻) right under it, at the start
-of its meta line, styled like **Copy reply**: dimmed at rest, brighter on hover, reachable with Tab and
+of its meta line, and **⌘R** regenerates the last one. The icon is styled like **Copy reply**: dimmed at rest, brighter on hover, reachable with Tab and
 VoiceOver. It gets a new answer to the same question. On an earlier reply, it
 also drops every message after that reply once the new one starts, and its label
 says so ("Regenerate reply and remove later messages"):
@@ -213,14 +216,15 @@ says so ("Regenerate reply and remove later messages"):
   new reply's first token; meanwhile it's hidden. A failure, or Stop, before that token puts it
   back and shows the error as usual. Once the new reply starts, the old one is
   gone; earlier versions aren't kept.
-- There's no shortcut, and nothing in the compact panel. A temporary chat still
+- It isn't in the compact panel, icon or shortcut. A temporary chat still
   writes nothing. Actions a dropped reply took (File Mode edits, sent iMessages)
   aren't undone.
 
 ### Editing a message
 
-Hover a message you sent and click the pencil (**Edit message**) under its right edge to
-change its text in place. Editing is how you go back in a chat: there's no
+Hover a message you sent and click the pencil (**Edit message**) at its left to
+change its text in place. The pencil shows only while you point at the message or
+Tab to it. Editing is how you go back in a chat: there's no
 separate Rewind. Shift-Return starts a new line, as in the composer. **Send**,
 or Return, replaces that message and everything
 after it with the edited message and a new reply to it. **Cancel**, or Escape,
@@ -251,12 +255,14 @@ leaves the chat exactly as it was.
 
 ### Activity and sources
 
-Each reply has a monospace status line that opens into its activity. While a
-request runs it shows the current step, such as **Analyzing query…**,
-**Searching…**, **Reading sources (3)…**, **Thinking…** or **Generating
-response…**, or **Reconnecting…** while ChatGPT or Claude Code tries a lost
-connection again. When it ends it reads **Activity**, **Stopped** or **Request
-failed**, with the source count if web search was used.
+While a request runs, a monospace status line under its reply shows the current
+step and where it runs, such as **Analyzing query…**,
+**Searching…**, **Reading sources (3)…**, **Thinking… · in the cloud** or
+**Generating response… · on this Mac**, or **Reconnecting…** while ChatGPT or
+Claude Code tries a lost connection again. Click it for the steps so far. A
+request that only wrote its reply leaves no line behind. Otherwise the line then
+says what the reply used that nothing else shows (**Checked Messages**, **Looked
+up places**), or **Stopped** or **Request failed**.
 
 On a model that chooses its own tools, the status line also shows each tool as
 it runs (**Searching…** for a web search, a Messages step for a read), and the
@@ -286,17 +292,19 @@ listed source means its excerpt was sent, not that the full page was read.
 ### Permission cards
 
 On a model that chooses its own tools, a reply can pause on a card in the chat
-before a tool reads private data: **Allow reading your chat with ‹name›?**,
-**Search all your messages for “‹query›”?**, or, once message text, names or
-numbers of people you know, or your files on this Mac are in the chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
-you?** or **Check the weather for ‹place›?**, or **Let ‹provider› search the web
-in this chat?** (ChatGPT's or Claude Code's own search). The detail line says
-where the data goes (**It stays on this Mac.**, **It will be sent to ‹company›.**,
-**It will be sent to search sites.**, or Brave, Apple Maps or Open-Meteo), and the
-buttons are **Don't allow** (Escape), **For this conversation** and **Always**.
+before a tool reads private data: **Can I read your chat with ‹name›?** or
+**Can I search all your messages?**, or, once message text, names or numbers of
+people you know, or your files on this Mac are in the chat, **Can I search the
+web?** (Enigma's search), **Can I look this up in Apple Maps?** or **Can I check
+the weather?**, or **Can ‹provider› search the web in this chat?** (ChatGPT's or
+Claude Code's own search). The character steps onto the card to ask, and goes back
+to its reply once you answer. The line under the question says where the data goes:
+● **It stays on this Mac.** or ○ **I'd be sending what I read to ‹company›.** What a
+model wrote, like a search, is in its own box. The answers are **Don't allow**
+(Escape), **For this conversation** and **Always**.
 One card is open at a time; the reply carries on once you answer, and Stop or
 a new chat answers Don't allow. Other chats can't be opened while it waits. A chat holding message text
-can also ask **Send text from your messages to ‹company›?** before a cloud
+can also ask **Can I send this chat to ‹company›?** before a cloud
 model gets it. See [Messages](Messages.md#permission-cards).
 
 ### Attachments in the chat
@@ -637,7 +645,8 @@ their own paths.
 sources-discovered and sources-selected updates from search, local orchestration
 and cloud adapters (`ChatEvent.activity`). `AssistantActivity` reduces them into
 the snapshot that `AssistantActivityView` (`Enigma/Chat/AssistantActivityView.swift`)
-draws, independent of provider. Only safe http(s) links are listed, each URL once.
+draws, independent of provider. `showsStatus` decides whether a finished
+request's line stays. Only safe http(s) links are listed, each URL once.
 Once sources are selected, only those appear. The sources open from the reply's
 meta line (`ReplySourcesButton`, `ReplySourceList`), once the reply finishes.
 Activity is session-only; a saved reply's `searchSources` show only there, with

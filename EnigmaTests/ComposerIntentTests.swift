@@ -319,10 +319,10 @@ final class ComposerIntentChipsTests: XCTestCase {
   private var menu: ModeAndModelMenu {
     ModeAndModelMenu(mode: .local, isBusy: false, hasActiveRequest: false,
                      localModels: [.init(id: "f", name: "Fixture 8B", supportsVision: false)], selectedLocalID: "f",
-                     cloudProvider: .anthropic, cloudModels: [], selectedCloudID: "")
+                     cloudProvider: .anthropic, clouds: [], selectedCloudID: "")
   }
   private let actions = ModeAndModelMenu.Actions(chooseMode: { _ in }, selectLocalModel: { _ in },
-    selectCloudModel: { _ in }, findModel: {}, importModel: {}, openSettings: {})
+    selectCloudModel: { _, _ in }, findModel: {}, openSettings: {})
 
   private func render(_ view: some View, fixture: Fixture, size: CGSize) -> Host {
     Host(fixture, size: size, test: self, root: AnyView(view

@@ -570,6 +570,7 @@ final class AppCommandTests: XCTestCase {
     let store = ShortcutStore(defaults: defaults)
     let expected: [(UInt16, NSEvent.ModifierFlags, PanelShortcut)] = [
       (45, .command, .newChat), (40, .command, .modePalette), (47, .command, .stopStreaming),
+      (8, [.shift, .command], .copyReply), (15, .command, .regenerateReply),
       (48, .control, .cycleRecentChat), (43, .command, .settings), (1, [.control, .command], .toggleSidebar),
       (31, .command, .openInWindow), (0, [.shift, .command], .fileMode),
     ]
@@ -577,6 +578,13 @@ final class AppCommandTests: XCTestCase {
       XCTAssertEqual(store.action(for: try key(code, flags)), .panel(shortcut), "\(shortcut)")
     }
     XCTAssertNil(store.action(for: try key(45, [.command, .shift])), "⇧⌘N is not New chat")
+    XCTAssertNil(store.action(for: try key(8, .command)), "⌘C copies the selected text")
+    // Someone who gave ⌘R to a command before it had a meaning keeps it.
+    store.set(.keys("r", .command), for: .command(.search))
+    XCTAssertEqual(store.action(for: try key(15, .command)), .command(.search))
+    XCTAssertNil(store.binding(.panel(.regenerateReply)), "Shown as having no shortcut")
+    store.reset(.command(.search))
+    XCTAssertEqual(store.action(for: try key(15, .command)), .panel(.regenerateReply))
     XCTAssertEqual(store.action(for: try key(45, [.command, .capsLock])), .panel(.newChat))
     XCTAssertEqual(store.action(for: try key(0, [.command, .shift, .capsLock])), .panel(.fileMode))
     let others: [(UInt16, NSEvent.ModifierFlags)] = [(45, []), (43, [.command, .shift]), (1, .command),

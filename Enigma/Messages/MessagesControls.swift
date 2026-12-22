@@ -1,21 +1,22 @@
 import SwiftUI
 
-/// Asks before /messages sends conversations to a cloud model.
-struct MessagesDialogs: ViewModifier {
-  @ObservedObject var messages: MessagesCoordinator
-  let submit: (String) -> Void
+/// Asks before the first /messages request a cloud provider answers.
+struct MessagesFirstUseCard: View {
+  let provider: CloudProviderID
+  var slot: EnigmaCharacterSlotID?
+  let answer: (Bool) -> Void
 
-  private var disclosurePresented: Binding<Bool> {
-    Binding(get: { messages.cloudDisclosure != nil }, set: { if !$0 { _ = messages.answerDisclosure(allow: false) } })
+  static func ask(_ provider: CloudProviderID) -> EnigmaAsk {
+    EnigmaAsk(question: "Can I use Messages with \(provider.recipientName)?", staysHere: false,
+              place: "I'd be sending \(provider.recipientName) the conversations and contact details it looks up.",
+              note: "That includes names, numbers, emails and companies. To keep Messages on this Mac, choose Local or Auto. I always ask before sending a message.")
   }
 
-  func body(content: Content) -> some View {
-    content.alert("Use Messages with \(messages.cloudDisclosure?.recipientName ?? "the cloud")?", isPresented: disclosurePresented) {
-      Button("Continue") { if let prompt = messages.answerDisclosure(allow: true) { submit(prompt) } }
-      Button("Cancel", role: .cancel) { _ = messages.answerDisclosure(allow: false) }
-    } message: {
-      Text("When Enigma uses Messages, the conversations and contact details (names, numbers, emails, companies) the model looks up are sent to \(messages.cloudDisclosure?.recipientName ?? "your cloud provider") to answer. Choose Local or Auto to keep Messages on this Mac. Enigma asks before sending any message.")
-    }
+  var body: some View {
+    EnigmaAskCard(ask: Self.ask(provider), answers: [
+      EnigmaAnswer(title: "Cancel", kind: .safe) { answer(false) },
+      EnigmaAnswer(title: "Continue") { answer(true) },
+    ], slot: slot)
   }
 }
 

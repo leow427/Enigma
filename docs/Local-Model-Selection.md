@@ -38,11 +38,11 @@ appear in:
   **Skip local models** to use the cloud only. A model you picked earlier stays
   in the list even if a performance check changes the roles. See
   [Welcome-and-Settings.md](Welcome-and-Settings.md).
-- **The composer's mode and model menu** (also opened with ⌘K). In Auto and
-  Local it lists installed models under **On this Mac**, marked **text +
-  images** or **text only**, plus **Find a model for this Mac…** (a sheet with
-  the same three roles), **Import a text GGUF…** and **Manage models in
-  Settings…**.
+- **The composer's mode and model menu** (also opened with ⌘K). It lists
+  installed models under **On this Mac**, marked **text only** when they can't
+  read images. With none installed it offers **Find a model for this Mac…** (a
+  sheet with the same three roles). **Manage models…** opens Settings, where you
+  can also import a text GGUF.
 - **Settings → On this Mac**, described below.
 
 One selected model handles local chat, screenshots and search answers. Every

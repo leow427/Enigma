@@ -269,6 +269,21 @@ struct ChatCopyPayload {
   }
 }
 
+/// A reply copied from the keyboard. `count` tells one press from the next.
+struct CopiedReply: Equatable, Sendable {
+  let messageID: UUID
+  let count: Int
+}
+
+extension ChatCopy {
+  /// False with nothing to copy (a reply that draws only a rule), which must not clear the clipboard.
+  static func write(_ payload: ChatCopyPayload, to pasteboard: NSPasteboard) -> Bool {
+    guard !payload.plain.isEmpty else { return false }
+    write(plain: payload.plain, rich: payload.rich, to: pasteboard)
+    return true
+  }
+}
+
 extension EnvironmentValues {
   /// Where the copy buttons write. Hosted tests give them their own, so they
   /// never touch the person's clipboard.
@@ -286,6 +301,8 @@ struct ChatCopyButton: View {
   let label: String
   var isEmphasized = true
   var size = CGSize(width: 26, height: 22)
+  /// Goes up when the same text was copied from the keyboard, so the check mark shows here too.
+  var keyboardCopies = 0
   let payload: () -> ChatCopyPayload
   @Environment(\.enigmaPasteboard) private var pasteboard
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -319,6 +336,7 @@ struct ChatCopyButton: View {
     .help(copied ? "Copied" : label)
     .accessibilityLabel(copied ? "Copied" : label)
     .enigmaTestMarker(copied ? "Copied" : label)
+    .onChange(of: keyboardCopies) { _, copies in if copies > 0 { confirm() } }
     .onDisappear {
       reset?.cancel()
       copied = false
@@ -326,10 +344,10 @@ struct ChatCopyButton: View {
   }
 
   private func copy() {
-    let payload = payload()
-    // Nothing to copy (a reply that draws only a rule) must not clear the clipboard.
-    guard !payload.plain.isEmpty else { return }
-    ChatCopy.write(plain: payload.plain, rich: payload.rich, to: pasteboard)
+    if ChatCopy.write(payload(), to: pasteboard) { confirm() }
+  }
+
+  private func confirm() {
     copied = true
     reset?.cancel()
     reset = Task {

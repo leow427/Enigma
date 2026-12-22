@@ -92,7 +92,7 @@ Fonts come from `EnigmaTypography`.
 | Role | Font | Notes |
 | --- | --- | --- |
 | Chrome, labels, buttons, headings | System (SF Pro), `EnigmaTypography.ui` | Headings are semibold with slightly negative tracking. No italics. |
-| Assistant replies only | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
+| Assistant replies, and the question on a card the character asks from | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing; a question is 16.5 pt medium. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
 | Commands, metadata, hints, stats | SF Mono, `EnigmaTypography.mono` | 11 to 12 pt, in `textTertiary` or `accentText`. |
 
 SF Symbols use the shared symbol tokens (`EnigmaTypography.symbol` and its
@@ -123,7 +123,8 @@ glyph is Stop, on the solid Send button.
   `background` backings while the chat column leaves the corner free, and the
   bar comes back to hold them when it doesn't.
 - **Main page.** The character centered, a time-of-day greeting, a monospace
-  status line built from the real route state, the Auto / Local / Cloud text
+  status line only when the route is missing something or a model is being set up,
+  the Auto / Local / Cloud text
   control, the composer, and the slash commands as monospace example lines.
   On short windows the examples drop first, then the character.
 - **Composer.** One rounded opaque `surface` box with the message field,
@@ -132,18 +133,29 @@ glyph is Stop, on the solid Send button.
   the chat has been measured, the mode and model menu, and the `accent` Send button, which becomes Stop while a reply runs.
   Typing goes on during a reply; once the field has text, an outlined icon
   Send beside Stop queues the message, so Stop stays the one `accent` control.
-  After the first send it springs to the bottom. `⌘K` opens the mode and
-  model menu. Docked, it has a centered 11 pt `textSecondary` notice under
+  After the first send it springs to the bottom. Docked, it has a centered 11 pt `textSecondary` notice under
   it saying replies can be wrong, worded for the route.
-- **Chat.** The person's messages are right-aligned `userBubble` bubbles.
+- **Mode and model menu.** The character asks *Who should answer?* in serif from
+  a ledge like a card's, with a line under it saying where the words would go.
+  In the small panel, where the character is already beside the field, there is
+  no ledge. The modes are a row of three with `●` and `○`, then come the models
+  under a heading per place, and **Manage models…** stays at the bottom. The
+  question is also the search field: any letter filters. It is 340 pt wide, at
+  most 440 pt tall, and keeps its size while it filters. While it is open the
+  character on the page behind shows only its outline, so there is one at a
+  time. From `⌘K` it opens at once; from its button it opens with `menu`; it
+  always closes with a 0.1 s fade.
+- **Chat.** The person's messages are right-aligned `userBubble` bubbles, with
+  an edit pencil in the left margin that shows on hover or focus.
   Replies are serif text with the character in a 30 pt slot to their left and
   a monospace meta line under them: `model · where it ran · time`, with a
-  dimmed copy icon at its right that brightens when the pointer is over the
-  reply. A code block has a header with its language and a Copy icon, and its code
+  dimmed copy and regenerate icons at its start that brighten when the pointer
+  is over the reply. A code block has a header with its language and a Copy icon, and its code
   is coloured with the `code…` tokens; a terminal block's header has a
   terminal glyph. Earlier
   replies keep the outline mark where the character stood. Request activity
-  is a monospace line that opens to show the steps. A searched reply's meta
+  is a monospace line under the reply that opens to show the steps; it goes when
+  the reply is done, unless a tool, Stop or a failure is worth saying. A searched reply's meta
   line ends with a `userBubble` capsule (hairline edge, `hover` on hover or
   while open) reading "Sources" in monospace, led by up to three distinct sites'
   14 pt letter badges overlapping by 4 pt, which opens the sources under it.
@@ -157,7 +169,22 @@ glyph is Stop, on the solid Send button.
   them. Dashed means not sent yet: it's the only dashed line in the app, and
   a sent message is the usual solid `userBubble`.
 - **Cards.** Notices, consent, approvals, attachments, and errors in a chat
-  are opaque `surface` cards with a `border` edge and one accent button each.
+  are opaque `surface` cards with a `border` edge and at most one accent button.
+- **Cards that ask** (`EnigmaAskCard`). Before something leaves this Mac or happens
+  in the person's name, the character steps onto a 40 pt ledge cut from the card's
+  corner and asks, in the first person and in fixed words. Under the question, ● or ○
+  says where the words would go and always names who gets them. Anything a model or
+  another person wrote sits in a labelled box, never in the question. The answers are
+  outlined `userBubble` bubbles of equal weight: the safe one first, with `esc`, none
+  filled, and none on Return. Allowing answers wake after half a second. A card that
+  deletes a file or changes a settings file has no character and a plain semibold question: it looks different on
+  purpose. Requests that come from macOS, notices and failures aren't asked this way.
+- **The edit card.** The revised text is the card: no title and no icon, as the
+  character is beside the reply. New words have a `userBubble` fill, unless more
+  than half are new. Under the text, `●` says which app it goes back into. Edit,
+  Copy and Show original are text buttons, and Replace text `⌘↩` at the right is
+  filled, because the person asked for the edit. While editing, the text has a
+  1.5 pt `accent` edge. A replaced card keeps only Copy and Show original.
 - **Compact panel.** An optional `› selected "…"` line, the input row with
   the character on the left, and a monospace hint row whose every hint is a
   real shortcut. Sending the first question moves the chat into the window,
@@ -203,8 +230,9 @@ it can be interrupted. The values are in `EnigmaMotion`.
 
 | Motion | `EnigmaMotion` | Response | Damping |
 | --- | --- | --- | --- |
-| Screen changes: welcome out, empty state to chat, compact panel into the window | `screenChange` | 0.5 | 1.0 |
-| Menus opening from their trigger | `menu` | 0.28 | 1.0 |
+| Screen changes: welcome out, empty state to chat | `screenChange` | 0.5 | 1.0 |
+| Window changing size: the compact panel growing into the window, the welcome and the tour | `panelToWindow` | 0.34 | 1.0 |
+| Menus opening from their trigger | `menu` | 0.22 | 1.0 |
 | Settings page change | `pageChange` | 0.3 | 1.0 |
 | Composer moving to the bottom | `composerDock` | 0.5 | 0.86 |
 | New rows and messages arriving | `rowEnter` | 0.42 | 0.9 |
@@ -212,7 +240,8 @@ it can be interrupted. The values are in `EnigmaMotion`.
 | Character following its slot | `characterFollow` | 0.5 | 0.8 |
 | Character squash and stretch | `characterSquash` | 0.34 | 0.32 |
 
-Screen changes, menus, and page changes never overshoot. Things that travel
+Enigma's window itself opens and hides at once, with no animation. Screen
+changes, menus, and page changes never overshoot. Things that travel
 into place settle with a barely visible overshoot. A real bounce is only for
 physical moments: a switch flipping, or the character landing, being thrown,
 or being poked.
@@ -227,6 +256,7 @@ Its outline is thick and redrawn with a slight jitter 12 times a second.
 | --- | --- |
 | Idle | A slow turn and gentle bob. Leans toward the cursor. |
 | Listening | Turns toward the composer and nudges with each keystroke. |
+| Asking | Upright on a card's ledge. Leans toward nothing, not the cursor or an answer, and can't be dragged. |
 | Thinking | Morphs between lobe counts while spinning; the hole splits into three. |
 | Answering | One ripple and a small bounce per streamed update. |
 | Error | Turns `warning` amber, sags, and droops its antenna. |
@@ -234,7 +264,8 @@ Its outline is thick and redrawn with a slight jitter 12 times a second.
 Screens hold an `EnigmaCharacterController`, mark where it sits with
 `.enigmaCharacterSlot(id:size:)`, and the window root draws it once with
 `.enigmaCharacterStage(_:)`. It falls to a lower slot and glides to a higher
-one. Open menus and the welcome tour draw above the character, and take the
+one, and always glides to and from a card that asks, while the outline mark waits
+beside the reply. Open menus and the welcome tour draw above the character, and take the
 clicks on their rows and buttons: the window has one `.enigmaMenuHost()`,
 outside the stage. The slash-command list opens in place, under the stage, so
 it marks itself with `.enigmaCharacterCover(cornerRadius:)`; the stage doesn't
@@ -257,8 +288,8 @@ Swift code. Regenerate the committed icons with `scripts/generate-app-icons.sh`.
   drawn as `textSecondary`.
 - **VoiceOver:** the character is one element labeled "Enigma" that announces
   its state. It is never a control. `SpokenStatus` says what happens away from
-  VoiceOver's focus: a reply ending or failing, a card waiting for an answer,
-  and the highlighted row in the command list and menus. It never says a
+  VoiceOver's focus: a reply ending or failing, a reply copied with its
+  shortcut, a card waiting for an answer, and the highlighted row in the command list and menus. It never says a
   message's or a reply's text.
 - **Keyboard:** every clickable row is reachable with Tab, with an `accent`
   focus ring.

@@ -210,6 +210,7 @@ extension LocalToolAgent {
       let result = await toolbox.execute(name: call.function.name, jsonArguments: call.function.arguments)
       try Task.checkCancellation()
       if let error = result.stopError { throw error }
+      if result.success { await onActivity(.used(toolbox.phase(for: call.function.name))) }
       let output = (try? JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))) ?? .string(result.text)
       let content = String(decoding: try encoder.encode(CodexValue.object([
         "success": .bool(result.success), "result": output,

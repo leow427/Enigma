@@ -87,7 +87,7 @@ Everything is scripted: questions type themselves into the message box, and
 **Return** or the card's **Next** button takes each step. Replies are examples, played
 in a temporary chat that never reaches Recents, and nothing is sent anywhere.
 The chat is only a demo: it scrolls, but the message box takes no typing,
-its buttons and the chat's shortcuts (⇧⌘A, ⌘K, ⌃Tab, ⌃⌘S, ⌘O) do nothing, and it never asks for
+its buttons and the chat's shortcuts (⇧⌘A, ⌘K, ⌃Tab, ⌃⌘S, ⌘O, ⇧⌘C, ⌘R) do nothing, and it never asks for
 Accessibility; that waits for the Permissions stop and real chats. ⌘N and Esc
 still leave the tour.
 
@@ -144,9 +144,8 @@ System Settings and come back to the same stop.
 
 Open Settings with **⌘,** while Enigma is active, the menu bar item's
 **Settings**, the sidebar's **Settings** row (or the gear when the sidebar is
-hidden), or the mode and model menu (**⌘K**): **Advanced settings…** opens
-**Cloud** with Advanced open, and **Manage models in Settings…** opens **On
-this Mac**. Connection buttons elsewhere in the app open **Cloud**.
+hidden), or **Manage models…** in the mode and model menu (**⌘K**), which opens
+**On this Mac**, or in Cloud mode **Cloud** with **Advanced** open. Connection buttons elsewhere in the app open **Cloud**.
 
 The Settings window is 820 × 680 points. It follows the appearance setting,
 floats at the same level as the chat window, and, like the chat window, asks
@@ -273,8 +272,10 @@ it, and **Reset** or **Restore Defaults** brings back the default.
   **Double-tap speed** is Fast, Normal, or Relaxed.
 - **In Enigma:** New chat (⌘N), Choose a mode (⌘K), Stop a reply (⌘.), Next
   recent chat (⌃ Tab), Settings (⌘,), Show or hide the sidebar (⌃⌘S), Open a
-  selection chat in the window (⌘O), and Attach files (⇧⌘A). These need ⌘, ⌃
-  or ⌥, so typing never sets them off.
+  selection chat in the window (⌘O), Attach files (⇧⌘A), Copy the last reply
+  (⇧⌘C), and Regenerate the last reply (⌘R). These need ⌘, ⌃
+  or ⌥, so typing never sets them off. If you had already given one of these keys
+  to something else, it stays yours, and the newer action starts without a shortcut.
 - **Commands:** any slash command can have its own shortcut, which starts it
   in the message box.
 
@@ -376,7 +377,7 @@ to open the page's Advanced too.
   shortcut, and a shortcut that fails to register.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
   Light and Dark, with Advanced open on Cloud and Search; old destination
-  names; Advanced settings… opening Cloud with Advanced open; search; cards;
+  names; Manage models… opening Cloud with Advanced open; search; cards;
   no monospace; the cloud plan rows; the update switches; API and Brave keys;
   blocked sites; permission status text.
 - `EnigmaTests/LocalModelSelectionTests.swift`: first-run detection, resume,
