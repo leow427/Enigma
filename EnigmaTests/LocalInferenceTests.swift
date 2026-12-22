@@ -68,6 +68,23 @@ final class LocalInferenceTests: XCTestCase {
     }
   }
 
+  /// An imported model's question is in the chat before the reply's first word, so a reply that never starts keeps it.
+  @MainActor
+  func testAQuestionToAnImportedModelJoinsTheChatOnceItIsPrepared() async {
+    let (reply, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+    let chat = LocalChatViewModel(engine: MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in reply }),
+                                  sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    var isAccepted = false
+    chat.submit("Hello", onAccepted: { isAccepted = true })
+    await waitUntil { isAccepted }
+    XCTAssertEqual(chat.messages.map(\.content), ["Hello", ""])
+    XCTAssertNil(chat.pendingUserMessage)
+    continuation.finish(throwing: MockError.failed)
+    await waitUntil { !chat.isBusy }
+    XCTAssertEqual(chat.messages.first?.content, "Hello")
+  }
+
   @MainActor
   func testViewModelStreamsPartialMarkdownIntoAssistantMessage() async {
     let installedModel = fixtureModel()

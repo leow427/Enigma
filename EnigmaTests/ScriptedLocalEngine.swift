@@ -54,6 +54,12 @@ enum GGUFFixture {
   /// One that says how a chat is written, as an instruct model's does.
   static let chat = header + Data(repeating: 0, count: 16) + template("{{ messages }}")
 
+  /// The number of tokens it was trained on, as the file says it.
+  static func trained(on tokens: UInt32) -> Data {
+    let name = "llama.context_length"
+    return length(name) + Data(name.utf8) + Data([4, 0, 0, 0]) + withUnsafeBytes(of: tokens.littleEndian) { Data($0) }
+  }
+
   static func template(_ text: String) -> Data {
     let name = "tokenizer.chat_template"
     return length(name) + Data(name.utf8) + Data([8, 0, 0, 0]) + length(text) + Data(text.utf8)

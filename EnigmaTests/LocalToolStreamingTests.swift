@@ -140,7 +140,9 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(completions[0]["temperature"], .number(0))
     XCTAssertEqual(completions[1]["temperature"], .number(0.7))
     guard case .object(let plain) = completions[1] else { return XCTFail("No body") }
-    XCTAssertNil(plain["reasoning_budget_tokens"], "enable_thinking is enough without /think")
+    XCTAssertEqual(plain["reasoning_budget_tokens"], .number(512), "This model is an import, which may think when told not to")
+    XCTAssertEqual(try LocalFileRuntime.payload(messages: messages(), tools: [], alias: "a")["reasoning_budget_tokens"], .null,
+                   "enable_thinking is enough for a catalogue model without /think")
     for body in completions {
       guard case .object(let keys) = body else { return XCTFail("No body") }
       XCTAssertNil(keys["reasoning_budget"], "llama-server ignores this name")

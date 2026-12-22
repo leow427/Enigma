@@ -801,9 +801,10 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   or the size picked under **Settings → On this Mac → › Advanced → Context
   size** (see [Local-Model-Selection.md](Local-Model-Selection.md#context-size)).
   Imported models ask for 8K, and get what they were trained on when that's less: the
-  server says how much (`/props`).
+  model file says how much, and the server confirms it (`/props`).
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
-  model may think with 1,024, so there is always room for an answer. A llama-server
+  model may think with 1,024, so there is always room for an answer. An imported model may
+  think with half of any reply, since some think even when told not to. A llama-server
   reply that ends at its limit says "This reply reached its length limit." beside it.
 - Every model, imported ones too, runs in a local llama-server (`LlamaServerVisionEngine.swift`,
   `LocalMultimodalClient.swift`) with a 256-token protocol reserve and, for an image,

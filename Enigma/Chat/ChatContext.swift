@@ -126,7 +126,6 @@ extension CloudModel {
 enum ChatContextError: LocalizedError, Equatable {
   case missingCurrentPrompt
   case oversizedPrompt(inputLimit: Int)
-  case invalidText
 
   var errorDescription: String? {
     switch self {
@@ -134,8 +133,6 @@ enum ChatContextError: LocalizedError, Equatable {
       "Enter a message before sending."
     case .oversizedPrompt(let inputLimit):
       "This message and its attached context exceed the selected model's input budget (\(inputLimit) tokens after reserving reply space). Shorten it or choose a model with a larger context. Your draft has been kept."
-    case .invalidText:
-      "This message contains a null character that the local model cannot read. Remove it and try again. Your draft has been kept."
     }
   }
 }

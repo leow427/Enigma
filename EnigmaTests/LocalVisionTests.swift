@@ -1164,6 +1164,63 @@ final class LocalVisionTests: XCTestCase {
     }
   }
 
+  /// Auto and tool turns plan a request before the server runs, so they know a small model's window too.
+  func testARequestForASmallImportedModelIsPlannedForItsOwnWindow() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "Models"))
+    func install(_ name: String, _ sizes: Data) throws -> LocalModel {
+      let file = directory.appending(path: "\(name).gguf")
+      try (GGUFFixture.header + Data(repeating: 0, count: 16) + sizes + GGUFFixture.template("{{ messages }}")).write(to: file)
+      let installed = try store.install(LocalModel(id: "import:\(name)", displayName: name, fileURL: file))
+      XCTAssertEqual(store.installedModels().first { $0.id == installed.id }, installed, "Read the same from the library")
+      return installed
+    }
+    XCTAssertEqual(try install("large", GGUFFixture.trained(on: 131_072)).contextWindow, 8_192)
+    XCTAssertEqual(try install("unsaid", Data()).contextWindow, 8_192)
+    let small = try install("small", GGUFFixture.trained(on: 4_096))
+    XCTAssertEqual(small.contextWindow, 4_096)
+
+    let toolbox = AssistantToolbox(parts: [], requiredTool: nil, extraInstructions: [])
+    let turns = (0..<13).map { ChatMessage(role: $0 % 2 == 0 ? .user : .assistant, content: String(repeating: "word ", count: 300)) }
+    XCTAssertEqual(LocalToolAgent.budget(turns, model: small, toolbox: toolbox).contextWindow, 4_096)
+    XCTAssertLessThan(try LocalToolAgent.prepare(turns, model: small, toolbox: toolbox).messages.count, turns.count)
+    let auto = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: turns, localModel: small, cloud: nil)
+    XCTAssertEqual(auto.localCapabilities.maximumContextTokens, 4_096)
+  }
+
+  /// Some imported models think whatever they're told, so half of every reply is kept for the answer.
+  func testAnImportedModelCannotSpendItsWholeReplyThinking() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try importedRuntimeModel(in: directory)
+    let runtime = LlamaServerVisionEngine()
+    let question = ChatMessage(role: .user, content: "Hello")
+    _ = try await ScreenSearchContext.collect(runtime.stream(messages: [question], image: nil, model: model), maximumBytes: 100)
+    _ = try? await runtime.completeTools(messages: [.init(role: "user", content: "Hello")], tools: [], model: model)
+    await runtime.unload()
+    let bodies = try String(contentsOf: directory.appending(path: "requests.jsonl"), encoding: .utf8).split(separator: "\n")
+      .map { try JSONDecoder().decode(CodexValue.self, from: Data($0.utf8)) }
+      .filter { $0["path"].string == "/v1/chat/completions" }.map { $0["body"] }
+    XCTAssertEqual(bodies.count, 2)
+    for body in bodies {
+      XCTAssertEqual(body["reasoning_budget_tokens"].integer, (body["max_tokens"].integer ?? 0) / 2)
+    }
+  }
+
+  func testACatalogueModelWithoutItsEngineIsReinstalled() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try? FileManager.default.removeItem(at: LocalFileRuntimeSetup.directory)
+    var model = try controlledRuntimeModel(in: directory)
+    model.catalogDescriptor = try XCTUnwrap(BundledLocalModels.models.first)
+    try FileManager.default.removeItem(at: directory.appending(path: "controlled-server"))
+    do {
+      _ = try await LlamaServerVisionEngine().prepare(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model)
+      XCTFail("Nothing can run it")
+    } catch { XCTAssertEqual(error.localizedDescription, "This model's engine is missing. Reinstall the model in Settings → On this Mac.") }
+  }
+
   func testAModelWithoutAChatTemplateNeverStarts() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
