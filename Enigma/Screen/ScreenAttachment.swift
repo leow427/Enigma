@@ -26,6 +26,9 @@ struct ScreenAttachment: Identifiable {
   enum Status: String { case captured = "Screenshot", reading = "Reading text…", localOCR = "Local OCR", vision = "Vision" }
   let id = UUID()
   let originalImage: NSImage
+  /// The small picture on the composer's card and in the sent message, made once.
+  let messagePreview: Data?
+  let previewImage: NSImage
   let mimeType = "image/png"
   let pixelWidth: Int
   let pixelHeight: Int
@@ -36,40 +39,64 @@ struct ScreenAttachment: Identifiable {
   var routingDecision: ScreenRoutingPolicy.Decision?
   let createdAt = Date()
 
-  init(image: NSImage, source: Source = .screenRegion) throws {
+  /// Decodes and scales the preview off the main thread: a capture of several displays is large.
+  /// The image itself, which may draw on demand, stays on it.
+  static func make(image: NSImage, source: Source) async throws -> ScreenAttachment {
+    guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw ScreenCaptureError.invalidImage }
+    let preview = await Task.detached(priority: .userInitiated) { preview(of: pixels) }.value
+    return try ScreenAttachment(image: image, source: source, preview: preview)
+  }
+
+  init(image: NSImage, source: Source = .screenRegion, preview: Data? = nil) throws {
     self.source = source
     guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
           pixels.width > 0, pixels.height > 0 else { throw ScreenCaptureError.invalidImage }
     originalImage = image
+    messagePreview = preview ?? Self.preview(of: pixels)
+    previewImage = messagePreview.flatMap(NSImage.init(data:)) ?? image
     pixelWidth = pixels.width
     pixelHeight = pixels.height
   }
 
   /// Refuses files over about 50 MB before decoding them.
-  static let imageByteLimit = 50 * 1024 * 1024
+  nonisolated static let imageByteLimit = 50 * 1024 * 1024
+  /// A small file can still unpack to gigabytes.
+  nonisolated static let imagePixelLimit = 100_000_000
 
   /// A dropped image file, decoded by `NSImage` (HEIC; a GIF's first frame).
-  static func image(at url: URL) throws -> NSImage {
+  nonisolated static func image(at url: URL) throws -> NSImage {
     let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
     guard (size ?? 0) <= imageByteLimit else { throw ScreenCaptureError.imageTooLarge }
+    try checkPixels(CGImageSourceCreateWithURL(url as CFURL, nil))
     return try decoded(NSImage(contentsOf: url))
   }
 
   /// Pasted image data (PNG or TIFF).
-  static func image(from data: Data) throws -> NSImage {
+  nonisolated static func image(from data: Data) throws -> NSImage {
     guard data.count <= imageByteLimit else { throw ScreenCaptureError.imageTooLarge }
+    try checkPixels(CGImageSourceCreateWithData(data as CFData, nil))
     return try decoded(NSImage(data: data))
   }
 
-  private static func decoded(_ image: NSImage?) throws -> NSImage {
+  /// Read from the headers, before anything is decoded. A TIFF's later pages can be larger than its first.
+  nonisolated private static func checkPixels(_ source: CGImageSource?) throws {
+    guard let source else { return }
+    for page in 0..<CGImageSourceGetCount(source) {
+      guard let properties = CGImageSourceCopyPropertiesAtIndex(source, page, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { continue }
+      let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+      if overflow || pixels > imagePixelLimit { throw ScreenCaptureError.tooManyPixels }
+    }
+  }
+
+  nonisolated private static func decoded(_ image: NSImage?) throws -> NSImage {
     guard let image, let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
           pixels.width > 0, pixels.height > 0 else { throw ScreenCaptureError.unreadableImage }
     return image
   }
 
-  /// A bounded Retina preview retained only for the current app session.
-  func makeMessagePreview() -> Data? {
-    guard let pixels = originalImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+  /// A bounded Retina preview, kept only for the current app session.
+  nonisolated static func preview(of pixels: CGImage) -> Data? {
     let scale = min(1, 240.0 / Double(pixels.width), 192.0 / Double(pixels.height))
     let width = max(1, Int((Double(pixels.width) * scale).rounded()))
     let height = max(1, Int((Double(pixels.height) * scale).rounded()))

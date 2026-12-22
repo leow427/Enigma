@@ -1018,7 +1018,7 @@ final class EnigmaConversationTests: XCTestCase {
   func testListRendersSentImagesAndExpandedActivityAtCompactWidth() throws {
     let image = Self.sampleImage()
     var sent = ChatMessage(role: .user, content: "What's on screen?")
-    sent.imagePreview = try XCTUnwrap(try ScreenAttachment(image: image).makeMessagePreview())
+    sent.imagePreview = try XCTUnwrap(try ScreenAttachment(image: image).messagePreview)
     sent.attachments = [MessageAttachment(name: "Notes", isDirectory: true)]
     var activity = AssistantActivity(id: UUID())
     activity.apply(.phase(.searching))
@@ -1439,7 +1439,7 @@ final class EnigmaConversationTests: XCTestCase {
     }
 
     var sent = ChatMessage(role: .user, content: "What's on screen?")
-    sent.imagePreview = try XCTUnwrap(attachment.makeMessagePreview())
+    sent.imagePreview = try XCTUnwrap(attachment.messagePreview)
     var answer = ChatMessage(role: .assistant, content: "Two windows are open: Xcode, with a failing test, and Safari.")
     answer.origin = ReplyOrigin(mode: .local, providerID: "local", modelName: "Qwen3 VL 8B")
     try EnigmaSnapshot.save("sent-image", size: CGSize(width: 600, height: 300)) {

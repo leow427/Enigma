@@ -47,7 +47,9 @@ final class ScreenComposerCoordinator: ObservableObject {
       guard let image = try await captureRegion(desktop: desktop) else { return nil }
       try Task.checkCancellation()
       guard revision == operation else { return nil }
-      attachment = try ScreenAttachment(image: image, source: desktop ? .fullDesktop : .screenRegion)
+      let captured = try await ScreenAttachment.make(image: image, source: desktop ? .fullDesktop : .screenRegion)
+      guard revision == operation else { return nil }
+      attachment = captured
       lastCaptureWasDesktop = desktop
       isCapturing = false
       isReading = true
@@ -79,19 +81,22 @@ final class ScreenComposerCoordinator: ObservableObject {
     await attach { try ScreenAttachment.image(from: data) }
   }
 
-  private func attach(_ load: () throws -> NSImage) async {
+  private func attach(_ load: @escaping @Sendable () throws -> NSImage) async {
     guard !isBusy else { return }
     let operation = UUID()
     revision = operation
     error = nil
     needsScreenRecordingSettings = false
+    isReading = true
+    defer { isReading = false }
     do {
-      let image = try load()
-      attachment = try ScreenAttachment(image: image, source: .attachedImage)
-      isReading = true
-      defer { isReading = false }
+      let image = try await Task.detached(priority: .userInitiated, operation: load).value
+      let attached = try await ScreenAttachment.make(image: image, source: .attachedImage)
+      guard revision == operation else { return }
+      attachment = attached
       _ = await readText(of: image, operation: operation)
     } catch {
+      guard revision == operation else { return }
       self.error = error.localizedDescription
     }
   }

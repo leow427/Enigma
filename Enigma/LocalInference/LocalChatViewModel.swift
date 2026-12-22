@@ -1830,7 +1830,7 @@ final class LocalChatViewModel: ObservableObject {
     contextNotice = nil
     screenRouteDecision = attachment == nil ? nil : decision
     var pending = userMessage
-    pending.imagePreview = attachment?.makeMessagePreview()
+    pending.imagePreview = attachment?.messagePreview
     pendingUserMessage = pending
     let compactedSession = selectedSessionID
     generationTask = Task { [weak self, engine] in
@@ -1961,7 +1961,7 @@ final class LocalChatViewModel: ObservableObject {
                 acceptedSession = session
                 // The preview is UI-only; persistence still saves just the user's question.
                 var displayedMessage = userMessage
-                displayedMessage.imagePreview = attachment?.makeMessagePreview()
+                displayedMessage.imagePreview = attachment?.messagePreview
                 owner.append(displayedMessage, to: session)
                 owner.append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: session)
                 owner.messagesFollowUpSessionID = nil

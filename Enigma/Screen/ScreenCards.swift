@@ -16,7 +16,7 @@ struct ScreenAttachmentCard: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
     HStack(spacing: 10) {
-      Image(nsImage: attachment.originalImage)
+      Image(nsImage: attachment.previewImage)
         .resizable().scaledToFit().frame(width: 76, height: 52)
         .background(palette.background.color, in: shape)
         .clipShape(shape)

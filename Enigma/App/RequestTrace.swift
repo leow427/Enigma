@@ -228,6 +228,8 @@ extension EnigmaLog {
     case .alreadyCapturing: "capture-alreadyCapturing"
     case .unreadableImage: "capture-unreadableImage"
     case .imageTooLarge: "capture-imageTooLarge"
+    case .tooManyPixels: "capture-tooManyPixels"
+    case .timedOut: "capture-timedOut"
     }
   }
 

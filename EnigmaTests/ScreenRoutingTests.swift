@@ -9,7 +9,9 @@ final class ScreenRoutingTests: XCTestCase {
   private let localVision = ScreenModel(id: "offline-visual", provider: "llama.cpp", isLocal: true, capabilities: .textAndVision, visionProjectorPath: "/models/mmproj.gguf")
 
   func testTextHeavyScreensUseTextModelsWithoutImagePermission() {
-    for prompt in ["explain this code", "fix the compiler error", "summarize this document", "solve this equation", "explain this stack trace", "what is the answer to this piece of code?"] {
+    for prompt in ["explain this code", "fix the compiler error", "summarize this document", "solve this equation", "explain this stack trace", "what is the answer to this piece of code?",
+                   "is this code right?", "what's left to do here?", "explain this object", "where is the bug in this code?",
+                   "what is the square root here?", "what position is the parameter in?", "is the total right"] {
       for mode in ChatMode.allCases {
         let result = ScreenRoutingPolicy.decide(request(prompt, mode: mode))
         XCTAssertEqual(result, .text(mode == .cloud ? cloud : local))
@@ -19,7 +21,10 @@ final class ScreenRoutingTests: XCTestCase {
   }
 
   func testVisualIntentOverridesGoodOCRAndLowOCRRequiresVision() {
-    for prompt in ["explain the chart", "describe this diagram", "what color is it?", "where is the button?", "fix this visual bug", "describe the photo", "is the layout aligned?", "Which shape is above the circle?", "Are the arrows connected?"] {
+    for prompt in ["explain the chart", "describe this diagram", "what color is it?", "where is the button?", "fix this visual bug", "describe the photo", "is the layout aligned?", "Which shape is above the circle?", "Are the arrows connected?",
+                   "what is on the left?", "what's in the top right corner", "what's to the right of the logo",
+                   "how many red squares are there", "what is above the menu?", "summarize the left window",
+                   "what's on my left screen?", "what's in the top-right?", "what is left of the logo?", "what's above it?"] {
       XCTAssertTrue(ScreenRoutingPolicy.requiresVision(prompt: prompt, ocr: ocr), prompt)
     }
     XCTAssertFalse(ScreenRoutingPolicy.requiresVision(prompt: "transcribe the text in this chart", ocr: ocr))

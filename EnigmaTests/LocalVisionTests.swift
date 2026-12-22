@@ -753,10 +753,10 @@ final class LocalVisionTests: XCTestCase {
     view.cacheDisplay(in: view.bounds, to: bitmap)
     XCTAssertEqual(bitmap.pixelsWide, Int(view.bounds.width * 3))
     let text = try await ScreenOCRService().recognize(try XCTUnwrap(bitmap.cgImage)).text
-    // A separate Update line verifies the button, not just the explanatory
+    // Update beside Delete verifies the button, not just the explanatory
     // caption. CI OCR can confuse the similar l/I glyphs in this brand name;
     // normalize only that spelling while retaining the full model/version check.
-    XCTAssertTrue(text.split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == "Update" }, text)
+    XCTAssertNotNil(text.range(of: #"\bUpdate (?:\| )?Delete\b"#, options: .regularExpression), text)
     XCTAssertTrue(text.contains(String(descriptor.displayName.prefix(5))), text)
     XCTAssertFalse(text.contains("Ready for Screen"), text)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))

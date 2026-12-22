@@ -349,7 +349,7 @@ final class ScreenViewTests: XCTestCase {
           width: min(size.width, size.height) * 0.4, height: min(size.width, size.height) * 0.4)).fill()
         return true
       }
-      let data = try XCTUnwrap(try ScreenAttachment(image: source).makeMessagePreview())
+      let data = try XCTUnwrap(try ScreenAttachment(image: source).messagePreview)
       let image = try XCTUnwrap(NSImage(data: data))
       let view = NSHostingView(rootView: SentImagePreview(image: image))
       XCTAssertEqual(view.fittingSize.width, expected[index].width, accuracy: 0.5)

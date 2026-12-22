@@ -64,6 +64,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     // Before the updater or anything else uses the network.
     NetworkDiskCache.turnOffAndClear()
     Task.detached(priority: .utility) { OrphanedServers.reap() }
+    Task.detached(priority: .utility) { ScreenCaptureService.removeLeftovers() }
     NSApp.setActivationPolicy(.accessory)
     SystemSettingsWindowOrder.shared.start()
     // A copy outside Applications cannot update; offer to move it before anything starts.
