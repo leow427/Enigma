@@ -131,12 +131,12 @@ Typed commands still work, and turn a choice into a request:
 
 | Command | On a flagged route |
 | --- | --- |
-| `/search` | Search the web |
-| `/maps` | Find places in Apple Maps |
-| `/messages` | Read, search and send Messages |
-| `/edit` | Rewrite the selected text |
-| `/translate` | Translate, into English by default |
-| `/think` | Take longer, answer more carefully |
+| `/search` | `web_search` is offered even with automatic search off, and the model must call it first |
+| `/maps` | `find_places` is offered even with automatic search off, and the model must call it first |
+| `/messages` | The model is told you asked to use Messages. In Auto it still goes to the local model |
+| `/edit` | The model must call `propose_edit`. Only a typed `/edit` replaces the selection automatically when **Automatically replace selected text** is on |
+| `/translate` | The model must call `propose_translation`; the translation appears in the reply |
+| `/think` | Unchanged |
 | `/screen`, `/snapshot` | Unchanged: the capture is sent with no tools, as on other models |
 
 "Must call" uses the provider's forced tool choice where it has one (OpenAI,
