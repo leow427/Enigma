@@ -158,6 +158,19 @@ extension WelcomeSetup {
     }
   }
 
+  /// Back works during a download too, like Continue.
+  static func canGoBack(_ operation: LocalChatViewModel.ModelOperation?, canChangeModels: Bool) -> Bool {
+    canChangeModels || continuesDuringDownload(operation)
+  }
+
+  /// The last page's line when there's nothing to chat with yet.
+  static func modelLine(hasModel: Bool, operation: LocalChatViewModel.ModelOperation?) -> (text: String, isBusy: Bool)? {
+    if hasModel { return nil }
+    return isInstalling(operation)
+      ? ("Your model is still downloading. You can chat as soon as it's ready.", true)
+      : ("No model is ready yet. Connect Cloud or install a model in Settings before sending your first message.", false)
+  }
+
   /// A model failure, kept apart from chat errors.
   static func installFailed(_ modelFailure: String?) -> Bool { modelFailure != nil }
 

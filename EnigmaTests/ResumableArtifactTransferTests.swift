@@ -74,7 +74,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
       let directory = fixture.output.deletingLastPathComponent()
       let kept = directory.appending(path: PartialDownload.prefix + fixture.artifact.checksumSHA256)
       try fixture.body.prefix(100_000).write(to: kept)
-      let partial = PartialDownload(fixture.artifact, in: directory, staging: directory)
+      let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
       try await partial.download(part: "model", session: fixture.session, policy: .immediate) { _ in }
       XCTAssertEqual(fixture.ranges, ["bytes=100000-", nil], "\(refusal)")
       XCTAssertEqual(try Data(contentsOf: kept), fixture.body, "\(refusal)")
@@ -85,7 +85,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
     let directory = fixture.output.deletingLastPathComponent()
     let kept = directory.appending(path: PartialDownload.prefix + fixture.artifact.checksumSHA256)
     try fixture.body.prefix(100_000).write(to: kept)
-    let partial = PartialDownload(fixture.artifact, in: directory, staging: directory)
+    let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
     do {
       try await partial.download(part: "model", session: fixture.session, policy: .immediate) { _ in }
       XCTFail("Expected the refusal")

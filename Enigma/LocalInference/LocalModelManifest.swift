@@ -221,7 +221,7 @@ struct LocalModelCatalog: Sendable {
     }
     let directory = installationStore.modelsDirectoryURL
     let assessment = LocalModelSelector.assess(descriptor, hardware: detectHardware(directory),
-                                               keptBytes: PartialDownload.byteCount(of: descriptor, in: directory))
+                                               keptBytes: installationStore.bytesOnHand(for: [descriptor])[descriptor.id] ?? 0)
     guard assessment.canInstall else { throw LocalInferenceError.bridgeFailure(assessment.reason) }
     return try await downloadVision(descriptor.visionDescriptor!, runtime: runtime, catalogDescriptor: descriptor,
                                     beforeCommit: beforeCommit, progress: progress)
@@ -242,12 +242,6 @@ struct LocalModelCatalog: Sendable {
       || catalogDescriptor?.permitsMemoryOverride == true else {
       throw LocalInferenceError.bridgeFailure("This model does not leave enough memory for macOS, image processing and context. Review Settings → On this Mac for a suitable package.")
     }
-    let total = descriptor.model.expectedByteCount + descriptor.projector.expectedByteCount + runtime.archive.expectedByteCount
-    // What an earlier attempt left is already on the disk.
-    let kept = [descriptor.model, descriptor.projector].reduce(0) { $0 + PartialDownload.byteCount(of: $1, in: directory) }
-    guard availableDisk(directory) >= total * 2 - kept + 2 * LocalHardwareProfile.gib else {
-      throw LocalInferenceError.bridgeFailure("Free more disk space before downloading this image model.")
-    }
     // Downloading, verifying and installing must not be interrupted by idle sleep.
     let endActivity = activity.begin("Downloading the local model \(descriptor.displayName)")
     defer { endActivity() }
@@ -259,13 +253,25 @@ struct LocalModelCatalog: Sendable {
     // launch then removes the folder.
     let stagingLock = FileLock(staging)
     defer { stagingLock?.release() }
-    let partials = [descriptor.model, descriptor.projector].map { PartialDownload($0, in: directory, staging: staging) }
+    FileManager.default.excludeFromBackup(staging)
+    var partials: [PartialDownload] = []
     // Cleanup is explicit rather than a throwing call in `defer`, so a failed
     // removal of a directory that was never created can never stand in for
     // the error that ended the download.
     do {
+      let files = [staging.appending(path: "model.gguf"), staging.appending(path: "mmproj.gguf")]
+      for (artifact, file) in zip([descriptor.model, descriptor.projector], files)
+      where try await !reuse(artifact, as: file, progress: progress) {
+        partials.append(PartialDownload(artifact, in: directory, staging: staging, destination: file))
+      }
+      let total = partials.reduce(runtime.archive.expectedByteCount) { $0 + $1.artifact.expectedByteCount }
+      // What an earlier attempt left is already on the disk.
+      let kept = partials.reduce(0) { $0 + PartialDownload.byteCount(of: $1.artifact, in: directory) }
+      guard availableDisk(directory) >= LocalModelSelector.requiredDisk(download: total - kept) else {
+        throw LocalInferenceError.bridgeFailure("Free more disk space before downloading this image model.")
+      }
       let installed = try await installPackage(descriptor, runtime: runtime, catalogDescriptor: catalogDescriptor,
-        partials: partials, staging: staging, runtimeDirectory: runtimeDirectory, total: total,
+        files: files, partials: partials, staging: staging, runtimeDirectory: runtimeDirectory, total: total,
         beforeCommit: beforeCommit, progress: progress)
       FileManager.default.removeItemIfPresent(at: staging)
       return installed
@@ -278,9 +284,27 @@ struct LocalModelCatalog: Sendable {
     }
   }
 
+  /// Whether an installed package has this file already, now copied to `file` and checked as a
+  /// download would be. An update then fetches only what changed.
+  private func reuse(_ artifact: VerifiedModelArtifact, as file: URL,
+                     progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> Bool {
+    guard let installed = installationStore.installedFile(matching: artifact) else { return false }
+    await progress(ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: artifact.expectedByteCount, phase: .verifying))
+    do {
+      // On APFS a copy takes no time and no space.
+      try FileManager.default.copyItem(at: installed, to: file)
+      if try VerifiedModelArtifact.sha256(of: file).caseInsensitiveCompare(artifact.checksumSHA256) == .orderedSame { return true }
+    } catch {
+      try Task.checkCancellation()
+    }
+    // Missing, unreadable or damaged: it is downloaded instead.
+    FileManager.default.removeItemIfPresent(at: file)
+    return false
+  }
+
   private func installPackage(
     _ descriptor: LocalVisionModelDescriptor, runtime: LocalVisionRuntime, catalogDescriptor: LocalModelDescriptor?,
-    partials: [PartialDownload], staging: URL, runtimeDirectory: URL, total: Int64,
+    files: [URL], partials: [PartialDownload], staging: URL, runtimeDirectory: URL, total: Int64,
     beforeCommit: @escaping @Sendable () async throws -> Void,
     progress: @escaping @Sendable (ModelDownloadProgress) async -> Void
   ) async throws -> LocalModel {
@@ -299,14 +323,14 @@ struct LocalModelCatalog: Sendable {
     let stagedRuntime = staging.appending(path: "runtime", directoryHint: .isDirectory)
     let stagedServer = try await runtime.install(archive: archive, staging: staging, destination: stagedRuntime)
     var completed = runtime.archive.expectedByteCount
-    for (partial, part) in zip(partials, ["model", "projector"]) {
-      let offset = completed
+    for partial in partials {
+      let offset = completed, part = partial.artifact == descriptor.model ? "model" : "projector"
       try await partial.download(part: part, session: session, policy: transferPolicy) { await report($0, after: offset) }
       completed += partial.artifact.expectedByteCount
     }
     try Task.checkCancellation()
-    // Keep room for the model/projector copies and the extracted runtime.
-    guard availableDisk(directory) >= total + 2 * LocalHardwareProfile.gib else {
+    // Everything is on the disk now, and installing only moves it. This is room for macOS.
+    guard availableDisk(directory) >= LocalHardwareProfile.gib else {
       throw LocalInferenceError.bridgeFailure("Free disk space changed during the download. Free some space and try again.")
     }
     // The install below is the commit point and may select the new model.
@@ -315,19 +339,16 @@ struct LocalModelCatalog: Sendable {
     // Only now, so quitting during that wait leaves nothing outside the staging folder.
     try FileManager.default.moveItem(at: stagedRuntime, to: runtimeDirectory)
     let server = runtimeDirectory.appending(path: String(stagedServer.path.dropFirst(stagedRuntime.path.count + 1)))
-    let model = staging.appending(path: "model.gguf"), projector = staging.appending(path: "mmproj.gguf")
     do {
-      try partials[0].move(to: model)
-      try partials[1].move(to: projector)
+      for partial in partials { try partial.move() }
       return try installationStore.install(LocalModel(id: descriptor.id, displayName: descriptor.displayName,
-        fileURL: model, catalogDescriptor: catalogDescriptor,
-        visionConfiguration: LocalVisionConfiguration(projectorURL: projector,
+        fileURL: files[0], catalogDescriptor: catalogDescriptor,
+        visionConfiguration: LocalVisionConfiguration(projectorURL: files[1],
           serverExecutableURL: server, contextWindow: catalogDescriptor?.recommendedContextSize ?? 8192,
-          managedRuntimeDirectory: runtimeDirectory, packageRevision: catalogDescriptor?.packageRevision ?? descriptor.packageRevision)))
+          managedRuntimeDirectory: runtimeDirectory, packageRevision: catalogDescriptor?.packageRevision ?? descriptor.packageRevision)), movesFiles: true)
     } catch {
       // The files are whole, so another try needs only to install them.
-      partials[0].moveBack(from: model)
-      partials[1].moveBack(from: projector)
+      for partial in partials { partial.moveBack() }
       throw error
     }
   }
@@ -369,15 +390,19 @@ struct PartialDownload: Sendable {
 
   let artifact: VerifiedModelArtifact
   private let url: URL
+  private let destination: URL
   private let lock: FileLock?
 
-  init(_ artifact: VerifiedModelArtifact, in directory: URL, staging: URL) {
+  /// `destination` is the name in the staging folder that a whole file is installed from.
+  init(_ artifact: VerifiedModelArtifact, in directory: URL, staging: URL, destination: URL) {
     self.artifact = artifact
+    self.destination = destination
     let kept = Self.url(of: artifact, in: directory)
     // The lock is on the file, not its name, so from here on it is only ever changed in place.
     lock = FileLock(kept, creating: true)
     // Another copy of Enigma is downloading the same file, so this one goes with its staging folder.
     url = lock == nil ? staging.appending(path: UUID().uuidString) : kept
+    FileManager.default.excludeFromBackup(url)
   }
 
   private static func url(of artifact: VerifiedModelArtifact, in directory: URL) -> URL {
@@ -386,11 +411,6 @@ struct PartialDownload: Sendable {
 
   static func byteCount(of artifact: VerifiedModelArtifact, in directory: URL) -> Int64 {
     min(artifact.expectedByteCount, FileManager.default.byteCount(atPath: url(of: artifact, in: directory).path))
-  }
-
-  static func byteCount(of model: LocalModelDescriptor, in directory: URL) -> Int64 {
-    guard let vision = model.visionDescriptor else { return 0 }
-    return byteCount(of: vision.model, in: directory) + byteCount(of: vision.projector, in: directory)
   }
 
   /// Whether a transfer's own error means its bytes are wrong, or that they filled the disk.
@@ -431,8 +451,8 @@ struct PartialDownload: Sendable {
     try handle.truncate(atOffset: 0)
   }
 
-  func move(to destination: URL) throws { try FileManager.default.moveItem(at: url, to: destination) }
-  func moveBack(from place: URL) { try? FileManager.default.moveItem(at: place, to: url) }
+  func move() throws { try FileManager.default.moveItem(at: url, to: destination) }
+  func moveBack() { try? FileManager.default.moveItem(at: destination, to: url) }
 
   /// Ends a failed install, keeping the file only if it `keeps` anything.
   func finish(keeps: Bool) {

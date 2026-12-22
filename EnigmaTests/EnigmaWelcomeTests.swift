@@ -10,6 +10,21 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   // MARK: Flow logic
 
+  /// The last page while a model is still on its way.
+  @MainActor
+  func testTheLastPageSaysAModelIsDownloading() {
+    let downloading = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
+    XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: nil))
+    XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: downloading))
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.isBusy, true)
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.text,
+                   "Your model is still downloading. You can chat as soon as it's ready.")
+    XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: nil)?.isBusy, false)
+    XCTAssertTrue(WelcomeSetup.canGoBack(downloading, canChangeModels: false))
+    XCTAssertFalse(WelcomeSetup.canGoBack(.installing, canChangeModels: false))
+    XCTAssertTrue(WelcomeSetup.canGoBack(nil, canChangeModels: true))
+  }
+
   /// VoiceOver reads the counter in words and each checklist step's state.
   @MainActor
   func testTourCardSpeaksItsCounterAndSteps() {

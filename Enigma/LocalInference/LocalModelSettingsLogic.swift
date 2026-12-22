@@ -86,13 +86,16 @@ enum LocalModelSettingsLogic {
 
   /// Whether Local models shows the runtime's progress, notices, and benchmark.
   static func showsOperation(chat: LocalChatViewModel, advisor: LocalModelAdvisor) -> Bool {
-    chat.modelOperation != nil || chat.modelFailure != nil || chat.state != .idle || chat.benchmarkNotice != nil
+    chat.modelOperation != nil || chat.modelFailure != nil || chat.benchmarkNotice != nil
       || advisor.latestBenchmark(for: chat.installedModel) != nil || advisor.notice != nil
   }
 
-  /// Loads what the model pages show: installed models, then the Mac and the catalog.
+  /// Loads what the model pages show: installed models, then the Mac and the catalog. The free
+  /// space is read each time, since what fits depends on it.
   static func prepare(advisor: LocalModelAdvisor, chat: LocalChatViewModel) async {
     await chat.refreshInstalledModel()
-    await advisor.start(installedModels: chat.installedModels, presentOnboarding: false)
+    if await !advisor.start(installedModels: chat.installedModels, presentOnboarding: false) {
+      await advisor.detectHardware()
+    }
   }
 }

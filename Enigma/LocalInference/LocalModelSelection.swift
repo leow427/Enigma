@@ -70,6 +70,8 @@ struct LocalModelAssessment: Identifiable, Sendable {
   let tokensPerSecond: Double
   let timeToFirstToken: Double
   let isMeasured: Bool
+  /// What installing it would download now, less than the package when part of it is here already.
+  var downloadByteCount: Int64 = 0
   var id: String { model.id }
   /// Users can install compatible packages above the recommended memory budget.
   /// Disk space and runtime compatibility still determine whether installation
@@ -121,6 +123,21 @@ struct LocalModelRecommendations: Sendable {
   let smarter: LocalModelAssessment?
   /// One package per family, in quality order.
   var allFamilies: [LocalModelAssessment] = []
+  /// What Recommended would be with more free space, when that is a better model.
+  var needsDisk: LocalModelAssessment?
+  /// How much more free space it needs.
+  var missingDisk: Int64 = 0
+  /// Whether it is installed already, and only its update has no room.
+  var needsDiskForUpdate = false
+
+  /// Names the better model, or the update, that only disk space rules out.
+  var needsDiskNote: String? {
+    needsDisk.map {
+      let space = missingDisk.formatted(.byteCount(style: .file))
+      return needsDiskForUpdate ? "\($0.model.displayName) has an update. Free \(space) more to install it."
+        : "\($0.model.displayName) would suit this Mac better. Free \(space) more to install it."
+    }
+  }
 
   var roles: [LocalModelRoleChoice] {
     [(LocalModelRole.recommended, recommended), (.faster, faster), (.smarter, smarter)].compactMap { role, assessment in
@@ -221,8 +238,19 @@ enum LocalModelSelector {
           && (isBonsai(recommended) ? $0.tokensPerSecond < recommended.tokensPerSecond : !$0.isFast)
       }
     }
-    return LocalModelRecommendations(assessments: assessments, recommended: recommended,
-                                     faster: faster, smarter: smarter, allFamilies: allFamilies)
+    var recommendations = LocalModelRecommendations(assessments: assessments, recommended: recommended,
+                                                    faster: faster, smarter: smarter, allFamilies: allFamilies)
+    if assessments.contains(where: { $0.fit == .disk }) {
+      var roomy = hardware
+      roomy.availableDiskBytes = .max
+      let best = select(manifest: manifest, hardware: roomy, measurements: measurements, installedIDs: installedIDs,
+                        contextSizes: contextSizes, keptBytes: keptBytes).recommended
+      if let best, assessments.first(where: { $0.id == best.id })?.fit == .disk {
+        recommendations.needsDisk = best
+        recommendations.missingDisk = requiredDisk(download: best.downloadByteCount) - hardware.availableDiskBytes
+      }
+    }
+    return recommendations
   }
 
   /// Ranked quality (the family's score after the quantization factor), then speed.
@@ -233,6 +261,9 @@ enum LocalModelSelector {
     if lhs.tokensPerSecond != rhs.tokensPerSecond { return lhs.tokensPerSecond > rhs.tokensPerSecond }
     return lhs.id < rhs.id
   }
+
+  /// The free space an install or an update needs, for everything that asks.
+  static func requiredDisk(download: Int64) -> Int64 { download + 2 * LocalHardwareProfile.gib }
 
   static func assess(
     _ model: LocalModelDescriptor, hardware: LocalHardwareProfile,
@@ -249,7 +280,8 @@ enum LocalModelSelector {
     let ttft = exact?.metrics.timeToFirstToken ?? estimate.ttft
     func result(_ fit: LocalModelFit, _ reason: String) -> LocalModelAssessment {
       LocalModelAssessment(model: model, fit: fit, reason: reason, tokensPerSecond: speed,
-                           timeToFirstToken: ttft, isMeasured: exact != nil)
+                           timeToFirstToken: ttft, isMeasured: exact != nil,
+                           downloadByteCount: model.downloadByteCount - (installed ? 0 : keptBytes))
     }
     guard model.supportsVision, (try? model.validate()) != nil, LocalModelCompatibility.supports(model) else {
       return result(.unsupported, "Requires an unsupported architecture, chat format, context, or llama.cpp build.")
@@ -263,11 +295,10 @@ enum LocalModelSelector {
        model.largestTensorBytes > bufferLimit {
       return result(.unsupported, "This model requires larger Metal buffers than this Mac supports.")
     }
-    // Installation copies the verified download before committing the library. What an earlier
-    // attempt left (`keptBytes`) is already on the disk.
-    let requiredDisk = model.downloadByteCount * 2 - keptBytes + 2 * LocalHardwareProfile.gib
-    guard installed || hardware.availableDiskBytes >= requiredDisk else {
-      return result(.disk, "Needs room for the download, installation copy, and 2 GB of free space.")
+    // Installing moves the verified download, so it needs no room for a copy. What is here
+    // already (`keptBytes`) is on the disk.
+    guard installed || hardware.availableDiskBytes >= requiredDisk(download: model.downloadByteCount - keptBytes) else {
+      return result(.disk, "Needs room for the download and 2 GB of free space.")
     }
     let runtimeMemory = max(model.estimatedRuntimeMemory, exact?.metrics.peakMemoryBytes ?? 0)
     guard hardware.physicalMemory >= model.minimumMemory,
