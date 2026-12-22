@@ -60,9 +60,7 @@ struct LocalModelOperationView: View {
       switch chat.modelOperation {
       case .downloading(let progress):
         HStack(spacing: 12) {
-          EnigmaStatusLine(.busy, progress.fractionCompleted < 1
-            ? "downloading \(Int(progress.fractionCompleted * 100))%"
-            : "verifying and installing package…")
+          EnigmaStatusLine(.busy, Self.text(for: progress))
           EnigmaProgressBar(fraction: progress.fractionCompleted)
           Spacer(minLength: 0)
           Button("Cancel") { chat.cancelInstallation() }.enigmaButtonStyle(.text)
@@ -105,6 +103,16 @@ struct LocalModelOperationView: View {
       if let notice = advisor.notice { note(notice) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  static func text(for progress: ModelDownloadProgress) -> String {
+    if progress.fractionCompleted >= 1 { return "verifying and installing package…" }
+    let percent = "\(Int(progress.fractionCompleted * 100))%"
+    return switch progress.phase {
+    case .downloading: "downloading \(percent)"
+    case .waitingForNetwork: "\(percent) · waiting to try again…"
+    case .verifying: "\(percent) · verifying…"
+    }
   }
 
   private func note(_ text: String) -> some View {

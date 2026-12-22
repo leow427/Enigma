@@ -149,6 +149,7 @@ extension EnigmaLog {
     case .unexpectedDownloadSize: "download-unexpectedSize"
     case .checksumMismatch: "download-checksumMismatch"
     case .invalidResponse: "download-invalidResponse"
+    case .resumeRefused: "download-resumeRefused"
     }
   }
 

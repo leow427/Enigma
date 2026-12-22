@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import Enigma
@@ -813,6 +814,32 @@ final class ConcurrentModelInstallTests: XCTestCase {
     XCTAssertEqual(chat.installedModel?.id, InstallingEngine.newID)
   }
 
+  func testProgressRedrawsTheWindowOnlyWhenItsTextWouldChange() async throws {
+    let engine = ReportingEngine(updates: (0..<1_000).map { ModelDownloadProgress(receivedByteCount: Int64(20_000 + $0 * 30), expectedByteCount: 1_000_000) }
+      + [ModelDownloadProgress(receivedByteCount: 49_971, expectedByteCount: 1_000_000, phase: .verifying)])
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+    var shown: [ModelDownloadProgress] = []
+    let watch = chat.$modelOperation.sink { if case .downloading(let progress) = $0 { shown.append(progress) } }
+    defer { watch.cancel() }
+    let model = LocalModelManifest.bundled.models[0]
+    chat.downloadModel(model)
+    try await until { !chat.isManagingModels }
+    XCTAssertLessThanOrEqual(shown.count, 6, "The start, three percents, the last one and its check")
+    XCTAssertEqual(shown.last?.phase, .verifying)
+    XCTAssertEqual(chat.modelFailure, "Couldn't install \(model.displayName): \(URLError(.notConnectedToInternet).localizedDescription)"
+      + " Install it again to go on from what has been downloaded.")
+  }
+
+  func testDownloadTextNamesItsPhase() {
+    func text(_ received: Int64, _ phase: ModelDownloadProgress.Phase) -> String {
+      LocalModelOperationView.text(for: ModelDownloadProgress(receivedByteCount: received, expectedByteCount: 100, phase: phase))
+    }
+    XCTAssertEqual(text(42, .downloading), "downloading 42%")
+    XCTAssertEqual(text(42, .waitingForNetwork), "42% · waiting to try again…")
+    XCTAssertEqual(text(42, .verifying), "42% · verifying…")
+    XCTAssertEqual(text(100, .verifying), "verifying and installing package…")
+  }
+
   func testModelChangesAreRefusedWhileAnInstallRuns() async throws {
     let engine = InstallingEngine()
     let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
@@ -891,6 +918,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
     let engine = InstallingEngine(replies: { request in
       request.prompt == "First" ? first : request.prompt == "Second" ? second : nil
     })
+    let failure = "Couldn't install \(LocalModelManifest.bundled.models[0].displayName): \(DownloadFailure().errorDescription ?? "")"
     let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
     await chat.refreshInstalledModel()
     chat.downloadModel(LocalModelManifest.bundled.models[0])
@@ -900,24 +928,24 @@ final class ConcurrentModelInstallTests: XCTestCase {
     try await until { chat.messages.last?.content == "Partial" }
     engine.finishDownload(failing: DownloadFailure())
     try await until { !chat.isManagingModels }
-    XCTAssertEqual(chat.modelFailure, DownloadFailure().errorDescription)
+    XCTAssertEqual(chat.modelFailure, failure)
     XCTAssertEqual(chat.state, .streaming)
 
     await chat.stopStreaming()?.value
     XCTAssertEqual(chat.state, .idle)
-    XCTAssertEqual(chat.modelFailure, DownloadFailure().errorDescription, "Stop must not drop the install failure")
+    XCTAssertEqual(chat.modelFailure, failure, "Stop must not drop the install failure")
 
     chat.submit("Second")
     secondReply.yield("Answer")
     secondReply.finish(throwing: MockError.failed)
     try await until { chat.activeRequest == nil && chat.state != .streaming }
     XCTAssertEqual(chat.state, .failed(MockError.failed.localizedDescription))
-    XCTAssertEqual(chat.modelFailure, DownloadFailure().errorDescription, "A failed reply must not drop the install failure")
+    XCTAssertEqual(chat.modelFailure, failure, "A failed reply must not drop the install failure")
 
     chat.submit("Third")
     try await until { chat.activeRequest == nil && chat.messages.last?.content == "Local reply" }
     XCTAssertEqual(chat.state, .idle, "An old install failure must never fail a later reply")
-    XCTAssertEqual(chat.modelFailure, DownloadFailure().errorDescription)
+    XCTAssertEqual(chat.modelFailure, failure)
 
     chat.downloadModel(LocalModelManifest.bundled.models[0])
     XCTAssertNil(chat.modelFailure, "A new install clears the old failure")
@@ -1100,6 +1128,22 @@ final class ConcurrentModelInstallTests: XCTestCase {
     ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory
       .appending(path: "ConcurrentModelInstallTests-\(UUID().uuidString)"))
   }
+}
+
+/// Reports these updates, then loses the network.
+private struct ReportingEngine: LocalModelEngine {
+  let updates: [ModelDownloadProgress]
+  func download(_ descriptor: LocalModelDescriptor,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    for update in updates { await progress(update) }
+    throw URLError(.notConnectedToInternet)
+  }
+  func install(_ model: LocalModel) async throws {}
+  func installedModel() async -> LocalModel? { nil }
+  func installedModels() async -> [LocalModel] { [] }
+  func selectModel(id: String) async throws {}
+  func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
+  func unload() async {}
 }
 
 private final class InstallingEngine: LocalModelEngine, @unchecked Sendable {

@@ -843,7 +843,8 @@ struct LocalVisionRuntime: Sendable {
     return destination.appending(path: relativeServer)
   }
 
-  private static func run(_ executable: URL, _ arguments: [String], in directory: URL) async throws -> String {
+  static func run(_ executable: URL, _ arguments: [String], in directory: URL,
+                  timeout limit: Duration = .seconds(30), grace: Duration = .seconds(3)) async throws -> String {
     let output = directory.appending(path: "runtime-output-\(UUID().uuidString)")
     FileManager.default.createFile(atPath: output.path, contents: nil)
     let file = try FileHandle(forWritingTo: output)
@@ -855,8 +856,12 @@ struct LocalVisionRuntime: Sendable {
     process.standardOutput = file
     process.standardError = file
     let timeout = Task {
-      try await Task.sleep(for: .seconds(30))
-      if process.isRunning { process.terminate() }
+      try await Task.sleep(for: limit)
+      guard process.isRunning else { return }
+      process.terminate()
+      // A process may ignore that; without this the install would wait for it forever.
+      try await Task.sleep(for: grace)
+      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
     defer { timeout.cancel() }
     try await withTaskCancellationHandler {

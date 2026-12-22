@@ -41,6 +41,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(operation(.deleting).text, "Deleting local model…")
     let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
     XCTAssertEqual(operation(download).text, "Downloading 42%")
+    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork))).text,
+                   "Download waiting to try again…")
     XCTAssertEqual(operation(download, state: .streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"),
                    "A reply during a download shows the reply")
     for state in [LocalChatViewModel.State.preparing, .refiningSearch, .searching] {

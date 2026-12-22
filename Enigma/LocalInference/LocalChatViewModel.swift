@@ -655,7 +655,7 @@ final class LocalChatViewModel: ObservableObject {
       } catch is CancellationError {
         self?.finishInstallation()
       } catch {
-        self?.failInstallation(error)
+        self?.failInstallation(error, of: descriptor.displayName)
       }
     }
   }
@@ -2532,7 +2532,11 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   private func updateDownloadProgress(_ progress: ModelDownloadProgress) {
-    guard !Task.isCancelled, case .downloading = modelOperation else { return }
+    guard !Task.isCancelled, case .downloading(let shown) = modelOperation else { return }
+    // The whole window observes this, and shows whole percents.
+    func percent(_ progress: ModelDownloadProgress) -> Int { Int(progress.fractionCompleted * 100) }
+    guard percent(progress) != percent(shown) || progress.phase != shown.phase
+      || progress.expectedByteCount != shown.expectedByteCount else { return }
     modelOperation = .downloading(progress)
   }
 
@@ -2553,17 +2557,20 @@ final class LocalChatViewModel: ObservableObject {
     try Task.checkCancellation()
   }
 
-  private func failInstallation(_ error: Error) {
+  private func failInstallation(_ error: Error, of name: String? = nil) {
     if Task.isCancelled { finishInstallation(); return }
-    showModelFailure(error)
+    showModelFailure(error, installing: name)
     modelOperation = nil
     installationTask = nil
     scheduleIdleUnload()
     drainQueueSoon()
   }
 
-  private func showModelFailure(_ error: Error) {
-    modelFailure = error.localizedDescription
+  private func showModelFailure(_ error: Error, installing name: String? = nil) {
+    modelFailure = name.map { name in
+      "Couldn't install \(name): \(error.localizedDescription)"
+        + (error is URLError ? " Install it again to go on from what has been downloaded." : "")
+    } ?? error.localizedDescription
     log.record("A model install, delete or switch failed", error: error)
   }
 
