@@ -37,6 +37,13 @@ struct ContextUsage: Equatable, Sendable {
 
   let usedTokens: Int
   let limitTokens: Int
+  /// What the chat itself may fill, where a tool turn keeps some of the budget for results.
+  var historyLimitTokens: Int? = nil
+
+  /// Whether the chat, with `replyTokens` more, is close enough to its limit to be summarized next.
+  func needsSummary(adding replyTokens: Int = 0) -> Bool {
+    Double(usedTokens + replyTokens) >= Double(historyLimitTokens ?? limitTokens) * Self.fullFraction
+  }
 
   var fraction: Double {
     guard limitTokens > 0 else { return 1 }
@@ -137,6 +144,8 @@ struct PreparedConversation: Equatable, Sendable {
   let inputTokenCount: Int
   let omittedMessageCount: Int
   let budget: ContextBudget
+  /// The input tokens the chat was trimmed to, where that is less than the budget.
+  var historyLimitTokens: Int? = nil
 
   var notice: String? {
     guard omittedMessageCount > 0 else { return nil }
@@ -145,7 +154,8 @@ struct PreparedConversation: Equatable, Sendable {
 
   var usage: ContextUsage {
     ContextUsage(usedTokens: inputTokenCount + budget.promptTokens,
-                 limitTokens: budget.availableInputTokens + budget.promptTokens)
+                 limitTokens: budget.availableInputTokens + budget.promptTokens,
+                 historyLimitTokens: historyLimitTokens.map { $0 + budget.promptTokens })
   }
 }
 
@@ -219,7 +229,8 @@ enum ChatContextPreparer {
     do {
       let prepared = try prepare(messages, budget: reserved, countTokens: countTokens)
       return PreparedConversation(messages: prepared.messages, inputTokenCount: prepared.inputTokenCount,
-                                  omittedMessageCount: prepared.omittedMessageCount, budget: budget)
+                                  omittedMessageCount: prepared.omittedMessageCount, budget: budget,
+                                  historyLimitTokens: reserved.availableInputTokens)
     } catch ChatContextError.oversizedPrompt {
       guard let current = messages.last else { throw ChatContextError.missingCurrentPrompt }
       let alone = try prepare([current], budget: budget, countTokens: countTokens)

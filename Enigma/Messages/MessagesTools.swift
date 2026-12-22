@@ -60,9 +60,12 @@ struct MessagesTools: AgentToolbox {
   var allowsSending = true
   /// One per turn: a turn that runs again (F30's fallback and restart) keeps the sends it made.
   var ledger = MessagesSendLedger()
+  /// The turn's room, which every result but a send's is fitted to (F35).
+  var stepBudget: ToolStepBudget?
 
   static let maximumTextLength = 4_000
   static let declinedResult = "The user declined. Don't ask for this again in this reply: answer without it."
+  static let noRoom = "No room is left in this conversation for more from Messages. Answer from what you already have."
   /// Flagged routes only (F32 CP5): every model tried searched all chats for a question about one
   /// person's chat, which asks the user for more than the question needs.
   static let namedChatInstruction = "For a question about one person's or group's messages, find their chat_id with search_contacts or list_conversations, then read that chat with get_messages. Use search_messages only when the user asks to search across all their chats or names no person or group."
@@ -153,9 +156,7 @@ struct MessagesTools: AgentToolbox {
       case "search_contacts": output = try await searchContacts(arguments)
       default: output = try await sendMessage(arguments)
       }
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-      return AgentToolResult(text: String(decoding: try encoder.encode(output), as: UTF8.self), success: true)
+      return AgentToolResult(text: String(decoding: try Self.encoded(output), as: UTF8.self), success: true)
     } catch is CancellationError {
       return AgentToolResult(text: "The request was stopped.", success: false, terminal: true, stop: .cancelled)
     } catch let error as MessagesError where error.namesPeople {
@@ -163,6 +164,8 @@ struct MessagesTools: AgentToolbox {
       return AgentToolResult(text: error.localizedDescription, success: false)
     } catch is AccessDeclined {
       return AgentToolResult(text: Self.declinedResult, success: false)
+    } catch is NoRoom {
+      return AgentToolResult(text: Self.noRoom, success: false)
     } catch is ProviderSearchRestart {
       // The read is held back: this text never carries any of it.
       return AgentToolResult(text: "The request was restarted.", success: false, terminal: true, stop: .restart)
@@ -175,22 +178,81 @@ struct MessagesTools: AgentToolbox {
     }
   }
 
+  // MARK: Fitting
+
+  private struct NoRoom: Error {}
+
+  private static func encoded(_ value: CodexValue) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return try encoder.encode(value)
+  }
+
+  /// The tokens a result may take, the loops' wrappers allowed for. Asked before a card is shown,
+  /// so nobody allows a read that can't be returned.
+  private func room() throws -> Int {
+    guard let stepBudget else { return .max }
+    guard let tokens = stepBudget.evidenceTokens(cap: .max) else { throw NoRoom() }
+    return tokens - 16
+  }
+
+  /// How many of `items`, from the first, fit `room` beside the rest of the result.
+  private static func fitting(_ items: [CodexValue], beside rest: [String: CodexValue], in room: Int) throws -> Int {
+    guard room < .max else { return items.count }
+    // The rest may also gain `truncated`, and each item takes a comma.
+    var bytes = try encoded(.object(rest)).count + 24
+    for (index, item) in items.enumerated() {
+      bytes += try encoded(item).count + 1
+      if (bytes + 2) / 3 > room { return index }
+    }
+    return items.count
+  }
+
+  /// A chat's own fields, cut to at most half a small `room`: a large group's participants and
+  /// joined names alone could leave none for its messages.
+  private static func trimmed(_ summary: [String: CodexValue], to room: Int) throws -> [String: CodexValue] {
+    var summary = summary
+    func isLong() throws -> Bool { try room < .max && (encoded(.object(summary)).count + 2) / 3 > room / 2 }
+    while try isLong(), let people = summary["participants"]?.array, !people.isEmpty {
+      summary["participants"] = .array(Array(people.prefix(people.count / 2)))
+      summary["truncated"] = .bool(true)
+    }
+    if try isLong(), let name = summary["name"]?.string { summary["name"] = .string(shortName(name)) }
+    return summary
+  }
+
+  private static func shortName(_ name: String) -> String { name.count > 60 ? String(name.prefix(60)) + "…" : name }
+
+  /// `record` with as much of its text, up to a preview's, as fits `room` beside the rest.
+  private func cutShort(_ record: MessagesMessageRecord, beside rest: [String: CodexValue], in room: Int) async throws -> CodexValue {
+    var limit = Self.previewLength
+    while true {
+      let message = await message(record, limit: limit)
+      if limit <= 12 { return message }
+      if try Self.fitting([message], beside: rest, in: room) == 1 { return message }
+      limit /= 2
+    }
+  }
+
   // MARK: Reading
 
   private func listConversations(_ arguments: CodexValue) async throws -> CodexValue {
     let limit = try bounded(arguments["limit"], default: 10, maximum: 50, name: "limit")
     let sort = arguments["sort"].string ?? "recent"
     guard ["recent", "oldest"].contains(sort) else { throw MessagesError.invalidArguments("sort must be recent or oldest.") }
+    let room = try room()
     let records = try database.conversations(limit: limit, oldestFirst: sort == "oldest")
     var conversations: [CodexValue] = []
-    var showedText = false
+    /// Whether each conversation shows some of its text.
+    var showsText: [Bool] = []
     for record in records {
       var conversation = try await summary(of: record.chat)
       // Names, participants and times are free; the preview is the chat's text.
-      var preview = await message(record.lastMessage, preview: true)
+      var preview = await message(record.lastMessage, limit: Self.previewLength)
+      showsText.append(false)
       if let gate, case .object(var fields) = preview {
         if await gate.isAllowed(chatGUID: record.chat.guid) {
-          showedText = showedText || fields["text"] != nil || fields["reaction"] != nil
+          showsText[showsText.count - 1] = fields["text"] != nil || fields["reaction"] != nil
         } else {
           fields["text"] = nil
           fields["reaction"] = nil
@@ -200,9 +262,21 @@ struct MessagesTools: AgentToolbox {
       conversation["last_message"] = preview
       conversations.append(.object(conversation))
     }
+    var result: [String: CodexValue] = ["conversations": .array([]), "contacts_access": .string(await names.access.rawValue)]
+    var kept = try Self.fitting(conversations, beside: result, in: room)
+    if kept == 0, case .object(var first)? = conversations.first {
+      // Even the first is too long, as a large group's is: it goes without its preview.
+      first["last_message"] = nil
+      conversations[0] = .object(try Self.trimmed(first, to: room))
+      showsText[0] = false
+      kept = 1
+      result["truncated"] = .bool(true)
+    }
+    if kept < conversations.count { result["truncated"] = .bool(true) }
+    result["conversations"] = .array(Array(conversations.prefix(kept)))
     if !conversations.isEmpty { await gate?.didReturnContactDetails() }
-    if showedText { try await gate?.didReturnMessageText() }
-    return .object(["conversations": .array(conversations), "contacts_access": .string(await names.access.rawValue)])
+    if showsText.prefix(kept).contains(true) { try await gate?.didReturnMessageText() }
+    return .object(result)
   }
 
   private func getMessages(_ arguments: CodexValue) async throws -> CodexValue {
@@ -215,19 +289,34 @@ struct MessagesTools: AgentToolbox {
       before = Int64(number)
     }
     guard let chat = try database.chat(guid: chatID) else { throw MessagesError.chatNotFound }
-    var result = try await summary(of: chat)
+    let room = try room()
+    let summary = try await summary(of: chat)
     if let gate {
-      let name = result["name"]?.string ?? chat.guid
+      let name = summary["name"]?.string ?? chat.guid
       guard await gate.mayRead(chatGUID: chat.guid, name: name, participants: await participants(of: chat, shownAs: name)) else {
         try Task.checkCancellation()
         throw AccessDeclined()
       }
     }
+    var result = try Self.trimmed(summary, to: room)
     let records = try database.messages(chatGUID: chatID, limit: limit, beforeMessageID: before)
     var messages: [CodexValue] = []
     for record in records { messages.append(await message(record)) }
-    result["messages"] = .array(messages)
-    result["next_before"] = records.count == limit ? records.first.map { .number(Double($0.rowID)) } ?? .null : .null
+    // Room for the cursor, whose digits aren't known yet.
+    result["next_before"] = .number(Double(records.last?.rowID ?? 0))
+    result["messages"] = .array([])
+    // The oldest go first: the next page starts at the oldest one kept.
+    var kept = try Self.fitting(messages.reversed(), beside: result, in: room)
+    if kept == 0, let last = records.last {
+      // Even the newest is too long, so it comes cut short.
+      messages[messages.count - 1] = try await cutShort(last, beside: result, in: room)
+      kept = 1
+      result["truncated"] = .bool(true)
+    }
+    if kept < messages.count { result["truncated"] = .bool(true) }
+    result["messages"] = .array(Array(messages.suffix(kept)))
+    result["next_before"] = records.count == limit || kept < records.count
+      ? records.suffix(kept).first.map { .number(Double($0.rowID)) } ?? .null : .null
     await gate?.didReturnContactDetails()
     if !records.isEmpty { try await gate?.didReturnMessageText() }
     return .object(result)
@@ -236,6 +325,7 @@ struct MessagesTools: AgentToolbox {
   private func searchMessages(_ arguments: CodexValue) async throws -> CodexValue {
     guard var query = arguments["query"].string else { throw MessagesError.invalidArguments("query must be a string.") }
     let limit = try bounded(arguments["limit"], default: 10, maximum: 20, name: "limit")
+    let room = try room()
     if let gate {
       // A search that can't run never shows a card, and the card shows what is searched.
       try database.checkAccess()
@@ -249,6 +339,8 @@ struct MessagesTools: AgentToolbox {
     let result = try database.search(query, limit: limit)
     var chats: [String: [String: CodexValue]] = [:]
     var hits: [CodexValue] = []
+    /// The same without the messages around each match, and with only the start of its text.
+    var alone: [CodexValue] = [], short: [CodexValue] = []
     for hit in result.hits {
       if chats[hit.match.chatGUID] == nil, let chat = try database.chat(guid: hit.match.chatGUID) {
         chats[hit.match.chatGUID] = try await summary(of: chat)
@@ -256,15 +348,39 @@ struct MessagesTools: AgentToolbox {
       var before: [CodexValue] = [], after: [CodexValue] = []
       for record in hit.before { before.append(await message(record)) }
       for record in hit.after { after.append(await message(record)) }
-      hits.append(.object([
+      var found: [String: CodexValue] = [
         "chat_id": .string(hit.match.chatGUID),
         "conversation": chats[hit.match.chatGUID]?["name"] ?? .string(hit.match.chatGUID),
-        "match": await message(hit.match), "context_before": .array(before), "context_after": .array(after),
-      ]))
+        "match": await message(hit.match), "context_before": .array([]), "context_after": .array([]),
+      ]
+      alone.append(.object(found))
+      found["context_before"] = .array(before)
+      found["context_after"] = .array(after)
+      hits.append(.object(found))
+      found = found.merging(["match": await message(hit.match, limit: Self.previewLength), "context_before": .array([]),
+                             "context_after": .array([])]) { $1 }
+      short.append(.object(found))
     }
-    if !hits.isEmpty { try await gate?.didReturnMessageText() }
-    var output: [String: CodexValue] = ["results": .array(hits), "searched_all_messages": .bool(result.searchedAll)]
+    var output: [String: CodexValue] = ["results": .array([]), "searched_all_messages": .bool(result.searchedAll)]
     if result.mayHaveMore { output["more_matches"] = .bool(true) }
+    // Every match with its surroundings, else every match that fits without them, else cut short.
+    var kept = hits
+    if try Self.fitting(hits, beside: output, in: room) < hits.count {
+      for candidates in [alone, short] {
+        kept = Array(candidates.prefix(try Self.fitting(candidates, beside: output, in: room)))
+        if !kept.isEmpty { break }
+      }
+      if kept.isEmpty, let first = result.hits.first, case .object(var found)? = short.first {
+        // Even one is too long, as with a large group's joined names or text in a denser script.
+        found["conversation"] = found["conversation"]?.string.map { .string(Self.shortName($0)) }
+        found["match"] = nil
+        found["match"] = try await cutShort(first.match, beside: output.merging(found) { $1 }, in: room)
+        kept = [.object(found)]
+      }
+      output["truncated"] = .bool(true)
+    }
+    output["results"] = .array(kept)
+    if !kept.isEmpty { try await gate?.didReturnMessageText() }
     return .object(output)
   }
 
@@ -272,6 +388,7 @@ struct MessagesTools: AgentToolbox {
     guard let query = arguments["query"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
       throw MessagesError.invalidArguments("query must not be empty.")
     }
+    let room = try room()
     let directChats = try directChatsByHandle()
     let queryKey = MessagesHandle.key(query)
     let isAddress = MessagesHandle.isAddress(query)
@@ -296,16 +413,23 @@ struct MessagesTools: AgentToolbox {
       })]))
       if contacts.count == 20 { break }
     }
-    let unnamed = try database.handles().filter { matches($0) && !named.contains(MessagesHandle.key($0)) }.prefix(20)
-    if !contacts.isEmpty || !unnamed.isEmpty { await gate?.didReturnContactDetails() }
-    return .object([
-      "contacts": .array(contacts),
-      "other_handles": .array(unnamed.map { handle in
+    let unnamed: [CodexValue] = try database.handles().filter { matches($0) && !named.contains(MessagesHandle.key($0)) }
+      .prefix(20).map { handle in
         .object(["handle": .string(handle),
           "chat_id": directChats[MessagesHandle.key(handle)].map { .string($0.guid) } ?? .null])
-      }),
-      "contacts_access": .string(await names.access.rawValue),
-    ])
+      }
+    var result: [String: CodexValue] = ["contacts": .array([]), "other_handles": .array([]),
+                                        "contacts_access": .string(await names.access.rawValue)]
+    let people = try Self.fitting(contacts, beside: result, in: room)
+    result["contacts"] = .array(Array(contacts.prefix(people)))
+    let others = try Self.fitting(unnamed, beside: result, in: room)
+    result["other_handles"] = .array(Array(unnamed.prefix(others)))
+    if people < contacts.count || others < unnamed.count {
+      guard people + others > 0 else { throw NoRoom() }
+      result["truncated"] = .bool(true)
+    }
+    if people + others > 0 { await gate?.didReturnContactDetails() }
+    return .object(result)
   }
 
   // MARK: Sending
@@ -486,6 +610,8 @@ struct MessagesTools: AgentToolbox {
       "service": chat.service.map(CodexValue.string) ?? .null, "participants": .array(participants)]
   }
 
+  private static let previewLength = 200
+
   /// Who the permission card shows under a chat's name: a named group's members, or the number or
   /// address behind a person's. Empty when the name already says so.
   private func participants(of chat: MessagesChatRecord, shownAs name: String) async -> [String] {
@@ -496,7 +622,7 @@ struct MessagesTools: AgentToolbox {
     return people.joined(separator: ", ") == name ? [] : people
   }
 
-  private func message(_ record: MessagesMessageRecord, preview: Bool = false) async -> CodexValue {
+  private func message(_ record: MessagesMessageRecord, limit: Int = 2_000) async -> CodexValue {
     var fields: [String: CodexValue] = ["id": .number(Double(record.rowID))]
     if record.isFromMe { fields["from"] = .string("me") }
     else {
@@ -507,7 +633,6 @@ struct MessagesTools: AgentToolbox {
     if let date = record.date { fields["date"] = .string(AppleMessageDate.string(date, timeZone: timeZone)) }
     if let reaction = record.reaction { fields["reaction"] = .string(reaction) }
     else if let text = record.text {
-      let limit = preview ? 200 : 2_000
       let text = text.count > limit ? String(text.prefix(limit)) + "…" : text
       // JSON writes a line break as `\n`, which models copied into replies, so it comes as lines.
       let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)

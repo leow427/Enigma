@@ -978,9 +978,10 @@ final class EnigmaConversationTests: XCTestCase {
 
     // Once the selection's app is remembered, Replace text pastes the revision.
     fixture.selectionContext.remember(context, from: .current)
-    try await waitForUI("Replace text clear of the composer", in: host.view) {
-      testControlIsUncovered("Replace text", in: host.view)
+    try await waitForUI("Replace text on", in: host.view) {
+      (host.marker("Replace text") as? TestControlMarker.Marker)?.isEnabled == true
     }
+    try await waitForControlToSettle("Replace text", in: host.view)
     try await clickTestControl("Replace text", in: host.view)
     try await waitForUI("the paste", in: host.view) { fixture.pastes.texts == ["Please send the report today."] }
   }
