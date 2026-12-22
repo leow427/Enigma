@@ -45,6 +45,10 @@ struct WebSearchRequest: Equatable, Sendable {
   var distanceOrigin: SearchCoordinate? = nil
   var namedPlace: String? = nil
   var recency: SearchRecency? = nil
+  /// The wording that says whether this is about the news, when a model wrote `query` for a question.
+  var dateQuestion: String? = nil
+  /// The window sites are told to keep to.
+  var dateFilter: SearchRecency? { WebSearchPolicy.dateFilter(dateQuestion ?? query, recency: recency) }
   var maximumTokens: Int
   /// The query is the user's typed question, not one a model wrote: the on-device provider turns
   /// it into keyword queries (D107).

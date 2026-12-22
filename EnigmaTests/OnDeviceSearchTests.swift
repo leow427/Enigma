@@ -98,10 +98,13 @@ final class OnDeviceSearchTests: XCTestCase {
     var geocoder = FakeGeocoder(error: URLError(.notConnectedToInternet))
 
     /// `pages` in search order: each is read, then extracted with its behavior.
-    init(_ pages: [(name: String, behavior: FakeExtractor.Behavior)], engineOutcome: EngineOutcome? = nil) {
+    init(_ pages: [(name: String, behavior: FakeExtractor.Behavior)], engineOutcome: EngineOutcome? = nil,
+         recent: [String]? = nil) {
       extractor = FakeExtractor(Dictionary(uniqueKeysWithValues: pages.map { (OnDeviceSearchTests.host($0.name), $0.behavior) }))
       let results = pages.enumerated().map { OnDeviceSearchTests.result($0.element.name, position: $0.offset + 1) }
-      engine = RecordingEngine(engineOutcome ?? (results.isEmpty ? .noResults : .results(results)))
+      let all = engineOutcome ?? (results.isEmpty ? .noResults : .results(results))
+      let dated = recent.map { names in EngineOutcome.results(results.filter { result in names.contains { $0 == result.url.host()?.components(separatedBy: ".").first } }) }
+      engine = RecordingEngine(dated ?? all, undated: all)
       for page in pages {
         let host = OnDeviceSearchTests.host(page.name)
         client.stub(where: { $0.url?.host == host }, .response(status: 200, headers: ["Content-Type": "text/html"],
@@ -330,9 +333,10 @@ final class OnDeviceSearchTests: XCTestCase {
     let many = Harness(names.map { ($0, .article(Self.article($0, published: Self.now))) })
     _ = try? await many.search(query, recency: .week)
     XCTAssertEqual(many.engine.queries.map(\.recency), [.week])
-    let few = Harness([("alpha", .article(Self.article("alpha", published: Self.now)))])
-    _ = try? await few.search(query, recency: .week)
+    let few = Harness(names.map { ($0, .article(Self.article($0))) }, recent: ["alpha"])
+    let results = try await few.search(query, recency: .week)
     XCTAssertEqual(few.engine.queries.map(\.recency), [.week, nil])
+    XCTAssertTrue(Set(names.map(Self.url)).isSubset(of: Set(results.map(\.source.url))), "The older pages count: \(results.map(\.source.url))")
     let blocked = Harness([], engineOutcome: .blocked)
     _ = try? await blocked.search(query, recency: .week)
     XCTAssertFalse(blocked.engine.queries.contains { $0.recency == nil }, "Asking again wouldn't help")
@@ -775,16 +779,21 @@ final class RecordingEngine: SearchEngine, @unchecked Sendable {
   let id = SearchEngineID.duckDuckGo
   let weight = 1.0
   private let outcome: EngineOutcome
+  /// The answer to a search with no date filter, when it differs.
+  private let undated: EngineOutcome?
   private let lock = NSLock()
   private var recorded: [EngineQuery] = []
 
-  init(_ outcome: EngineOutcome) { self.outcome = outcome }
+  init(_ outcome: EngineOutcome, undated: EngineOutcome? = nil) {
+    self.outcome = outcome
+    self.undated = undated
+  }
 
   var queries: [EngineQuery] { lock.withLock { recorded } }
 
   func search(_ query: EngineQuery, using client: any SearchHTTPClient) async -> EngineOutcome {
     lock.withLock { recorded.append(query) }
-    return outcome
+    return query.recency == nil ? undated ?? outcome : outcome
   }
 }
 

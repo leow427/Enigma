@@ -65,7 +65,7 @@ staple() {
     staples=$((staples + 1))
     if [ "$staples" -ge 5 ]; then
       cat "$temporary/staple.log" >&2
-      fail "stapling the notarization ticket failed; submission $submission_id is notarized, so stapling can be retried"
+      fail "stapling the notarization ticket failed; submission $submission_id is notarized"
     fi
     say "stapling failed; trying again in 30 seconds ($staples of 5)"
     sleep "${RELEASE_POLL_SECONDS:-30}"

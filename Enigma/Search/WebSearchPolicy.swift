@@ -36,7 +36,12 @@ enum WebSearchPolicy {
   /// The window a search site is told to keep to, hiding every older page: only for news, where an old
   /// page is the wrong answer. "latest stable node version" ranks recent pages higher instead.
   static func dateFilter(_ query: String, recency: SearchRecency?) -> SearchRecency? {
-    recency.flatMap { matches(newsWording, withoutNewsNames(questionText(query))) ? $0 : nil }
+    let text = questionText(query)
+    let unnamed = withoutNewsNames(text)
+    // "top stories on bbc news today" is news; "bbc news owner" is a company.
+    let isNews = matches(newsWording, unnamed)
+      || (unnamed != text && (matches(dayWindow, unnamed) || matches(weekWindow, unnamed)))
+    return isNews ? recency : nil
   }
 
   /// Fewer pages than this under a date filter, and the search is asked again without it.
@@ -155,7 +160,7 @@ enum WebSearchPolicy {
   private static let dayWindow = expression(#"\b(?:today|tonight|right now|this (?:morning|afternoon|evening)|live (?:scores?|updates|results|coverage|blog))\b"#)
   private static let weekWindow = expression(#"\b(?:latest|recent|news|breaking|this week|yesterday)\b"#)
   private static let newsWording = expression(#"\b(?:news|headlines?|breaking|happen(?:ed|ing|s)?|said|say|says|announced|live (?:scores?|updates|results|coverage|blog))\b"#)
-  private static let newsNames = expression(#"\b(?:fox|cbs|nbc|abc|bbc|sky|google|apple|hacker|yahoo|itv|gb|euro) ?news\b"#)
+  private static let newsNames = expression(#"\b(?:fox|cbs|nbc|abc|bbc|sky|hacker|yahoo|itv|gb|euro) ?news\b"#)
   private static let monthWindow = expression(#"\bthis month\b"#)
   private static let yearWindow = expression(#"\bthis year\b"#)
   private static let historicalTopic = expression(#"\b(?:world war|ancient|medieval|roman empire|historical|history of)\b"#)

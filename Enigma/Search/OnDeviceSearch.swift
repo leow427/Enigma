@@ -305,8 +305,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     }
 
     // 1–2. The sites, one run per query at once (the sites pace themselves).
-    let dateFilter = WebSearchPolicy.dateFilter(request.query, recency: request.recency)
-    var runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { group in
+    var dateFilter = request.dateFilter
+    var runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { [dateFilter] group in
       for (index, query) in plan.queries.enumerated() {
         group.addTask { [sites] in
           (index, await sites.run(EngineQuery(text: query, region: region, recency: dateFilter)))
@@ -326,6 +326,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let siteAnswers = runs.flatMap(\.values)
     if dateFilter != nil, siteAnswers.contains(where: { $0 == .noResults || !Self.results($0).isEmpty }),
        Set(siteAnswers.flatMap(Self.results).map { URLNormalizer.key($0.url) }).count < WebSearchPolicy.fewestFilteredResults {
+      dateFilter = nil
       let anyDate = await sites.run(EngineQuery(text: plan.queries[0], region: region, recency: nil))
       try Task.checkCancellation()
       for (engine, outcome) in anyDate { siteOutcomes[engine.rawValue + "#anyDate"] = Self.outcomeName(outcome) }

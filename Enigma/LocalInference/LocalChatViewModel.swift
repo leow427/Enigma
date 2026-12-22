@@ -218,8 +218,11 @@ final class LocalChatViewModel: ObservableObject {
   /// The chat so far, as a request on `route` carries it. Text read from a screenshot for a model on
   /// this Mac doesn't go along to a cloud model.
   private func requestMessages(for route: Route) -> [ChatMessage] {
-    guard route.mode == .cloud else { return requestMessages }
-    return requestMessages.map { message in
+    route.mode == .cloud ? requestMessagesForAnywhere : requestMessages
+  }
+
+  private var requestMessagesForAnywhere: [ChatMessage] {
+    requestMessages.map { message in
       var copy = message
       if copy.screenText?.staysOnThisMac == true { copy.screenText = nil }
       return copy
@@ -253,8 +256,9 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// The history Auto estimates a request's size from: what the model will
-  /// receive, with the selection an earlier message carried.
-  var autoRoutingContextMessages: [ChatMessage] { requestMessages.map(ConversationContextPrompt.expand) }
+  /// receive, with the selection an earlier message carried. Screenshot text that stays on this Mac
+  /// must not make the chat look too long for it: the cloud model it went to wouldn't get that text.
+  var autoRoutingContextMessages: [ChatMessage] { requestMessagesForAnywhere.map(ConversationContextPrompt.expand) }
 
   /// The latest proposed revision of an attached selection, and the reply it came from.
   private var latestSelectionRevision: (revision: SelectionRevision, message: ChatMessage)? {
@@ -2845,6 +2849,8 @@ final class LocalChatViewModel: ObservableObject {
     var request = WebSearchRequest(query: contextualQuery, route: decision.route, namedPlace: decision.namedPlace,
       recency: WebSearchPolicy.recency(typedQuestion), maximumTokens: maximumTokens)
     request.weatherDays = WeatherDays(question: typedQuestion)
+    // web_search's own query decides for itself, as its recency does.
+    if toolRecency == nil { request.dateQuestion = typedQuestion }
     if let toolRecency {
       request.route = .web
       request.namedPlace = nil

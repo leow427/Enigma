@@ -79,7 +79,7 @@ struct BraveSearchClient: WebSearchProvider {
     if request.coordinate != nil, let city = request.city?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty {
       query = Self.query(from: query, suffix: "Approximate current location: " + city)
     }
-    guard let filter = WebSearchPolicy.dateFilter(request.query, recency: request.recency) else {
+    guard let filter = request.dateFilter else {
       return try await search(query, maximumTokens: request.maximumTokens)
     }
     var recent: [WebSearchResult] = []

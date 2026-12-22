@@ -51,7 +51,7 @@ file path, stays text. Images dropped together with other files go to File Mode 
 files.
 
 A follow-up question can ask about the capture's text: Enigma keeps it in memory with
-the chat until you quit, never saves it, and doesn't send it to a cloud model when a
+the chat until you quit, never saves it (though a saved chat's replies or summary may quote it), and doesn't send it to a cloud model when a
 model on this Mac read it (the replies about it, and a summary of the chat, still go
 along like the rest of the chat). The picture itself goes with its own question only.
 

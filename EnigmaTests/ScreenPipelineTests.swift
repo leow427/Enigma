@@ -381,10 +381,29 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.chat.messages.first?.content, "What is this?", "The chat shows only the question")
 
     await ask { fixture.chat.submitCloud("And in short?", provider: .openAI, modelID: "cloud-model") }
-    let cloud = try XCTUnwrap(fixture.cloud.requests.last)
-    XCTAssertFalse(cloud.messages.map(ConversationContextPrompt.expand).contains { $0.content.contains("screenshotText") || $0.content.contains(ocr) })
-    let saved = try JSONEncoder().encode(fixture.chat.messages)
-    XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains(ocr), "Never saved")
+    XCTAssertFalse(fixture.chat.autoRoutingContextMessages.contains { $0.content.contains("screenshotText") },
+                   "Text a cloud model wouldn't get mustn't make Auto pick one")
+    // Every other way a chat reaches a cloud model.
+    let route = Route(mode: .cloud, providerID: CloudProviderID.openAI.rawValue, modelID: "gpt-5.5", usesNetwork: true)
+    let screenModel = CloudModel(id: "gpt-4o-mini", displayName: "Cloud", provider: .openAI).screenModel
+    let another = try attachment()
+    await ask { fixture.chat.submitNative("And with tools?", route: route, plan: fixture.chat.nativeToolPlan(for: ComposerCommands("And with tools?"))) }
+    await ask { fixture.chat.submitScreen("And this one?", attachment: another, decision: .vision(screenModel),
+                                          selectedMode: .cloud, cloudUploadAllowed: { true }) }
+    let before = fixture.cloud.requests.count
+    await fixture.chat.compactNow(route: route)
+    XCTAssertGreaterThan(fixture.cloud.requests.count, before, "The summary was asked for")
+    for question in ["And in short?", "And with tools?", "And this one?"] {
+      XCTAssertTrue(fixture.cloud.requests.contains { $0.messages.last?.content.contains(question) == true }, question)
+    }
+    for request in fixture.cloud.requests {
+      let text = request.messages.map { ConversationContextPrompt.expand($0).content }.joined()
+      let isAboutTheSecond = text.contains("And this one?")
+      XCTAssertLessThanOrEqual(text.components(separatedBy: "cannot find variable").count - 1, isAboutTheSecond ? 1 : 0, text)
+    }
+    let saved = String(decoding: try JSONEncoder().encode(fixture.chat.messages), as: UTF8.self)
+    XCTAssertTrue(saved.contains("What is this?"))
+    XCTAssertFalse(saved.contains("answer_count") || saved.contains("screenText"), "Never saved")
   }
 
   func testAScreenshotReadForTheCloudStaysWithACloudChat() throws {
@@ -910,7 +929,7 @@ private actor PipelineEngine: ScriptedLocalEngine {
   func unload() {}
 }
 
-private final class PipelineCloud: ChatProvider, @unchecked Sendable {
+private final class PipelineCloud: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
   private let lock = NSLock()
   private var captured: [ChatRequest] = []
   let error: (any Error)?
@@ -926,6 +945,7 @@ private final class PipelineCloud: ChatProvider, @unchecked Sendable {
     self.error = toolError ?? error; self.failOnlyAnswer = failOnlyAnswer; self.controlled = controlled; self.started = started
     self.controlledStreams = controlledStreams; self.onStarted = onStarted
   }
+  func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> { stream(request) }
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     let index = lock.withLock { captured.append(request); return captured.count - 1 }
     started?()
