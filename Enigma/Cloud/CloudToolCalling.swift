@@ -194,9 +194,9 @@ enum CloudToolLoop {
           var request = request
           request.httpBody = try encoded.get()
           for attempt in 0... {
-            var hasStarted = false
+            var hasStarted = false, hasResponse = false
             do {
-              try await post(request, provider: provider, transport: transport) {
+              try await post(request, provider: provider, transport: transport, onResponse: { hasResponse = true }) {
                 hasStarted = true
                 continuation.yield($0)
               }
@@ -205,7 +205,7 @@ enum CloudToolLoop {
               guard !hasStarted, attempt < retryDelays.count,
                     let wait = retryWait(after: error, usually: retryDelays[attempt]) else {
                 let error = (error as? HTTPFailure)?.error ?? error
-                throw attempt > 0 ? laterCloudError(error) : error
+                throw attempt > 0 || hasResponse ? laterCloudError(error) : error
               }
               try await Task.sleep(for: wait)
             }
@@ -227,7 +227,7 @@ enum CloudToolLoop {
 
   /// One attempt at a streaming request.
   private static func post(_ request: URLRequest, provider: CloudProviderID, transport: any CloudNetworkTransport,
-                           onEvent: (ServerSentEvent) -> Void) async throws {
+                           onResponse: () -> Void, onEvent: (ServerSentEvent) -> Void) async throws {
     var parser = ServerSentEventParser()
     var response: (status: Int, retryAfter: TimeInterval?, shouldRetry: Bool?)?
     var errorData = Data()
@@ -235,7 +235,9 @@ enum CloudToolLoop {
       // Keep draining after cancellation so the transport's stream terminates its producer.
       if Task.isCancelled { continue }
       switch event {
-      case .response(let status, let retryAfter, let shouldRetry): response = (status, retryAfter, shouldRetry)
+      case .response(let status, let retryAfter, let shouldRetry): 
+        response = (status, retryAfter, shouldRetry)
+        onResponse()
       case .data(let data):
         guard let response else { throw CloudProviderError.invalidResponse }
         if (200...299).contains(response.status) { parser.append(data).forEach(onEvent) }

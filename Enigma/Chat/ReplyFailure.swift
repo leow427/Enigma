@@ -40,16 +40,16 @@ struct ReplyFailure: Equatable, Sendable {
     var isInChat = false
     /// Part of the reply arrived.
     var hasText = false
-    /// A search, a look-up, a summary or another model may already have sent words somewhere.
+    /// A search, a look-up, a summary, another model or an earlier try may already have sent words somewhere.
     var mayHaveSentElsewhere = false
 
     init(route: Route? = nil, modelName: String? = nil, isInChat: Bool = false, hasText: Bool = false,
-         activity: AssistantActivity? = nil) {
+         activity: AssistantActivity? = nil, mayHaveLeft: Bool = false) {
       self.isInChat = isInChat
       self.route = route
       self.modelName = modelName
       self.hasText = hasText
-      mayHaveSentElsewhere = activity.map { $0.notice != nil || $0.ranMoreThanTheModel } ?? false
+      mayHaveSentElsewhere = mayHaveLeft || activity.map { $0.notice != nil || $0.ranMoreThanTheModel } ?? false
     }
   }
 
@@ -62,10 +62,15 @@ struct ReplyFailure: Equatable, Sendable {
   var answers: [Answer] = [.tryAgain]
   /// False for a rule, a limit or a missing setting: nothing broke.
   var isProblem = true
-  /// The question in the chat to ask again. Nil while the message is still the draft.
+  /// The question in the chat to ask again.
   var questionID: UUID?
-  /// The reply that failed, once it is in the chat.
+  /// The message is still the composer's draft. False with no question either for an edit or a queued
+  /// message, which wait in their own places: the draft is something else.
+  var isDraft = false
+  /// The reply the card belongs to: the one to `questionID`.
   var replyID: UUID?
+  /// It failed on this Mac, so trying again stays here whatever the mode is.
+  var ranHere = false
 
   /// What VoiceOver says when it happens.
   var spoken: String { [sentence, place?.text, note].compactMap(\.self).joined(separator: " ") }
@@ -79,25 +84,39 @@ struct ReplyFailure: Equatable, Sendable {
   }
 
   init(_ error: any Error, context: Context = Context()) {
-    self.init(message: error.localizedDescription)
+    self.init(message: error.localizedDescription, isProblem: !Self.isRule(error))
+    ranHere = context.route?.mode == .local
     // Nothing left unless something else ran first; without that the card says nothing about it.
     let nothingSent = context.mayHaveSentElsewhere || context.hasText ? nil : Place.nothingSent
     switch error {
     case let error as LocalInferenceError: local(error.localizedDescription, error: error, context, nothingSent)
     case NativeToolsError.messageTextStays:
       sentence = "This chat includes text from your messages."
-      place = .nothingSent
+      place = nothingSent
       note = "Continue it with Local, or start a new chat."
       answers = [.newChat, .continueWithLocal]
       isProblem = false
     case let error as CloudProviderError where context.route?.mode != .local:
       cloud(error, context, nothingSent)
     case ReplyEndingError.empty: empty(context)
-    case let error as CodexError: codex(error, nothingSent)
+    case let error as CodexError: codex(error)
     case let error as ClaudeCodeError: claudeCode(error)
     default: break
     }
     if context.isInChat { note = note?.replacing(Self.draftKept, with: "") }
+  }
+
+  /// A rule, a limit or something missing, rather than a fault.
+  private static func isRule(_ error: any Error) -> Bool {
+    switch error {
+    case is ChatContextError, ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
+         WebSearchError.missingAPIKey, WebSearchError.noResults, WebSearchError.emptyQuery, WebSearchError.contextTooSmall,
+         WebSearchError.rateLimited, WebSearchError.braveRateLimited, CodexError.notInstalled: true
+    // The plans report a limit only in words.
+    case CodexError.server(let message), CodexError.refused(let message), ClaudeCodeError.server(let message),
+         ClaudeCodeError.exited(_, let message?): message.localizedCaseInsensitiveContains("limit")
+    default: false
+    }
   }
 
   private static let draftKept = " Your draft has been kept."
@@ -189,7 +208,8 @@ struct ReplyFailure: Equatable, Sendable {
       note = message.map { "\(name) said: “\($0)”" }
     case .providerMessage(let message):
       sentence = "\(name) couldn't answer."
-      reached(name)
+      // Codex and Claude Code can refuse before they send anything.
+      if ![CloudProviderID.chatGPT.rawValue, CloudProviderID.claudeCode.rawValue].contains(context.route?.providerID) { reached(name) }
       note = message
     case .unsupportedModel(_, let modelID):
       sentence = "\(modelID) can't be used for chat."
@@ -202,19 +222,17 @@ struct ReplyFailure: Equatable, Sendable {
     }
   }
 
-  private mutating func codex(_ error: CodexError, _ nothingSent: Place?) {
+  /// Codex can't say whether the message left.
+  private mutating func codex(_ error: CodexError) {
     destination = "ChatGPT"
     switch error {
     case .notSignedIn:
       sentence = "Sign in to ChatGPT to use your plan."
       note = nil
-      place = nothingSent
       answers = [.onThisMac, .openSettings]
       isProblem = false
     case .notInstalled:
-      place = nothingSent
       answers = [.onThisMac, .openSettings]
-    // Codex can't say whether the message left.
     case .disconnected:
       sentence = "The connection to ChatGPT was lost."
       note = "If this keeps happening, update Codex."

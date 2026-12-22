@@ -181,10 +181,12 @@ struct NewestModelProvider: ChatProvider, ToolCallingChatProvider {
           continuation.yield(.activity(.notice("Answered with \(move.fromName), because \(move.toName) didn't work.")))
           continuation.yield(.activity(.answeredBy(move.fromName)))
         }
-        for try await event in stream(request.using(move.from), earlier) {
-          if case .token = event { earlier.begin() }
-          continuation.yield(event)
-        }
+        do {
+          for try await event in stream(request.using(move.from), earlier) {
+            if case .token = event { earlier.begin() }
+            continuation.yield(event)
+          }
+        } catch { throw laterCloudError(error) }
       }
     }
   }

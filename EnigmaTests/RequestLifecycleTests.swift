@@ -1066,6 +1066,92 @@ final class RequestLifecycleTests: XCTestCase {
     await waitUntil("the reply ends") { !viewModel.isBusy }
   }
 
+  /// What a failure's card is about, and what it may say, when the message isn't a plain draft.
+  func testAFailureKnowsItsMessageAndWhetherItMayHaveLeft() async throws {
+    let streams = (0..<8).map { _ in ControlledStream<ChatEvent>() }
+    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                       sessionStore: makeStore())
+    let send = { (prompt: String, searches: Bool) in
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+    }
+    func fail(_ index: Int, _ error: CloudProviderError) async {
+      await fulfillment(of: [streams[index].started], timeout: 2)
+      streams[index].continuation.finish(throwing: error)
+      await waitUntil("the reply ends") { !viewModel.isBusy }
+    }
+    // A first try with no connection stayed here; so did the same question tried again.
+    viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
+    await fail(0, .offline)
+    let first = try XCTUnwrap(viewModel.messages.first)
+    XCTAssertEqual(viewModel.failure?.questionID, first.id)
+    XCTAssertEqual(viewModel.failure?.place?.text, "Your message didn't leave this Mac.")
+    viewModel.resend(fromUserMessage: first.id, send: send)
+    await fail(1, .offline)
+    XCTAssertEqual(viewModel.failure?.place?.text, "Your message didn't leave this Mac.")
+    viewModel.newChat()
+    for index in [2, 3] {
+      viewModel.submitCloud(index == 2 ? "A" : "B", provider: .chatGPT, modelID: "model")
+      await fulfillment(of: [streams[index].started], timeout: 2)
+      await receive(.token("Reply"), from: streams[index], in: viewModel, expecting: "Reply")
+      streams[index].continuation.finish()
+      await waitUntil("the reply ends") { !viewModel.isBusy }
+    }
+    let messages = viewModel.messages
+    XCTAssertEqual(messages.count, 4)
+
+    // Regenerating the first reply: its question went out before, and its card stays with it.
+    viewModel.resend(fromUserMessage: messages[0].id, send: send)
+    await fail(4, .offline)
+    let failure = try XCTUnwrap(viewModel.failure)
+    XCTAssertEqual(failure.questionID, messages[0].id)
+    XCTAssertEqual(failure.replyID, messages[1].id, "Not the last reply")
+    XCTAssertFalse(failure.isDraft)
+    XCTAssertNil(failure.place)
+    XCTAssertEqual(failure.note?.contains("Asking again removes the messages after this one."), true)
+
+    // An edit goes back to its editor, so there is no draft or question to send again.
+    viewModel.resend(fromUserMessage: messages[2].id, text: "B edited", send: send)
+    await fail(5, .timedOut)
+    XCTAssertNil(viewModel.failure?.questionID)
+    XCTAssertEqual(viewModel.failure?.isDraft, false)
+    XCTAssertEqual(viewModel.returnedEdit?.text, "B edited")
+
+    // A question that timed out may have arrived, so offline afterwards says nothing about it.
+    viewModel.submitCloud("C", provider: .chatGPT, modelID: "model")
+    await fail(6, .timedOut)
+    viewModel.resend(fromUserMessage: try XCTUnwrap(viewModel.failure?.questionID), send: send)
+    await fail(7, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+
+    // One refused before it starts is still the draft.
+    viewModel.submitCloud(String(repeating: "word ", count: 2_000_000), provider: .chatGPT, modelID: "model")
+    XCTAssertNil(viewModel.failure?.questionID)
+    XCTAssertEqual(viewModel.failure?.isDraft, true)
+    XCTAssertEqual(viewModel.failure?.isProblem, false)
+  }
+
+  func testAQueuedMessagesFailureIsNotAboutTheDraft() async throws {
+    let streams = [ControlledStream<ChatEvent>()]
+    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                       sessionStore: makeStore())
+    viewModel.queuedMessageSender = { [unowned viewModel] message, accepted in
+      viewModel.submitCloud(message.text, provider: .chatGPT, modelID: "model", onAccepted: accepted)
+    }
+    viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
+    await fulfillment(of: [streams[0].started], timeout: 2)
+    await receive(.token("Reply"), from: streams[0], in: viewModel, expecting: "Reply")
+    // Too long for the model, so it is refused before it reaches the chat.
+    let long = String(repeating: "word ", count: 2_000_000).trimmingCharacters(in: .whitespaces)
+    XCTAssertTrue(viewModel.queueMessage(long))
+    streams[0].continuation.finish()
+    await waitUntil("the queued message is refused") { viewModel.failure != nil && !viewModel.isBusy }
+    XCTAssertNil(viewModel.failure?.questionID)
+    XCTAssertEqual(viewModel.failure?.isDraft, false)
+    XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), [long])
+  }
+
   func testRegeneratingInATemporaryChatWritesNothing() async throws {
     let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
     let writes = SavedSessions()
