@@ -700,6 +700,37 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     fixture.updater.backendSessionEnded()
     try await waitForUI("Update available gone", in: host.view) { !host.shows("Update available") }
+
+    // A downloaded one says that it restarts Enigma.
+    var installs = 0
+    fixture.updater.backendUpdateReady(version: "0.10.1") { installs += 1 }
+    try await waitForUI("Restart to update", in: host.view) { host.shows("Restart to update") }
+    try await clickTestControl("Restart to update", in: host.view)
+    XCTAssertEqual(installs, 1)
+    host.window.orderOut(nil)
+  }
+
+  /// The other chats can't be opened while a reply runs, and look it.
+  @MainActor
+  func testOtherChatsAreDisabledDuringAReply() async throws {
+    let fixture = try await Fixture(test: self, sessions: [Fixture.savedSession("Earlier chat")])
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    func isEnabled() -> Bool? {
+      func find(_ view: NSView) -> TestControlMarker.Marker? {
+        if let marker = view as? TestControlMarker.Marker, marker.identifier?.rawValue == "Recent Earlier chat" { return marker }
+        return view.subviews.lazy.compactMap(find).first
+      }
+      return find(host.view)?.isEnabled
+    }
+    try await waitForUI("the sidebar's recent chat", in: host.view) { isEnabled() == true }
+    XCTAssertNil(fixture.chat.chatSwitchBlock)
+    fixture.engine.holdPreparation()
+    fixture.chat.submit("Hello")
+    try await waitForUI("the row disabled", in: host.view) { isEnabled() == false }
+    XCTAssertEqual(fixture.chat.chatSwitchBlock, "Stop the reply to switch chats")
+    fixture.engine.releasePreparation()
+    await fixture.chat.stopStreaming()?.value
+    try await waitForUI("the row enabled again", in: host.view) { isEnabled() == true }
     host.window.orderOut(nil)
   }
 
@@ -2321,8 +2352,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     try EnigmaSnapshot.save("top-bar-update-available", size: CGSize(width: 480, height: EnigmaTopBar.height * 2)) {
       VStack(spacing: 0) {
-        EnigmaTopBar(sidebarActions: nil, whatsNew: nil, update: {})
-        EnigmaTopBar(sidebarActions: actions, whatsNew: (label: "What's new", open: {}), update: {})
+        EnigmaTopBar(sidebarActions: nil, whatsNew: nil, update: (PendingUpdate(version: "0.14.0", stage: .available), {}))
+        EnigmaTopBar(sidebarActions: actions, whatsNew: (label: "What's new", open: {}),
+                     update: (PendingUpdate(version: "0.14.0", stage: .readyToInstall), {}))
       }
     }
   }

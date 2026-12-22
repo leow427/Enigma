@@ -531,7 +531,12 @@ enum TourPermission: CaseIterable {
 /// Restarts this copy of Enigma: a helper opens it again once this process has exited.
 @MainActor
 enum TourRelaunch {
-  static func restart() {
+  /// A downloaded update installs on quit, so it does the restart: opening the old app meanwhile would get in its way.
+  static func restart(updater: AppUpdater = .shared, reopen: @MainActor () -> Void = reopenAfterQuitting) {
+    if updater.pendingUpdate?.stage == .readyToInstall { updater.performPendingUpdate(asks: false) } else { reopen() }
+  }
+
+  private static func reopenAfterQuitting() {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = [

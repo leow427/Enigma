@@ -2,6 +2,29 @@ import XCTest
 @testable import Enigma
 
 final class InstallLocationTests: XCTestCase {
+  /// Two copies would each write the whole chat file. The one opened first stays.
+  func testOnlyTheCopyOpenedFirstKeepsRunning() {
+    typealias Copy = SingleCopy.Copy
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let app = URL(fileURLWithPath: "/Applications/Enigma.app"), download = URL(fileURLWithPath: "/Users/someone/Downloads/Enigma.app")
+    let first = Copy(pid: 50, launched: start, bundleURL: app), second = Copy(pid: 40, launched: start + 5, bundleURL: download)
+    XCTAssertNil(SingleCopy.copyToKeep(own: first, others: []))
+    XCTAssertNil(SingleCopy.copyToKeep(own: first, others: [first]), "Itself")
+    XCTAssertEqual(SingleCopy.copyToKeep(own: second, others: [second, first]), first)
+    XCTAssertNil(SingleCopy.copyToKeep(own: first, others: [second, first]), "Never both quit")
+    let twin = Copy(pid: 51, launched: start, bundleURL: download)
+    XCTAssertEqual(SingleCopy.copyToKeep(own: twin, others: [first]), first)
+    XCTAssertNil(SingleCopy.copyToKeep(own: first, others: [twin]))
+    var gone = first
+    gone.isTerminated = true
+    XCTAssertNil(SingleCopy.copyToKeep(own: second, others: [gone]), "Quit, as when Enigma restarts")
+    let undated = Copy(pid: 60, launched: nil, bundleURL: app)
+    XCTAssertEqual(SingleCopy.copyToKeep(own: second, others: [undated]), undated)
+    XCTAssertEqual(SingleCopy.copyToKeep(own: undated, others: [first]), first)
+    let tests = Copy(pid: 30, launched: start, bundleURL: URL(fileURLWithPath: "/tmp/Derived/Build/Products/Debug/Enigma.app"))
+    XCTAssertNil(SingleCopy.copyToKeep(own: second, others: [tests]), "A test run isn't the user's Enigma")
+  }
+
   private var temporaryDirectory: URL?
 
   override func tearDownWithError() throws {

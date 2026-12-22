@@ -132,14 +132,24 @@ struct ChatReturnState: Equatable {
 }
 
 extension ChatReturnState {
+  /// What restarting for an update would lose.
+  @MainActor static func unfinishedWork(chat: LocalChatViewModel, screen: ScreenComposerCoordinator?) -> UnfinishedWork {
+    UnfinishedWork(isReplying: chat.isWritingReply, isInstallingModel: chat.isInstallingModel,
+                   isTemporaryChat: chat.isTemporaryChat && !chat.messages.isEmpty,
+                   hasUnsentMessage: hasDraft(screen) || screen?.heldDraft != nil || !chat.messageQueue.isEmpty)
+  }
+
+  @MainActor private static func hasDraft(_ screen: ScreenComposerCoordinator?) -> Bool {
+    screen.map { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.attachment != nil } ?? false
+  }
+
   @MainActor init(chat: LocalChatViewModel, screen: ScreenComposerCoordinator?) {
     if let session = chat.selectedSession, !session.messages.isEmpty {
       lastUsedAt = max(session.lastActivityAt, chat.lastRequestActivityAt ?? .distantPast)
     }
-    let hasDraft = screen.map { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.attachment != nil } ?? false
     var awaitsCodex = false
     if case .cloudRequired = chat.files.protectedWrite { awaitsCodex = true }
-    hasUnsentWork = hasDraft || !chat.messageQueue.isEmpty || chat.files.selection != nil
+    hasUnsentWork = Self.hasDraft(screen) || !chat.messageQueue.isEmpty || chat.files.selection != nil
       || chat.hasPendingSelectionRevision || awaitsCodex
     isBusy = chat.isBusy
   }
@@ -199,6 +209,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private var captureHiddenWindows: [NSWindow] = []
   private let now: @MainActor () -> Date
   private let chatState: @MainActor () -> ChatReturnState
+  private let readUnfinishedWork: @MainActor () -> UnfinishedWork
+  var unfinishedWork: UnfinishedWork { readUnfinishedWork() }
   private let captureSelection: @MainActor (_ isSummon: Bool) async -> SelectionCapture
   private let activeVisibleFrame: @MainActor () -> NSRect?
   /// When the user last hid the panel, for `ChatReturnPolicy`; nil while it's shown.
@@ -234,6 +246,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // by a test brings its own state.
     let screen = contentView == nil ? ScreenComposerCoordinator() : nil
     self.chatState = chatState ?? { ChatReturnState(chat: .shared, screen: screen) }
+    readUnfinishedWork = { ChatReturnState.unfinishedWork(chat: .shared, screen: screen) }
     self.reduceMotion = reduceMotion
     self.visibleFrame = visibleFrame
     panel = SpotlightPanel(

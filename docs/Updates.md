@@ -28,10 +28,20 @@ a release with one script, `scripts/release.sh`. The design is in
   VoiceOver label say "Enigma, update available". In the main window, a quiet
   **Update available** item (secondary text with a small accent dot) sits at
   the top right, beside the sidebar too, and does what the menu item does
-  (`AppUpdater.performPendingUpdate`). Both go once the update installs or is
+  (`AppUpdater.performPendingUpdate`). For a downloaded update it reads
+  **Restart to update**. Both go once the update installs or is
   dismissed. The compact panel doesn't show it, and nothing else alerts,
   sounds or notifies beyond what Sparkle shows. `MenuBarController` follows
   `AppUpdater.pendingUpdate`; `EnigmaTopBar` draws the item.
+- **Asking first.** Restarting asks only when something would be lost: a reply
+  being written, a model download or install, a temporary chat, or an unsent,
+  set-aside or queued message (`UnfinishedWork`). **Later** keeps the update, which also
+  installs when Enigma quits. An ordinary Quit doesn't ask.
+- **One copy.** A second copy of Enigma, for example one still in Downloads, shows
+  the running one and quits before it opens or writes any chats (`SingleCopy`),
+  because each copy writes the whole chat file. If the running one can't be shown,
+  as when it was moved after it opened, an alert says to quit it first. Xcode's own builds don't count as
+  a running copy; `ENIGMA_ALLOWS_SECOND_COPY=1` lets a Debug build run beside one.
 - **Gentle reminders.** Sparkle shows a scheduled update alert itself only
   near launch or after the user has been idle. At other times Enigma offers
   the update in the menu instead of interrupting.

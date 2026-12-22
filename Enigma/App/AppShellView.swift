@@ -42,6 +42,7 @@ struct AppShellView: View {
   @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
   @ObservedObject private var searchSettings: WebSearchSettings
   @State private var isModelImporterPresented = false
+  @State private var chatToDelete: ChatHistoryRow?
   @ObservedObject private var startPreferences: StartPreferences
   @State private var shell: ShellPresentation
   /// Text the composer's `/` button or a command example types into the field.
@@ -643,12 +644,14 @@ struct AppShellView: View {
       // A private selection chat stays out of Recents.
       rows: ChatHistoryList.rows(sessions: localChat.historySessions, selectedSessionID: localChat.selectedSessionID),
       tourStep: guidedTour.stop?.target,
+      switchBlock: localChat.chatSwitchBlock,
       select: { target in
         switch target {
         case .newChat: NotificationCenter.default.post(name: .newChatRequested, object: nil)
         case .session(let id): localChat.selectSession(id: id)
         }
       },
+      delete: { chatToDelete = $0 },
       newChat: { NotificationCenter.default.post(name: .newChatRequested, object: nil) },
       hide: { shell.isSidebarVisible = false },
       openHelp: { shell.isHelpPresented = true },
@@ -658,6 +661,14 @@ struct AppShellView: View {
       #if DEBUG
       DeveloperToolsView(advisor: modelAdvisor, chat: localChat, replayWelcome: { welcomeSetup.replay() })
       #endif
+    }
+    .alert(item: $chatToDelete) { row in
+      Alert(title: Text("Delete this chat?"),
+            message: Text("“\(row.title)” will be deleted from this Mac. You can't undo this."),
+            primaryButton: .destructive(Text("Delete")) {
+              if case .session(let id) = row.target { localChat.deleteChat(id: id) }
+            },
+            secondaryButton: .cancel())
     }
   }
 
@@ -737,7 +748,7 @@ struct AppShellView: View {
       : (isOn: localChat.isTemporaryChat, toggle: { toggleTemporaryChat() })
     return EnigmaTopBar(sidebarActions: shell.isSidebarVisible ? nil : sidebarActions,
                         whatsNew: whatsNew.showsButton ? (label: whatsNew.accessibilityLabel, open: openWhatsNew) : nil,
-                        update: updater.pendingUpdate == nil ? nil : { updater.performPendingUpdate() },
+                        update: updater.pendingUpdate.map { ($0, { updater.performPendingUpdate() }) },
                         temporaryChat: temporaryChat,
                         reportBug: reportBug)
   }
