@@ -42,8 +42,9 @@ struct SubscriptionModelRefresh: Sendable {
   var codexIsInstalled: @Sendable () -> Bool
   /// A cheap local check (no process) that ChatGPT may be in use, before Codex is started.
   var mayUseChatGPT: @Sendable () async -> Bool
-  /// Whether Codex is signed in with ChatGPT, the sign that the person uses the route.
-  var codexIsSignedIn: @Sendable () async -> Bool
+  /// Whether Codex is signed in with ChatGPT, the sign that the person uses the route. Nil when the
+  /// check failed, as offline.
+  var codexIsSignedIn: @Sendable () async -> Bool?
   /// Runs Codex runtime maintenance; true when it installed a new Codex.
   var maintainCodex: @Sendable (_ usesChatGPT: Bool) async -> Bool
   /// Lets running Codex app servers switch to a newly installed Codex once idle.
@@ -69,7 +70,9 @@ struct SubscriptionModelRefresh: Sendable {
     var succeeded = true
     await forgetRefusedModels()
     if codexIsInstalled(), await mayUseChatGPT() {
-      let usesChatGPT = await codexIsSignedIn()
+      let isSignedIn = await codexIsSignedIn()
+      if isSignedIn == nil { succeeded = false }
+      let usesChatGPT = isSignedIn == true
       // Maintenance first, so the list comes from the newer Codex when one was installed.
       if await maintainCodex(usesChatGPT) { await restartCodexWhenIdle() }
       if usesChatGPT {
@@ -95,7 +98,11 @@ struct SubscriptionModelRefresh: Sendable {
     SubscriptionModelRefresh(
       codexIsInstalled: { CodexRuntimeConfiguration.executableURL() != nil },
       mayUseChatGPT: { await settings.mayUseChatGPT() },
-      codexIsSignedIn: { (try? await CodexSubscriptionClient.live.account()) != nil },
+      codexIsSignedIn: {
+        do { return try await CodexSubscriptionClient.live.account() != nil }
+        catch CodexError.notSignedIn, CodexError.notInstalled { return false }
+        catch { return nil }
+      },
       maintainCodex: { usesChatGPT in
         await CodexRuntime.maintainDaily(usesChatGPT: usesChatGPT,
                                          systemExecutable: CodexRuntime.systemExecutable()).installed

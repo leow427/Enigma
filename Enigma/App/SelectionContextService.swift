@@ -1033,7 +1033,11 @@ final class SelectionAccessibilityAccess: ObservableObject {
     isGranted = checkTrust()
   }
 
-  func refresh() { isGranted = checkTrust() }
+  /// Publishes only a change: it runs on every app switch.
+  func refresh() {
+    let granted = checkTrust()
+    if granted != isGranted { isGranted = granted }
+  }
 
   func requestAccess() {
     prompt()

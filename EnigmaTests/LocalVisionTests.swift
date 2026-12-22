@@ -56,7 +56,7 @@ final class LocalVisionTests: XCTestCase {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let model = try fixture(in: directory)
-    let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+    let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(Array(args.prefix(4)), ["-m", model.fileURL.path, "--mmproj", model.visionConfiguration!.projectorURL.path])
     XCTAssertTrue(args.contains("--offline"))
     XCTAssertEqual(args[args.firstIndex(of: "--host")! + 1], "127.0.0.1")
@@ -72,7 +72,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var model = try fixture(in: directory)
     func ctxSize() throws -> String {
-      let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+      let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
       return args[try XCTUnwrap(args.firstIndex(of: "--ctx-size")) + 1]
     }
     XCTAssertEqual(try ctxSize(), "8192", "The package's window")
@@ -165,7 +165,7 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertNotEqual(changed, installed)
     XCTAssertNotEqual(LlamaCPPModelEngine.requestedContext(nil, model: changed),
                       LlamaCPPModelEngine.requestedContext(nil, model: installed))
-    XCTAssertEqual(try LlamaServerVisionEngine.arguments(model: changed, port: 1, key: "k", alias: "a").drop { $0 != "--ctx-size" }.dropFirst().first, "16384")
+    XCTAssertEqual(try LlamaServerVisionEngine.arguments(model: changed, port: 1, alias: "a").drop { $0 != "--ctx-size" }.dropFirst().first, "16384")
   }
 
   func testGemmaLaunchKeepsWholeScreenshotsInOneBatch() throws {
@@ -173,11 +173,11 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var model = try fixture(in: directory)
     model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
-    var args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+    var args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--ubatch-size")) + 1], "1024")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "1024")
     model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "qwen3.5-4b-q5_k_m" })
-    args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+    args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "4096")
     XCTAssertFalse(args.contains("--ubatch-size"))
     XCTAssertEqual(LlamaServerVisionEngine.imageArguments(for: nil), ["--image-max-tokens", "4096"])
@@ -195,7 +195,7 @@ final class LocalVisionTests: XCTestCase {
     model.catalogDescriptor = try JSONDecoder().decode(LocalModelDescriptor.self,
       from: JSONSerialization.data(withJSONObject: json))
     XCTAssertEqual(model.catalogDescriptor?.runtimeBuild, 10797)
-    let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+    let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "4096")
     XCTAssertFalse(args.contains("--ubatch-size"))
   }
@@ -203,13 +203,13 @@ final class LocalVisionTests: XCTestCase {
   func testLaunchUsesOnlyArgumentsTheRuntimeKnows() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--api-key", "--alias", "--ctx-size", "--parallel",
+    let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--alias", "--ctx-size", "--parallel",
       "--offline", "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "--reasoning-budget", "--fit",
       "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints"]
     for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] {
       var model = try fixture(in: directory)
       model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
-      let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+      let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
       XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2", id)
       for (index, argument) in args.enumerated() where argument.hasPrefix("-") {
         if index > 0 && args[index - 1] == "--reasoning-budget" { continue }
@@ -223,7 +223,7 @@ final class LocalVisionTests: XCTestCase {
   func testATextModelKeepsTheSameTwoCheckpoints() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let args = try LocalFileRuntime.textArguments(model: try fixture(in: directory), port: 1, key: "k", alias: "a")
+    let args = try LocalFileRuntime.textArguments(model: try fixture(in: directory), port: 1, alias: "a")
     XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2")
   }
 
@@ -241,6 +241,8 @@ final class LocalVisionTests: XCTestCase {
     defer { session.invalidateAndCancel() }
     XCTAssertEqual(session.configuration.connectionProxyDictionary?.count, 0)
     XCTAssertNil(session.configuration.urlCache)
+    XCTAssertGreaterThan(session.configuration.timeoutIntervalForResource, 24 * 60 * 60, "A long reply isn't cut off while it is written")
+    XCTAssertEqual(session.configuration.timeoutIntervalForRequest, 180)
     let delegate = LocalOnlyRedirectDelegate()
     let task = session.dataTask(with: URL(string: "http://127.0.0.1:1234")!)
     let response = HTTPURLResponse(url: task.originalRequest!.url!, statusCode: 302, httpVersion: nil, headerFields: nil)!
@@ -1080,6 +1082,146 @@ final class LocalVisionTests: XCTestCase {
     await runtime.unload()
   }
 
+  // MARK: Failures
+
+  /// Nothing a local reply does uses the internet or a provider, so its errors name neither.
+  func testAFailedLocalReplyBlamesTheModelNotTheInternet() async throws {
+    let cases = [("crash", "The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → On this Mac."),
+                 ("break", "The local model stopped before finishing its reply. Try again."),
+                 ("error", "The local model returned an error. Try again, or choose another model in Settings → On this Mac."),
+                 ("refuse", "The local model returned an error. Try again, or choose another model in Settings → On this Mac.")]
+    for (mode, expected) in cases {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let model = try controlledRuntimeModel(in: directory, mode: mode)
+      let runtime = LlamaServerVisionEngine()
+      do {
+        _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
+          image: nil, model: model), maximumBytes: 100)
+        XCTFail(mode)
+      } catch { XCTAssertEqual(error.localizedDescription, expected, mode) }
+      let left = await runtime.runtimeProcessIdentifier()
+      XCTAssertNil(left, mode)
+    }
+    let image = LocalInferenceError.serverError(hasImage: true).localizedDescription
+    XCTAssertTrue(image.contains("screenshot"))
+  }
+
+  func testASilentServerSaysItTookTooLong() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try controlledRuntimeModel(in: directory, mode: "hold")
+    let runtime = LlamaServerVisionEngine(silenceLimit: 1)
+    do {
+      _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
+        image: nil, model: model), maximumBytes: 100)
+      XCTFail("Expected a time-out")
+    } catch {
+      XCTAssertEqual(error.localizedDescription,
+                     "The local model took too long to answer. Try again, or choose a smaller model in Settings → On this Mac.")
+    }
+    let left = await runtime.runtimeProcessIdentifier()
+    XCTAssertNil(left)
+  }
+
+  /// A server that ends at once is started once more, and one macOS killed isn't.
+  func testAServerThatEndsWhileLoadingIsStartedOnceMore() async throws {
+    let cases: [(mode: String, launches: Int, error: String?)] = [
+      ("exit-once", 2, nil), ("exit", 2, "could not load"), ("killed", 1, "memory ran out")]
+    for (mode, launches, expected) in cases {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let model = try controlledRuntimeModel(in: directory, mode: mode)
+      let runtime = LlamaServerVisionEngine()
+      var message: String?
+      do {
+        _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
+          image: nil, model: model), maximumBytes: 100)
+      } catch { message = error.localizedDescription }
+      if let expected { XCTAssertTrue(message?.contains(expected) == true, "\(mode): \(message ?? "no error")") } else { XCTAssertNil(message, mode) }
+      XCTAssertEqual(try String(contentsOf: directory.appending(path: "launches"), encoding: .utf8).count, launches, mode)
+      await runtime.unload()
+    }
+  }
+
+  func testTheServersKeyIsNotInItsArguments() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try controlledRuntimeModel(in: directory)
+    let runtime = LlamaServerVisionEngine()
+    _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
+      image: nil, model: model), maximumBytes: 100)
+    let log = try String(contentsOf: directory.appending(path: "requests.jsonl"), encoding: .utf8)
+      .split(separator: "\n").map { try JSONDecoder().decode(CodexValue.self, from: Data($0.utf8)) }
+    XCTAssertFalse(log.isEmpty)
+    XCTAssertTrue(log.allSatisfy { $0["authorized"] == .bool(true) }, "Every request carries the key from the environment")
+    XCTAssertTrue(log.allSatisfy { $0["exposed"] == .bool(false) })
+    await runtime.unload()
+  }
+
+  func testAReplyAtItsLengthLimitSaysSo() async throws {
+    for mode in ["length", ""] {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let model = try controlledRuntimeModel(in: directory, mode: mode)
+      let runtime = LlamaServerVisionEngine()
+      let cutOffs = Mutex(0)
+      let output = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
+        image: nil, model: model, temperature: 0, onCutOff: { cutOffs.withLock { $0 += 1 } }), maximumBytes: 100)
+      XCTAssertEqual(output, "fixture answer")
+      XCTAssertEqual(cutOffs.withLock { $0 }, mode == "length" ? 1 : 0)
+      await runtime.unload()
+    }
+  }
+
+  func testAPerformanceCheckThatTakesTooLongSaysSo() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try controlledRuntimeModel(in: directory, mode: "hold")
+    let runtime = LlamaServerVisionEngine(benchmarkLimit: .seconds(2))
+    do {
+      _ = try await runtime.benchmark(model: model)
+      XCTFail("Expected a time-out")
+    } catch { XCTAssertTrue(error.localizedDescription.contains("took too long"), error.localizedDescription) }
+    let left = await runtime.runtimeProcessIdentifier()
+    XCTAssertNil(left)
+  }
+
+  /// One failed count is estimated, and the next is exact again.
+  func testAPassingTokenizerFailureDoesNotEndExactCounts() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try controlledRuntimeModel(in: directory, tokenizer: "busy")
+    let runtime = LlamaServerVisionEngine()
+    let messages = [ChatMessage(role: .user, content: String(repeating: "Unicode evidence 🌍 ", count: 60))]
+    let estimated = try await runtime.prepare(messages: messages, image: nil, model: model)
+    XCTAssertEqual(estimated, try LlamaServerVisionEngine.prepare(messages: messages, image: nil, model: model,
+                                                                 countText: ContextEstimate.tokens))
+    try Data("available".utf8).write(to: directory.appending(path: "tokenizer-mode"))
+    let exact = try await runtime.prepare(messages: messages, image: nil, model: model)
+    XCTAssertNotEqual(exact.inputTokenCount, estimated.inputTokenCount)
+    await runtime.unload()
+  }
+
+  /// A model whose images are capped reserves only that much for one.
+  func testAnImageReservesWhatItsModelIsCappedAt() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    for (id, tokens) in [("gemma-4-12b-q5_k_m", 1_024), ("qwen3.5-4b-q5_k_m", 4_096)] {
+      var model = try fixture(in: directory)
+      model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
+      XCTAssertEqual(LlamaServerVisionEngine.imageTokens(for: model), tokens, id)
+      let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
+      let messages = [ChatMessage(role: .user, content: "What is this?")]
+      let with = try LlamaServerVisionEngine.prepare(messages: messages, image: image, model: model).inputTokenCount
+      let without = try LlamaServerVisionEngine.prepare(messages: messages, image: nil, model: model).inputTokenCount
+      XCTAssertEqual(with - without, tokens, id)
+      let args = try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a")
+      XCTAssertEqual(args.drop { $0 != "--image-max-tokens" }.dropFirst().first, String(tokens), id)
+    }
+    XCTAssertEqual(LlamaServerVisionEngine.imageTokens(for: try fixture(in: directory)), 4_096)
+  }
+
   func testUnavailableOrMalformedTokenizerFallsBackWithoutRepeatedEndpointRequests() async throws {
     for mode in ["unavailable", "malformed"] {
       let directory = try temporaryDirectory()
@@ -1251,13 +1393,19 @@ final class LocalVisionTests: XCTestCase {
     }
   }
 
-  private func controlledRuntimeModel(in directory: URL, tokenizer: String = "available") throws -> LocalModel {
+  private func controlledRuntimeModel(in directory: URL, tokenizer: String = "available", mode: String = "") throws -> LocalModel {
     let source = try fixture(in: directory)
     let server = directory.appending(path: "controlled-server")
     try Data(tokenizer.utf8).write(to: directory.appending(path: "tokenizer-mode"))
+    try Data(mode.utf8).write(to: directory.appending(path: "mode"))
     let script = #"""
     #!/usr/bin/python3
-    import http.server, json, sys, pathlib, threading
+    import http.server, json, os, signal, sys, pathlib, threading
+    root = pathlib.Path(__file__).parent
+    mode = (root / 'mode').read_text()
+    with (root / 'launches').open('a') as log: log.write('x')
+    if mode == 'exit' or mode == 'exit-once' and (root / 'launches').read_text() == 'x': sys.exit(1)
+    if mode == 'killed': os.kill(os.getpid(), signal.SIGKILL)
     port = int(sys.argv[sys.argv.index('--port') + 1])
     alias = sys.argv[sys.argv.index('--alias') + 1]
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -1267,22 +1415,34 @@ final class LocalVisionTests: XCTestCase {
             self.wfile.write(json.dumps({'data': [{'id': alias}]} if self.path == '/v1/models' else {'status': 'ok'}).encode())
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            root = pathlib.Path(__file__).parent
+            key = os.environ.get('LLAMA_API_KEY', '')
             with (root / 'requests.jsonl').open('a') as log:
-                log.write(json.dumps({'path': self.path, 'body': body}) + '\n')
+                log.write(json.dumps({'path': self.path, 'body': body, 'exposed': key in ' '.join(sys.argv),
+                                      'authorized': key != '' and self.headers.get('Authorization') == 'Bearer ' + key}) + '\n')
             if self.path in ['/apply-template', '/tokenize']:
-                mode = (root / 'tokenizer-mode').read_text()
-                if mode == 'unavailable':
+                tokenizer = (root / 'tokenizer-mode').read_text()
+                if tokenizer == 'busy':
+                    self.send_response(503); self.end_headers(); return
+                if tokenizer == 'unavailable':
                     self.send_response(404); self.end_headers(); return
                 if self.path == '/tokenize' and 'hold-tokenizer' in body['content']:
                     (root / 'tokenizer-started').write_text('ready')
                     threading.Event().wait()
                 result = {'prompt': json.dumps(body['messages'], ensure_ascii=False)} if self.path == '/apply-template' else {'tokens': list(range((len(body['content']) + 3) // 4))}
-                if mode == 'malformed' and self.path == '/tokenize': result = {'tokens': 'invalid'}
+                if tokenizer == 'malformed' and self.path == '/tokenize': result = {'tokens': 'invalid'}
                 self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
                 self.wfile.write(json.dumps(result).encode()); return
+            if mode == 'refuse':
+                self.send_response(500); self.end_headers(); self.wfile.write(b'no'); return
             self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-            if body['messages'][-1]['content'] == 'hold':
+            if mode in ['crash', 'break', 'error', 'length']:
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"}}]}\n\n')
+                if mode == 'error': self.wfile.write(b'data: {"error":{"message":"no"}}\n\n')
+                if mode == 'length': self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+                self.wfile.flush()
+                if mode == 'crash': os._exit(3)
+                return
+            if mode == 'hold' or body['messages'][-1]['content'] == 'hold':
                 pathlib.Path(__file__).with_name('request-started').write_text('ready')
                 self.wfile.write(b': waiting\n\n'); self.wfile.flush(); threading.Event().wait()
             else:

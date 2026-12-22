@@ -328,7 +328,12 @@ model gets it. See [Messages](Messages.md#permission-cards).
   the first-message title stays. Temporary chats aren't titled, unless one
   moves to the window as an ordinary chat.
 - Enigma keeps the **10 most recently active chats**. Older chats are dropped
-  for good. A chat with no messages is never saved or counted.
+  for good. A chat with no messages is never saved or counted. With ten in
+  Recents, a line under them says so.
+- **Delete Chat…** in a chat's right-click menu deletes it, after asking.
+  Deleting the open chat opens a new one; typed text and a screenshot stay in the
+  composer, and attached files, attached selected text and queued messages go.
+  Copies File Mode kept for recovery stay (see [File Mode](File-Mode.md)).
 - **New chats.** Launch and **New chat** both open the empty chat page with no
   chat selected in Recents. A chat with no messages, as when you've only
   attached files, exists in memory only: it isn't written, listed in Recents
@@ -680,7 +685,8 @@ cleans the output (a `<think>` block, quotes, a "Title:" label and trailing
 punctuation removed; 1–8 words, at most 48 characters, or nothing), and
 `applyGeneratedTitle` replaces only the first-question title. `beginGeneration`
 cancels a title still running, and a local send's `waitBeforeEngine` waits for
-it to let go of the engine; a model switch cancels it too, and idle unload
+it to let go of the engine; switching, importing, installing, deleting or checking
+a model cancels it too, and idle unload
 waits for it. A temporary chat's first exchange is remembered, in memory, and
 titled only if `openTemporaryChatInWindow` makes it an ordinary chat. The
 title call follows the chat's Messages-text rule (`messageTextMayGo`) and is
@@ -747,18 +753,21 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   Imported models use their vision configuration, then a 4,096-token
   fallback.
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
-  model may think with 1,024, so there is always room for an answer.
+  model may think with 1,024, so there is always room for an answer. A llama-server
+  reply that ends at its limit says "This reply reached its length limit." beside it.
 - Text-only models run in the embedded engine (`LlamaCPPModelEngine.swift` and
   `Packages/LlamaBridge`). Tokens are counted exactly with the model's chat
   template, the context is capped at the model's training context, and one spare
   token is reserved. A model without a usable chat template is refused. Each
   completion clears the KV cache and replays only the prepared conversation.
 - Vision-capable models run in a local llama-server (`LlamaServerVisionEngine.swift`,
-  `LocalMultimodalClient.swift`) with a 256-token protocol reserve and 4,096 extra
-  tokens for an image. Tokens are counted with the server's `apply-template` and
+  `LocalMultimodalClient.swift`) with a 256-token protocol reserve and, for an image,
+  the most tokens the model gives one: 1,024 for the Gemma 4 models whose images are
+  capped there, 4,096 for the others. Tokens are counted with the server's `apply-template` and
   `tokenize` endpoints, using the same system message and thinking settings as
   generation. If those endpoints aren't available, it falls back to a byte
-  estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. Context
+  estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. One count that
+  is slow or fails is estimated from its bytes, and the next is exact again. Context
   shifting is off, and so is prompt caching, except on a flagged model's tool
   turns, which reuse the cached system prompt and tool definitions (see
   [Local models](Local-Model-Selection.md#runtimes)).
@@ -909,8 +918,9 @@ only.
   read are left out, and the unreadable file is kept beside it as
   `chats-unreadable.json`, replacing any earlier copy, until the first launch
   more than 7 days later.
-- Only the 10 most recently active chats are kept. Chats can't be renamed,
-  deleted individually, or searched.
+- Only the 10 most recently active chats are kept. Chats can't be renamed or
+  searched. Deleting a chat doesn't touch `chats-unreadable.json`, the copy kept
+  for up to 7 days after a damaged file.
 - Queued messages can't be edited, can't carry attachments or captures, and
   aren't available in the compact panel. A held queue stays held after a
   message sent directly from the field succeeds; choose **Send now** to resume

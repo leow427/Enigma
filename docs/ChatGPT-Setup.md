@@ -51,7 +51,8 @@ Enigma looks for `codex` in this order and uses the first executable it finds:
    and `~/.bun/bin`).
 4. Where your shell finds it (`$SHELL -ilc 'command -v codex'`, interactive so
    zsh reads `~/.zshrc`, where version managers usually add themselves). Enigma
-   asks at launch and before sign-in, in the background with a 5-second limit,
+   asks at launch, only when none of the places above has it, and before
+   sign-in, in the background with a 5-second limit,
    and accepts only a path to an executable named `codex`. A definite answer,
    including "not found" (exit status 1, or 127 in fish), is kept for the
    session; a timeout or failure is asked again, and **Check sign-in status**
@@ -99,7 +100,7 @@ startup, Enigma removes day-old staging folders, and then:
 - If only another built-in version is installed, it downloads the pinned one
   quietly, as a background activity: no UI and no new browser sign-in. The
   other copy keeps working meanwhile. If the upgrade fails, the same version
-  isn't tried again for 24 hours.
+  isn't tried again for 24 hours, unless it failed because the Mac was offline.
 
 The same quiet upgrade is also checked about two minutes after launch and then
 once a day while Enigma runs (never the cleanup, which stays at launch). That
@@ -150,8 +151,9 @@ GPT-5.6 Luna (`gpt-5.6-luna`) before any list has loaded. This default isn't
 saved, so it follows Codex as the list changes. **Settings → Cloud →
 Advanced** lets you pick another model from the list your
 account offers, enter a **Manual model ID**, and set **Thinking capacity**
-(None, Minimal, Low, Medium, High, Extra High, Max, or Ultra; the default is
-High). Which models and capacities work depends on your plan and the model. A
+to one of the levels Codex lists for the model. The default is **Model
+Default**, shown with the level Codex gives; a level you chose that the model
+doesn't offer isn't sent. Which models work depends on your plan. A
 model you chose is kept even if a later list omits it; Enigma never replaces
 your choice. When File Mode hands a draft to Cloud mode, the model it checked
 is used; without a chosen model that is Codex's default, which is shown but
@@ -173,7 +175,8 @@ text item; Enigma never writes it to disk. A model list cached by an earlier
 Enigma didn't record input types, so its models count as text-only until the
 next refresh.
 
-`/think` raises thinking capacity to at least Extra High for that message.
+`/think` raises thinking capacity to at least Extra High for that message, or to
+the most the model offers.
 
 **Sign out** in the ChatGPT row signs Enigma out. Cloud sending then stays off
 until you sign in again or choose another provider.
@@ -212,6 +215,9 @@ until you sign in again or choose another provider.
   chats or account details. Nothing new is saved besides the package itself
   and, after a failed quiet upgrade, the failed version and time (so it waits
   a day before retrying).
+- Enigma remembers only that you were signed in, so ChatGPT stays selected
+  while a new launch checks. The sign-in itself stays in the Keychain. Codex's
+  own analytics are turned off.
 - The daily refresh asks only for the sign-in status and the model list; it
   never starts a turn.
 - Enigma sends the conversation as a bounded JSON transcript, up to 65,536

@@ -6,7 +6,9 @@ macOS 26.0 and builds from the shared `Enigma` scheme in `Enigma.xcodeproj`.
 ## Running from Xcode
 
 Open `Enigma.xcodeproj`, select the `Enigma` scheme, and choose **Product → Run**.
-Run uses the Debug configuration.
+Run uses the Debug configuration. Quit the installed Enigma first, or set
+`ENIGMA_ALLOWS_SECOND_COPY=1` in the scheme: a second copy shows the first and quits
+(see [Updates.md](Updates.md)).
 
 The app target uses automatic signing with an Apple Development team. If you
 are not on the project's team, choose your own team under **Signing &

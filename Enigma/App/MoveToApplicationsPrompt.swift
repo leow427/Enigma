@@ -173,3 +173,67 @@ import Darwin
     return (true, original.map { $0 as URL })
   }
 }
+
+/// Keeps one copy of Enigma running. Each copy holds the chats in memory and writes the whole file,
+/// so with two, the last to write would remove the other's chats.
+@MainActor enum SingleCopy {
+  struct Copy: Equatable {
+    let pid: pid_t
+    var launched: Date?
+    var bundleURL: URL?
+    var isTerminated = false
+  }
+
+  /// The copy opened before this one that should stay instead of it. Xcode's own builds don't count:
+  /// a test run uses the same bundle ID.
+  nonisolated static func copyToKeep(own: Copy, others: [Copy]) -> Copy? {
+    others.first { other in
+      other.pid != own.pid && !other.isTerminated && other.bundleURL?.path.contains("/Build/Products/") != true
+        && (other.launched ?? .distantPast, other.pid) < (own.launched ?? .distantFuture, own.pid)
+    }
+  }
+
+  private static func showAlreadyRunning() {
+    NSApp.activate()
+    let alert = NSAlert()
+    alert.messageText = "Enigma is already running"
+    alert.informativeText = "Quit it from its menu bar icon, then open this copy again."
+    alert.runModal()
+  }
+
+  /// Returns true when another copy is running: it's shown, and this one quits before it opens or writes any chats.
+  /// A copy that is quitting, as while Enigma restarts, gets two seconds to go.
+  static func yieldsToRunningCopy() -> Bool {
+    #if DEBUG
+    if ProcessInfo.processInfo.environment["ENIGMA_ALLOWS_SECOND_COPY"] == "1" { return false }
+    #endif
+    guard let identifier = Bundle.main.bundleIdentifier else { return false }
+    let deadline = Date(timeIntervalSinceNow: 2)
+    while let running = copyToKeep(own: Copy(.current), others:
+      NSRunningApplication.runningApplications(withBundleIdentifier: identifier).map(Copy.init)) {
+      guard Date() >= deadline else {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        continue
+      }
+      EnigmaLog.event("Another copy of Enigma is running, so this one quits")
+      guard let url = running.bundleURL else { NSApp.terminate(nil); return true }
+      NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        // The running copy may have been moved or replaced since it opened, so it can't be shown.
+        let isHidden = error != nil
+        Task { @MainActor in
+          if isHidden { showAlreadyRunning() }
+          NSApp.terminate(nil)
+        }
+      }
+      return true
+    }
+    return false
+  }
+}
+
+extension SingleCopy.Copy {
+  init(_ application: NSRunningApplication) {
+    self.init(pid: application.processIdentifier, launched: application.launchDate, bundleURL: application.bundleURL,
+              isTerminated: application.isTerminated)
+  }
+}

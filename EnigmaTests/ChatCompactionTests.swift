@@ -801,6 +801,51 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertNil(chat.contextNotice, "The run's summary counts")
   }
 
+  /// A failed /compact isn't followed by a background run doing the same work, and each model change stops one.
+  func testAFailedCompactIsNotTriedAgainInTheBackground() async throws {
+    let engine = GatedEngine(summaryFails: true)
+    let chat = try await chat(engine)
+    await engine.summaryGate.open()
+    await chat.compactNow(route: Self.route)
+    XCTAssertEqual(chat.contextNotice, LocalChatViewModel.summaryFailed)
+    XCTAssertEqual(chat.contextUsage?.level, .full, "Still full, which would start one")
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(engine.summaryRequests, 1)
+    XCTAssertFalse(chat.isCompacting)
+  }
+
+  func testDeletingAModelStopsTheRunFirst() async throws {
+    let engine = GatedEngine()
+    let chat = try await chat(engine)
+    try await reply(chat)
+    try await waitUntil { engine.summaryRequests == 1 }
+    chat.deleteModel(id: "other")
+    try await waitUntil { !chat.isManagingModels && !chat.isCompacting }
+    XCTAssertNil(chat.selectedSession?.summary)
+  }
+
+  /// The summary never ends by itself here, so only the model change can stop it.
+  func testEveryOtherModelChangeStopsTheRunFirstToo() async throws {
+    let file = root.appending(path: "imported.gguf")
+    let descriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first)
+    let changes: [(String, (LocalChatViewModel) -> Void)] = [
+      ("import", { $0.installModel(from: file) }),
+      ("download", { $0.downloadModel(descriptor, checkPerformance: false) }),
+      ("check", { $0.runModelBenchmark() }),
+      ("switch", { $0.selectModel(id: "other") }),
+    ]
+    for (name, change) in changes {
+      let engine = GatedEngine()
+      let chat = try await chat(engine)
+      try Data("GGUF\u{3}\0\0\0".utf8).write(to: file)
+      try await reply(chat)
+      try await waitUntil { engine.summaryRequests == 1 }
+      change(chat)
+      try await waitUntil { !chat.isManagingModels && !chat.isCompacting }
+      XCTAssertNil(chat.selectedSession?.summary, name)
+    }
+  }
+
   /// A send in the same chat shows the status at once, though the run holds the engine.
   func testSendWaitsWithStatusWhileTheRunHoldsTheEngine() async throws {
     let engine = SerialEngine()
@@ -823,10 +868,26 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertNil(chat.sessions.first { $0.id == first }?.summary)
   }
 
+  /// `/compact` in a second chat makes the first chat's run give way too, instead of queueing behind it.
+  func testCompactInAnotherChatCancelsTheRunHoldingTheEngine() async throws {
+    let engine = SerialEngine()
+    let chat = try await serialChat(engine, others: [session(bytes: 300)])
+    let first = chat.selectedSessionID
+    chat.selectSession(id: try XCTUnwrap(chat.historySessions.first { $0.id != first }?.id))
+    let command = Task { await chat.compactNow(route: Self.route) }
+    try await waitUntil { chat.sessions.first { $0.id == first }?.summary == nil && engine.inner.summaryRequests == 2 }
+    XCTAssertEqual(chat.chatSwitchBlock, "You can switch chats once Enigma is done", "No reply to stop")
+    XCTAssertFalse(chat.isWritingReply)
+    await engine.inner.summaryGate.open()
+    await command.value
+    XCTAssertEqual(chat.selectedSession?.summary?.text, GatedEngine.summary)
+    XCTAssertNil(chat.sessions.first { $0.id == first }?.summary)
+  }
+
   /// A reply that reaches 90% on `SerialEngine`, its run holding the engine.
-  private func serialChat(_ engine: SerialEngine) async throws -> LocalChatViewModel {
+  private func serialChat(_ engine: SerialEngine, others: [ChatSession] = []) async throws -> LocalChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: root)
-    try store.save([session(bytes: 470)])
+    try store.save([session(bytes: 470)] + others)
     let chat = LocalChatViewModel(engine: engine, sessionStore: store, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) })
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
@@ -1050,6 +1111,12 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     throw LocalInferenceError.noModelInstalled
   }
+  func download(_ model: LocalModelDescriptor, beforeCommit: @escaping @Sendable () async throws -> Void,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    try await beforeCommit()
+    throw LocalInferenceError.noModelInstalled
+  }
+  func deleteModel(id: String) async throws {}
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { recorded.append(request) }
     let summarizes = Self.summarizes(request)

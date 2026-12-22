@@ -846,6 +846,75 @@ final class CloudRetryTests: XCTestCase {
     XCTAssertEqual(transport.requests.count, 1)
   }
 
+  /// Unloading a local model used to invalidate its session, and a request about to start then quit the app.
+  func testAClosedTransportRefusesARequestInsteadOfCrashing() async {
+    let transport = URLSessionCloudTransport(session: URLSession(configuration: .ephemeral), ownsSession: true)
+    transport.close()
+    let request = URLRequest(url: URL(string: "http://127.0.0.1:9/")!)
+    do {
+      _ = try await transport.data(for: request)
+      XCTFail("Expected a cancellation")
+    } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+    do {
+      for try await _ in transport.stream(for: request) {}
+      XCTFail("Expected a cancellation")
+    } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+  }
+
+  /// A request already waiting ends at once, and so does one that starts just as the transport closes.
+  func testClosingEndsEveryRequestHoweverRecent() async throws {
+    let request = URLRequest(url: URL(string: "http://127.0.0.1:9/")!)
+    for streams in [false, true] {
+      for attempt in 0..<300 {
+        let transport = URLSessionCloudTransport(session: Self.silentSession(), ownsSession: true)
+        let running = Task {
+          if streams { for try await _ in transport.stream(for: request) {} } else { _ = try await transport.data(for: request) }
+        }
+        // 0 to 0.4 ms in, around the moment the request starts; every hundredth is well under way.
+        if attempt % 100 == 99 { try await Task.sleep(for: .milliseconds(100)) } else { usleep(UInt32(attempt * 4 % 400)) }
+        let closed = ContinuousClock.now
+        transport.close()
+        do {
+          try await running.value
+          XCTFail("Expected a cancellation")
+        } catch {
+          XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled, "\(error)")
+        }
+        XCTAssertLessThan(ContinuousClock.now - closed, .seconds(5), "Not left to time out")
+      }
+    }
+  }
+
+  func testATransportThatOwnsItsSessionEndsItWhenItGoes() async throws {
+    let ended = expectation(description: "The session ended")
+    var transport: URLSessionCloudTransport? = URLSessionCloudTransport(session: Self.silentSession(delegate: SessionEnd(ended)),
+                                                                        ownsSession: true)
+    transport?.close()
+    transport = nil
+    await fulfillment(of: [ended], timeout: 5)
+  }
+
+  /// A server that takes a request and never answers.
+  private static func silentSession(delegate: URLSessionDelegate? = nil) -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [SilentURLProtocol.self]
+    configuration.timeoutIntervalForRequest = 20
+    return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+  }
+
+  private final class SilentURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+  }
+
+  private final class SessionEnd: NSObject, URLSessionDelegate {
+    let ended: XCTestExpectation
+    init(_ ended: XCTestExpectation) { self.ended = ended }
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) { ended.fulfill() }
+  }
+
   func testAnErrorsOwnCodeComesBeforeItsStatus() {
     let cases: [(CloudProviderID, Int, String, CloudProviderError)] = [
       (.openAI, 429, #"{"error":{"message":"m","type":"insufficient_quota","code":"insufficient_quota"}}"#, .outOfCredit(.openAI)),

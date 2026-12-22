@@ -158,98 +158,123 @@ enum WebSearchContext {
     let sourceCap = min(WebSearchLimits.tokensPerSource, payloadBudget / min(3, candidates.count))
     guard sourceCap > 0 else { throw WebSearchError.contextTooSmall }
 
-    func measure(_ excerpts: [Excerpt]) async throws -> Int {
+    // Sizing goes by a byte estimate, corrected by exact counts, which render and tokenize the whole
+    // prompt. The envelope shows how far the estimate is off for this tokenizer.
+    let envelopeEstimate = ContextEstimate.tokens(try message([]).content) - ContextEstimate.tokens(current.content)
+    var perToken = min(4, max(0.25, Double(envelopeEstimate) / Double(max(1, envelopeTokens))))
+    var best: (fitted: Fitted, count: Int)?
+    var tries = 0
+    // More only while nothing has fitted: excerpts that open with figures cost more per byte when cut shorter.
+    while tries < maximumExactCounts || (best == nil && tries < 8) {
+      tries += 1
+      let fitted = try fit(all, budget: Int(Double(payloadBudget) * perToken), cap: Int(Double(sourceCap) * perToken))
+      guard !fitted.excerpts.isEmpty else { break }
       try Task.checkCancellation()
-      do { return try await prepare([message(excerpts)]).inputTokenCount }
-      catch ChatContextError.oversizedPrompt { return Int.max }
+      let count: Int
+      do { count = try await prepare([message(fitted.excerpts)]).inputTokenCount }
+      catch ChatContextError.oversizedPrompt {
+        perToken /= 2
+        continue
+      }
+      let used = Double(max(1, count - empty.inputTokenCount)) / Double(fitted.cost)
+      if count <= target {
+        if best.map({ $0.count < count }) ?? true { best = (fitted, count) }
+        if fitted.isWhole || used * perToken >= 0.9 { break }
+      }
+      // A little under, so the next one fits.
+      perToken = (tries == 1 ? 0.97 : 0.9) / used
     }
+    // Little room, as after a long question: one source is better than no answer.
+    alone: for index in all.indices.prefix(3) where best == nil {
+      var budget = payloadBudget * 2
+      for _ in 0..<6 {
+        var fitted = try fit([all[index]], budget: budget, cap: budget)
+        guard !fitted.excerpts.isEmpty else { continue alone }
+        fitted.indices = [index]
+        try Task.checkCancellation()
+        do {
+          let count = try await prepare([message(fitted.excerpts)]).inputTokenCount
+          if count <= target { best = (fitted, count); break alone }
+          budget = min(budget / 2, Int(0.9 * Double(fitted.cost * payloadBudget) / Double(max(1, count - empty.inputTokenCount))))
+        } catch ChatContextError.oversizedPrompt { budget /= 2 }
+      }
+    }
+    guard let fitted = best?.fitted else { throw WebSearchError.contextTooSmall }
+    try Task.checkCancellation()
+    let grounded = try message(fitted.excerpts)
+    let prepared = try await prepare(Array(messages.dropLast()) + [grounded])
+    return GroundedConversation(prepared: prepared, sources: fitted.indices.map { candidates[candidates.startIndex + $0].source })
+  }
 
-    // On a local server each measurement is two requests, so the few made here set how many tokens
-    // a byte takes, and the rest is worked out from that. Only what was measured to fit is sent.
-    let texts = all.map { Array($0.text) }
+  static let maximumExactCounts = 3
+
+  private struct Fitted {
+    var excerpts: [Excerpt] = []
+    /// Where each came from in the results.
+    var indices: [Int] = []
+    var cost = 0
+    /// Nothing was left out or cut.
+    var isWhole = false
+  }
+
+  /// As many ranked excerpts as fit `budget` estimated tokens, none over `cap`.
+  private static func fit(_ all: [Excerpt], budget: Int, cap: Int) throws -> Fitted {
+    var fitted = Fitted()
+    var texts: [(characters: [Character], bytes: [Int], base: Int)] = []
+    var lengths: [Int] = [], costs: [Int] = []
+    func cost(_ index: Int, _ length: Int) -> Int { (texts[index].base + texts[index].bytes[length] + 3) / 3 }
 
     // Seed as many ranked sources as fit before expanding any single excerpt.
     // Keep Unicode graphemes intact; short excerpts are retained in full.
-    var seeds = try zip(all.indices, all).map { index, full in
+    for (index, full) in all.enumerated() {
       var excerpt = full
-      excerpt.text = String(texts[index].prefix(32))
-      return (index: index, excerpt: excerpt, bytes: try WebSearchExcerpts.encode([excerpt]).utf8.count)
-    }
-    func numbered(_ excerpts: [Excerpt]) -> [Excerpt] {
-      excerpts.enumerated().map { number, excerpt in
-        var excerpt = excerpt
-        excerpt.id = number + 1  // 1, 2, 3… over the excerpts that fit
-        return excerpt
+      excerpt.id = fitted.excerpts.count + 1  // 1, 2, 3… over the excerpts that fit
+      excerpt.text = ""
+      let characters = Array(full.text)
+      var bytes = [0]
+      bytes.reserveCapacity(characters.count + 1)
+      for character in characters { bytes.append(bytes[bytes.count - 1] + encodedBytes(character)) }
+      texts.append((characters, bytes, try WebSearchExcerpts.encode([excerpt]).utf8.count))
+      let length = min(32, characters.count), seed = cost(texts.count - 1, length)
+      guard seed <= cap, fitted.cost + seed <= budget else {
+        texts.removeLast()
+        continue
       }
+      fitted.excerpts.append(excerpt)
+      fitted.indices.append(index)
+      fitted.cost += seed
+      lengths.append(length)
+      costs.append(seed)
     }
-    /// Tokens a byte takes; a typical English page's until something is measured.
-    var rate = 0.25
-    var count = Int.max
-    while !seeds.isEmpty {
-      count = try await measure(numbered(seeds.map(\.excerpt)))
-      let bytes = seeds.reduce(0) { $0 + $1.bytes }
-      if count < .max { rate = Double(max(1, count - empty.inputTokenCount)) / Double(bytes) } else { rate *= 2 }
-      func cost(_ bytes: Int) -> Int { Int((Double(bytes) * rate).rounded(.up)) }
-      let affordable = seeds.filter { cost($0.bytes) <= sourceCap }
-      if count <= target, affordable.count == seeds.count { break }
-      // One with an oversized title or link doesn't keep the others out; past that, the last go.
-      var left = target - empty.inputTokenCount
-      var kept: [(index: Int, excerpt: Excerpt, bytes: Int)] = []
-      for seed in affordable where cost(seed.bytes) <= left {
-        left -= cost(seed.bytes)
-        kept.append(seed)
-      }
-      seeds = kept.count == seeds.count ? Array(kept.dropLast()) : kept
-    }
-    guard !seeds.isEmpty else { throw WebSearchError.contextTooSmall }
-    let retained = seeds.map { candidates[candidates.index(candidates.startIndex, offsetBy: $0.index)].source }
-    var excerpts = numbered(seeds.map(\.excerpt))
 
-    // Then give the rest of the room out fairly, redistributing what short sources leave.
-    let sizes = seeds.map { seed in texts[seed.index].map(\.utf8.count) }
-    let seeded = seeds.map { min(32, texts[$0.index].count) }
-    let base = count
-    var kept = 0
-    for _ in 0..<6 {
-      let wants = seeds.indices.map { index in
-        min(sizes[index].dropFirst(seeded[index]).reduce(0, +),
-            max(0, Int(Double(sourceCap) / rate) - seeds[index].bytes))
-      }
-      let share = fairShare(of: Int(Double(target - base) / rate), among: wants)
-      var candidate = excerpts, added = 0
-      for index in seeds.indices {
-        var room = min(share, wants[index]), end = seeded[index]
-        while end < sizes[index].count, sizes[index][end] <= room {
-          room -= sizes[index][end]
-          added += sizes[index][end]
-          end += 1
+    // Fair-share growth, redistributing unused shares from short sources.
+    for _ in 0..<lengths.count + 1 {
+      let expandable = lengths.indices.filter { lengths[$0] < texts[$0].characters.count && costs[$0] < cap }
+      guard !expandable.isEmpty, fitted.cost < budget else { break }
+      let share = max(1, (budget - fitted.cost) / expandable.count)
+      var progressed = false
+      for index in expandable {
+        let limit = costs[index] + min(share, cap - costs[index], budget - fitted.cost)
+        var low = lengths[index], high = texts[index].characters.count
+        while low < high {
+          let middle = low + (high - low + 1) / 2
+          if cost(index, middle) <= limit { low = middle } else { high = middle - 1 }
         }
-        candidate[index].text = String(texts[seeds[index].index].prefix(end))
+        guard low > lengths[index] else { continue }
+        fitted.cost += cost(index, low) - costs[index]
+        costs[index] = cost(index, low)
+        lengths[index] = low
+        progressed = true
       }
-      guard added > kept else { break }
-      let measured = try await measure(candidate)
-      if measured <= target {
-        excerpts = candidate
-        kept = added
-        rate = max(0.01, Double(measured - base) / Double(added)) * 1.01
-      } else {
-        rate = max(rate * 1.03, measured == .max ? rate * 2 : Double(measured - base) / Double(added) * 1.01)
-      }
+      if !progressed { break }
     }
-    try Task.checkCancellation()
-    let grounded = try message(excerpts)
-    let prepared = try await prepare(Array(messages.dropLast()) + [grounded])
-    return GroundedConversation(prepared: prepared, sources: retained)
+    for index in lengths.indices { fitted.excerpts[index].text = String(texts[index].characters.prefix(lengths[index])) }
+    fitted.isWhole = lengths.count == all.count && zip(lengths, texts).allSatisfy { $0 == $1.characters.count }
+    return fitted
   }
 
-  /// The largest equal share of `total` when those that want less take only that.
-  private static func fairShare(of total: Int, among wants: [Int]) -> Int {
-    var left = max(0, total)
-    for (index, want) in wants.sorted().enumerated() {
-      let share = left / (wants.count - index)
-      guard want <= share else { return share }
-      left -= want
-    }
-    return wants.max() ?? 0
+  /// What a character takes in `WebSearchExcerpts.encode`'s JSON.
+  private static func encodedBytes(_ character: Character) -> Int {
+    character.utf8.reduce(0) { $0 + ($1 == 0x22 || $1 == 0x5C ? 2 : $1 < 0x20 ? ($1 == 0x0A || $1 == 0x0D || $1 == 0x09 ? 2 : 6) : 1) }
   }
 }

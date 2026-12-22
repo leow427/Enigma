@@ -42,7 +42,10 @@ struct ChatRouteStatus: Equatable {
   enum Action: Equatable {
     /// Open the model sheet, which recommends and downloads one.
     case chooseModel
+    /// Settings → Cloud.
     case openSettings
+    /// Settings → Cloud with Advanced open, where the model is chosen.
+    case openModelSettings
   }
 
   let kind: Kind
@@ -70,7 +73,7 @@ struct ChatRouteStatus: Equatable {
     var hasCloudAccess = false
     var isCloudConfigured = false
     var cloudCompatibility: CloudModelCompatibility = .unselected
-    var cloudModelID = ""
+    var cloudModelName = ""
     var autoDecision: AutoRouter.Decision?
     /// Auto has a configured cloud model to fall back on.
     var hasAutoCloud = false
@@ -136,7 +139,7 @@ struct ChatRouteStatus: Equatable {
       return ChatRouteStatus(kind: .missing, text: text, action: .openSettings)
     }
     guard context.isCloudConfigured else {
-      return ChatRouteStatus(kind: .limit, text: context.cloudCompatibility.message, action: .openSettings)
+      return ChatRouteStatus(kind: .limit, text: context.cloudCompatibility.message, action: .openModelSettings)
     }
     switch context.state {
     case .preparing, .refiningSearch, .searching:
@@ -150,7 +153,7 @@ struct ChatRouteStatus: Equatable {
         return ChatRouteStatus(kind: .busy, text: "Finish the local model task before using Cloud mode.")
       }
       let unverified = context.cloudCompatibility == .unverified ? " · unverified" : ""
-      return ChatRouteStatus(kind: .ready, text: "\(provider.displayName) · \(context.cloudModelID)\(unverified) · in the cloud")
+      return ChatRouteStatus(kind: .ready, text: "\(provider.displayName) · \(context.cloudModelName)\(unverified) · in the cloud")
     }
   }
 
@@ -197,7 +200,7 @@ struct ChatRouteStatus: Equatable {
   var actionTitle: String? {
     switch action {
     case .chooseModel: "Choose a model…"
-    case .openSettings: "Open Settings"
+    case .openSettings, .openModelSettings: "Open Settings"
     case nil: nil
     }
   }

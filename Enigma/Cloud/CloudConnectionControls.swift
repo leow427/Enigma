@@ -25,7 +25,8 @@ struct ChatGPTConnectionControls: View {
   var body: some View {
     // The download reports 100% before the package is checked and installed.
     let isInstalling = settings.isDownloadingCodex && settings.codexDownloadProgress >= 1
-    let status = Self.status(isConnected: settings.chatGPTAccount != nil,
+    let isConnected = settings.hasCloudAccess(for: .chatGPT)
+    let status = Self.status(isConnected: isConnected,
                              isSelected: settings.preferredProvider == .chatGPT, isSigningIn: settings.isSigningIn,
                              isDownloading: settings.isDownloadingCodex, isInstalling: isInstalling)
     VStack(alignment: .leading, spacing: 0) {
@@ -54,7 +55,7 @@ struct ChatGPTConnectionControls: View {
           }
           .enigmaButtonStyle(.text)
           .disabled(settings.isSigningIn || settings.isCheckingChatGPT)
-          if settings.chatGPTAccount != nil {
+          if isConnected {
             Button("Sign out") {
               Task { await settings.signOutOfChatGPT() }
             }
@@ -77,12 +78,13 @@ struct ChatGPTConnectionControls: View {
   }
 
   @ViewBuilder private var action: some View {
-    if settings.chatGPTAccount != nil {
+    if settings.hasCloudAccess(for: .chatGPT) {
       Button("Use ChatGPT") {
         settings.preferredProvider = .chatGPT
         Task { await settings.discoverModels() }
       }
       .enigmaButtonStyle(.secondary)
+      .disabled(settings.preferredProvider == .chatGPT)
     } else if settings.isSigningIn {
       Button("Cancel") { settings.cancelSignIn() }
         .enigmaButtonStyle(.secondary)
@@ -169,9 +171,7 @@ struct FreeModelsConnectionControls: View {
             EnigmaSwitch(Self.autoToggleTitle, isOn: $settings.autoMayUseFreeGemini)
           }
           HStack(spacing: 8) {
-            Button("Remove key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
-              .enigmaButtonStyle(.text)
-              .accessibilityLabel("Remove Gemini key")
+            RemoveKeyButton("Remove key", key: "Gemini key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
             if Self.failure(in: settings) != nil {
               Button("Check again") { Task { error = await Self.check(in: settings) } }
                 .enigmaButtonStyle(.text)
@@ -230,7 +230,7 @@ struct ClaudeCodeConnectionControls: View {
   ]
   /// The longer explanation, behind the row's ⓘ.
   static let info = "Uses your Claude Pro or Max plan through Claude Code, not API billing. Plan usage limits apply. Claude Code tools, MCP servers, hooks, plugins, and CLAUDE.md files are turned off, and sessions are not saved. Enigma shares the Claude Code sign-in on this Mac. To disconnect, choose another provider, or run claude auth logout in Terminal to sign out everywhere."
-  static let apiKeyNote = "Anthropic's supported way to use Claude in other apps is an Anthropic API key: add one under API keys below."
+  static let apiKeyNote = "Anthropic's supported way to use Claude in other apps is an Anthropic API key: add one under Advanced."
 
   /// Once the installed Claude Code is found, the wait is for sign-in.
   static func status(isConnected: Bool, isSelected: Bool, isWaiting: Bool, isInstalling: Bool = false,
@@ -242,10 +242,11 @@ struct ClaudeCodeConnectionControls: View {
 
   var body: some View {
     let isSelected = settings.preferredProvider == .claudeCode
-    let status = Self.status(isConnected: settings.claudeCodeAccount != nil, isSelected: isSelected,
+    let isConnected = settings.hasCloudAccess(for: .claudeCode)
+    let status = Self.status(isConnected: isConnected, isSelected: isSelected,
                              isWaiting: settings.isWaitingForClaudeCodeSignIn,
                              isInstalling: settings.isInstallingClaudeCode, isFound: settings.isClaudeCodeAvailable)
-    let isMissing = !settings.isClaudeCodeAvailable && settings.claudeCodeAccount == nil
+    let isMissing = !settings.isClaudeCodeAvailable && !isConnected
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("Claude", subtitle: "Through your Claude plan, using Claude Code", info: Self.info) {
         HStack(spacing: 12) {
@@ -281,7 +282,7 @@ struct ClaudeCodeConnectionControls: View {
           .enigmaButtonStyle(.text)
           .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
           .accessibilityLabel(isMissing ? "Check again for Claude Code" : "Check sign-in status")
-          if isMissing {
+          if isMissing || settings.hasChosenClaudeCode || settings.claudeCodeError != nil {
             Button("Choose Claude Code…", action: chooseClaudeCode)
               .enigmaButtonStyle(.text)
               .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
@@ -308,7 +309,7 @@ struct ClaudeCodeConnectionControls: View {
   }
 
   @ViewBuilder private func action(isSelected: Bool) -> some View {
-    if settings.claudeCodeAccount != nil {
+    if settings.hasCloudAccess(for: .claudeCode) {
       Button("Use Claude") {
         settings.preferredProvider = .claudeCode
         Task { await settings.discoverModels() }

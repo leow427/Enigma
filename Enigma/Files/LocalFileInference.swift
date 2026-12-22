@@ -27,12 +27,12 @@ enum LocalFileRuntime {
     candidates.first { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
   }
 
-  static func textArguments(model: LocalModel, port: UInt16, key: String, alias: String) throws -> [String] {
+  static func textArguments(model: LocalModel, port: UInt16, alias: String) throws -> [String] {
     guard model.fileURL.isFileURL, model.fileURL.pathExtension.lowercased() == "gguf",
           FileManager.default.isReadableFile(atPath: model.fileURL.path), executable(for: model) != nil else {
       throw FileModeError.operation("Local File Mode needs llama-server. Open Settings → On this Mac → Files → Local file tools → Install, or choose a recommended model with its included runtime. Your files stay on this Mac.")
     }
-    return ["-m", model.fileURL.path, "--host", "127.0.0.1", "--port", String(port), "--api-key", key,
+    return ["-m", model.fileURL.path, "--host", "127.0.0.1", "--port", String(port),
       "--alias", alias, "--ctx-size", String(contextWindow(for: model)), "--parallel", "1", "--offline",
       "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "0", "--ctx-checkpoints", String(contextCheckpoints),
       "--reasoning-budget", "-1", "--fit", "off"]
@@ -96,12 +96,15 @@ struct LocalToolStreamAssembler {
   /// Whether the server finished its reply, usable or not.
   var isComplete: Bool { finishReason != nil }
 
+  /// Whether the reply ended at its length limit.
+  var wasCutOff: Bool { finishReason == "length" }
+
   /// Takes one server-sent event's data and returns the answer text it adds, if any.
   mutating func consume(_ data: String) throws -> String? {
     if data == "[DONE]" { return nil }
     let value = try JSONDecoder().decode(CodexValue.self, from: Data(data.utf8))
     guard value["error"] == .null else {
-      throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.")
+      throw LocalInferenceError.serverError()
     }
     guard let choice = value["choices"].array?.first else { return nil }
     if let reason = choice["finish_reason"].string { finishReason = reason }

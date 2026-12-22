@@ -125,7 +125,8 @@ struct CodexRuntimeConfiguration: Sendable {
     CommandLineToolSearch(
       name: "codex",
       preferred: [environment["AI_SPOTLIGHT_CODEX_PATH"],
-                  runtimeDirectory.appending(path: CodexRuntime.folderName + "/bin/codex").path].compactMap { $0 }
+                  CodexRuntime.isPinnedDamaged(in: runtimeDirectory) ? nil
+                    : runtimeDirectory.appending(path: CodexRuntime.folderName + "/bin/codex").path].compactMap { $0 }
         + CodexRuntime.fallbackExecutables(in: runtimeDirectory).map(\.path),
       usualFolders: ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"],
       home: home, environment: environment, loginShellPath: loginShellPath)
@@ -167,6 +168,7 @@ struct CodexRuntimeConfiguration: Sendable {
       "features.skip_host_skill_discovery=true", "features.workspace_dependencies=false",
       "features.code_mode=false", "features.code_mode_host=\(allowsFileTools)", "features.artifact=false",
       "features.memories=false", "features.tool_suggest=false", "features.goals=false",
+      "analytics.enabled=false",
     ]
     return ["app-server", "--listen", "stdio://"] + overrides.flatMap { ["-c", $0] }
   }

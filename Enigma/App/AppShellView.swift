@@ -42,6 +42,7 @@ struct AppShellView: View {
   @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
   @ObservedObject private var searchSettings: WebSearchSettings
   @State private var isModelImporterPresented = false
+  @State private var chatToDelete: ChatHistoryRow?
   @ObservedObject private var startPreferences: StartPreferences
   @State private var shell: ShellPresentation
   /// Text the composer's `/` button or a command example types into the field.
@@ -495,6 +496,7 @@ struct AppShellView: View {
     }
     .onAppear {
       localChat.queuedMessageSender = { message, accepted in sendQueuedMessage(message, onAccepted: accepted) }
+      localChat.cloudModelName = { [weak cloudSettings] in cloudSettings?.modelName($0) }
     }
     // The sender holds this view, which holds the chat: let go with the view.
     .onDisappear { localChat.queuedMessageSender = nil }
@@ -539,7 +541,7 @@ struct AppShellView: View {
       welcomeSetup.start(hasInstalledModels: !localChat.installedModels.isEmpty)
       #if !DEBUG
       if !TestHost.isActive {
-        permissionsAgain = PermissionUpdateCleanup.run(
+        permissionsAgain = await PermissionUpdateCleanup.run(
           defaults: EnigmaStorage.defaults, signer: PermissionUpdateCleanup.currentSigner(),
           usedBefore: welcomeSetup.wasCompletedBeforeLaunch, isGranted: { $0.isGranted }, reset: MacPermission.resetEntry)
       }
@@ -642,12 +644,14 @@ struct AppShellView: View {
       // A private selection chat stays out of Recents.
       rows: ChatHistoryList.rows(sessions: localChat.historySessions, selectedSessionID: localChat.selectedSessionID),
       tourStep: guidedTour.stop?.target,
+      switchBlock: localChat.chatSwitchBlock,
       select: { target in
         switch target {
         case .newChat: NotificationCenter.default.post(name: .newChatRequested, object: nil)
         case .session(let id): localChat.selectSession(id: id)
         }
       },
+      delete: { chatToDelete = $0 },
       newChat: { NotificationCenter.default.post(name: .newChatRequested, object: nil) },
       hide: { shell.isSidebarVisible = false },
       openHelp: { shell.isHelpPresented = true },
@@ -657,6 +661,14 @@ struct AppShellView: View {
       #if DEBUG
       DeveloperToolsView(advisor: modelAdvisor, chat: localChat, replayWelcome: { welcomeSetup.replay() })
       #endif
+    }
+    .alert(item: $chatToDelete) { row in
+      Alert(title: Text("Delete this chat?"),
+            message: Text("“\(row.title)” will be deleted from this Mac. You can't undo this."),
+            primaryButton: .destructive(Text("Delete")) {
+              if case .session(let id) = row.target { localChat.deleteChat(id: id) }
+            },
+            secondaryButton: .cancel())
     }
   }
 
@@ -736,7 +748,7 @@ struct AppShellView: View {
       : (isOn: localChat.isTemporaryChat, toggle: { toggleTemporaryChat() })
     return EnigmaTopBar(sidebarActions: shell.isSidebarVisible ? nil : sidebarActions,
                         whatsNew: whatsNew.showsButton ? (label: whatsNew.accessibilityLabel, open: openWhatsNew) : nil,
-                        update: updater.pendingUpdate == nil ? nil : { updater.performPendingUpdate() },
+                        update: updater.pendingUpdate.map { ($0, { updater.performPendingUpdate() }) },
                         temporaryChat: temporaryChat,
                         reportBug: reportBug)
   }
@@ -813,7 +825,7 @@ struct AppShellView: View {
         context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
         context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
         context.cloudCompatibility = cloudSettings.selectedModelCompatibility
-        context.cloudModelID = cloudSettings.preferredModelID
+        context.cloudModelName = cloudSettings.modelName(cloudSettings.preferredModelID)
       } else {
         context.hasAutoCloud = autoCloudConfiguration != nil
       }
@@ -824,7 +836,8 @@ struct AppShellView: View {
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
     switch action {
     case .chooseModel: Task { await modelAdvisor.replayOnboarding() }
-    case .openSettings: openSettings()
+    case .openSettings: openConnectionSettings()
+    case .openModelSettings: openModelSettings()
     }
   }
 
@@ -936,7 +949,7 @@ struct AppShellView: View {
   private var compactModelName: String? {
     switch shell.selectedMode {
     case .local: localChat.installedModel?.displayName
-    case .cloud: cloudSettings.preferredModelID.isEmpty ? nil : cloudSettings.preferredModelID
+    case .cloud: cloudSettings.preferredModelID.isEmpty ? nil : cloudSettings.modelName(cloudSettings.preferredModelID)
     case .auto: nil
     }
   }
@@ -1050,7 +1063,9 @@ struct AppShellView: View {
       }
       Task { await localChat.applySelectionRevision(messageID: id) }
     case .approveSend:
-      if let approval = messages.pendingSend, !messages.answer(true, to: approval.id) { GuidedTour.shared.approvalIgnored() }
+      // Without a card, as when the example couldn't start, the tour still moves on.
+      guard let approval = messages.pendingSend else { return GuidedTour.shared.stepFinished() }
+      if !messages.answer(true, to: approval.id) { GuidedTour.shared.approvalIgnored() }
     }
   }
 
@@ -1580,10 +1595,10 @@ struct AppShellView: View {
     // Auto's cloud pick, not the Cloud-mode choice: for Free models they differ (F34).
     let typedID = cloudSettings.preferredModelID.trimmingCharacters(in: .whitespacesAndNewlines)
     var cloudText = cloudSettings.isConfigured
-      ? CloudModel(id: typedID, displayName: typedID,
+      ? CloudModel(id: typedID, displayName: cloudSettings.modelName(typedID),
                    provider: cloudSettings.preferredProvider).screenModel : nil
     if let route = automatic?.route, route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID) {
-      cloudText = CloudModel(id: route.modelID, displayName: route.modelID, provider: provider).screenModel
+      cloudText = CloudModel(id: route.modelID, displayName: cloudSettings.modelName(route.modelID), provider: provider).screenModel
       cloudText?.isAuto = true
     }
     let request = ScreenRoutingPolicy.Request(

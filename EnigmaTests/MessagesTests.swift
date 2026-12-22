@@ -113,6 +113,14 @@ final class RecordingRunner: @unchecked Sendable {
 
   var invocations: [(arguments: [String], script: String)] { lock.withLock { calls } }
 
+  /// What each send was for, read as the script reads it: its kind, recipient and text.
+  var sends: [[String]] { invocations.map { Self.parts($0, $1) } }
+
+  static func parts(_ arguments: [String], _ input: String) -> [String] {
+    let bytes = Array(input.utf8), size = Int(arguments[3]) ?? 0
+    return [arguments[2], String(decoding: bytes.prefix(size), as: UTF8.self), String(decoding: bytes.dropFirst(size), as: UTF8.self)]
+  }
+
   var run: MessagesSender.Runner {
     { [self] executable, arguments, input in
       XCTAssertEqual(executable.path, "/usr/bin/osascript")
@@ -411,16 +419,17 @@ final class MessagesHandleTests: XCTestCase {
 }
 
 final class MessagesSenderTests: XCTestCase {
-  func testPassesTargetAndTextOnlyAsArguments() async throws {
+  func testPassesTargetAndTextOnlyOnStandardInput() async throws {
     let runner = RecordingRunner()
     let sender = MessagesSender(run: runner.run)
     let hostile = #"" & (do shell script "touch /tmp/pwned") & ""#
     try await sender.send(hostile, to: .chat("iMessage;-;+15551230001"))
     try await sender.send("-e looks like a flag", to: .iMessage("+15559990000"))
     let calls = runner.invocations
-    XCTAssertEqual(calls.map(\.arguments), [["-", "chat", "iMessage;-;+15551230001", hostile],
-      ["-", "imessage", "+15559990000", "-e looks like a flag"]])
-    XCTAssertTrue(calls.allSatisfy { $0.script == MessagesSender.script })
+    XCTAssertEqual(runner.sends, [["chat", "iMessage;-;+15551230001", hostile], ["imessage", "+15559990000", "-e looks like a flag"]])
+    // Every account on the Mac can read the arguments.
+    XCTAssertEqual(calls.map(\.arguments), [["-e", MessagesSender.script, "chat", "23", "\(hostile.utf8.count)"],
+      ["-e", MessagesSender.script, "imessage", "12", "20"]])
     XCTAssertFalse(MessagesSender.script.contains("do shell script"))
     XCTAssertTrue(MessagesSender.script.contains("on run argv"))
   }
@@ -490,13 +499,35 @@ final class MessagesSenderTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
   }
 
-  /// Runs the real osascript with a harmless script to prove arguments arrive verbatim.
-  func testOsascriptDeliversArgumentsVerbatimFromStandardInputScript() async throws {
-    let script = "on run argv\nreturn (item 1 of argv) & \"|\" & (item 2 of argv)\nend run\n"
-    let hostile = #"-e" & (do shell script "echo nope") & ""#
-    let result = try await MessagesSender.runProcess(MessagesSender.osascript, ["-", hostile, "second"], script)
-    XCTAssertEqual(result.status, 0, result.error)
-    XCTAssertEqual(result.output.trimmingCharacters(in: .newlines), hostile + "|second")
+  /// A missed exit left a send waiting forever, about once in fifteen runs.
+  func testEveryProcessThatEndsIsNoticed() async throws {
+    for run in 0..<300 {
+      let input = run.isMultiple(of: 2) ? "x" : String(repeating: "x", count: 100_000)
+      let result = try await MessagesSender.runProcess(URL(fileURLWithPath: "/bin/cat"), [], input)
+      XCTAssertEqual(result, ProcessOutput(status: 0, output: input, error: ""))
+    }
+  }
+
+  /// Runs the real osascript with the sender's own script, except that it returns the text instead of sending it.
+  func testOsascriptReadsTheRecipientAndTextVerbatim() async throws {
+    let parts = MessagesSender.script.components(separatedBy: "  tell application \"Messages\"")
+    let end = try XCTUnwrap(parts.last?.range(of: "  end tell"))
+    let script = parts[0] + "  return targetKind & \"|\" & targetValue & \"|\" & messageText\n" + parts[1][end.upperBound...]
+    XCTAssertFalse(script.contains("send messageText"))
+    let hostile = "-e\" & (do shell script \"echo nope\") & \"\nHé 👋🏽 “ok” \\n "
+    for (target, text) in [(MessagesSender.Target.chat("iMessage;-;é"), hostile), (.iMessage("+15559990000"), String(repeating: "é👋", count: 20_000))] {
+      let echo = MessagesSender { executable, arguments, input in
+        XCTAssertEqual(arguments[1], MessagesSender.script)
+        let result = try await MessagesSender.runProcess(executable, ["-e", script] + arguments.dropFirst(2), input)
+        XCTAssertEqual(result.status, 0, result.error)
+        XCTAssertTrue(result.output.hasSuffix("|" + text + "\n"))
+        XCTAssertTrue(result.output.hasPrefix(target == .iMessage("+15559990000") ? "imessage|+15559990000|" : "chat|iMessage;-;é|"))
+        return result
+      }
+      try await echo.send(text, to: target)
+    }
+    let cut = try await MessagesSender.runProcess(MessagesSender.osascript, ["-e", script, "chat", "1", "9"], "xshort")
+    XCTAssertTrue(cut.error.contains("arrived incomplete"), cut.error)
   }
 }
 
@@ -620,7 +651,7 @@ final class MessagesToolsTests: XCTestCase {
     XCTAssertEqual(approval.text, text)
     XCTAssertEqual(approval.service, "iMessage")
     XCTAssertEqual(approval.target, .chat(MessagesFixture.aliceChat))
-    XCTAssertEqual(runner.invocations.map(\.arguments), [["-", "chat", MessagesFixture.aliceChat, text]])
+    XCTAssertEqual(runner.sends, [["chat", MessagesFixture.aliceChat, text]])
     XCTAssertEqual(output["status"].string, "handed_to_messages", "The fake runner records nothing in Messages history")
     let repeated = await tools.execute(name: "send_message",
       arguments: .object(["recipient": .string("Alice"), "text": .string(text)]))
@@ -666,8 +697,8 @@ final class MessagesToolsTests: XCTestCase {
 
   func testASendWithoutAnAnswerIsConfirmedByMessagesHistory() async throws {
     let url = database.url
-    let slow = MessagesSender { _, arguments, _ in
-      MessagesFixture.execute(Self.outgoing(arguments[3], id: 20), at: url)
+    let slow = MessagesSender { _, arguments, input in
+      MessagesFixture.execute(Self.outgoing(RecordingRunner.parts(arguments, input)[2], id: 20), at: url)
       return ProcessOutput(status: 1, output: "", error: "execution error: Messages got an error: AppleEvent timed out. (-1712)")
     }
     let output = try json(await tools(sender: slow).execute(name: "send_message",
@@ -684,7 +715,7 @@ final class MessagesToolsTests: XCTestCase {
       _ = try json(await tools.execute(name: "send_message",
         arguments: .object(["recipient": .string(recipient), "text": .string("Hi")])))
     }
-    XCTAssertEqual(runner.invocations.map { $0.arguments[2] }, ["+447700900123", "+447700900456"])
+    XCTAssertEqual(runner.sends.map { $0[1] }, ["+447700900123", "+447700900456"])
   }
 
   /// A group is its own recipient, not its first person.
@@ -1050,7 +1081,7 @@ final class MessagesToolsTests: XCTestCase {
     let runner = RecordingRunner()
     let nothing = try json(await tools(runner: runner).execute(name: "send_message",
       arguments: .object(["recipient": .string("+1 (555) 999-0000"), "text": .string("Hello there")])))
-    XCTAssertEqual(runner.invocations.map(\.arguments), [["-", "imessage", "+15559990000", "Hello there"]])
+    XCTAssertEqual(runner.sends, [["imessage", "+15559990000", "Hello there"]])
     XCTAssertEqual(nothing["status"].string, "handed_to_messages", "No conversation appeared")
     let group = try json(await tools(sender: sender { Self.newChat("+15559990000", id: 10, style: 43, text: $0) })
       .execute(name: "send_message", arguments: .object(["recipient": .string("+15559990000"), "text": .string("Hello group")])))
@@ -1178,9 +1209,9 @@ final class MessagesToolsTests: XCTestCase {
   /// A sender that, like Messages, records the send in the fixture database before returning.
   private func sender(recording sql: @escaping @Sendable (_ text: String) -> String) -> MessagesSender {
     let url = database.url, runner = RecordingRunner()
-    return MessagesSender { _, arguments, _ in
-      MessagesFixture.execute(sql(arguments[3]), at: url)
-      return try await runner.run(MessagesSender.osascript, arguments, "")
+    return MessagesSender { _, arguments, input in
+      MessagesFixture.execute(sql(RecordingRunner.parts(arguments, input)[2]), at: url)
+      return try await runner.run(MessagesSender.osascript, arguments, input)
     }
   }
 

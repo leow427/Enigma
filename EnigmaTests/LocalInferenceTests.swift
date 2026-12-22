@@ -625,6 +625,50 @@ final class LocalInferenceTests: XCTestCase {
 
   /// A request that ends while Enigma is hidden counts as use, even when it
   /// fails, without moving its chat in Recents.
+  /// An error belongs to the chat it happened in, however the next one is opened.
+  @MainActor
+  func testAnErrorDoesNotFollowIntoAnotherChat() async throws {
+    let store = makeSessionStore()
+    let saved = (0..<2).map { ChatSession(title: "Chat \($0)", messages: [ChatMessage(role: .user, content: "Hi")]) }
+    try store.save(saved)
+    let chat = LocalChatViewModel(engine: MockLocalModelEngine(installedModel: LocalModel(id: "m", displayName: "M", fileURL: URL(fileURLWithPath: "/tmp/m.gguf")),
+      stream: { _ in AsyncThrowingStream { $0.finish(throwing: URLError(.badServerResponse)) } }), sessionStore: store)
+    await chat.refreshInstalledModel()
+    func fail() async {
+      chat.submit("Hello")
+      await waitUntil { if case .failed = chat.state { true } else { false } }
+    }
+    for opens in [{ chat.selectSession(id: saved[1].id) }, { _ = chat.cycleRecentChat() }] {
+      chat.selectSession(id: saved[0].id)
+      await fail()
+      chat.selectSession(id: saved[0].id)
+      if case .failed = chat.state {} else { XCTFail("Reselecting the open chat keeps its error") }
+      opens()
+      XCTAssertNotEqual(chat.selectedSessionID, saved[0].id)
+      XCTAssertEqual(chat.state, .idle)
+      XCTAssertNil(chat.autoRouteDecision)
+    }
+  }
+
+  @MainActor
+  func testDeletingAChatRemovesItFromTheSavedFileToo() async throws {
+    let store = makeSessionStore()
+    let saved = (0..<3).map { ChatSession(title: "Chat \($0)", messages: [ChatMessage(role: .user, content: "Hi")]) }
+    try store.save(saved)
+    let chat = LocalChatViewModel(engine: MockLocalModelEngine(), sessionStore: store)
+    chat.selectSession(id: saved[0].id)
+    chat.deleteChat(id: saved[1].id)
+    XCTAssertEqual(chat.selectedSessionID, saved[0].id, "The open chat stays open")
+    chat.deleteChat(id: saved[0].id)
+    XCTAssertNil(chat.selectedSessionID, "Deleting the open one opens a new chat")
+    XCTAssertEqual(chat.historySessions.map(\.id), [saved[2].id])
+    await chat.sessionWriter.waitForPendingWrites()
+    XCTAssertEqual(store.load().map(\.id), [saved[2].id])
+    chat.startGhostChat()
+    chat.deleteChat(id: try XCTUnwrap(chat.selectedSessionID))
+    XCTAssertTrue(chat.isTemporaryChat, "Only saved chats")
+  }
+
   @MainActor
   func testAFailedRequestCountsAsUseWithoutReorderingRecents() async throws {
     let store = makeSessionStore()

@@ -63,7 +63,9 @@ final class WelcomeSetup: ObservableObject {
   func checkMac(with advisor: LocalModelAdvisor) async {
     guard !hasCheckedMac else { return }
     // A detection already running (launch's) would make this one return at once.
-    while advisor.isDetecting { try? await Task.sleep(for: .milliseconds(50)) }
+    while advisor.isDetecting {
+      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+    }
     await advisor.detectHardware(remeasureBandwidth: true)
     hasCheckedMac = true
   }

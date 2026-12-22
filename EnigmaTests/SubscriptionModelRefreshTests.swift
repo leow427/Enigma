@@ -97,6 +97,13 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(log.events, ["local"], "No account/read, so no resident app server")
   }
 
+  func testAFailedSignInCheckIsTriedAgain() async {
+    let log = EventLog()
+    let succeeded = await refresh(log, codexInstalled: true, signedIn: nil, claudeInstalled: false).run()
+    XCTAssertFalse(succeeded)
+    XCTAssertEqual(log.events, ["local", "account", "maintain(false)"])
+  }
+
   func testAFailedRefreshMakesTheRunFail() async {
     let log = EventLog()
     let failed = await refresh(log, codexInstalled: true, signedIn: true, refreshSucceeds: false, claudeInstalled: true).run()
@@ -278,7 +285,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     let now = Date()
     let failing: @Sendable (URL) async throws -> Void = { _ in
       attempts.record("install")
-      throw URLError(.notConnectedToInternet)
+      throw CodexRuntimeError.invalidArchive
     }
     let first = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, now: now, usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/usr/local/bin/codex"), systemVersion: { _ in [0, 153, 4] }, systemSignedByOpenAI: { _ in true }, upgrade: failing)
@@ -314,6 +321,10 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(upgrade.step, .upgrade, "The launch upgrade is retried daily")
 
     _ = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex"))
+    let damaged = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: false,
+      systemExecutable: nil, systemVersion: { _ in XCTFail("Not asked"); return nil }, upgrade: { _ in })
+    XCTAssertEqual(damaged.step, .upgrade, "Without its helper the pinned copy is installed again")
+    _ = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex-code-mode-host"))
     let current = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/opt/homebrew/bin/codex"), systemVersion: { _ in [0, 1, 0] },
       upgrade: { _ in XCTFail("Already installed") })
@@ -649,7 +660,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
                   now: { clock.now }, sleep: { try clock.sleep($0) })
   }
 
-  private func refresh(_ log: EventLog, codexInstalled: Bool, mayUseChatGPT: Bool = true, signedIn: Bool = false,
+  private func refresh(_ log: EventLog, codexInstalled: Bool, mayUseChatGPT: Bool = true, signedIn: Bool? = false,
                        installs: Bool = false, codexIsCurrent: Bool = true, refreshSucceeds: Bool = true,
                        claudeInstalled: Bool, mayUseClaudeCode: Bool = true) -> SubscriptionModelRefresh {
     SubscriptionModelRefresh(

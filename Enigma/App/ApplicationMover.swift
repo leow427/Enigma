@@ -30,14 +30,14 @@ struct ApplicationMover {
   private static let quarantineAttribute = "com.apple.quarantine"
 
   var fileManager: FileManager = .default
-  /// Moves an item to the Trash.
-  var trash: (URL) throws -> Void
+  /// Moves an item to the Trash and returns where it went, when known.
+  var trash: (URL) throws -> URL?
   /// Quits any running Enigma whose bundle is at the URL and waits briefly for it to exit.
   var quitRunningCopy: (URL) -> Void
 
   init(
     fileManager: FileManager = .default,
-    trash: @escaping (URL) throws -> Void = ApplicationMover.moveToTrash,
+    trash: @escaping (URL) throws -> URL? = ApplicationMover.moveToTrash,
     quitRunningCopy: @escaping (URL) -> Void = ApplicationMover.quitRunningApplications
   ) {
     self.fileManager = fileManager
@@ -45,8 +45,10 @@ struct ApplicationMover {
     self.quitRunningCopy = quitRunningCopy
   }
 
-  static func moveToTrash(_ url: URL) throws {
-    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+  static func moveToTrash(_ url: URL) throws -> URL? {
+    var trashed: NSURL?
+    try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+    return trashed as URL?
   }
 
   static func quitRunningApplications(at url: URL) {
@@ -90,8 +92,8 @@ struct ApplicationMover {
     return plist["CFBundleShortVersionString"] as? String
   }
 
-  /// Installs `source` at `destination`. Throws `MoveError` on failure; the staged copy
-  /// is removed if anything before the final rename fails.
+  /// Installs `source` at `destination`. Throws `MoveError` on failure, after removing the
+  /// staged copy and putting back the old one.
   func install(from source: URL, to destination: URL, replacingExisting: Bool) throws {
     let folder = destination.deletingLastPathComponent()
     do {
@@ -108,28 +110,50 @@ struct ApplicationMover {
       } catch {
         throw MoveError.couldNotCopy(error.localizedDescription)
       }
+      // While the old copy is still in place.
+      try removeQuarantine(from: staging)
 
-      if itemExists(at: destination) {
-        guard replacingExisting else { throw MoveError.destinationExists }
-        quitRunningCopy(destination)
-        do {
-          try trash(destination)
-        } catch {
-          throw MoveError.couldNotReplace(error.localizedDescription)
+      guard itemExists(at: destination) else {
+        do { try fileManager.moveItem(at: staging, to: destination) } catch {
+          throw MoveError.couldNotRename(error.localizedDescription)
         }
+        return
       }
-
-      do {
-        try fileManager.moveItem(at: staging, to: destination)
-      } catch {
-        throw MoveError.couldNotRename(error.localizedDescription)
-      }
+      guard replacingExisting else { throw MoveError.destinationExists }
+      quitRunningCopy(destination)
+      try replace(destination, with: staging)
     } catch {
       try? fileManager.removeItem(at: staging)
       throw error
     }
+  }
 
-    try removeQuarantine(from: destination)
+  /// The old copy waits in a hidden folder beside the new one and goes to the Trash last, since macOS may
+  /// not let Enigma take it back out of there.
+  private func replace(_ destination: URL, with staging: URL) throws {
+    let aside = destination.deletingLastPathComponent().appendingPathComponent(".Enigma-\(UUID().uuidString)", isDirectory: true)
+    let old = aside.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
+    // Only when it's empty: an old copy that couldn't be put back isn't deleted.
+    defer { rmdir(aside.path) }
+    do {
+      try fileManager.createDirectory(at: aside, withIntermediateDirectories: false)
+      try fileManager.moveItem(at: destination, to: old)
+    } catch {
+      throw MoveError.couldNotReplace(error.localizedDescription)
+    }
+    do {
+      try fileManager.moveItem(at: staging, to: destination)
+    } catch {
+      try? fileManager.moveItem(at: old, to: destination)
+      throw MoveError.couldNotRename(error.localizedDescription)
+    }
+    do {
+      _ = try trash(old)
+    } catch {
+      try? fileManager.moveItem(at: destination, to: staging)
+      try? fileManager.moveItem(at: old, to: destination)
+      throw MoveError.couldNotReplace(error.localizedDescription)
+    }
   }
 
   /// Removes `com.apple.quarantine` from `bundle` and everything inside it, without
@@ -150,7 +174,7 @@ struct ApplicationMover {
     guard let original else { return }
     guard !Self.isSameBundle(original, destination) else { return }
     do {
-      try trash(original)
+      _ = try trash(original)
     } catch {
       EnigmaLog.event("Unable to move the original Enigma to the Trash", error: error)
     }

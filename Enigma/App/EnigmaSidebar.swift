@@ -7,7 +7,10 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
   let rows: [ChatHistoryRow]
   /// The tour stop on screen, so the sidebar can scroll its target into view.
   let tourStep: TourTarget?
+  /// Why the other chats can't be opened now, as while a reply runs.
+  var switchBlock: String? = nil
   let select: (ChatHistoryRow.Target) -> Void
+  let delete: (ChatHistoryRow) -> Void
   let newChat: () -> Void
   let hide: () -> Void
   let openHelp: () -> Void
@@ -100,6 +103,22 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
                               action: { select(row.target) }) {
             EnigmaSelectionDot(isSelected: row.isSelected)
           }
+          .contextMenu {
+            if case .session = row.target {
+              Button("Delete Chat…", role: .destructive) { delete(row) }.disabled(switchBlock != nil)
+            }
+          }
+          .disabled(switchBlock != nil && !row.isSelected)
+          .help(row.isSelected ? "" : switchBlock ?? "")
+        }
+        // Before the next chat pushes the oldest one out.
+        if rows.count >= ChatHistoryList.visibleCount {
+          Text(ChatHistoryList.limitNote)
+            .font(EnigmaTypography.ui(11.5))
+            .foregroundStyle(palette.textTertiary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 35)
+            .padding(.top, 6)
         }
       }
     }
@@ -141,8 +160,8 @@ struct EnigmaTopBar: View {
   let sidebarActions: SidebarActions?
   /// What's new?'s VoiceOver label and action, while an update's notes are unread.
   let whatsNew: (label: String, open: () -> Void)?
-  /// Update available's action (F33), while an update waits.
-  var update: (() -> Void)? = nil
+  /// The waiting update (F33) and its action.
+  var update: (pending: PendingUpdate, perform: () -> Void)? = nil
   /// The ghost button (F10): whether a temporary chat is open, and its action; nil where it doesn't belong.
   var temporaryChat: (isOn: Bool, toggle: () -> Void)? = nil
   /// The bug report button, last in the slot; nil where it doesn't belong.
@@ -153,8 +172,6 @@ struct EnigmaTopBar: View {
   @ShortcutKeys(.panel(.settings)) private var settingsKeys
 
   static let height: CGFloat = 44
-
-  static let updateTitle = "Update available"
 
   static func isShown(isSidebarVisible: Bool, hasWhatsNew: Bool, hasUpdate: Bool = false) -> Bool {
     !isSidebarVisible || hasWhatsNew || hasUpdate
@@ -192,16 +209,16 @@ struct EnigmaTopBar: View {
       }
       if let update {
         // Quieter than What's new?: secondary text with a small accent dot.
-        Button(action: update) {
+        Button(action: update.perform) {
           HStack(spacing: 5) {
             Circle().fill(palette.accent.color).frame(width: 6, height: 6)
-            Text(Self.updateTitle)
+            Text(update.pending.buttonTitle)
           }
         }
         .enigmaButtonStyle(.text)
-        .accessibilityLabel(Self.updateTitle)
-        .help("Install the new version of Enigma")
-        .enigmaTestMarker("Update available")
+        .accessibilityLabel(update.pending.buttonTitle)
+        .help(update.pending.buttonHelp)
+        .enigmaTestMarker(update.pending.buttonTitle)
         .transition(.opacity)
       }
       if let whatsNew {

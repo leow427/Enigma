@@ -1956,6 +1956,70 @@ final class WebSearchTests: XCTestCase {
     }
   }
 
+  /// Each exact count renders and tokenizes the whole prompt, so sizing uses a handful whatever the
+  /// tokenizer makes of the text, and still never goes over its half of the room.
+  func testSizingExcerptsTakesAHandfulOfCounts() async throws {
+    let texts = ["ascii": "Detailed evidence about the plan. ", "cjk": "潮汐屏障計劃的詳細證據。", "digits": "2026-12-22 4,096.5 \"x\"\n"]
+    // Characters per token: a tokenizer that is far kinder, or far harsher, to some text than to other.
+    let tokenizers: [String: @Sendable (String) -> Int] = [
+      "even": { ($0.utf8.count + 3) / 4 },
+      "bytes": { $0.utf8.count },
+      "uneven": { text in text.unicodeScalars.reduce(0.0) { $0 + ($1.isASCII ? (CharacterSet.decimalDigits.contains($1) ? 1 : 0.22) : 1.6) }.rounded(.up).asInt },
+    ]
+    for (name, text) in texts {
+      let results = (0..<8).map { index in
+        WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
+                        snippets: [String(repeating: text, count: index == 0 ? 1 : 900)])
+      }
+      for (kind, tokens) in tokenizers {
+        let budget = ContextBudget(contextWindow: 8_192, outputTokens: 512, overheadTokens: 256)
+        var counts = 0
+        let current = ChatMessage(role: .user, content: "Explain the evidence.")
+        let prepare: ([ChatMessage]) async throws -> PreparedConversation = {
+          counts += 1
+          return try ChatContextPreparer.prepare($0, budget: budget) { $0.reduce(0) { $0 + tokens($1.content) + 16 } }
+        }
+        let base = try await prepare([current]).inputTokenCount
+        counts = 0
+        let grounded = try await WebSearchContext.prepare(messages: [current], results: results, using: prepare)
+        XCTAssertLessThanOrEqual(counts, WebSearchContext.maximumExactCounts + 3, "\(name) \(kind)")
+        let room = (budget.availableInputTokens - base) / 2, used = grounded.prepared.inputTokenCount - base
+        XCTAssertLessThanOrEqual(used, room, "\(name) \(kind)")
+        XCTAssertGreaterThan(used, room * 3 / 4, "\(name) \(kind): the room is used")
+      }
+    }
+  }
+
+  /// Cut shorter, an excerpt that opens with a table is mostly figures, which cost far more per byte.
+  func testExcerptsThatOpenWithFiguresStillFit() async throws {
+    let figures = "1994 512,204,118 18.25% ", prose = "The plan was agreed after a long debate in the city. "
+    let tokens: @Sendable (String) -> Int = { text in
+      text.unicodeScalars.reduce(0.0) { $0 + (CharacterSet.decimalDigits.contains($1) || $1 == "," || $1 == "." ? 1 : 0.2) }.rounded(.up).asInt
+    }
+    for window in [1_400, 2_048, 4_096, 8_192] {
+      for opening in [20, 40, 80, 160, 320] {
+        for tables in 1...8 {
+          let results = (0..<8).map { index in
+            WebSearchResult(source: WebSearchSource(title: "Source \(index)", url: URL(string: "https://example.com/\(index)")!),
+                            snippets: [(index < tables ? String(repeating: figures, count: opening) : "") + String(repeating: prose, count: 120)])
+          }
+          let budget = ContextBudget(contextWindow: window, outputTokens: 512, overheadTokens: 256)
+          let prepare: ([ChatMessage]) async throws -> PreparedConversation = {
+            try ChatContextPreparer.prepare($0, budget: budget) { $0.reduce(0) { $0 + tokens($1.content) + 16 } }
+          }
+          let current = ChatMessage(role: .user, content: "Explain the evidence.")
+          let base = try await prepare([current]).inputTokenCount
+          let name = "\(window) \(opening) \(tables)"
+          do {
+            let grounded = try await WebSearchContext.prepare(messages: [current], results: results, using: prepare)
+            XCTAssertLessThanOrEqual(grounded.prepared.inputTokenCount - base, (budget.availableInputTokens - base) / 2, name)
+            XCTAssertFalse(grounded.sources.isEmpty, name)
+          } catch { XCTFail("\(name): \(error)") }
+        }
+      }
+    }
+  }
+
   /// On a local server each measurement is two requests, before the reply can start.
   func testFittingEvidenceTakesFewMeasurements() async throws {
     for (window, text) in [(8_192, "Useful evidence. "), (16_384, "東京の天気は晴れです。"), (4_096, "Mixed 🌍 \"quoted\"\n"), (32_768, "a")] {
@@ -2338,4 +2402,8 @@ private final class FakeLocationManager: CLLocationManager {
   override func requestWhenInUseAuthorization() { authorizationRequests += 1 }
   override func startUpdatingLocation() { locationRequests += 1 }
   override func stopUpdatingLocation() {}
+}
+
+private extension Double {
+  var asInt: Int { Int(self) }
 }

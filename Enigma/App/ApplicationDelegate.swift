@@ -11,7 +11,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   private var summonDoubleTap: SelectionShortcutMonitor?
   private var shortcutHotKeys: ShortcutHotKeys?
   private var settingsWindowController: SettingsWindowController?
-  private var bugReportWindowController: SettingsWindowController?
+  private(set) var bugReportWindowController: SettingsWindowController?
+  /// Never saved.
+  private var bugReportDraft: BugReport?
   private var subscriptionRefreshTask: Task<Void, Never>?
 
   override init() {
@@ -68,22 +70,28 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       LocalModelInstallationStore().removeAbandonedStaging()
       LocalModelInstallationStore().excludeCataloguePackagesFromBackup()
     }
-    Task.detached(priority: .utility) { ScreenCaptureService.removeLeftovers() }
+    let launch = Date()
+    Task.detached(priority: .utility) {
+      ScreenCaptureService.removeLeftovers()
+      ClaudeCodeRuntime.live.removePromptFiles(before: launch)
+    }
     NSApp.setActivationPolicy(.accessory)
     SystemSettingsWindowOrder.shared.start()
     // A copy outside Applications cannot update; offer to move it before anything starts.
     if MoveToApplicationsPrompt.runIfNeeded() { return }
+    if SingleCopy.yieldsToRunningCopy() { return }
     AppUpdater.shared.start()
     // In the background, alongside startup: tidy or upgrade the built-in Codex
     // (new Codex processes prefer the pinned folder, and cleanup only runs once it
-    // exists), and ask the shell where Codex and Claude Code are, so the synchronous
-    // lookups find Node-manager installs from the start.
+    // exists), and ask the shell for whichever of Codex and Claude Code the usual folders
+    // don't have, so the synchronous lookups find Node-manager installs from the start.
     Task.detached(priority: .utility) {
       await CodexRuntime.maintainAtLaunch()
     }
     Task.detached(priority: .utility) {
-      await LoginShellToolLookup.shared.resolve("codex")
-      await LoginShellToolLookup.shared.resolve("claude")
+      await LoginShellToolLookup.shared.resolveMissing([
+        ("codex", CodexRuntimeConfiguration.executableURL() != nil), ("claude", ClaudeCodeRuntime.executableURL() != nil),
+      ])
     }
     // The cached lists say which Codex models take images before anything refreshes them.
     Task { await CloudSettingsModel.shared.loadCachedModels() }
@@ -107,6 +115,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     let panelController = SpotlightPanelController(welcomeSetup: .shared)
     let menuBarController = MenuBarController(panelController: panelController, updater: .shared)
     menuBarController.install()
+    AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork.confirmsRestart() }
 
     // Each global action fires from whichever kind of shortcut
     // Settings → Shortcuts gave it. With "Same as summon", the summon
@@ -139,8 +148,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     panelController.show()
   }
 
-  /// Opening Enigma again from Finder, Spotlight or Launchpad: with no Dock icon, and a menu bar icon
-  /// a notch can hide, it's the way back. No panel yet means launch is still asking about Applications.
+  /// Opening Enigma again from Finder, Spotlight or Launchpad, or by a second copy: with no Dock icon,
+  /// and a menu bar icon a notch can hide, it's the way back. No panel yet means launch is still asking
+  /// about Applications.
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     panelController?.show()
     return false
@@ -151,6 +161,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     // Without a panel, launch stopped before any chat was opened.
     if !TestHost.isActive, panelController != nil { LocalChatViewModel.shared.saveBeforeQuit() }
     SelectionClipboardLoan.restoreNow()
+    if !TestHost.isActive { ClaudeCodeRuntime.live.removePromptFiles() }
     NotificationCenter.default.removeObserver(self)
     subscriptionRefreshTask?.cancel()
     panelShortcut?.stop()
@@ -175,7 +186,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                  opensAdvanced: SettingsView.SettingsDestination.opensAdvanced(notification.object))
   }
 
-  /// The bug report form in its own window, like Settings: the open one keeps its draft.
+  /// The bug report form in its own window, like Settings: the open one keeps its draft, and a closed
+  /// one's comes back until Enigma quits.
   @objc func openBugReport() {
     guard panelController?.isCapturingScreen != true else { return }
     let window = bugReportWindowController?.window
@@ -183,12 +195,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       // Each form closes its own window, never a newer one.
       weak var controller: SettingsWindowController?
       let close: @MainActor () -> Void = { controller?.close() }
+      let draft = bugReportDraft ?? BugReport()
+      // Made here: inside the content below, `self` would be held to make the weak reference.
+      let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
       let newController = SettingsWindowController(contentView: SettingsWindowController.hostingView(
         SettingsWindowContent(appearance: .shared) {
           BugReportView(chat: .shared, diagnostics: .current(),
                         recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
-                        endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]), close: close,
-                        composed: { controller?.window?.level = .normal })
+                        endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),
+                        draft: draft, close: close,
+                        composed: { controller?.window?.level = .normal },
+                        keepDraft: keepDraft)
         }))
       newController.window?.title = "Report a Bug"
       newController.window?.setContentSize(BugReportView.size)

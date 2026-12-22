@@ -28,11 +28,7 @@ enum CloudToolLoop {
     let provider: CloudProviderID
     let reason: Reason
 
-    /// Shown with the text that did arrive.
-    var notice: String {
-      reason == .length ? "This reply reached its length limit." : "\(provider.displayName) stopped this reply."
-    }
-    /// The error of a reply without any.
+    /// The error of a reply with no text.
     var message: String {
       switch reason {
       case .length: "\(provider.displayName) reached its reply limit before answering."
@@ -46,7 +42,7 @@ enum CloudToolLoop {
   private static func end(_ turn: Turn, showedText: Bool, emit: (ChatEvent) -> Void) throws {
     if let early = turn.earlyEnd {
       guard showedText else { throw CloudProviderError.providerMessage(early.message) }
-      emit(.activity(.cutOff(early.notice)))
+      emit(.activity(early.reason == .length ? .lengthLimit : .cutOff("\(early.provider.displayName) stopped this reply.")))
     }
     emit(.completed)
   }

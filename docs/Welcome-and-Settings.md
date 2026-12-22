@@ -202,7 +202,8 @@ Rarely needed settings are under a page's **› Advanced**.
 - **Permissions:** every macOS permission Enigma uses, with its status and,
   while it's off, **Turn on…**: Accessibility and Screen Recording; Full Disk
   Access, Contacts and Automation for Messages; and Location. Turn on… first
-  clears any entry an older copy of Enigma left (it can say on and not apply),
+  clears any entry an older copy of Enigma left (it can say on and not apply;
+  Automation's only when it says no, which macOS can tell once Messages is open),
   then asks macOS directly: its own dialog for Contacts, and for Automation
   with Messages opened hidden for the question; Accessibility and Screen
   Recording add Enigma to their list and open it, with the next step in the

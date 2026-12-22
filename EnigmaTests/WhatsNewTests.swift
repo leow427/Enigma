@@ -136,6 +136,20 @@ final class WhatsNewTests: XCTestCase {
     XCTAssertEqual(withoutItsOwnNote.accessibilityLabel, "What's new in Enigma 0.11.0")
   }
 
+  func testTheNotesAreReadOnlyForANewBuild() {
+    var reads = 0
+    func open(build: String) {
+      func notes() -> [ReleaseNote] { reads += 1; return allNotes }
+      _ = WhatsNew(version: "0.12.0", build: build, notes: notes(), defaults: defaults)
+    }
+    open(build: "5")
+    XCTAssertEqual(reads, 0, "A fresh install has nothing to show")
+    open(build: "5")
+    XCTAssertEqual(reads, 0)
+    open(build: "6")
+    XCTAssertEqual(reads, 1)
+  }
+
   func testWithoutDefaultsNothingIsReadOrRemembered() {
     let app = EnigmaStorage.defaults
     let saved = [WhatsNew.lastSeenBuildKey, WhatsNew.lastSeenVersionKey].map { app.object(forKey: $0) }

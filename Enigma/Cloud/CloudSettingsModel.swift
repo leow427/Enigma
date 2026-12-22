@@ -1,5 +1,5 @@
+import AppKit
 import Combine
-import Foundation
 
 /// A choice moved to a newer version of its model: what it was, for the line that says so and in case the
 /// provider refuses the newer one.
@@ -19,6 +19,7 @@ struct CloudPreferencesStore: @unchecked Sendable {
     static let didAdoptCodexDefault = "aiSpotlight.cloud.didAdoptCodexDefault"
     static let preferredCodexThinkingCapacity = "aiSpotlight.cloud.preferredCodexThinkingCapacity"
     static let preferredClaudeCodeEffort = "aiSpotlight.cloud.preferredClaudeCodeEffort"
+    static func signedIn(_ provider: CloudProviderID) -> String { "aiSpotlight.cloud.signedIn.\(provider.rawValue)" }
     static let autoMayUseFreeGemini = "aiSpotlight.cloud.autoMayUseFreeGemini"
     static func preferredModel(_ provider: CloudProviderID) -> String {
       "aiSpotlight.cloud.preferredModel.\(provider.rawValue)"
@@ -181,13 +182,18 @@ struct CloudPreferencesStore: @unchecked Sendable {
   /// A check costs one of a new model's few free requests, so a failed refresh's retry doesn't repeat it.
   func startFreeModelCheck(now: Date = Date()) -> Bool { startsNewDay(Key.freeModelsChecked, now: now) }
 
-  func preferredCodexThinkingCapacity() -> CodexThinkingCapacity {
-    defaults.string(forKey: Key.preferredCodexThinkingCapacity)
-      .flatMap(CodexThinkingCapacity.init(rawValue:)) ?? .high
+  /// Whether a plan's last definite answer was "signed in". A check that fails, as offline, says neither.
+  func isSignedIn(to provider: CloudProviderID) -> Bool { defaults.bool(forKey: Key.signedIn(provider)) }
+
+  func setIsSignedIn(_ isSignedIn: Bool, to provider: CloudProviderID) { defaults.set(isSignedIn, forKey: Key.signedIn(provider)) }
+
+  /// Nil uses each model's own default.
+  func preferredCodexThinkingCapacity() -> CodexThinkingCapacity? {
+    defaults.string(forKey: Key.preferredCodexThinkingCapacity).map(CodexThinkingCapacity.init(rawValue:))
   }
 
-  func setPreferredCodexThinkingCapacity(_ capacity: CodexThinkingCapacity) {
-    defaults.set(capacity.rawValue, forKey: Key.preferredCodexThinkingCapacity)
+  func setPreferredCodexThinkingCapacity(_ capacity: CodexThinkingCapacity?) {
+    defaults.set(capacity?.rawValue, forKey: Key.preferredCodexThinkingCapacity)
   }
 
   func preferredClaudeCodeEffort() -> ClaudeCodeEffort {
@@ -209,7 +215,7 @@ struct CloudPreferencesStore: @unchecked Sendable {
     defaults.string(forKey: ClaudeCodeRuntime.chosenPathKey)
   }
 
-  func setChosenClaudeCodePath(_ path: String) {
+  func setChosenClaudeCodePath(_ path: String?) {
     defaults.set(path, forKey: ClaudeCodeRuntime.chosenPathKey)
   }
 }
@@ -272,7 +278,7 @@ final class CloudSettingsModel: ObservableObject {
     }
   }
 
-  @Published var codexThinkingCapacity: CodexThinkingCapacity {
+  @Published var codexThinkingCapacity: CodexThinkingCapacity? {
     didSet { preferences.setPreferredCodexThinkingCapacity(codexThinkingCapacity) }
   }
 
@@ -284,6 +290,9 @@ final class CloudSettingsModel: ObservableObject {
   /// model leaves only an inert observer.
   private var freeSwitchObserver: NSObjectProtocol?
   private var refusalObserver: NSObjectProtocol?
+  private var activationObserver: NSObjectProtocol?
+  /// Whether each provider has a key: views ask on every redraw, and each answer is a Keychain query.
+  private var knownKeys: [CloudProviderID: Bool] = [:]
   private let checkFreeModel: FreeModelCheck
   /// Whether a free Gemini model starts answering quickly; nil when that couldn't be learned.
   typealias FreeModelCheck = @Sendable (String) async -> Bool?
@@ -325,12 +334,19 @@ final class CloudSettingsModel: ObservableObject {
   private let codexAvailable: @Sendable () -> Bool
   /// Asks the shell where Codex is; `true` first forgets a cached "not found".
   private let prepareCodexLookup: @Sendable (Bool) async -> Void
+  /// Whether the shell answered that lookup, rather than timing out.
+  private let codexLookupAnswered: @Sendable () -> Bool
   private let installCodex: CodexInstall
   private let claudeCode: ClaudeCodeSubscriptionClient
   private let claudeCodeSignInPollInterval: Duration
   private var loginTask: Task<Void, Never>?
   private var claudeCodeSignInTask: Task<Void, Never>?
+  private var chatGPTRefresh: Task<SignInCheck?, Never>?
+  private var hasPreparedTools = false
+  private var claudeCodeRefresh: Task<SignInCheck, Never>?
   private var discoveryID = UUID()
+  /// Saved lists being dropped after a key changed; a load waits for it.
+  private var clearingLists: Task<Void, Never>?
   private var isApplyingAutomaticModel = false
 
   typealias CodexInstall = @Sendable (@escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> Void
@@ -369,8 +385,10 @@ final class CloudSettingsModel: ObservableObject {
         if askAgain { lookup.forgetNotFound("codex") }
         _ = await lookup.resolve("codex")
       }
+      codexLookupAnswered = { lookup.hasAnswered("codex") }
     } else {
       prepareCodexLookup = { _ in }
+      codexLookupAnswered = { true }
     }
     if let installCodex {
       self.installCodex = installCodex
@@ -409,6 +427,10 @@ final class CloudSettingsModel: ObservableObject {
       guard let provider = (note.object as? String).flatMap(CloudProviderID.init(rawValue:)) else { return }
       MainActor.assumeIsolated { self?.showSavedModel(for: provider) }
     }
+    // Keychain Access may have changed a key meanwhile.
+    activationObserver = notificationCenter.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in MainActor.assumeIsolated { self?.knownKeys = [:] } }
   }
 
   /// A model picked from a list: it follows the newest version of its line.
@@ -417,14 +439,18 @@ final class CloudSettingsModel: ObservableObject {
     preferences.setIsTyped(false, for: preferredProvider)
   }
 
-  /// The text field's model ID, used exactly as typed.
-  var typedModelID: String {
-    get { preferredModelID }
-    set {
-      guard newValue != preferredModelID else { return }
-      preferredModelID = newValue
-      preferences.setIsTyped(true, for: preferredProvider)
-    }
+  /// Uses a model ID typed by hand, exactly as typed. An empty one goes back to the provider's default.
+  func useTypedModel(_ modelID: String) {
+    let modelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard modelID != preferredModelID else { return }
+    preferredModelID = modelID
+    preferences.setIsTyped(!modelID.isEmpty, for: preferredProvider)
+    if modelID.isEmpty { selectDefaultModelIfNeeded() }
+  }
+
+  /// A cloud model's name as its list gives it, or its ID.
+  func modelName(_ modelID: String) -> String {
+    models.first { $0.id == modelID }?.displayName ?? modelID
   }
 
   private func showSavedModel(for provider: CloudProviderID) {
@@ -533,33 +559,73 @@ final class CloudSettingsModel: ObservableObject {
 
   func hasCloudAccess(for provider: CloudProviderID) -> Bool {
     switch provider {
-    case .chatGPT: chatGPTAccount != nil
-    case .claudeCode: claudeCodeAccount != nil
+    case .chatGPT: chatGPTAccount != nil || preferences.isSignedIn(to: .chatGPT)
+    case .claudeCode: claudeCodeAccount != nil || preferences.isSignedIn(to: .claudeCode)
     case .openAI, .anthropic, .gemini: hasAPIKey(for: provider)
     case .free: hasAPIKey(for: .gemini) || isApplePCCAvailable
     }
   }
 
+  /// A definite answer about a plan's sign-in.
+  private func setChatGPTAccount(_ account: CodexAccount?) {
+    preferences.setIsSignedIn(account != nil, to: .chatGPT)
+    chatGPTAccount = account
+    guard account != nil else { hasPreparedTools = false; return }
+    guard preferredProvider == .chatGPT, !hasPreparedTools else { return }
+    // The first turn with tools then starts at once.
+    hasPreparedTools = true
+    Task { [codex] in await codex.prepareTools() }
+  }
+
+  private func setClaudeCodeAccount(_ account: ClaudeCodeAccount?) {
+    preferences.setIsSignedIn(account != nil, to: .claudeCode)
+    claudeCodeAccount = account
+  }
+
   /// `asksShellAgain`, for the explicit check, re-asks the shell after a cached "not found".
+  /// Otherwise a check already running answers for every view that asks.
   @discardableResult
   func refreshClaudeCodeAccount(asksShellAgain: Bool = false) async -> SignInCheck {
+    if !asksShellAgain, let claudeCodeRefresh { return await claudeCodeRefresh.value }
+    let refresh = Task { await checkClaudeCodeAccount(asksShellAgain: asksShellAgain) }
+    claudeCodeRefresh = refresh
+    defer { if claudeCodeRefresh == refresh { claudeCodeRefresh = nil } }
+    return await refresh.value
+  }
+
+  private func checkClaudeCodeAccount(asksShellAgain: Bool = false) async -> SignInCheck {
     claudeCodeCheck = nil
     // The shell's answer ranks below the folders, so a found tool needs no shell.
     if asksShellAgain || !claudeCode.isInstalled { await claudeCode.prepareLookup(askAgain: asksShellAgain) }
     isClaudeCodeAvailable = claudeCode.isInstalled
-    guard isClaudeCodeAvailable else { claudeCodeAccount = nil; return .notInstalled }
+    guard isClaudeCodeAvailable else {
+      // A shell that timed out says nothing about the install, so nobody is signed out for it.
+      guard claudeCode.runtime.lookupAnswered() else { return .failed(Self.shellTimedOut("Claude Code")) }
+      setClaudeCodeAccount(nil)
+      return .notInstalled
+    }
     do {
       let account = try await claudeCode.account()
-      claudeCodeAccount = account
+      setClaudeCodeAccount(account)
       claudeCodeError = nil
       return account.map { .signedIn($0.email) } ?? .notSignedIn
     } catch {
-      claudeCodeAccount = nil
+      // Any other failure, such as a timeout, says nothing about the sign-in.
+      if let error = error as? ClaudeCodeError, [.notSignedIn, .notSubscription, .notInstalled].contains(error) {
+        setClaudeCodeAccount(nil)
+      }
       claudeCodeError = error.localizedDescription
       if let error = error as? ClaudeCodeError, error == .notSignedIn { return .notSignedIn }
       return .failed(error.localizedDescription)
     }
   }
+
+  private static func shellTimedOut(_ product: String) -> String {
+    "Your shell took too long to say where \(product) is. Check again."
+  }
+
+  /// A file chosen earlier may have stopped working, or be the wrong one.
+  var hasChosenClaudeCode: Bool { preferences.chosenClaudeCodePath() != nil }
 
   /// The explicit button: shows progress, then always leaves a result.
   func checkClaudeCodeSignIn() async {
@@ -585,7 +651,7 @@ final class CloudSettingsModel: ObservableObject {
                             attempts: Self.claudeCodeInstallAttempts, installs: true)
   }
 
-  /// Saves a Claude Code the person chose, when it is an executable file.
+  /// Saves a Claude Code the person chose, when it is an executable file that answers as Claude Code does.
   @discardableResult
   func chooseClaudeCode(at url: URL) async -> Bool {
     guard !isCheckingClaudeCode, !isWaitingForClaudeCodeSignIn else { return false }
@@ -594,11 +660,20 @@ final class CloudSettingsModel: ObservableObject {
       claudeCodeError = "That file is not a program Enigma can run. Choose the claude file from your Claude Code install."
       return false
     }
+    let previous = preferences.chosenClaudeCodePath()
     preferences.setChosenClaudeCodePath(url.path)
     claudeCodeError = nil
     isCheckingClaudeCode = true
     defer { isCheckingClaudeCode = false }
-    claudeCodeCheck = await refreshClaudeCodeAccount()
+    let check = await checkClaudeCodeAccount()
+    if case .failed(let message) = check, message != ClaudeCodeError.notSubscription.localizedDescription {
+      // Install and Choose come back, instead of a "Claude Code" that can't be used.
+      preferences.setChosenClaudeCodePath(previous)
+      isClaudeCodeAvailable = claudeCode.isInstalled
+      claudeCodeError = "\(url.lastPathComponent) didn't answer as Claude Code does. Choose the claude file from your Claude Code install."
+      return false
+    }
+    claudeCodeCheck = check
     return true
   }
 
@@ -621,19 +696,29 @@ final class CloudSettingsModel: ObservableObject {
     isInstallingClaudeCode = installs
     claudeCodeSignInTask = Task {
       defer { isWaitingForClaudeCodeSignIn = false; isInstallingClaudeCode = false; claudeCodeSignInTask = nil }
+      var wasSignedOut = false
       for _ in 0..<attempts {
         do { try await Task.sleep(for: claudeCodeSignInPollInterval) } catch { return }
         isClaudeCodeAvailable = claudeCode.isInstalled
         guard isClaudeCodeAvailable else { continue }
-        if let account = try? await claudeCode.account() {
-          claudeCodeAccount = account
+        do {
+          guard let account = try await claudeCode.account() else {
+            wasSignedOut = true
+            continue
+          }
+          setClaudeCodeAccount(account)
           claudeCodeError = nil
           try? await catalog.clearCache(for: .claudeCode)
           preferredProvider = .claudeCode
           await discoverModels(forceRefresh: true)
           return
-        }
+        } catch ClaudeCodeError.notSubscription {
+          claudeCodeError = ClaudeCodeError.notSubscription.localizedDescription
+          // The login that is there from before may be the one being replaced; a new one is the answer.
+          if wasSignedOut { return }
+        } catch {}
       }
+      guard claudeCodeError == nil else { return }
       claudeCodeError = installs && !isClaudeCodeAvailable
         ? "Claude Code was not installed. Check the Terminal window, then try again."
         : "Claude Code sign-in was not completed. Try again, or check the Terminal window."
@@ -643,8 +728,17 @@ final class CloudSettingsModel: ObservableObject {
   func cancelClaudeCodeSignIn() { claudeCodeSignInTask?.cancel() }
 
   /// `asksShellAgain`, for the explicit check, re-asks the shell after a cached "not found".
+  /// Otherwise a check already running answers for every view that asks.
   @discardableResult
   func refreshChatGPTAccount(asksShellAgain: Bool = false) async -> SignInCheck? {
+    if !asksShellAgain, let chatGPTRefresh { return await chatGPTRefresh.value }
+    let refresh = Task { await checkChatGPTAccount(asksShellAgain: asksShellAgain) }
+    chatGPTRefresh = refresh
+    defer { if chatGPTRefresh == refresh { chatGPTRefresh = nil } }
+    return await refresh.value
+  }
+
+  private func checkChatGPTAccount(asksShellAgain: Bool) async -> SignInCheck? {
     chatGPTCheck = nil
     guard !isSigningIn else { return nil }
     // The shell's answer ranks below the folders, so a found Codex needs no shell.
@@ -654,14 +748,19 @@ final class CloudSettingsModel: ObservableObject {
       guard !isSigningIn else { return nil }
     }
     isCodexAvailable = codexAvailable()
-    guard isCodexAvailable else { chatGPTAccount = nil; return .notSignedInNeedsCodexDownload }
+    guard isCodexAvailable else {
+      guard codexLookupAnswered() else { return .failed(Self.shellTimedOut("Codex")) }
+      setChatGPTAccount(nil)
+      return .notSignedInNeedsCodexDownload
+    }
     do {
       let account = try await codex.account()
-      chatGPTAccount = account
+      setChatGPTAccount(account)
       accountError = nil
       return account.map { .signedIn($0.email) } ?? .notSignedIn
     } catch {
-      chatGPTAccount = nil
+      // Any other failure, such as a timeout, says nothing about the sign-in.
+      if let error = error as? CodexError, [.notSignedIn, .notInstalled].contains(error) { setChatGPTAccount(nil) }
       accountError = error.localizedDescription
       if let error = error as? CodexError, error == .notSignedIn { return .notSignedIn }
       return .failed(error.localizedDescription)
@@ -708,7 +807,7 @@ final class CloudSettingsModel: ObservableObject {
           guard isCodexAvailable else { throw CodexInstallFailure(CodexRuntimeError.incomplete) }
         }
         try Task.checkCancellation()
-        chatGPTAccount = try await codex.signIn(openURL: openURL)
+        setChatGPTAccount(try await codex.signIn(openURL: openURL))
         try await catalog.clearCache(for: .chatGPT)
         preferredProvider = .chatGPT
         await discoverModels(forceRefresh: true)
@@ -726,7 +825,7 @@ final class CloudSettingsModel: ObservableObject {
     guard !isSigningIn else { return }
     do {
       try await codex.signOut()
-      chatGPTAccount = nil
+      setChatGPTAccount(nil)
       accountError = nil
       chatGPTCheck = nil
       if preferredProvider == .chatGPT { models = [] }
@@ -738,7 +837,10 @@ final class CloudSettingsModel: ObservableObject {
 
   func hasAPIKey(for provider: CloudProviderID) -> Bool {
     guard provider != .chatGPT, provider != .claudeCode, provider != .free else { return false }
-    return (try? credentialStore.containsAPIKey(for: provider)) ?? false
+    if let known = knownKeys[provider] { return known }
+    guard let hasKey = try? credentialStore.containsAPIKey(for: provider) else { return false }
+    knownKeys[provider] = hasKey
+    return hasKey
   }
 
   func saveAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {
@@ -746,8 +848,10 @@ final class CloudSettingsModel: ObservableObject {
     guard provider != .claudeCode else { throw ClaudeCodeError.notSignedIn }
     let trimmedAPIKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedAPIKey.isEmpty else { return }
+    knownKeys[provider] = nil
     try credentialStore.setAPIKey(trimmedAPIKey, for: provider)
     credentialRevision += 1
+    forgetModelList(of: provider)
     connectionStates[provider] = .idle
     connectionTests[provider] = nil
     if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
@@ -755,17 +859,34 @@ final class CloudSettingsModel: ObservableObject {
   }
 
   func removeAPIKey(for provider: CloudProviderID) throws {
+    knownKeys[provider] = nil
     try credentialStore.removeAPIKey(for: provider)
     credentialRevision += 1
+    forgetModelList(of: provider)
     connectionStates[provider] = .idle
     connectionTests[provider] = nil
     if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
     if provider == .gemini, preferredProvider == .free { showFreeModels() }
   }
 
+  /// The list came with the old key, and so may one being fetched.
+  private func forgetModelList(of provider: CloudProviderID) {
+    clearingLists = Task { [catalog, clearingLists] in
+      await clearingLists?.value
+      try? await catalog.clearCache(for: provider)
+    }
+    guard provider == preferredProvider else { return }
+    discoveryID = UUID()
+    isDiscovering = false
+    models = []
+    hasLoadedModelList = false
+    discoveryError = nil
+  }
+
   func loadCachedModels() async {
     let provider = preferredProvider
     if provider == .free { return showFreeModels() }
+    await clearingLists?.value
     if let cached = await catalog.cachedModels(for: provider), provider == preferredProvider {
       models = cached
       hasLoadedModelList = true
@@ -785,6 +906,7 @@ final class CloudSettingsModel: ObservableObject {
     discoveryError = nil
     defer { if discoveryID == id { isDiscovering = false } }
     do {
+      await clearingLists?.value
       let discovered = try await catalog.models(
         for: provider,
         forceRefresh: forceRefresh

@@ -63,10 +63,10 @@ final class EnigmaMainWindowTests: XCTestCase {
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .limit,
-      text: CloudModelCompatibility.unsupported.message, action: .openSettings))
+      text: CloudModelCompatibility.unsupported.message, action: .openModelSettings))
     context.isCloudConfigured = true
     context.cloudCompatibility = .unverified
-    context.cloudModelID = "claude-x"
+    context.cloudModelName = "claude-x"
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready,
       text: "\(CloudProviderID.anthropic.displayName) · claude-x · unverified · in the cloud"))
     context.state = .preparing
@@ -702,6 +702,37 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     fixture.updater.backendSessionEnded()
     try await waitForUI("Update available gone", in: host.view) { !host.shows("Update available") }
+
+    // A downloaded one says that it restarts Enigma.
+    var installs = 0
+    fixture.updater.backendUpdateReady(version: "0.10.1") { installs += 1 }
+    try await waitForUI("Restart to update", in: host.view) { host.shows("Restart to update") }
+    try await clickTestControl("Restart to update", in: host.view)
+    XCTAssertEqual(installs, 1)
+    host.window.orderOut(nil)
+  }
+
+  /// The other chats can't be opened while a reply runs, and look it.
+  @MainActor
+  func testOtherChatsAreDisabledDuringAReply() async throws {
+    let fixture = try await Fixture(test: self, sessions: [Fixture.savedSession("Earlier chat")])
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    func isEnabled() -> Bool? {
+      func find(_ view: NSView) -> TestControlMarker.Marker? {
+        if let marker = view as? TestControlMarker.Marker, marker.identifier?.rawValue == "Recent Earlier chat" { return marker }
+        return view.subviews.lazy.compactMap(find).first
+      }
+      return find(host.view)?.isEnabled
+    }
+    try await waitForUI("the sidebar's recent chat", in: host.view) { isEnabled() == true }
+    XCTAssertNil(fixture.chat.chatSwitchBlock)
+    fixture.engine.holdPreparation()
+    fixture.chat.submit("Hello")
+    try await waitForUI("the row disabled", in: host.view) { isEnabled() == false }
+    XCTAssertEqual(fixture.chat.chatSwitchBlock, "Stop the reply to switch chats")
+    fixture.engine.releasePreparation()
+    await fixture.chat.stopStreaming()?.value
+    try await waitForUI("the row enabled again", in: host.view) { isEnabled() == true }
     host.window.orderOut(nil)
   }
 
@@ -1458,6 +1489,21 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await Task.sleep(for: .seconds(6))
     XCTAssertEqual(tour.stop, .code)
     XCTAssertEqual(tour.stepIndex, 0, "The old reply's finish didn't take a step here")
+  }
+
+  /// Approving when nothing waits, as when the example couldn't start, still finishes the stop.
+  @MainActor
+  func testApprovingWithNothingPendingFinishesTheStep() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1280 + GuidedTourPlacement.railWidth, height: 860), test: self)
+    let tour = GuidedTour.shared
+    addTeardownBlock { @MainActor in tour.end() }
+    tour.go(try XCTUnwrap(GuidedTour.Stop.allCases.first { $0.steps.last?.kind == .approve }))
+    while let step = tour.currentStep, step.kind != .approve { tour.stepFinished() }
+    XCTAssertEqual(tour.beat, .ready)
+    try await Task.sleep(for: .milliseconds(300))
+    tour.press()
+    try await waitForUI("the stop finished", in: host.view) { tour.beat == .finished }
   }
 
   /// A reply left during its last phase stays stopped: the chat is still free
@@ -2308,8 +2354,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     try EnigmaSnapshot.save("top-bar-update-available", size: CGSize(width: 480, height: EnigmaTopBar.height * 2)) {
       VStack(spacing: 0) {
-        EnigmaTopBar(sidebarActions: nil, whatsNew: nil, update: {})
-        EnigmaTopBar(sidebarActions: actions, whatsNew: (label: "What's new", open: {}), update: {})
+        EnigmaTopBar(sidebarActions: nil, whatsNew: nil, update: (PendingUpdate(version: "0.14.0", stage: .available), {}))
+        EnigmaTopBar(sidebarActions: actions, whatsNew: (label: "What's new", open: {}),
+                     update: (PendingUpdate(version: "0.14.0", stage: .readyToInstall), {}))
       }
     }
   }
