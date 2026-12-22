@@ -1063,6 +1063,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the offer again", in: host.view) { host.shows("Restore draft") }
     fixture.screen.draft = "Another question"
     try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "Another question" }
+    try await waitForControlToSettle("Send message", in: host.view)
     try await clickTestControl("Send message", in: host.view)
     try await waitForUI("the send ends the offer", in: host.view) {
       fixture.engine.requestCount == 1 && fixture.screen.heldDraft == nil && !host.shows("Restore draft")

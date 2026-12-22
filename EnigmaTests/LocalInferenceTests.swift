@@ -68,6 +68,19 @@ final class LocalInferenceTests: XCTestCase {
     }
   }
 
+  /// The chosen model can go between the last look at the library and a send.
+  @MainActor
+  func testAModelGoneByTheTimeAQuestionIsPreparedAsksForAnother() async {
+    let engine = MockLocalModelEngine(installedModel: fixtureModel())
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    engine.forgetsSelection = true
+    chat.submit("Hello")
+    await waitUntil { !chat.isBusy }
+    XCTAssertEqual(chat.state, .failed(LocalInferenceError.noModelInstalled.localizedDescription))
+    XCTAssertTrue(chat.messages.isEmpty)
+  }
+
   /// An imported model's question is in the chat before the reply's first word, so a reply that never starts keeps it.
   @MainActor
   func testAQuestionToAnImportedModelJoinsTheChatOnceItIsPrepared() async {
@@ -722,6 +735,12 @@ private final class MockLocalModelEngine: ScriptedLocalEngine, @unchecked Sendab
   private var storedRequests: [LocalModelRequest] = []
   private var storedUnloadCount = 0
   private var storedDeletedIDs: [String] = []
+  private var storedForgets = false
+  /// The library still lists the model, but none is chosen.
+  var forgetsSelection: Bool {
+    get { access { storedForgets } }
+    set { access { storedForgets = newValue } }
+  }
 
   init(
     installedModel: LocalModel? = nil,
@@ -750,7 +769,7 @@ private final class MockLocalModelEngine: ScriptedLocalEngine, @unchecked Sendab
   }
 
   func installedModel() async -> LocalModel? {
-    access { storedModel }
+    access { storedForgets ? nil : storedModel }
   }
 
   func installedModels() async -> [LocalModel] {
