@@ -244,6 +244,13 @@ struct AppShellView: View {
         .id(provider)
         .transition(askTransition)
     }
+    if let choice = messages.pendingChoice {
+      MessagesRecipientCard(choice: choice, slot: askSlot, takesFocus: draft.isEmpty) {
+        if messages.pick($0, for: choice.id) { shell.isComposerFocused = true }
+      }
+        .id(choice.id)
+        .transition(askTransition)
+    }
     if let approval = messages.pendingSend {
       MessagesSendApprovalCard(approval: approval, slot: askSlot) { messages.answer($0, to: approval.id) }
         .id(approval.id)
@@ -380,6 +387,7 @@ struct AppShellView: View {
   /// What the open card asks, for its motion and VoiceOver. Nil when nothing waits.
   private var openAsk: EnigmaAsk? {
     if let confirmation = files.confirmation { return FileConfirmationCard.ask(confirmation) }
+    if let choice = messages.pendingChoice { return MessagesRecipientCard.ask(choice) }
     if let approval = messages.pendingSend { return MessagesSendApprovalCard.ask(approval) }
     if let request = toolPermissions.pending { return request.ask }
     if let provider = messages.cloudDisclosure { return MessagesFirstUseCard.ask(provider) }
@@ -398,7 +406,7 @@ struct AppShellView: View {
 
   /// A card the character asks from is open.
   private var isCharacterAsking: Bool {
-    messages.pendingSend != nil || toolPermissions.pending != nil || asksBeforeSending
+    messages.pendingChoice != nil || messages.pendingSend != nil || toolPermissions.pending != nil || asksBeforeSending
   }
 
   /// A card asks about the draft before it is sent, so the draft waits as it is.

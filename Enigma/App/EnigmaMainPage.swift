@@ -122,6 +122,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
   private func accessoriesArea(limit: CGFloat, hidesHeader: Bool) -> some View {
     ScrollView {
       accessories(hidesHeader)
+        .environment(\.enigmaAccessoriesRoom, limit)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoriesHeight = $0 }
     }
@@ -137,6 +138,11 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
     // while SwiftUI drew it docked, so clicks missed.
     withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : EnigmaMotion.composerDock.animation) { docked = value }
   }
+}
+
+extension EnvironmentValues {
+  /// How tall what stands over the composer can be before it scrolls.
+  @Entry var enigmaAccessoriesRoom: CGFloat = .infinity
 }
 
 /// The empty page above the composer: the character's 92 pt slot, the
