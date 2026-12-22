@@ -57,11 +57,12 @@ notes.md" or "Summarize what this project does".
 | **Cloud** with ChatGPT | Codex, using your ChatGPT plan | **read & edit** |
 | **Cloud** with another provider | Nothing until you choose **Use Codex** | **read only** |
 
-Small local models make mistakes with tools, and people tend to approve what
-they're shown, so the 4B-and-under families don't change files: Qwen3.5 2B and
-4B, Gemma 4 E4B and Bonsai 2 4B. Every other catalogue family does.
-Each family sets this in the catalogue (`allowsSensitiveTools`; missing means
-off), and imported GGUFs never may. With any other model the card says **read
+A model that makes mistakes with tools shouldn't change files, because people tend
+to approve what they're shown. So each catalogue family says whether it may
+(`allowsSensitiveTools`; missing means off), by how it did when measured. All three
+of today's models may; see [the results](Local-Model-Selection.md#how-the-three-models-did).
+Imported GGUFs never may, nor may Qwen3.5 2B and 4B and Gemma 4 E4B, which left the
+catalogue without being measured. With a model that may not, the card says **read
 only** with the reason, "File edits and sending messages are off with ‹model›.
 Use Cloud or a larger model to turn them on.", and **Switch to Cloud** goes
 through the Codex consent. Edits already made keep their Review and Undo. When
@@ -71,7 +72,8 @@ install finishing), a short note over the composer says so; see
 
 Without a local model, Local and Auto ask you to choose one or to use Codex.
 Local File Mode also needs the small `llama-server` runtime: install it from
-**Settings → On this Mac → Files → Local file tools → Install · 11 MB**.
+**Settings → On this Mac → Files → Local file tools → Install · 13 MB**.
+File tools from an earlier version of Enigma keep working until then.
 If a compatible runtime is already on this Mac, for example from an installed
 vision model, Enigma uses it instead. The download contains only the runtime and
 sends none of your files.

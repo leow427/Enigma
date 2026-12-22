@@ -25,8 +25,8 @@ struct LocalModel: Codable, Sendable, Equatable, Identifiable {
   }
 }
 
-/// F27: small local models make mistakes with tools, and people tend to approve what they're shown,
-/// so only catalogue families reviewed for it may change files or send messages. Imports never may.
+/// F27: local models make mistakes with tools, and people tend to approve what they're shown, so
+/// only catalogue families measured for it may change files or send messages. Imports never may.
 enum SensitiveTools {
   static let off = "File edits and sending messages are off"
   static let backOn = "File edits and sending messages are back on."
@@ -39,9 +39,11 @@ enum SensitiveTools {
 extension LocalModel {
   var allowsSensitiveTools: Bool {
     guard let descriptor = catalogDescriptor else { return false }
-    // An install saved before F27 has no value; its family's current catalogue entry decides.
-    return descriptor.allowsSensitiveTools
-      ?? BundledLocalModels.models.first { $0.id == descriptor.id }?.allowsSensitiveTools ?? false
+    // The current review of its package decides, not the one it was installed under. One that left the
+    // catalogue goes by its own record, or if saved before F27, by the review it left with.
+    return BundledLocalModels.models.first { $0.id == descriptor.id }?.allowsSensitiveTools
+      ?? descriptor.allowsSensitiveTools
+      ?? BundledLocalModels.retired(descriptor)?.allowsSensitiveTools ?? false
   }
 }
 

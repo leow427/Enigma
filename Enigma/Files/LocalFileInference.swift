@@ -1,14 +1,16 @@
 import Foundation
 
 enum LocalFileRuntime {
-  static func executable(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+  static func executable(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment,
+                         tools: URL = LocalFileRuntimeSetup.directory) -> URL? {
     let system = TestHost.isIsolated ? [] : ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
-    // One Enigma installed comes first: Homebrew's may be any version.
-    return first(own(model, environment)) ?? first(ofInstalledModels()) ?? first(system)
+    // One Enigma installed comes first, even an older one: Homebrew's may be any version.
+    return first(own(model, environment)) ?? first(ofInstalledModels())
+      ?? first(LocalFileRuntimeSetup.olderExecutables(in: tools)) ?? first(system)
   }
 
-  /// Whether a server Enigma installed can run it. One from Homebrew may be any version, so
-  /// Settings still offers Enigma's own.
+  /// Whether today's server, or the one an installed model came with, can run it. One from Homebrew may
+  /// be any version, so Settings still offers Enigma's own, as it does over older file tools.
   static func hasOwnRuntime(for model: LocalModel, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
     (first(own(model, environment)) ?? first(ofInstalledModels())) != nil
   }

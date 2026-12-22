@@ -92,10 +92,10 @@ final class FileAgentTests: XCTestCase {
   func testProductionLocalAccessFollowsTheModelReview() throws {
     XCTAssertNil(model.catalogDescriptor)
     XCTAssertEqual(LocalFileCapabilities.production.access(for: model), .readOnly, "Imported models never edit")
-    let small = try XCTUnwrap(BundledLocalModels.models.first { $0.familyID == "Qwen3.5 4B" })
+    let small = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Qwen3.5 4B" })
     XCTAssertEqual(LocalFileCapabilities.production.access(for: LocalModel(id: small.id, displayName: small.displayName,
       fileURL: model.fileURL, catalogDescriptor: small)), .readOnly)
-    let large = try XCTUnwrap(BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+    let large = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
     let access = LocalFileCapabilities.production.access(for: LocalModel(id: large.id, displayName: large.displayName,
       fileURL: model.fileURL, catalogDescriptor: large))
     XCTAssertEqual(access, .readWrite)

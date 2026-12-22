@@ -512,14 +512,15 @@ final class EnigmaWelcomeTests: XCTestCase {
     }
   }
 
-  /// F27 (was F6): setup's model step points a Mac that only runs small models at the cloud.
+  /// F27 (was F6): the smallest Mac's model can act too, so setup doesn't send it to the cloud.
   @MainActor
-  func testTheModelStepPointsSmallModelMacsAtTheCloud() async throws {
+  func testTheModelStepPointsNoMacAtTheCloud() async throws {
     let small = try await Fixture(test: self, memory: 8)
     small.setup.replay()
     small.setup.step = .models
     let host = Host(small, test: self)
-    try await waitForUI("the cloud note", in: host.view) { small.setup.hasCheckedMac && host.shows("Small model cloud note") }
+    try await waitForUI("the 8 GB choices", in: host.view) { small.setup.hasCheckedMac && host.shows("Install model") }
+    XCTAssertFalse(host.shows("Small model cloud note"))
     let large = try await Fixture(test: self)
     large.setup.replay()
     large.setup.step = .models

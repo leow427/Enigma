@@ -10,7 +10,7 @@ import XCTest
 final class LocalVisionTests: XCTestCase {
   func testOnlyAdoptedServersInEnigmasFolderAreOrphans() {
     let root = "/Users/a/Library/Application Support/AI Spotlight"
-    let server = root + "/Models/vision-runtime-1/llama-b11734/llama-server"
+    let server = root + "/Models/vision-runtime-1/llama-prism-b12387-38ae4ab/llama-server"
     XCTAssertTrue(OrphanedServers.isOrphan(path: server, parent: 1, root: root))
     // A live Enigma's server, the user's own Homebrew server, a look-alike folder, another binary.
     XCTAssertFalse(OrphanedServers.isOrphan(path: server, parent: 4242, root: root))
@@ -153,7 +153,7 @@ final class LocalVisionTests: XCTestCase {
                                              accepted: "", hardware: hardware)
       })
     var input = try fixture(in: directory)
-    input.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "qwen3.5-2b-q4_k_m" })
+    input.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "qwen3.5-2b-q4_k_m" })
     let installed = try store.install(input)
     XCTAssertEqual(installed.contextWindow, 32_768, "Automatic on a 64 GB Mac")
     XCTAssertEqual(store.installedModel(), installed)
@@ -172,11 +172,11 @@ final class LocalVisionTests: XCTestCase {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     var model = try fixture(in: directory)
-    model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     var args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--ubatch-size")) + 1], "1024")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "1024")
-    model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "qwen3.5-4b-q5_k_m" })
+    model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "qwen3.5-4b-q5_k_m" })
     args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "4096")
     XCTAssertFalse(args.contains("--ubatch-size"))
@@ -188,7 +188,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var model = try fixture(in: directory)
     // Gemma 4 12B installed by 0.10.x with llama.cpp b10797, which has no image-batch cap.
-    let current = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
     json["runtimeBuild"] = 10797
     json["minimumLlamaBuild"] = 10797
@@ -205,10 +205,10 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--alias", "--ctx-size", "--parallel",
       "--offline", "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "--reasoning-budget", "--fit",
-      "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints"]
-    for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] {
+      "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints", "--cache-type-k", "--cache-type-v", "--spec-type"]
+    for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] + LocalModelManifest.bundled.models.map(\.id) {
       var model = try fixture(in: directory)
-      model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
+      model.catalogDescriptor = try XCTUnwrap((LocalModelManifest.bundled.models + WiderCatalogue.models).first { $0.id == id })
       let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
       XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2", id)
       for (index, argument) in args.enumerated() where argument.hasPrefix("-") {
@@ -217,6 +217,43 @@ final class LocalVisionTests: XCTestCase {
       }
       for removed in ["--mmap", "--no-mmap", "--mlock", "-dio"] { XCTAssertFalse(args.contains(removed)) }
     }
+  }
+
+  /// The smaller cache and drafting from the chat's own text: only on what was measured with them.
+  func testOnlyBonsaiPackagesUseTheSmallerCacheAndDrafting() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let lean = ["--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--spec-type", "ngram-simple"]
+    var model = try fixture(in: directory)
+    for package in LocalModelManifest.bundled.models {
+      model.catalogDescriptor = package
+      XCTAssertEqual(Array(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").suffix(6)), lean, package.id)
+    }
+    // Installed ones too, unless their runtime is from before the options.
+    let old = try XCTUnwrap(WiderCatalogue.bonsai2Small.first?.descriptors.first)
+    model.catalogDescriptor = WiderCatalogue.installed(old)
+    XCTAssertEqual(Array(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").suffix(6)), lean)
+    model.catalogDescriptor = WiderCatalogue.installed(old, build: 10_797)
+    XCTAssertFalse(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").contains("--spec-type"))
+    model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    XCTAssertFalse(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").contains("--spec-type"))
+  }
+
+  /// An imported model's file tools go on working after an update of Enigma that wants newer ones.
+  func testOlderFileToolsWorkUntilReplaced() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let imported = LocalModel(id: "import:m", displayName: "Mine", fileURL: directory.appending(path: "m.gguf"))
+    let tools = directory.appending(path: "File Tools"), server = tools.appending(path: "llama-b11734/llama-server")
+    XCTAssertNil(LocalFileRuntime.executable(for: imported, environment: [:], tools: tools))
+    try FileManager.default.createDirectory(at: server.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\n".utf8).write(to: server)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)
+    XCTAssertEqual(LocalFileRuntime.executable(for: imported, environment: [:], tools: tools)?.path, server.path)
+    XCTAssertFalse(LocalFileRuntime.hasOwnRuntime(for: imported, environment: [:]), "Settings still offers Install")
+    let current = ["AI_SPOTLIGHT_LLAMA_SERVER_PATH": "/bin/echo"]
+    XCTAssertEqual(LocalFileRuntime.executable(for: imported, environment: current, tools: tools)?.path, "/bin/echo",
+                   "The older one is only for when there is no other")
   }
 
   /// Text models reach the server by another list of arguments.
@@ -256,15 +293,16 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testBundledVisionPackagesPinMatchingPairsAndOfficialRuntime() throws {
-    XCTAssertEqual(LocalVisionModelDescriptor.bundled.count, 48)
+    XCTAssertEqual(LocalVisionModelDescriptor.bundled.count, 3)
     for model in LocalVisionModelDescriptor.bundled {
       try model.validate()
       XCTAssertEqual(Array(model.model.url.pathComponents.prefix(5)), Array(model.projector.url.pathComponents.prefix(5)))
       XCTAssertGreaterThan(model.downloadByteCount, model.model.expectedByteCount + model.projector.expectedByteCount)
     }
     try LocalVisionRuntime.bundled.validate()
-    XCTAssertTrue(LocalVisionRuntime.bundled.archive.url.path.contains("b11734"))
-    XCTAssertEqual(LocalVisionRuntime.directoryName, "llama-b11734")
+    XCTAssertTrue(LocalVisionRuntime.bundled.archive.url.absoluteString.hasPrefix(
+      "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-macos-"))
+    XCTAssertEqual(LocalVisionRuntime.directoryName, "llama-prism-b12387-38ae4ab")
     let input = LocalVisionModelDescriptor.bundled[0]
     let mismatched = LocalVisionModelDescriptor(id: input.id, displayName: input.displayName, summary: input.summary,
       model: input.model, projector: try XCTUnwrap(LocalVisionModelDescriptor.bundled.first { $0.projector != input.projector }).projector,
@@ -301,7 +339,7 @@ final class LocalVisionTests: XCTestCase {
     let library = directory.appending(path: "library")
     let store = LocalModelInstallationStore(modelsDirectory: library)
     let source = try fixture(in: directory)
-    let descriptor = try XCTUnwrap(LocalVisionModelDescriptor.bundled.first { $0.id == "qwen3.5-4b-q5_k_m" })
+    let descriptor = try XCTUnwrap(WiderCatalogue.models.compactMap(\.visionDescriptor).first { $0.id == "qwen3.5-4b-q5_k_m" })
     let legacy = LocalModel(id: descriptor.id, displayName: "SmolVLM 2.2B", fileURL: source.fileURL,
       visionConfiguration: source.visionConfiguration)
     let original = try store.install(legacy)
@@ -1208,7 +1246,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     for (id, tokens) in [("gemma-4-12b-q5_k_m", 1_024), ("qwen3.5-4b-q5_k_m", 4_096)] {
       var model = try fixture(in: directory)
-      model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
+      model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == id })
       XCTAssertEqual(LlamaServerVisionEngine.imageTokens(for: model), tokens, id)
       let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
       let messages = [ChatMessage(role: .user, content: "What is this?")]
@@ -1486,7 +1524,9 @@ final class LocalVisionTests: XCTestCase {
     let archive = directory.appending(path: "runtime.tar.gz")
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-    process.arguments = ["-czf", archive.path, "-C", directory.path, LocalVisionRuntime.directoryName]
+    // PrismML's archives list the folder they were made in as "./", so this one does too.
+    process.arguments = ["-czf", archive.path, "-C", directory.path, "--no-recursion", "./",
+                         LocalVisionRuntime.directoryName, LocalVisionRuntime.directoryName + "/llama-server"]
     try process.run()
     process.waitUntilExit()
     XCTAssertEqual(process.terminationStatus, 0)

@@ -66,7 +66,7 @@ enum LocalContextWindowChoice {
     descriptor.trainedContextLength
       ?? BundledLocalModels.models.first { $0.id == descriptor.id && $0.checksumSHA256 == descriptor.checksumSHA256 }?
         .trainedContextLength
-      ?? 8_192
+      ?? BundledLocalModels.retired(descriptor)?.trainedContextLength ?? 8_192
   }
 
   /// The memory estimate at `size`, from the package's profile; nil without one.
@@ -94,8 +94,9 @@ enum LocalContextWindowChoice {
   static func size(for preference: LocalContextWindowPreference, descriptor: LocalModelDescriptor,
                    hardware: LocalHardwareProfile) -> Int? {
     guard let size = preference.fixedSize else { return automatic(for: descriptor, hardware: hardware) }
-    // 4K is too small for a screenshot's image tokens, so vision packages don't offer it.
-    guard size >= sizes[0] ? size <= trainedMaximum(descriptor) : !descriptor.supportsVision else { return nil }
+    // 4K is too small for a screenshot's image tokens, so packages with a projector don't offer it,
+    // on any runtime.
+    guard size >= sizes[0] ? size <= trainedMaximum(descriptor) : descriptor.projector == nil else { return nil }
     if let memory = memory(descriptor, size: size), memory > hardware.inferenceMemoryBudget { return nil }
     return size
   }

@@ -27,8 +27,10 @@ from the catalogue.
   decides this in `mtmd_decode_use_non_causal` (`tools/mtmd/mtmd.cpp`) from
   the projector type, which the add-model script prints: in b11734 every
   Gemma 4 projector is non-causal except E2B's and E4B's.
-- A family that needs a newer llama.cpp bumps `LocalVisionRuntime` (build,
-  directory name, archive URLs, sizes and SHA-256) in the same release. Check
+- That build is PrismML's fork of llama.cpp, because llama.cpp's own has no
+  Metal kernels for the `PTQ1_0` files. A family that needs a newer one bumps
+  `LocalVisionRuntime` (build, release name, archive sizes and SHA-256, from the
+  fork's [releases](https://github.com/PrismML-Eng/llama.cpp/releases)) in the same release. Check
   that every launch argument still exists in the new build's
   `common/arg.cpp`.
 
@@ -110,7 +112,7 @@ It prints the largest tensor and `context_length`, `block_count`, `attention.hea
 - Use the Artificial Analysis Intelligence Index, checked against MMMU-Pro
   for vision, and write the source and date in a comment beside the score.
 - A compressed build of a catalogued model with no index listing (such as
-  PrismML's ternary Bonsai 2) scores its base's score times the publisher's
+  PrismML's ternary Bonsai) scores its base's score times the publisher's
   measured vision retention against the base, and the comment says these are
   vendor figures. Give its quantization a factor of 1 so the loss isn't
   counted twice.
@@ -118,9 +120,11 @@ It prints the largest tensor and `context_length`, `block_count`, `attention.hea
 - Within one model line, a larger model of the same generation never scores
   below a smaller one; correct the score and say so in the comment.
 
-- Set `allowsSensitiveTools` (F27): `false` only for a family of about 4B or
-  under (such as Qwen3.5 4B or Gemma 4 E4B), `true` otherwise. The script
-  prints `false`; `LocalModelCatalogueTests` lists the blocked families.
+- Set `allowsSensitiveTools` (F27) from a measurement, not from the size: `true`
+  for a family that does about as well as today's three on the tool, send and file
+  prompts, and whose planted-instruction results are no worse. The script prints `false`,
+  which is right for a family nobody has measured. See
+  [How the three models did](Local-Model-Selection.md#how-the-three-models-did).
 
 ## 6. Test
 

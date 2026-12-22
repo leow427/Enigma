@@ -647,9 +647,9 @@ final class ChatReturnTests: XCTestCase {
 // F32 CP4: which function a send calls on flagged and unflagged routes.
 extension ComposerSubmissionTests {
   private static let flagged = LocalModel(id: "gemma", displayName: "Gemma", fileURL: URL(fileURLWithPath: "/tmp/gemma.gguf"),
-    catalogDescriptor: BundledLocalModels.models.first { $0.inferenceProfile == .gemma4_12B })
+    catalogDescriptor: WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B })
   private static let unflagged = LocalModel(id: "qwen", displayName: "Qwen", fileURL: URL(fileURLWithPath: "/tmp/qwen.gguf"),
-    catalogDescriptor: BundledLocalModels.models.first { $0.inferenceProfile == .qwen35_2B })
+    catalogDescriptor: WiderCatalogue.models.first { $0.inferenceProfile == .qwen35_2B })
 
   private func nativeRoute(_ submission: ComposerSubmission, mode: ChatMode, enabled: Bool = true,
                            local: LocalModel? = flagged, provider: CloudProviderID = .anthropic,
@@ -719,9 +719,9 @@ extension ComposerSubmissionTests {
 final class SendPlannerTests: XCTestCase {
   /// Chooses its own tools, so chat goes through `submitNative`.
   private static let flagged = LocalModel(id: "gemma", displayName: "Gemma", fileURL: URL(fileURLWithPath: "/tmp/gemma.gguf"),
-    catalogDescriptor: BundledLocalModels.models.first { $0.inferenceProfile == .gemma4_12B })
+    catalogDescriptor: WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B })
   private static let unflagged = LocalModel(id: "qwen", displayName: "Qwen", fileURL: URL(fileURLWithPath: "/tmp/qwen.gguf"),
-    catalogDescriptor: BundledLocalModels.models.first { $0.inferenceProfile == .qwen35_2B })
+    catalogDescriptor: WiderCatalogue.models.first { $0.inferenceProfile == .qwen35_2B })
   private static let seeing = LocalModel(id: "sees", displayName: "Sees", fileURL: URL(fileURLWithPath: "/tmp/sees.gguf"),
     visionConfiguration: LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
                                                   serverExecutableURL: URL(fileURLWithPath: "/tmp/llama-server")))

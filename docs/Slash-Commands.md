@@ -102,8 +102,8 @@ their own.)
 
 ## Models that choose their own tools
 
-Some models call tools well enough to decide for themselves: local models of
-about 9B parameters and up, both mixture-of-experts models, and the cloud models.
+Some models call tools well enough to decide for themselves: all three local
+models in the catalogue, and the cloud models.
 Each has a **native tools** flag; see
 [Local models](Local-Model-Selection.md#native-tools) for the list. On a flagged
 route, every message offers the model the tools that apply:
@@ -149,7 +149,7 @@ today's screen path with no tools. The conflicts in
 
 ## Recognized commands
 
-This section applies to models without native tools, such as Qwen3.5 2B; a
+This section applies to models without native tools, such as an imported GGUF; a
 flagged model chooses its own tools instead. With **Recognize commands from your
 wording** on (it's off until you turn it on, see [The setting](#the-setting)),
 Enigma reads the wording of the message you're

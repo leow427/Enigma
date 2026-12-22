@@ -116,7 +116,7 @@ final class LocalModelEstimateTests: XCTestCase {
       } else if profile == .qwen38_27B {
         XCTAssertEqual(profile.quantizations, ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "IQ3_S", "IQ3_XXS"])
       } else if profile.rawValue.hasPrefix("bonsai2") {
-        XCTAssertEqual(profile.quantizations, ["Q2_0"], profile.rawValue)
+        XCTAssertEqual(profile.quantizations, ["Q2_0", "PTQ1_0"], profile.rawValue)
       } else if profile == .qwen35_9B || profile == .qwen36_35BA3B {
         XCTAssertEqual(profile.quantizations, ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "Q3_K_M", "IQ3_XXS"],
                        profile.rawValue)
@@ -147,7 +147,7 @@ final class LocalModelEstimateTests: XCTestCase {
   }
 
   private func package(_ id: String) throws -> LocalModelDescriptor {
-    try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id }, id)
+    try XCTUnwrap(WiderCatalogue.models.first { $0.id == id }, id)
   }
 
   private func record(id: String, architecture: String, bytes: Int64, parameters: Double, speed: Double,
@@ -199,8 +199,42 @@ final class LocalModelEstimateTests: XCTestCase {
     XCTAssertEqual(try estimate("qwen3.5-4b-q8_0", [bonsai]).speed, try estimate("qwen3.5-4b-q8_0").speed)
     XCTAssertEqual(try estimate("qwen3.5-4b-q8_0", [bonsai, twelveQAT]).speed, 51.61, accuracy: 0.01)
     XCTAssertEqual(try estimate("bonsai-2-4b-q2_0", [twelveQAT]).speed, try estimate("bonsai-2-4b-q2_0").speed)
-    XCTAssertEqual(try estimate("bonsai-2-9b-q2_0", [bonsai, twelveQAT]).speed,
-                   110 * 1_212_103_520 / 2_556_640_128, accuracy: 0.01)
+    XCTAssertEqual(try estimate("bonsai-2-9b-q2_0", [bonsai, twelveQAT]).speed, 110 * (4.66 / 2.0) * (2.6 / 9.65),
+                   accuracy: 0.01)
+    // The smaller file holds the same weights, so a check of the larger one carries over as it is.
+    let smaller = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == bonsai.modelID })
+    XCTAssertEqual(LocalModelSelector.estimate(smaller, hardware: ownersMac, calibration: [bonsai]).speed, 110, accuracy: 0.01)
+  }
+
+  /// Measured 2026-12-22 on this Mac with ordinary answers: 115, 72 and 28 tokens per second. The 27B's
+  /// estimate is held to 23 on purpose (`ternaryPace`).
+  func testTernaryStartingEstimatesAreNearTheMeasuredSpeeds() throws {
+    for (model, measured) in zip(LocalModelManifest.bundled.models, [115.0, 72, 23]) {
+      let speed = LocalModelSelector.estimate(model, hardware: ownersMac, calibration: []).speed
+      XCTAssertEqual(speed, measured, accuracy: measured * 0.02, model.id)
+    }
+  }
+
+  /// A 24 GB Mac at 100 GB/s is offered the 9B and one at 120 GB/s the 27B, and checking a model that
+  /// runs as expected doesn't change that.
+  func testAnExpectedCheckKeepsEveryPick() throws {
+    for (bandwidth, recommended) in [(100 * 0.87, "Bonsai 2 9B"), (120 * 0.87, "Bonsai 2.5 27B")] {
+      var mac = ownersMac
+      mac.measuredBandwidth = bandwidth
+      func starting(_ model: LocalModelDescriptor) -> Double {
+        LocalModelSelector.estimate(model, hardware: mac, calibration: []).speed
+      }
+      for checked in LocalModelManifest.bundled.models {
+        let run = record(id: checked.id, architecture: checked.architecture, bytes: checked.expectedByteCount,
+                         parameters: checked.parameterBillions, speed: starting(checked), prompt: 100,
+                         build: LocalVisionRuntime.build, recordedAt: .now - 60, checksum: checked.checksumSHA256)
+        let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac, measurements: [run])
+        XCTAssertEqual(recs.recommended?.model.displayName, recommended, "\(checked.id) at \(bandwidth)")
+        for assessment in recs.assessments {
+          XCTAssertEqual(assessment.tokensPerSecond, starting(assessment.model), accuracy: 0.001, assessment.id)
+        }
+      }
+    }
   }
 
   func testMeasuredRunCalibratesEveryDenseModelWithoutACap() throws {
@@ -309,7 +343,7 @@ final class LocalContextWindowTests: XCTestCase {
   }
 
   private func package(_ id: String) throws -> LocalModelDescriptor {
-    try XCTUnwrap(BundledLocalModels.models.first { $0.id == id }, id)
+    try XCTUnwrap(WiderCatalogue.models.first { $0.id == id }, id)
   }
 
   private func installed(_ descriptor: LocalModelDescriptor) -> LocalModel {
@@ -329,7 +363,7 @@ final class LocalContextWindowTests: XCTestCase {
     XCTAssertEqual(LocalContextWindowChoice.automatic(for: large, hardware: mac(36)), 8_192)
     XCTAssertEqual(LocalContextWindowChoice.automatic(for: large, hardware: mac(64)), 32_768)
     // A larger window never makes a model uncomfortable.
-    for descriptor in BundledLocalModels.models {
+    for descriptor in WiderCatalogue.models {
       for gib: Int64 in [8, 16, 24, 36, 64] {
         let hardware = mac(gib)
         let size = LocalContextWindowChoice.automatic(for: descriptor, hardware: hardware)
@@ -360,7 +394,7 @@ final class LocalContextWindowTests: XCTestCase {
   }
 
   func testAutomaticNeverBelow8KForCatalogueModels() throws {
-    for descriptor in BundledLocalModels.models {
+    for descriptor in WiderCatalogue.models {
       XCTAssertGreaterThanOrEqual(LocalContextWindowChoice.automatic(for: descriptor, hardware: mac(8)), 8_192, descriptor.id)
     }
     // Over the comfortable line even at 8K, it stays at 8K.
@@ -395,6 +429,8 @@ final class LocalContextWindowTests: XCTestCase {
   func testSmallerIsOnlyForTextPackages() throws {
     var model = try package("qwen3.5-2b-q4_k_m")
     XCTAssertNil(LocalContextWindowChoice.size(for: .smaller, model: installed(model), hardware: mac(64)))
+    XCTAssertNil(LocalContextWindowChoice.size(for: .smaller, model: installed(WiderCatalogue.installed(model)), hardware: mac(64)),
+                 "An older runtime's image package takes images too")
     model.projector = nil
     XCTAssertEqual(LocalContextWindowChoice.size(for: .smaller, model: installed(model), hardware: mac(64)), 4_096)
   }

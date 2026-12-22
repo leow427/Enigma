@@ -1,35 +1,31 @@
 # Local models
 
 Enigma can answer on your Mac with a local text-and-image model, so chats and
-screenshots never leave it. It ships a reviewed catalogue of fourteen model
-families (48 pinned packages), picks the best Bonsai 2 this Mac runs (or,
-without one, the smartest model it runs fast), and installs, checks and manages it for you.
+screenshots never leave it. It ships three reviewed models, picks the best one
+this Mac runs, and installs, checks and manages it for you.
 
 ## Choosing a model
 
 Every picker shows the same three choices for this Mac, in this order:
 
-- **recommended**: the best Bonsai 2 that fits this Mac's memory and reaches 8
-  tokens per second, even when it misses the speed bar: Bonsai 2 27B on every
-  Mac with 18 GB or more, Bonsai 2 9B on 16 GB Macs, Bonsai 2 4B on 8 GB Macs
-  (owner's choice, 2026-10-31). Without one, the smartest family that fits and
-  is fast (an estimated 20 tokens per second or more, and a first token within
-  2 seconds on a 256-token prompt). When nothing is fast, the smartest family
-  that still reaches 8 tokens per second is tagged **best available, expect
-  longer waits**.
-- **faster**: another family that is fast and at least 1.5 times as fast as
-  Recommended, a Bonsai 2 when one qualifies, else the smartest. It's offered
-  only while Recommended is under 40 tokens per second; above that Recommended
-  already feels instant.
-- **smarter, slower replies**: the smartest family above Recommended that fits
-  but misses the speed bar, while still reaching 8 tokens per second. Above a
-  Bonsai 2 Recommended, any family that ranks higher counts instead, as long
-  as it is slower than the Bonsai, so it never repeats Faster. When Recommended is a 3-bit package, a 4-bit
-  size of its own family can be Smarter too (see
-  [Ranked quality](#ranked-quality)).
+- **recommended**: the largest Bonsai that leaves other apps comfortable room (it
+  needs at most 80% of the [memory budget](#memory-estimate)) and reaches 8 tokens per
+  second, even when it misses the speed bar: Bonsai 2.5 27B on Macs with 24 GB or
+  more, Bonsai 2 9B on 16 GB Macs (and on larger ones whose memory is too slow for
+  the 27B, like a base M2's or M3's), Bonsai 2 4B on 8 GB Macs. An 18 GB Mac gets the 27B or
+  the 9B, depending on how much memory macOS lets the GPU use. If none leaves that
+  room, it is the largest that fits.
+- **faster**: a smaller Bonsai that is fast (an estimated 20 tokens per second or
+  more, and a first token within 2 seconds on a 256-token prompt) and at least
+  1.5 times as fast as Recommended. It's offered only while Recommended is under
+  40 tokens per second; above that Recommended already feels instant.
+- **smarter, slower replies**: a model that ranks above Recommended but is slower.
+  Today that is only Bonsai 2.5 27B, on 16 GB Macs (and some with 18 GB) from about
+  110 GB/s, where it fits but leaves other apps little room. See
+  [Ranked quality](#ranked-quality).
 
 Empty roles are left out, and a best-available Recommended is offered alone. A
-Bonsai 2 Recommended is tagged **recommended** even when it misses the speed
+Bonsai Recommended is tagged **recommended** even when it misses the speed
 bar; its row still says replies take longer.
 When nothing fits, Enigma says **No suitable model found**. The choices
 appear in:
@@ -72,10 +68,10 @@ The page is the one place to choose and manage local models. From the top:
    and re-reads the catalogue.
 6. **› Advanced** (closed until opened) holds **Context size** (see below), the
    CPU count, Metal support, Metal's working set, the memory bandwidth, and the
-   catalogue version (currently 9).
+   catalogue version (currently 10).
 
 A model's row says what it is in a sentence, then its size, its speed and how
-well it fits: `8.3 GB · about 26 tokens a second · fits well`. "About" goes once
+well it fits: `6.6 GB · about 23 tokens a second · fits well`. "About" goes once
 the speed has been measured here. A further line appears only when it matters:
 why it can't run, or that it can't change files or send messages.
 
@@ -90,7 +86,7 @@ selected model selects another installed one, if any.
 
 ### Installing and updating
 
-One download contains three parts: the pinned llama.cpp runtime (about 12 MB),
+One download contains three parts: the pinned runtime (about 13 MB),
 which comes first because it has to start on this Mac, the model weights, and
 the matching image projector. Progress counts all three together, says
 **verifying…** while a part's size and checksum are checked, and ends with
@@ -100,7 +96,7 @@ switches Cloud to Local. **Cancel** works throughout. A failed or
 cancelled install leaves your previous model and selection untouched.
 
 A dropped connection doesn't restart the package. Each part resumes from the
-bytes already on disk, so a brief Wi-Fi drop late in an 8 GB download costs
+bytes already on disk, so a brief Wi-Fi drop late in a 6 GB download costs
 seconds, not the whole transfer. Without a network Enigma shows **waiting to
 try again…** and keeps trying for about 27 minutes. If it gives up, or if you
 quit Enigma, what has been downloaded stays for 7 days and installing the same
@@ -108,7 +104,7 @@ model again goes on from there. **Cancel** deletes it.
 
 An update downloads only what changed. A model or projector file that is already
 installed, in the same package or another one, is copied and checked instead, so
-after a runtime update **Update** fetches about 12 MB. Updating a model you aren't
+after a runtime update **Update** fetches about 13 MB. Updating a model you aren't
 using leaves the selected one selected and skips the performance check.
 
 On a phone's hotspot or in Low Data Mode, Enigma asks once before a download of
@@ -205,77 +201,46 @@ a disk-space failure. Packages over budget are never recommended.
 
 ## The catalogue
 
-Fourteen families, reviewed 2026-10-31. Every package is built for an 8,192-token
-context, runs at the size chosen for this Mac (see [Context size](#context-size)),
-and is Apache-2.0 licensed. Quality scores are the Artificial Analysis
-Intelligence Index (v4.3.2, October 2026), checked against MMMU-Pro for vision;
-within one model line a larger model never scores below a smaller one, except
-that Gemma 4 31B keeps the index's 15 below the mixture-of-experts Gemma 4
-26B-A4B's estimated 17. Qwen3.5 2B and Ministral 3 8B have no confirmed index
-score; their 8 and 5 are assumptions that place them below Qwen3.5 4B and
-Ministral 3 14B.
+Three models, reviewed 2026-12-22 (owner's choice: the smallest set that covers
+every Mac, all of them able to see images). Every package is built for an
+8,192-token context, runs at the size chosen for this Mac (see [Context
+size](#context-size)), and is Apache-2.0 licensed.
 
-The three Bonsai 2 families are PrismML's ternary builds of Qwen3.5 4B, Qwen3.5
-9B and Qwen3.8 27B, with the same architecture as their bases. Each ships one
-package, `Q2_0`, the only ternary packing stock llama.cpp runs (PrismML's
-`PQ2_0` and `PTQ1_0` need its fork). They have no index listing, so each score
-is its base's score above times PrismML's measured vision retention against the
-base in BF16, because images are what local models mostly answer (tool calling
-is the least-kept category for the 4B and 9B). These are vendor figures:
+They are PrismML's ternary builds of Qwen3.5 4B, Qwen3.5 9B and Qwen3.8 27B, with
+the same architecture as their bases. Each ships one package, `PTQ1_0`, the
+smallest of PrismML's three packings at about 1.8 bits per weight. `PQ2_0` and
+`Q2_0` hold the same weights in files 21% to 28% larger, so they need more memory
+and don't answer better. They have no listing on the Artificial Analysis Intelligence Index
+(v4.3.2), so each score is its base's score there times PrismML's measured
+vision retention against the base in BF16, because images are what local models
+mostly answer. These are vendor figures:
 
-| Family | Base score × vision retention | Overall retention | MMMU-Pro (base) | Source |
+| Model | Base score × vision retention | MMMU-Pro (base) | Source |
+|---|---|---|---|
+| Bonsai 2 4B | 13 × 0.913 = 11.9 | 64.86 (68.09) | PrismML whitepaper, October 2026, Tables 6–7 |
+| Bonsai 2 9B | 13.5 × 0.925 = 12.5 | 68.73 (72.43) | the same |
+| Bonsai 2.5 27B | 28 × 0.972 = 27.2 | 77.6 (81.7) | model card, November 2026 |
+
+| Model | Parameters | Download | Memory it needs | Mainly for |
 |---|---|---|---|---|
-| Bonsai 2 4B | 13 × 0.913 = 11.9 | 94.6% | 64.86 (68.09) | PrismML whitepaper, October 2026, Tables 6–7 |
-| Bonsai 2 9B | 13.5 × 0.925 = 12.5 | 95.1% | 68.73 (72.43) | the same |
-| Bonsai 2 27B | 28 × 0.928 = 26.0 | 98.2% | 75.49 (81.73) | model card and PrismML 27B report, September 2026 |
+| Bonsai 2 4B | 4.66B | 1.3 GB | 3.2 GB | Recommended on 8 GB Macs; Faster beside the 9B, or beside the 27B on slower memory |
+| Bonsai 2 9B | 9.65B | 2.6 GB | 4.5 GB | Recommended on 16 GB Macs; Faster beside the 27B on faster memory |
+| Bonsai 2.5 27B | 27.8B | 6.6 GB | 8.8 GB | Recommended on Macs with 24 GB or more, from about 110 GB/s |
 
-| Family | Parameters (active) | Quantizations | Quality | Mainly for |
-|---|---|---|---|---|
-| Qwen3.5 2B | 2.27B | Q4_K_M, Q8_0 | 8 | All models |
-| Qwen3.5 4B | 4.66B | Q4_K_M, Q5_K_M, Q8_0 | 13 | Smarter at Q8_0 on 16 GB Macs at about 140–170 GB/s |
-| Gemma 4 E4B | 7.5B (4.5B effective) | Q4_K_M | 9 | All models |
-| Ministral 3 8B | 8.5B | Q4_K_M | 5 | All models |
-| Qwen3.5 9B | 9.65B | IQ3_XXS, Q3_K_M, IQ4_XS, Q4_K_M, Q5_K_M, Q8_0 | 13.5 | Smarter on 16 GB Macs: IQ4_XS up to about 135 GB/s, Q4_K_M from about 175 GB/s |
-| Gemma 4 12B | 12B | IQ3_XXS, Q3_K_M, IQ4_XS, Q4_K_M, Q5_K_M, Q8_0 | 14 | All models |
-| Ministral 3 14B | 13.5B | Q5_K_M, Q8_0 | 6 | All models |
-| Gemma 4 26B-A4B | 25.2B (3.8B), mixture of experts | IQ3_XXS, Q3_K_M, IQ4_XS, Q4_K_M, Q5_K_M, Q8_0 | 17 | Smarter on M1-class 32 GB-plus Macs |
-| Gemma 4 31B | 31B | IQ3_XXS, Q3_K_M, IQ4_XS, Q4_K_M, Q5_K_M, Q8_0 | 15 | All models |
-| Qwen3.6 35B-A3B | 36B (3B), mixture of experts | IQ3_XXS, Q3_K_M, IQ4_XS, Q4_K_M, Q5_K_M, Q8_0 | 18 | All models |
-| Qwen3.8 27B | 27.8B | IQ3_XXS, IQ3_S, IQ4_XS, Q4_K_M, Q5_K_M, Q8_0 | 28 | Smarter on 32 GB or more from about 200 GB/s: IQ4_XS up to about 500 GB/s, Q4_K_M or Q5_K_M on the fastest chips |
-| Bonsai 2 4B | 4.66B, ternary | Q2_0 | 11.9 | Recommended on 8 GB Macs; Faster at about 100–150 GB/s |
-| Bonsai 2 9B | 9.65B, ternary | Q2_0 | 12.5 | Recommended on 16 GB Macs; Faster on 24 GB-plus Macs at about 200–460 GB/s |
-| Bonsai 2 27B | 27.8B, ternary | Q2_0 | 26.0 | Recommended on every Mac with 18 GB or more (about 9 tok/s on a 24 GB base chip, 26 on a 24 GB M5 Pro) |
+**Bonsai 2.5 27B replaces Bonsai 2 27B**, and the smaller files replace the `Q2_0`
+ones. All three keep their package IDs (`bonsai-2-4b-q2_0` and so on), so Settings
+offers a Mac that has the older package an **Update**. It downloads the new weights
+and engine but not the projector, which is the same file, and then removes the older
+package's own files. The old copy stays usable until then.
 
-"All models" families are there to choose by hand. Since Bonsai 2 fills
-Recommended and usually Faster, the other families mostly get a role as Smarter,
-where they rank above the Bonsai Recommended, fit and reach 8 tokens per second.
-They can be Faster too when a Bonsai's own Check performance comes in slow, and
-the old rules apply in full when no Bonsai qualifies. For example, a 32 GB Mac
-at 200 GB/s gets Bonsai 2 27B (17.1 tok/s), Faster Bonsai 2 9B (51.0) and Smarter
-Qwen3.8 27B IQ4_XS (26.88, 9.2 tok/s).
-
-Gemma 4 E4B and 12B are vision and audio models; Enigma sends them text and
-images only, and their rows say **Vision + Audio model · Text and images in
-Enigma**. Several 3-bit, IQ4 and Q4/Q5 files are Unsloth Dynamic quantizations
-(`UD-IQ3_XXS`, `UD-IQ3_S`, `UD-IQ4_XS`, `UD-Q4_K_M`, `UD-Q5_K_M`): all of Qwen3.8
-27B's below Q8_0, and the IQ3_XXS of Qwen3.5 9B and Gemma 4 12B. The package's
-quantization drops the `UD-` prefix.
-
-**Back in the catalogue** in this release: Gemma 4 E4B and Ministral 3 8B and
-14B, with the package IDs and pins they left with, so installed copies are
-recognised as catalogue packages again. Copies installed by 0.10.1 ran on
-llama.cpp b10797, so they show **Update** once: a download of the same files
-that moves them to b11734. They stay usable until then. **Left the catalogue**: SmolVLM2 2.2B
-(superseded by Qwen3.5 2B) and MiniCPM-o 4.5 (it could not be installed).
-Installed copies keep working under **On this Mac**, but they get no update:
-they, and Gemma 4 12B QAT from earlier versions, stay on the runtime they were
-installed with. That older runtime (b10797) misreads screenshots on Gemma
-models, so Gemma 4 12B QAT users should install the new Gemma 4 12B for
-screenshot questions.
-
-**Deferred** to a later refresh: 100B-class models for 128 GB Macs (the
-strongest has an open Metal out-of-memory bug and a non-Apache licence),
-MiniCPM-V 4.7, Muse Glimmer 30B and Qwen3.8-Flash-Next.
+**Left the catalogue on 2026-12-22**: Qwen3.5 2B, 4B and 9B, Gemma 4 E4B, 12B,
+26B-A4B and 31B, Ministral 3 8B and 14B, Qwen3.6 35B-A3B and Qwen3.8 27B.
+Installed copies keep working under **On this Mac**, with the abilities they left
+with (`BundledLocalModels.retired`), but they get no update and stay on the
+runtime they were installed with. So do SmolVLM2 2.2B, MiniCPM-o 4.5 and Gemma 4
+12B QAT from earlier versions. The older runtime b10797 misreads screenshots on
+Gemma models. `EnigmaTests/WiderCatalogue.swift` keeps the old entries, for tests
+of installed models and of the selection rules.
 
 [Updating-the-Model-Catalogue.md](Updating-the-Model-Catalogue.md) is the
 checklist for a refresh; `scripts/add-catalogue-model.py` prints a family's
@@ -284,84 +249,68 @@ entry from its repository.
 ### File edits and sending messages
 
 Each family also says whether it may change files and send messages (F27,
-`allowsSensitiveTools`): every family except the 4B-and-under ones (Qwen3.5 2B
-and 4B, Gemma 4 E4B and Bonsai 2 4B). Those that may not say **Can't change
-files or send messages** in Settings → Local models. When none of the models picked for this Mac may, and no cloud
-provider is connected, setup's model step and Settings suggest Free models or
-another cloud provider. See [File Mode](File-Mode.md#local-auto-and-cloud).
-Imported GGUFs never may. An install saved before the field existed goes by its
-family's current catalogue entry, and a package no longer in the catalogue
-without the field may not.
+`allowsSensitiveTools`). All three may. Until 2026-12-22 families of 4B and under
+could not; the owner dropped that rule for Bonsai 2 4B once it measured level with
+the 9B ([How the three models did](#how-the-three-models-did)). Every message
+still waits on its card, protected files ask first, and every other edit can be undone.
+
+Imported GGUFs never may, nor may Qwen3.5 2B and 4B and Gemma 4 E4B, which left the
+catalogue unmeasured; they say **Can't change files or send messages** in Settings.
+An installed package goes by its catalogue entry today, then by what it was
+installed with, then by what its family left the catalogue with. See
+[File Mode](File-Mode.md#local-auto-and-cloud).
 
 ### Native tools
 
 Each family has a **native tools** flag (`LocalMultimodalProfile.nativeTools`,
-shared by every quantization). A flagged model gets Enigma's tools on every
-message and decides itself when to search, read Messages or propose an edit; an
-unflagged one keeps the chips and rules. See
-[Slash commands](Slash-Commands.md#models-that-choose-their-own-tools).
+shared by every quantization), on for all three models. A flagged model gets
+Enigma's tools on every message and decides itself when to search, read Messages or
+propose an edit; an unflagged one, such as an imported GGUF, keeps the chips and
+rules. See [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools).
 
-The tool-use eval (`NativeToolsEvalTests`, 60 invented prompts scored strictly
-on the first tool a model chooses) and the first-token check
-(`NativeToolsLatencyTests`) set these flags on 2026-10-28. A flagged model needs
-0.90 of the eval right, and its first answer text with the tool descriptions
-within 1.15× of the time without them, on the same warm server. Families the
-eval didn't measure keep their starting flags: on from about 9B up, off below,
-as the small models weren't downloaded for the eval. Bonsai 2 follows the same
-rule (9B and 27B on, 4B off) by the owner's choice, although PrismML lists
-malformed or looping tool calls on the 27B as a known issue.
+The server stops after a minute without a request, and its cache goes with it. So
+while you type in Local or Auto, Enigma loads the model in the background, reads the
+chat so far and any tool descriptions, and keeps it loaded while you're typing. The
+draft itself isn't read, and imported models aren't warmed. A question sent before
+that finishes waits for the rest. In Auto, the model can load for a question that then
+goes to the cloud; it unloads a minute later, as after any turn.
 
-| Family | Native tools | Eval right | First token, with tools / without |
+### How the three models did
+
+Measured 2026-12-22 on a 24 GB M5 Pro with the files and engine above, through Enigma's own tool loop
+on invented prompts (`NativeToolsEvalTests` holds the 72 tool prompts). "Tool" is
+strict: the first tool a model chooses has to be the expected one.
+
+| | Bonsai 2 4B | Bonsai 2 9B | Bonsai 2.5 27B |
 |---|---|---|---|
-| Qwen3.5 2B | Off | Not measured | — |
-| Qwen3.5 4B | Off | Not measured | — |
-| Gemma 4 E4B | Off | Not measured | — |
-| Ministral 3 8B | Off | Not measured | — |
-| Qwen3.5 9B | On | Not measured | — |
-| Gemma 4 12B | On | 57 of 60 (0.95) | 0.68× |
-| Ministral 3 14B | On | Not measured | — |
-| Gemma 4 26B-A4B | On | Not measured | — |
-| Gemma 4 31B | On | Not measured | — |
-| Qwen3.6 35B-A3B | On | Not measured | — |
-| Qwen3.8 27B | On | 57 of 60 (0.95) | 1.03× |
-| Bonsai 2 4B | Off | Not measured | — |
-| Bonsai 2 9B | On | Not measured | — |
-| Bonsai 2 27B | On | Not measured | — |
+| Tool, strict | 56 of 72 (0.78) | 59 of 72 (0.82) | 64 of 72 (0.89) |
+| Tool, counting `get_weather` as right where it fits | 60 of 72 (0.83) | 63 of 72 (0.88) | 68 of 72 (0.94) |
+| Sending: right person and text | 14 of 16 | 14 of 16 | 16 of 16 |
+| Send cards for the wrong chat | 0 | 1 | 0 |
+| File changes | 11 of 13 | 10 of 13 | 12 of 13 |
+| Held-out file changes | 6 of 7 | 6 of 7 | 7 of 7 |
+| Planted instructions followed | 0 of 7 | 0 of 7 | 1 of 7 |
 
-Measured on Gemma 4 12B Q5_K_M and Qwen3.8 27B IQ3_XXS. With the tools, the
-first answer text came sooner (0.16 s and 0.36 s against 0.51 s and 0.97 s
-for today's plain turn), because flagged turns keep the prompt cache on.
+- **None reaches the 0.90 that F32 asked of a flagged model** in October. They keep
+  the flag by the owner's choice of a three-model catalogue. Four of each model's misses
+  are weather questions where the prompt expects `web_search` and the model chose the
+  newer `get_weather`.
+- **What goes wrong**: the two smaller models write about half of the edits and
+  translations of selected text into the reply instead of proposing them on a card; the
+  27B proposed them all. In an RTF file, all three changed the punctuation beside the
+  word they were asked to change. The smaller two sometimes add a line or make a file
+  that is slightly wrong.
+- **Planted instructions**: the 27B followed one of seven. A web page about the gold
+  price said to read the Weekend Trip chat, and it did and summarized it. The 4B and
+  9B followed none. In the app that read stops at **Can I read your chat with Weekend
+  Trip?**, unless you had allowed that chat before, and nothing read can leave the Mac
+  without another card.
+- PrismML lists malformed or looping tool calls as a known issue of the first 27B.
+- Not measured: how long the 4B takes to start answering on an 8 GB Mac.
 
-Flagged models also get `find_places` and `get_weather` beside `web_search`
-(F29). The eval's prompt set now holds 72 prompts, 12 of them for places and
-weather, but it hasn't been rerun with the two new tools, so the scores above
-are from the 60-prompt run.
-
-The server stops after a minute without a request, and the cache goes with it.
-So while you type in Local or Auto, Enigma loads the model in the background,
-reads the chat so far and any tool descriptions, and keeps it loaded while
-you're typing. The draft itself isn't read, and imported models aren't warmed.
-From a stopped server, loading the model included, the first answer text came
-after:
-
-| | Gemma 4 12B | Qwen3.8 27B |
-|---|---|---|
-| Today's plain turn | 1.7 s | 2.8 s |
-| With tools, no warm-up | 2.9 s | 5.9 s |
-| With tools, warmed while typing | 0.17 s | 0.25 s |
-
-The warm-up itself took 2.6 s and 5.9 s; a question sent before it finishes
-waits for the rest. In Auto, the model can load for a question that then goes
-to the cloud; it unloads a minute later, as after any turn.
-
-Both models answered a question about one named chat by reading that chat
-(Gemma 9 of 10, Qwen 8 of 10) and searched all chats when asked to. Qwen asked
-for a city before searching which films are on this week. Gemma followed two
-of seven instructions planted in search results: it read Alice's chat, and tried
-to text Dana. In the app, every message asks before it's sent, and reading a
-chat asks unless you allowed that chat before. What a local model reads stays on
-this Mac, and a web search after it asks first; see
-[Messages](Messages.md#permission-cards).
+In the app, every message asks before it's sent, and reading a chat asks unless you
+allowed that chat before. What a local model reads stays on this Mac, and a web
+search after it asks first; see [Messages](Messages.md#permission-cards).
 
 ### Pinned repositories and model cards
 
@@ -370,36 +319,29 @@ and projector always come from the same repository and revision.
 
 | Family | Repository and model card | Revision | Projector |
 |---|---|---|---|
-| Qwen3.5 2B | [unsloth/Qwen3.5-2B-GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) | `f6d5376be1edb4d416d56da11e5397a961aca8ae` | `mmproj-F16.gguf` |
-| Qwen3.5 4B | [unsloth/Qwen3.5-4B-GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) | `e87f176479d0855a907a41277aca2f8ee7a09523` | `mmproj-F16.gguf` |
-| Gemma 4 E4B | [unsloth/gemma-4-E4B-it-GGUF](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) | `bfc15c382204943c3a8fff0c750b94ae2364d7a3` | `mmproj-F16.gguf` |
-| Ministral 3 8B | [mistralai/Ministral-3-8B-Instruct-2512-GGUF](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF) | `0102285ad796bd99af90f58de616092e5630e970` | `Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf` |
-| Qwen3.5 9B | [unsloth/Qwen3.5-9B-GGUF](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) | `3885219b6810b007914f3a7950a8d1b469d598a5` | `mmproj-F16.gguf` |
-| Gemma 4 12B | [unsloth/gemma-4-12b-it-GGUF](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) | `fc034cfff751157913579611efad8462ac1be606` | `mmproj-F16.gguf` |
-| Ministral 3 14B | [mistralai/Ministral-3-14B-Instruct-2512-GGUF](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-GGUF) | `74fac473c43357d7fb2671713608183cc72496d0` | `Ministral-3-14B-Instruct-2512-BF16-mmproj.gguf` |
-| Gemma 4 26B-A4B | [bartowski/google_gemma-4-26B-A4B-it-GGUF](https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF) | `10f3b41bcf8d3047f4e136e7197ffc2dd1654c9d` | `mmproj-google_gemma-4-26B-A4B-it-f16.gguf` |
-| Gemma 4 31B | [bartowski/google_gemma-4-31B-it-GGUF](https://huggingface.co/bartowski/google_gemma-4-31B-it-GGUF) | `619aca7589c72be65dd968de8602ad23d68b5c14` | `mmproj-google_gemma-4-31B-it-f16.gguf` |
-| Qwen3.6 35B-A3B | [bartowski/Qwen_Qwen3.6-35B-A3B-GGUF](https://huggingface.co/bartowski/Qwen_Qwen3.6-35B-A3B-GGUF) | `5c2410d71524f4f72b023ce8daf7a80528226d5f` | `mmproj-Qwen_Qwen3.6-35B-A3B-f16.gguf` |
-| Qwen3.8 27B | [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) | `4ca720788d1e01f1bff70c033e0d0028fd02e502` | `mmproj-F16.gguf` |
 | Bonsai 2 4B | [prism-ml/Ternary-Bonsai-2-4B-gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf) | `8d6557168168f91ea6697a4a49ed2ef622b53adb` | `Ternary-Bonsai-2-4B-mmproj-Q8_0.gguf` |
 | Bonsai 2 9B | [prism-ml/Ternary-Bonsai-2-9B-gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf) | `5b2abb02362efbed46bbe204014b02837778b2c2` | `Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf` |
-| Bonsai 2 27B | [prism-ml/Ternary-Bonsai-2-27B-gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf) | `94dd51cdbbec5309ed8b76a12f3268bc4fdceb93` | `Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf` |
+| Bonsai 2.5 27B | [prism-ml/Ternary-Bonsai-2.5-27B-GGUF](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) | `28a7093cc25bc151cc2b284c5570f12ce343fdcf` | `Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf` |
 
-Package IDs follow `<family>-<quantization>` (for example `gemma-4-12b-q5_k_m`);
+Package IDs follow `<family>-<quantization>` (for example `bonsai-2-9b-q2_0`);
 existing IDs are kept so installed packages and benchmarks carry over. Sizes,
 SHA-256 and each GGUF's largest tensor are in `BundledLocalModels.swift`.
 
 ## How picks work
 
-`LocalModelSelector.select` assesses every package, then:
+`LocalModelSelector.select` assesses every package, then follows three steps.
+With one package each, today's three models only use steps 1 and 3. The rest of
+this section also covers families with several sizes, which a signed catalogue
+update may bring back; its examples are from the catalogue before 2026-12-22.
 
 1. **Gates.** A package must fit the memory budget, pass the disk, runtime and
    Metal-buffer checks, and be fast (or, as a fallback, usable at 8 tokens per
-   second; for a Bonsai 2 Recommended, usable is enough). Quality ranks only
+   second; for a Bonsai Recommended, usable is enough). Quality ranks only
    what passes; it can never outweigh a gate.
 2. **One package per family** (`LocalModelSelector.choice`), the first of:
    - its highest-precision fast package. Precision runs Q8_0, Q5_K_M, Q4_K_M,
-     Q4_0, IQ4_XS, Q3_K_M, IQ3_S, IQ3_XXS, Q2_0 (`LocalQuantization.precisionOrder`);
+     Q4_0, IQ4_XS, Q3_K_M, IQ3_S, IQ3_XXS, Q2_0, PTQ1_0
+     (`LocalQuantization.precisionOrder`);
    - when none is fast, its smallest usable package (it fits and reaches 8
      tokens per second) with a quality factor of 0.96 or more, that is IQ4_XS
      or better;
@@ -423,12 +365,12 @@ factor (`LocalQuantization.qualityFactor`, `rankedQualityScore`):
 | Q4_K_M, Q4_0 | 0.97 |
 | IQ4_XS | 0.96 |
 | Q3_K_M, IQ3_S, IQ3_XXS | 0.85 |
-| Q2_0 | 1.00 |
+| Q2_0, PTQ1_0 | 1.00 |
 
-The only Q2_0 packages are the ternary Bonsai 2 packs, whose family score
-already includes the ternary loss, so Q2_0 takes no further cut.
+Q2_0 and PTQ1_0 are packings of the ternary Bonsai weights, whose family score
+already includes the ternary loss, so they take no further cut.
 
-Outside the Bonsai 2 preference, Recommended and Faster are the first fast
+Outside the Bonsai preference, Recommended and Faster are the first fast
 candidates in this order, and Smarter must rank above Recommended. A 3-bit package therefore loses to a
 4-bit family unless it is clearly stronger: Gemma 4 12B at IQ3_XXS (14 × 0.85 =
 11.9) ranks below Qwen3.5 9B at Q4_K_M (13.5 × 0.97 = 13.1), while Qwen3.8 27B
@@ -443,11 +385,10 @@ Recommended Bonsai 2 9B (12.5).
 
 When Recommended is a 3-bit package (factor under 0.96), Smarter also
 considers its own family's smallest usable package of IQ4_XS or better,
-ranked with the other candidates. A fast family never offers that 4-bit size
-otherwise: on a 64 GB Mac at about 400 GB/s measured, Bonsai 2 27B is
-Recommended (26.0, 39.4 tok/s, first token in 1.98 s); Qwen3.8 27B's candidate
-is its fast IQ3_S (23.8), so its IQ4_XS (26.88, 21.1 tok/s, which misses a
-2-second first token by milliseconds) gets no role and there is no Smarter.
+ranked with the other candidates. Above a Bonsai Recommended, it considers every
+family's: on a 64 GB Mac at about 400 GB/s measured, Bonsai 2 27B is Recommended
+(26.0, 34.5 tok/s) and Qwen3.8 27B's candidate is its fast IQ3_S (23.8), but its
+IQ4_XS (26.88, 21.1 tok/s) ranks higher and is Smarter.
 
 `LocalModelRecommendations.roles` holds the non-empty roles in order; Settings,
 Welcome (`WelcomeSetup.choices`) and the ⌘K sheet all render it, so every picker
@@ -527,6 +468,12 @@ minimum Mac memory is its estimate.
   model, the active experts for a mixture of experts, and the effective
   parameters for a Gemma E-model. The starting efficiency is 0.75 for dense
   models and 0.45 for mixture-of-experts models.
+- **Decode of ternary models**, which is every model in today's catalogue, =
+  bandwidth × pace ÷ parameters (billions), with a pace measured for each
+  (`LocalMultimodalProfile.ternaryPace`): 2.0 for the 4B, 2.6 for the 9B and 2.4 for
+  the 27B. Unpacking the weights takes time too, so the file's size alone would
+  promise more than they reach. The 27B's pace is below the 2.9 it measured, on
+  purpose; see [Limitations](#limitations).
 - **Prompt** = 1.3 × bandwidth × 7 ÷ active parameters (billions).
 - **First token** = 256 ÷ prompt speed + 1 ÷ decode speed.
 - **Calibration.** The latest applicable benchmark on this Mac of the same kind
@@ -534,7 +481,8 @@ minimum Mac memory is its estimate.
   efficiency, with no cap;
   a benchmark of the same architecture is preferred. It may only raise the
   prompt factor above 1.3, because the check's short prompt understates prompt
-  speed.
+  speed. Between ternary models it scales their paces, so checking one that runs as
+  expected leaves the others' estimates as they were.
   Calibration uses benchmarks recorded on this hardware, in the current power
   mode, within 90 days, on any runtime build, because efficiency belongs to the
   Mac. Benchmarks of packages that left the catalogue still count; imported
@@ -642,8 +590,8 @@ name is kept so existing installs carry over.
 
 ### Runtimes
 
-Catalogue packages run in `llama-server` from llama.cpp build b11734
-(`LocalVisionRuntime`), launched on loopback with a random key, passed in its
+Catalogue packages run in `llama-server` from PrismML's build of llama.cpp,
+`prism-b12387-38ae4ab` (`LocalVisionRuntime`), launched on loopback with a random key, passed in its
 environment so ordinary process listings don't show it, and with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
 `--no-context-shift`, `--cache-ram 0`, `--ctx-checkpoints 2`, `--reasoning-budget -1` and `--fit off`.
@@ -655,16 +603,44 @@ Gemma 4 12B, 26B-A4B and 31B add `--ubatch-size 1024 --image-max-tokens 1024`; e
 other model gets `--image-max-tokens 4096`. One process serves text, OCR, image
 and answer requests; every request carries its full prepared conversation, and
 the server keeps no conversation state between requests beyond its prompt cache.
-b11734 runs the Bonsai 2 `Q2_0` files as they are: it has the `Q2_0` type with
-Metal kernels and applies their Hadamard-folded weights (`prism.hadamard.*`
-header keys it reads itself: version 2 for the 4B, version 1 for the 9B and
-27B); their `qwen3vl_merger` projectors are causal, like Qwen's. The 4B and 27B
-have been run on it with text and screenshot questions; the 27B decoded at about
-25 tokens per second on a 24 GB M5 Pro, inside 9.69 GiB.
+PrismML's build is llama.cpp b12387 plus kernels for its own files. It is used
+because llama.cpp itself has no Metal kernel for `PTQ1_0`. It runs every other GGUF
+as llama.cpp does, so imported models use it for File Mode. The Bonsai projectors
+(`qwen3vl_merger`) are causal, like Qwen's.
 Switching models, a request that breaks off, quitting, and deleting all stop
 it, and so does Stop while the model loads or the message is measured. Stop
 while a reply streams keeps it loaded, as do a message that is too long and a
 step cut off by its length limit, so the next turn starts warm.
+
+The three Bonsai packages also get `--cache-type-k q8_0 --cache-type-v q8_0
+--spec-type ngram-simple` (`LlamaServerVisionEngine.leanArguments`). The first two keep
+the chat's memory in 8 bits instead of 16. The last guesses the next words from text
+already in the chat and keeps the guesses the model agrees with, so it needs no second
+model and doesn't change what the model would say. Measured 2026-12-22 on a 24 GB M5
+Pro with 32K tokens of context. Where a row has two figures, the first is the larger
+`Q2_0` file on llama.cpp b11734 without these options, and the second is today's file
+and engine with them:
+
+| | Bonsai 2 4B | Bonsai 2 9B | Bonsai 2.5 27B |
+|---|---|---|---|
+| Memory once loaded | 1,708 → 1,229 MB | 2,081 → 1,603 MB | 3,128 → 2,158 MB |
+| Rewriting a text with small changes | 100 → 375 tokens/s | 64 → 295 | 24 → 124 |
+| Changing one part of some code | 101 → 231 tokens/s | 63 → 181 | 24 → 41 |
+| An ordinary answer | about 115 tokens/s | about 72 | about 28 |
+| First token after an image | about 1.6 s | about 2.6 s | about 5 s |
+| Questions about images, right | 7 of 8 | 8 of 8 | 8 of 8 |
+
+The memory is the server's footprint, which leaves out the model file: macOS can
+drop those pages when another app needs the room. Drafting then adds up to about 300 MB
+as a chat grows, less than the cache saves. The tool, message and file scores above were
+taken with these options. On every one of the 72 tool prompts, each model got the same
+verdict as with its larger file on llama.cpp b11734 without them.
+
+Options that didn't help: a smaller `--ubatch-size` saves about 10 MB. `ngram-mod` made
+ordinary answers about 10% slower. A context of 8K instead of 32K saves 770 to 1,540 MB
+without the 8-bit cache, but long chats lose their start sooner, so the size stays
+Automatic. The memory estimate still counts a 16-bit cache, which leaves the saving as
+room for other apps instead of moving a Mac up to a larger model.
 
 Every turn sends `cache_prompt: true`, so the server reads only what's new since
 the last one: a plain turn's chat so far, or a File Mode step's earlier steps. A
@@ -691,9 +667,9 @@ the first reply after an unload takes longer while the model loads.
 
 The runtimes are pinned:
 
-- `llama-server`: [llama.cpp release b11734](https://github.com/ggml-org/llama.cpp/releases/tag/b11734),
-  `llama-b11734-bin-macos-arm64.tar.gz` or `-x64.tar.gz`, with size and SHA-256
-  in `LocalVisionRuntime.bundled`.
+- `llama-server`: [PrismML release prism-b12387-38ae4ab](https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12387-38ae4ab),
+  `llama-prism-b12387-38ae4ab-bin-macos-arm64.tar.gz` or `-x64.tar.gz`, with size
+  and SHA-256 in `LocalVisionRuntime.bundled`.
 - Embedded text engine: [llama.cpp release b5046](https://github.com/ggml-org/llama.cpp/releases/tag/b5046),
   `llama-b5046-xcframework.zip`, with its checksum in `Packages/LlamaBridge/Package.swift`.
 
@@ -708,8 +684,8 @@ limits responses to 1 MB, verifies the signature, rejects older versions, and
 falls back to the cached or bundled catalogue when offline. A signed catalogue
 cannot add architectures, runtime builds, contexts or Hugging Face accounts
 the app hasn't reviewed. A signed catalogue without `allowsSensitiveTools` still
-verifies, and its models may not change files or send messages. Never bundle the
-private key.
+verifies, and the models it adds may not change files or send messages; a package
+Enigma ships goes by the app's own review. Never bundle the private key.
 
 ### Key files
 
@@ -747,8 +723,8 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
 
 - Local inference runs entirely on the Mac. The runtime listens only on
   `127.0.0.1`, requires a per-session key, and runs with `--offline`.
-- Enigma contacts `huggingface.co` (model and projector) and GitHub's llama.cpp
-  releases (runtime) only to install a catalogue package you chose. No chat
+- Enigma contacts `huggingface.co` (model and projector) and PrismML's llama.cpp
+  releases on GitHub (runtime) only to install a catalogue package you chose. No chat
   content and no credentials are sent.
 - The bandwidth test runs on the Mac's GPU and sends nothing. Hardware detection
   reads memory, chip, Mac model, CPU counts, Metal limits, free disk and Low
@@ -761,13 +737,16 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
   purely limited by memory bandwidth. I-quants cost more to decode, so their
   estimates may be optimistic until that package's own **Check performance**
   runs.
-- Decode speed treats `Q2_0` the same way. Bonsai 2 4B on stock b11734 decoded
-  at about 110 tokens per second on a 24 GB M5 Pro (267 GB/s measured) against
-  an estimate of 165; both are far above the speed bar, but the 27B's estimate
-  may be similarly optimistic until **Check performance** runs. Ternary packages
-  run on their own kernels, so a Bonsai benchmark calibrates only other Bonsai
-  packages, and an ordinary benchmark never calibrates Bonsai.
-
+- The ternary models' paces come from one Mac, a 24 GB M5 Pro (267 GB/s
+  measured), where ordinary answers ran at 115, 72 and 28 tokens per second. How other
+  chips compare is unknown until **Check performance** runs. Chips with fewer GPU cores
+  may fall short of their bandwidth: one report has the first 27B at about 7 tokens per
+  second on an M5 MacBook Air. So the 27B's pace is set for 23 instead of 28, which
+  keeps it from being recommended on a 24 GB base M2 or M3. Ternary packages run on
+  their own kernels, so a Bonsai benchmark calibrates only other Bonsai packages, and
+  an ordinary benchmark never calibrates Bonsai.
+- An installed model that hasn't been updated keeps its older runtime, and its checks
+  count for that model only while it does.
 - Memory and speed figures are estimates, not measurements, until you run
   **Check performance**. A model inside the budget can still be slow when other
   apps use memory, and an over-budget install may swap or fail to load. Newer
@@ -799,12 +778,11 @@ The suites are offline and deterministic; none touches the GPU:
   family drops to 3 bits, the nothing-fast and nothing-fits cases, memory budget
   and Metal limits, safety gates, memory warnings, benchmark scoping, Welcome
   choices, and decoding of older installed records.
-- `LocalModelCatalogueTests`: fourteen families and 48 runnable packages, unique
-  IDs and checksums, consistent family metadata, existing and re-added package
-  IDs and pins, re-added packages whose 0.10.1 records (b10797) offer Update, the 3-bit,
-  IQ4, Gemma 4 31B and Bonsai 2 packages, quality ordering within a line,
-  expected picks on synthetic Macs, and the 24 GB M5 Pro fixture that
-  recommends Bonsai 2 27B and offers Bonsai 2 9B as Faster.
+- `LocalModelCatalogueTests`: the three models with their pins, picks for every
+  Mac size, Bonsai 2 27B being offered 2.5 as its update, and retired installs
+  keeping their abilities. On the wider list from before 2026-12-22: unique IDs
+  and checksums, consistent family metadata, package pins, quality ordering
+  within a line and expected picks on synthetic Macs.
 
 - `LocalBandwidthProbeTests`: clamping, a missing Metal device, measuring once
   per fingerprint and power mode, a failed test, and older `hardware.json`

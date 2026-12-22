@@ -354,7 +354,7 @@ final class AutoRouterTests: XCTestCase {
 
   func testInstallsOnAnOlderRuntimeKeepCodingAndReasoningRouting() throws {
     let file = URL(fileURLWithPath: "/tmp/router-fixture.gguf")
-    let current = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
     json["runtimeBuild"] = 10797
     json["minimumLlamaBuild"] = 10797

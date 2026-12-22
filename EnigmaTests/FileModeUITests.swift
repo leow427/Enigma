@@ -888,7 +888,7 @@ private actor SummarizingFileInference: LocalToolInference {
 private actor FileTestEngine: LocalModelEngine {
   /// A family reviewed to change files (F27).
   static let defaultModel = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
-                                       catalogDescriptor: BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+                                       catalogDescriptor: WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
   let model: LocalModel
   init(model: LocalModel = FileTestEngine.defaultModel) { self.model = model }
   func install(_ model: LocalModel) async throws {}

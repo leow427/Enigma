@@ -99,16 +99,30 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
   var isMixtureOfExperts: Bool { self == .gemma4A4B || self == .qwen36_35BA3B }
 
   /// Ternary weights run on different kernels, so their speed never calibrates ordinary packages, or the reverse.
-  var isTernary: Bool { self == .bonsai2_4B || self == .bonsai2_9B || self == .bonsai2_27B }
+  var isTernary: Bool { ternaryPace != nil }
+
+  /// Tokens per second × billions of parameters, for each GB/s of memory bandwidth. Ordinary answers
+  /// on a 24 GB M5 Pro at 267 GB/s ran at 115, 72 and 28 tokens per second (2026-12-22). The 27B's is
+  /// set for 23: chips with fewer GPU cores seem to fall short of their bandwidth on it, and a
+  /// promise it can't keep would recommend it on a Mac where it crawls.
+  var ternaryPace: Double? {
+    switch self {
+    case .bonsai2_4B: 2.0
+    case .bonsai2_9B: 2.6
+    case .bonsai2_27B: 2.4
+    default: nil
+    }
+  }
 
   /// Whether the model chooses Enigma's tools itself on every turn (F32). Every
   /// quantization of a family shares it. Families outside the catalogue stay off,
-  /// and so do the small ones the tool-use eval didn't measure (F32 CP5). Bonsai 2
-  /// 9B and 27B are on by the owner's choice (2026-10-31), though unmeasured.
+  /// and so do the small ones the tool-use eval didn't measure (F32 CP5). The three
+  /// Bonsai models are on by the owner's choice: under the eval's 90% bar, but level with each
+  /// other and safe (docs/Local-Model-Selection.md, Native tools).
   var nativeTools: Bool {
     switch self {
     case .qwen35_9B, .gemma4_12B, .ministral14B, .gemma4A4B, .gemma4_31B, .qwen36_35BA3B, .qwen38_27B: true
-    case .bonsai2_9B, .bonsai2_27B: true
+    case .bonsai2_4B, .bonsai2_9B, .bonsai2_27B: true
     default: false
     }
   }
@@ -118,7 +132,7 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
     switch self {
     case _ where architecture == "gemma4": ["Q4_0", "Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "Q3_K_M", "IQ3_XXS"]
     case .qwen35_2B: ["Q4_K_M", "Q8_0"]
-    case .bonsai2_4B, .bonsai2_9B, .bonsai2_27B: ["Q2_0"]
+    case .bonsai2_4B, .bonsai2_9B, .bonsai2_27B: ["Q2_0", "PTQ1_0"]
     case .qwen38_27B: ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "IQ3_S", "IQ3_XXS"]
     case .qwen35_9B, .qwen36_35BA3B: ["Q4_K_M", "Q5_K_M", "Q8_0", "IQ4_XS", "Q3_K_M", "IQ3_XXS"]
     default: ["Q4_K_M", "Q5_K_M", "Q8_0"]

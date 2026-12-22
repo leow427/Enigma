@@ -147,7 +147,7 @@ final class LocalModelAdvisor: ObservableObject {
     guard let hardware, metrics.isValid else { return }
     let descriptor = model.catalogDescriptor
     let record = LocalModelBenchmark(
-      version: LocalModelBenchmark.version, llamaBuild: model.catalogDescriptor?.runtimeBuild ?? LocalModelCompatibility.llamaBuild,
+      version: LocalModelBenchmark.version, llamaBuild: Self.runtimeBuild(of: model),
       hardwareFingerprint: hardware.fingerprint, lowPowerMode: hardware.lowPowerMode,
       modelID: model.id, modelChecksum: descriptor?.checksumSHA256 ?? "unverified-import",
       modelByteCount: descriptor?.expectedByteCount ?? 0, parameterBillions: descriptor?.parameterBillions ?? 0,
@@ -168,9 +168,15 @@ final class LocalModelAdvisor: ObservableObject {
     catch { notice = "The benchmark finished, but its results could not be saved: \(error.localizedDescription)" }
   }
 
+  /// An installed package keeps the runtime it came with until it is updated.
+  private static func runtimeBuild(of model: LocalModel) -> Int {
+    model.catalogDescriptor?.runtimeBuild ?? LocalModelCompatibility.llamaBuild
+  }
+
+  /// The last check of an installed model, on the runtime it has.
   func latestBenchmark(for model: LocalModel?) -> LocalModelBenchmark? {
     guard let model, let hardware else { return nil }
-    return measurements.last { $0.modelID == model.id && $0.isApplicable(to: hardware)
+    return measurements.last { $0.modelID == model.id && $0.isApplicable(to: hardware, build: Self.runtimeBuild(of: model))
       && $0.modelChecksum == (model.catalogDescriptor?.checksumSHA256 ?? "unverified-import")
       && $0.contextSize == model.contextWindow }
   }

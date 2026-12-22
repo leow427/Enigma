@@ -10,8 +10,8 @@ final class NativeToolRequestTests: XCTestCase {
   private var suiteName: String!
   private var defaults: UserDefaults!
 
-  static let flaggedDescriptor = BundledLocalModels.models.first { $0.inferenceProfile == .gemma4_12B }!
-  static let unflaggedDescriptor = BundledLocalModels.models.first { $0.inferenceProfile == .qwen35_2B }!
+  static let flaggedDescriptor = WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B }!
+  static let unflaggedDescriptor = WiderCatalogue.models.first { $0.inferenceProfile == .qwen35_2B }!
   static let flaggedModel = LocalModel(id: "gemma", displayName: "Gemma", fileURL: URL(fileURLWithPath: "/tmp/gemma.gguf"),
                                        catalogDescriptor: flaggedDescriptor)
   static let unflaggedModel = LocalModel(id: "qwen", displayName: "Qwen", fileURL: URL(fileURLWithPath: "/tmp/qwen.gguf"),
@@ -392,7 +392,7 @@ final class NativeToolRequestTests: XCTestCase {
   /// F27: a flagged model that may not act reads Messages but is never offered send_message;
   /// only a typed /messages says why. No blocked family has native tools today, so one is blocked by hand.
   func testFlaggedSmallModelIsNeverOfferedSendMessage() async throws {
-    let flagged = try XCTUnwrap(BundledLocalModels.models.first { $0.inferenceProfile == .ministral14B })
+    let flagged = try XCTUnwrap(WiderCatalogue.models.first { $0.inferenceProfile == .ministral14B })
     var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(flagged)) as? [String: Any])
     json["allowsSensitiveTools"] = false
     let descriptor = try JSONDecoder().decode(LocalModelDescriptor.self, from: JSONSerialization.data(withJSONObject: json))
@@ -521,9 +521,11 @@ final class NativeToolRequestTests: XCTestCase {
       long.append(ChatMessage(role: .user, content: "Question \(turn) " + String(repeating: "q", count: 1_000)))
       long.append(ChatMessage(role: .assistant, content: "Answer \(turn) " + String(repeating: "a", count: 1_000)))
     }
-    try sessionStore.save([long])
+    // In its own folder: the first chat saves in the background, which could replace this file.
+    let longStore = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent("Long"))
+    try longStore.save([long])
     let summarizing = NativeScriptedInference(steps: [.text("Fresh notes."), .text("Done.")])
-    let longChat = makeChat(inference: summarizing, sessionStore: sessionStore)
+    let longChat = makeChat(inference: summarizing, sessionStore: longStore)
     longChat.selectSession(id: long.id)
     await longChat.refreshInstalledModel()
     try await send("Hi", to: longChat)

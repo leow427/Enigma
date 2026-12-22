@@ -615,7 +615,7 @@ final class EnigmaSettingsTests: XCTestCase {
   /// Gemma 4 31B on the fixture's 32 GB Mac: 16K is over the comfortable line, 32K over the budget.
   @MainActor
   private func contextSizeHost(saved: LocalContextWindowPreference? = nil) async throws -> (Fixture, Host) {
-    let descriptor = try XCTUnwrap(BundledLocalModels.models.first { $0.id == "gemma-4-31b-iq3_xxs" })
+    let descriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-31b-iq3_xxs" })
     let model = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
                            fileURL: URL(fileURLWithPath: "/tmp/m.gguf"), catalogDescriptor: descriptor)
     let fixture = try await Fixture(test: self, engine: SettingsRecordingEngine(installed: [model], selected: model))
@@ -818,21 +818,22 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertTrue(host.shows("Delete Google Gemma 4 12B"))
     XCTAssertEqual(LocalModelSettingsLogic.installedSubtitle(for: legacy, inCatalogue: false),
                    "Imported or older model")
-    let current = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     let installed = LocalModel(id: current.id, displayName: current.displayName, fileURL: file,
                                catalogDescriptor: current)
     XCTAssertEqual(LocalModelSettingsLogic.installedSubtitle(for: installed, inCatalogue: true),
                    current.summary)
   }
 
-  /// F27 (was F6): Settings → Local models points a Mac that only runs small models at the cloud.
+  /// F27 (was F6): the smallest Mac's model can act too (owner, 2026-12-22), so nothing sends it to the cloud.
   @MainActor
-  func testSmallModelMacIsPointedAtTheCloudInSettings() async throws {
+  func testTheSmallestMacIsNotPointedAtTheCloudInSettings() async throws {
     let small = try await Fixture(test: self, memory: 8)
-    XCTAssertTrue(LocalModelSettingsLogic.suggestsCloud(roles: small.advisor.recommendations(installedModels: []).roles,
-                                                        cloudConnected: false), "An 8 GB Mac's picks are all small")
+    XCTAssertFalse(LocalModelSettingsLogic.suggestsCloud(roles: small.advisor.recommendations(installedModels: []).roles,
+                                                        cloudConnected: false))
     let host = Host(small.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the cloud note", in: host.view) { host.shows("Small model cloud note") }
+    try await waitForUI("the 8 GB picks", in: host.view) { host.shows("For this Mac") || host.shows("Check this Mac") }
+    XCTAssertFalse(host.shows("Small model cloud note"))
     let large = try await Fixture(test: self)
     let largeHost = Host(large.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     try await waitForUI("the picks", in: largeHost.view) { largeHost.shows("For this Mac") || largeHost.shows("Check this Mac") }
@@ -843,7 +844,7 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testSmallModelMacsAreSuggestedTheCloud() throws {
     func role(_ family: String) throws -> LocalModelRoleChoice {
-      let model = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.familyID == family })
+      let model = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == family })
       let assessment = LocalModelAssessment(model: model, fit: .good, reason: "", tokensPerSecond: 20,
                                             timeToFirstToken: 1, isMeasured: false)
       return LocalModelRoleChoice(role: .recommended, assessment: assessment)
@@ -858,7 +859,7 @@ final class EnigmaSettingsTests: XCTestCase {
 
   @MainActor
   func testInstalledPackageNeedingUpdateCanStillBeUsed() async throws {
-    // The fixture Mac (32 GB at 267 GB/s) recommends Bonsai 2 27B, so its stale
+    // The fixture Mac (32 GB at 267 GB/s) recommends Bonsai 2.5 27B, so its stale
     // copy shows Update under For this Mac.
     let mac = hardware(memory: 32, bandwidth: 267)
     let assessment = try XCTUnwrap(LocalModelSelector.select(manifest: .bundled, hardware: mac).assessments
@@ -871,8 +872,8 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(fixture.advisor.recommendations(installedModels: fixture.chat.installedModels).recommended?.id,
                    assessment.id)
     let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the Update button", in: host.view) { host.shows("Update Bonsai 2 27B") }
-    XCTAssertTrue(host.shows("Use Bonsai 2 27B"), "The installed copy stays usable")
+    try await waitForUI("the Update button", in: host.view) { host.shows("Update Bonsai 2.5 27B") }
+    XCTAssertTrue(host.shows("Use Bonsai 2.5 27B"), "The installed copy stays usable")
   }
 
   @MainActor
@@ -1221,7 +1222,7 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertFalse(noRoom.canInstall)
     XCTAssertEqual(Logic.managerAction(for: noRoom, installed: [], activeID: nil, isBusy: false),
                    LocalModelActionState(action: .install, isEnabled: false))
-    let largest = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "qwen3.8-27b-q8_0" })
+    let largest = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "qwen3.8-27b-q8_0" })
     let overBudget = LocalModelSelector.assess(largest, hardware: hardware(memory: 32))
     XCTAssertEqual(overBudget.fit, .memory)
     XCTAssertTrue(overBudget.permitsMemoryOverride)

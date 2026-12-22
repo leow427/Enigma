@@ -7,7 +7,8 @@ import XCTest
 
 final class LocalModelSelectionTests: XCTestCase {
   private let gib = LocalHardwareProfile.gib
-  private var catalog: LocalModelManifest { .bundled }
+  /// Fourteen families, so every rule has something to choose between.
+  private var catalog: LocalModelManifest { WiderCatalogue.manifest }
 
   // MARK: Roles
 
@@ -105,7 +106,7 @@ final class LocalModelSelectionTests: XCTestCase {
   func testQuantizationQualityFactors() {
     let factors: [(String, Double)] = [
       ("Q8_0", 1), ("Q5_K_M", 0.99), ("Q4_K_M", 0.97), ("Q4_0", 0.97), ("IQ4_XS", 0.96),
-      ("Q3_K_M", 0.85), ("IQ3_S", 0.85), ("IQ3_XXS", 0.85), ("Q2_0", 1), ("IQ1_S", 1), ("", 1),
+      ("Q3_K_M", 0.85), ("IQ3_S", 0.85), ("IQ3_XXS", 0.85), ("Q2_0", 1), ("PTQ1_0", 1), ("IQ1_S", 1), ("", 1),
     ]
     for (quantization, factor) in factors {
       XCTAssertEqual(LocalQuantization.qualityFactor(quantization), factor, quantization)
@@ -118,10 +119,10 @@ final class LocalModelSelectionTests: XCTestCase {
 
   func testPrecisionOrderKnowsEveryShippedQuantization() {
     XCTAssertEqual(LocalQuantization.precisionOrder,
-                   ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0", "IQ4_XS", "Q3_K_M", "IQ3_S", "IQ3_XXS", "Q2_0"])
+                   ["Q8_0", "Q5_K_M", "Q4_K_M", "Q4_0", "IQ4_XS", "Q3_K_M", "IQ3_S", "IQ3_XXS", "Q2_0", "PTQ1_0"])
     let ranks = LocalQuantization.precisionOrder.map(LocalQuantization.precision)
     XCTAssertEqual(ranks, ranks.sorted(by: >))
-    XCTAssertLessThan(LocalQuantization.precision("IQ1_S"), LocalQuantization.precision("Q2_0"))
+    XCTAssertLessThan(LocalQuantization.precision("IQ1_S"), LocalQuantization.precision("PTQ1_0"))
   }
 
   func testFamilyChoiceRanksByPrecisionNotFileSize() throws {
@@ -587,7 +588,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let profile = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
     await advisor.detectHardware()
-    let descriptor = catalog.models[0]
+    let descriptor = LocalModelManifest.bundled.models[0]
     var installed = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
                                fileURL: root.appending(path: "m.gguf"), catalogDescriptor: descriptor)
     advisor.record(benchmark(model: descriptor, hardware: profile).metrics, model: installed, prediction: nil)
@@ -596,6 +597,22 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertNil(advisor.latestBenchmark(for: installed), "A run at 8K isn't this size's")
     let recommendations = advisor.recommendations(installedModels: [installed])
     XCTAssertEqual(recommendations.assessments.first { $0.id == descriptor.id }?.isMeasured, false)
+  }
+
+  /// A model that isn't updated keeps its older runtime, and its checks still show.
+  @MainActor
+  func testLatestBenchmarkMatchesTheInstalledRuntime() async throws {
+    let root = try temporaryDirectory()
+    let profile = hardware()
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    await advisor.detectHardware()
+    let old = WiderCatalogue.installed(try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" }))
+    var installed = LocalModel(id: old.id, displayName: old.displayName,
+                               fileURL: root.appending(path: "m.gguf"), catalogDescriptor: old)
+    advisor.record(benchmark(model: old, hardware: profile).metrics, model: installed, prediction: nil)
+    XCTAssertEqual(advisor.latestBenchmark(for: installed)?.llamaBuild, 11_734)
+    installed.catalogDescriptor = WiderCatalogue.installed(old, build: LocalVisionRuntime.build)
+    XCTAssertNil(advisor.latestBenchmark(for: installed), "Its update runs on another runtime")
   }
 
   @MainActor
@@ -663,7 +680,7 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertEqual(cached, updated)
     try Data("corrupt".utf8).write(to: root.appending(path: "signed-model-catalog.json"))
     let fallback = await updater.catalog(now: now)
-    XCTAssertEqual(fallback, catalog)
+    XCTAssertEqual(fallback, .bundled)
     XCTAssertTrue(LocalCatalogUpdater.isDue(lastCheck: nil, now: now))
     XCTAssertFalse(LocalCatalogUpdater.isDue(lastCheck: now, now: now.addingTimeInterval(29 * 86_400)))
     XCTAssertTrue(LocalCatalogUpdater.isDue(lastCheck: now, now: now.addingTimeInterval(30 * 86_400)))
@@ -797,7 +814,7 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertTrue(chat.isBusy, "The performance check needs the engine to itself")
     XCTAssertEqual(chat.installedModel?.id, candidate.id)
     chat.submit("Must not start while benchmarking")
-    chat.downloadModel(catalog.models[0])
+    chat.downloadModel(LocalModelManifest.bundled.models[0])
     XCTAssertTrue(chat.messages.isEmpty)
     let downloads = await engine.downloadCount
     XCTAssertEqual(downloads, 1)
@@ -842,7 +859,7 @@ final class LocalModelSelectionTests: XCTestCase {
         sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       let finished = expectation(description: "Benchmark error acknowledged")
       let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
-      chat.downloadModel(catalog.models[0])
+      chat.downloadModel(LocalModelManifest.bundled.models[0])
       await fulfillment(of: [started], timeout: 3)
       if cancel { chat.cancelInstallation() }
       await engine.finish(nil)
@@ -863,7 +880,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let current = mac
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in current })
     do {
-      _ = try await advisor.confirmDownload(catalog.models[0], installedModels: [])
+      _ = try await advisor.confirmDownload(LocalModelManifest.bundled.models[0], installedModels: [])
       XCTFail("Must reject a model when disk space is no longer available")
     } catch {
       XCTAssertTrue(error.localizedDescription.contains("resources"))

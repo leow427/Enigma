@@ -563,7 +563,7 @@ final class LocalModelInstallationStoreTests: XCTestCase {
       try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       try Data(path.utf8).write(to: url)
     }
-    for path in ["File Tools/llama-b1/llama-server", "File Tools/notes.txt", "File Tools/llama-b2/unfinished"] { try add(path) }
+    for path in ["File Tools/llama-b1/llama-server", "File Tools/llama-prism-b1-0ab/llama-server", "File Tools/notes.txt", "File Tools/llama-b2/unfinished"] { try add(path) }
     XCTAssertThrowsError(try LocalFileRuntimeSetup.place(staged, in: tools), "Nothing was staged")
     XCTAssertTrue(FileManager.default.fileExists(atPath: tools.appending(path: "llama-b1/llama-server").path))
 

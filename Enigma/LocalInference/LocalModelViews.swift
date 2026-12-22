@@ -64,7 +64,7 @@ enum MeteredDownloadPrompt {
     "The download is \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)). This Mac is using a hotspot or Low Data Mode, so it may cost you money or use up your data."
   }
 
-  /// A runtime update is about 12 MB, not worth a question.
+  /// A runtime update is about 13 MB, not worth a question.
   static let smallestAsked: Int64 = 100_000_000
 
   @MainActor static func allows(_ name: String, bytes: Int64) async -> Bool {
