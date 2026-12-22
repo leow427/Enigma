@@ -102,7 +102,9 @@ enum LocalMultimodalProfile: String, Codable, CaseIterable, Sendable {
   var isTernary: Bool { ternaryPace != nil }
 
   /// Tokens per second × billions of parameters, for each GB/s of memory bandwidth. Ordinary answers
-  /// on a 24 GB M5 Pro at 267 GB/s ran at 115, 72 and 23 tokens per second (2026-12-22).
+  /// on a 24 GB M5 Pro at 267 GB/s ran at 115, 72 and 28 tokens per second (2026-12-22). The 27B's is
+  /// set for 23: chips with fewer GPU cores seem to fall short of their bandwidth on it, and a
+  /// promise it can't keep would recommend it on a Mac where it crawls.
   var ternaryPace: Double? {
     switch self {
     case .bonsai2_4B: 2.0

@@ -206,7 +206,8 @@ final class LocalModelEstimateTests: XCTestCase {
     XCTAssertEqual(LocalModelSelector.estimate(smaller, hardware: ownersMac, calibration: [bonsai]).speed, 110, accuracy: 0.01)
   }
 
-  /// Measured 2026-12-22 on this Mac with ordinary answers: 115, 72 and 23 tokens per second.
+  /// Measured 2026-12-22 on this Mac with ordinary answers: 115, 72 and 28 tokens per second. The 27B's
+  /// estimate is held to 23 on purpose (`ternaryPace`).
   func testTernaryStartingEstimatesAreNearTheMeasuredSpeeds() throws {
     for (model, measured) in zip(LocalModelManifest.bundled.models, [115.0, 72, 23]) {
       let speed = LocalModelSelector.estimate(model, hardware: ownersMac, calibration: []).speed

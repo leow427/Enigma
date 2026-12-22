@@ -71,7 +71,7 @@ The page is the one place to choose and manage local models. From the top:
    catalogue version (currently 10).
 
 A model's row says what it is in a sentence, then its size, its speed and how
-well it fits: `6.6 GB · about 22 tokens a second · fits well`. "About" goes once
+well it fits: `6.6 GB · about 23 tokens a second · fits well`. "About" goes once
 the speed has been measured here. A further line appears only when it matters:
 why it can't run, or that it can't change files or send messages.
 
@@ -277,7 +277,7 @@ goes to the cloud; it unloads a minute later, as after any turn.
 
 ### How the three models did
 
-Measured 2026-12-22 on a 24 GB M5 Pro with the larger `Q2_0` files on b11734, through Enigma's own tool loop
+Measured 2026-12-22 on a 24 GB M5 Pro with the files and engine above, through Enigma's own tool loop
 on invented prompts (`NativeToolsEvalTests` holds the 72 tool prompts). "Tool" is
 strict: the first tool a model chooses has to be the expected one.
 
@@ -472,7 +472,8 @@ minimum Mac memory is its estimate.
   bandwidth × pace ÷ parameters (billions), with a pace measured for each
   (`LocalMultimodalProfile.ternaryPace`): 2.0 for the 4B, 2.6 for the 9B and 2.4 for
   the 27B. Unpacking the weights takes time too, so the file's size alone would
-  promise more than they reach.
+  promise more than they reach. The 27B's pace is below the 2.9 it measured, on
+  purpose; see [Limitations](#limitations).
 - **Prompt** = 1.3 × bandwidth × 7 ÷ active parameters (billions).
 - **First token** = 256 ÷ prompt speed + 1 ÷ decode speed.
 - **Calibration.** The latest applicable benchmark on this Mac of the same kind
@@ -616,23 +617,24 @@ The three Bonsai packages also get `--cache-type-k q8_0 --cache-type-v q8_0
 the chat's memory in 8 bits instead of 16. The last guesses the next words from text
 already in the chat and keeps the guesses the model agrees with, so it needs no second
 model and doesn't change what the model would say. Measured 2026-12-22 on a 24 GB M5
-Pro with 32K tokens of context, with the larger `Q2_0` files on llama.cpp b11734:
+Pro with 32K tokens of context. Where a row has two figures, the first is the larger
+`Q2_0` file on llama.cpp b11734 without these options, and the second is today's file
+and engine with them:
 
 | | Bonsai 2 4B | Bonsai 2 9B | Bonsai 2.5 27B |
 |---|---|---|---|
-| Memory once loaded, before → after | 1,708 → 1,227 MB | 2,081 → 1,602 MB | 3,128 → 2,167 MB |
-| Rewriting a text with small changes | 97 → 385 tokens/s | 62 → 310 | 23 → 125 |
-| Changing one part of some code | 2.4× as fast | 3.3× | 1.9× |
-| An ordinary answer | 97 tokens/s, the same | 63, the same | 24, the same |
-| First token after an image | about 1.5 s | about 2.5 s | about 5 s |
+| Memory once loaded | 1,708 → 1,229 MB | 2,081 → 1,603 MB | 3,128 → 2,158 MB |
+| Rewriting a text with small changes | 100 → 375 tokens/s | 64 → 295 | 24 → 124 |
+| Changing one part of some code | 101 → 231 tokens/s | 63 → 181 | 24 → 41 |
+| An ordinary answer | about 115 tokens/s | about 72 | about 28 |
+| First token after an image | about 1.6 s | about 2.6 s | about 5 s |
 | Questions about images, right | 7 of 8 | 8 of 8 | 8 of 8 |
 
 The memory is the server's footprint, which leaves out the model file: macOS can
 drop those pages when another app needs the room. Drafting then adds up to about 300 MB
 as a chat grows, less than the cache saves. The tool, message and file scores above were
-taken without these options; with them the 4B and 9B gave the same verdict on every tool
-prompt and file, and the 4B missed one more of 16 sends (it wrote the message out instead
-of sending it).
+taken with these options. On every one of the 72 tool prompts, each model got the same
+verdict as with its larger file on llama.cpp b11734 without them.
 
 Options that didn't help: a smaller `--ubatch-size` saves about 10 MB. `ngram-mod` made
 ordinary answers about 10% slower. A context of 8K instead of 32K saves 770 to 1,540 MB
@@ -736,8 +738,11 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
   estimates may be optimistic until that package's own **Check performance**
   runs.
 - The ternary models' paces come from one Mac, a 24 GB M5 Pro (267 GB/s
-  measured), where ordinary answers ran at 115, 72 and 23 tokens per second. How other
-  chips compare is unknown until **Check performance** runs. Ternary packages run on
+  measured), where ordinary answers ran at 115, 72 and 28 tokens per second. How other
+  chips compare is unknown until **Check performance** runs. Chips with fewer GPU cores
+  may fall short of their bandwidth: one report has the first 27B at about 7 tokens per
+  second on an M5 MacBook Air. So the 27B's pace is set for 23 instead of 28, which
+  keeps it from being recommended on a 24 GB base M2 or M3. Ternary packages run on
   their own kernels, so a Bonsai benchmark calibrates only other Bonsai packages, and
   an ordinary benchmark never calibrates Bonsai.
 - An installed model that hasn't been updated keeps its older runtime, and its checks
