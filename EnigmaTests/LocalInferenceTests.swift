@@ -375,7 +375,6 @@ final class LocalInferenceTests: XCTestCase {
   @MainActor
   func testLocalTrimmingDoesNotDeletePersistedHistory() async throws {
     let store = makeSessionStore()
-    // F35 CP3: the oversized turn is the newest, so nothing fits a summary request and turns are dropped.
     let original = [
       ChatMessage(role: .user, content: "old"),
       ChatMessage(role: .assistant, content: "old reply"),
@@ -384,12 +383,19 @@ final class LocalInferenceTests: XCTestCase {
     ]
     try store.save([ChatSession(messages: original)])
     let persistedOriginal = store.load()[0].messages
-    let engine = MockLocalModelEngine(installedModel: fixtureModel())
+    // F35 CP3: the summary comes back empty, so turns are dropped.
+    let engine = MockLocalModelEngine(installedModel: fixtureModel()) { request in
+      AsyncThrowingStream {
+        if request.messages.map(\.content) == ["current"] { $0.yield("Reply.") }
+        $0.finish()
+      }
+    }
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: store)
     viewModel.selectSession(id: store.load()[0].id)
     viewModel.submit("current")
-    await waitUntil { viewModel.state == .idle && engine.requests.count == 1 }
-    XCTAssertEqual(engine.requests[0].messages.map(\.content), ["current"])
+    await waitUntil { viewModel.state == .idle && engine.requests.count == 2 }
+    XCTAssertTrue(engine.requests[0].messages.first?.content.hasPrefix(ChatCompactor.instruction) == true)
+    XCTAssertEqual(engine.requests[1].messages.map(\.content), ["current"])
     await viewModel.sessionWriter.waitForPendingWrites()
     XCTAssertEqual(Array(store.load()[0].messages.prefix(4)), persistedOriginal)
     XCTAssertEqual(store.load()[0].messages.count, 6)
