@@ -1,12 +1,28 @@
 import Foundation
 
 final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable {
-  static let shared = URLSessionCloudTransport(session: .shared)
+  /// API-key requests carry prompts, replies and the key, so nothing about them may reach the disk.
+  static let shared = URLSessionCloudTransport(privateConfiguration: .ephemeral)
 
   private let session: URLSession
+  /// The settings the session runs with, for tests.
+  var configuration: URLSessionConfiguration { session.configuration }
 
   init(session: URLSession) {
     self.session = session
+  }
+
+  /// A session with no cache, cookies, stored credentials or redirects. A redirect would forward
+  /// the prompt and the key header to another address.
+  convenience init(privateConfiguration: URLSessionConfiguration) {
+    let configuration = privateConfiguration.copy() as! URLSessionConfiguration
+    configuration.urlCache = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    configuration.httpCookieStorage = nil
+    configuration.httpShouldSetCookies = false
+    configuration.httpCookieAcceptPolicy = .never
+    configuration.urlCredentialStorage = nil
+    self.init(session: URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil))
   }
 
   func data(for request: URLRequest) async throws -> CloudDataResponse {
@@ -50,6 +66,27 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
       continuation.onTermination = { @Sendable _ in
         task.cancel()
       }
+    }
+  }
+}
+
+/// The disk cache behind `URLSession.shared`. Versions up to 0.13.3 sent API-key chats through it,
+/// so it could hold prompts, replies and keys in plain text.
+enum NetworkDiskCache {
+  /// Turns the shared cache off, then deletes what earlier versions left. Call it at launch, before
+  /// anything uses the network, and never from a test: the test host shares the app's real folder.
+  static func turnOffAndClear() {
+    URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0)
+    HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+    guard let bundleID = Bundle.main.bundleIdentifier,
+          let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+    remove(from: caches.appending(path: bundleID))
+  }
+
+  /// Deletes only the cache's own files. The updater keeps its downloads in the same folder.
+  static func remove(from folder: URL) {
+    for name in ["Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData"] {
+      try? FileManager.default.removeItem(at: folder.appending(path: name))
     }
   }
 }

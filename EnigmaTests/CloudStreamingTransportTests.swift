@@ -271,6 +271,70 @@ private struct StreamingTestCredentials: CloudCredentialStore {
   func removeAPIKey(for provider: CloudProviderID) throws {}
 }
 
+/// API-key chats must leave nothing on disk: no cached prompt, reply or key, and no cookies.
+final class CloudTransportPrivacyTests: XCTestCase {
+  override func tearDown() {
+    SearchStubProtocol.reset()
+    super.tearDown()
+  }
+
+  func testSharedTransportStoresNothing() {
+    let configuration = URLSessionCloudTransport.shared.configuration
+    XCTAssertNil(configuration.urlCache)
+    XCTAssertNil(configuration.httpCookieStorage)
+    XCTAssertFalse(configuration.httpShouldSetCookies)
+    XCTAssertNil(configuration.urlCredentialStorage)
+  }
+
+  func testPrivateTransportStripsStorageFromAnyConfiguration() {
+    let configuration = URLSessionCloudTransport(privateConfiguration: .default).configuration
+    XCTAssertNil(configuration.urlCache)
+    XCTAssertNil(configuration.httpCookieStorage)
+    XCTAssertFalse(configuration.httpShouldSetCookies)
+    XCTAssertNil(configuration.urlCredentialStorage)
+  }
+
+  /// A redirect would carry the key header and the prompt to another address.
+  func testPrivateTransportRefusesRedirects() async throws {
+    SearchStubProtocol.reply = { _ in (307, ["Location": "https://b.example/"], Data()) }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [SearchStubProtocol.self]
+    let transport = URLSessionCloudTransport(privateConfiguration: configuration)
+    let request = URLRequest(url: URL(string: "https://a.example/")!)
+
+    let response = try await transport.data(for: request)
+    XCTAssertEqual(response.statusCode, 307)
+    var events: [CloudNetworkEvent] = []
+    for try await event in transport.stream(for: request) { events.append(event) }
+    XCTAssertEqual(events, [.response(statusCode: 307)])
+    XCTAssertEqual(SearchStubProtocol.requests.map { $0.url?.host() }, ["a.example", "a.example"])
+  }
+
+  /// Only ever run on a temporary folder: the test host shares the app's bundle ID and so its real cache.
+  func testCleanUpRemovesOnlyTheNetworkCache() throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? files.removeItem(at: folder) }
+    let responses = folder.appending(path: "fsCachedData")
+    let sparkle = folder.appending(path: "org.sparkle-project.Sparkle")
+    for directory in [responses, sparkle] {
+      try files.createDirectory(at: directory, withIntermediateDirectories: true)
+      try Data("kept".utf8).write(to: directory.appending(path: "item"))
+    }
+    for name in ["Cache.db", "Cache.db-shm", "Cache.db-wal"] {
+      try Data("key".utf8).write(to: folder.appending(path: name))
+    }
+
+    NetworkDiskCache.remove(from: folder)
+
+    XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), ["org.sparkle-project.Sparkle"])
+    XCTAssertEqual(try files.contentsOfDirectory(atPath: sparkle.path), ["item"])
+    // Nothing left to remove, or no folder at all, is fine.
+    NetworkDiskCache.remove(from: folder)
+    NetworkDiskCache.remove(from: folder.appending(path: "missing"))
+  }
+}
+
 private final class StreamingSessionFixture {
   let source = ControlledStreamingSource()
   let session: URLSession

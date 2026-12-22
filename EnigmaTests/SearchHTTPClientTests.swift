@@ -101,7 +101,7 @@ final class SearchHTTPClientTests: XCTestCase {
 }
 
 /// Answers every request from `reply` and records it.
-private final class SearchStubProtocol: URLProtocol, @unchecked Sendable {
+final class SearchStubProtocol: URLProtocol, @unchecked Sendable {
   nonisolated(unsafe) static var reply: @Sendable (URLRequest) -> (Int, [String: String], Data) = { _ in (200, [:], Data()) }
   private static let lock = NSLock()
   nonisolated(unsafe) private static var recorded: [URLRequest] = []

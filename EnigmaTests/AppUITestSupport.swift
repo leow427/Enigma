@@ -77,6 +77,24 @@ func testControlIsUncovered(_ name: String, in view: NSView) -> Bool {
   return marker.isDescendant(of: hit)
 }
 
+/// Waits until test control `name` is uncovered and has stayed in one place, such as after the
+/// chat list scrolls to its end. A click aimed at a moving control can land on the reply's
+/// selectable text instead, which then waits for the mouse button's release and hangs the test.
+@MainActor
+func waitForControlToSettle(_ name: String, in view: NSView,
+                            file: StaticString = #filePath, line: UInt = #line) async throws {
+  // As `clickTestControl` does, so the click itself moves nothing.
+  view.window?.makeKeyAndOrderFront(nil)
+  var last: NSRect?
+  var since = ContinuousClock.now
+  try await waitForUI("\(name) uncovered and still", in: view, timeout: .seconds(10), file: file, line: line) {
+    let frame = EnigmaMainWindowTests.Host.marker(name, in: view).map { $0.convert($0.bounds, to: nil) }
+    if frame == nil || frame != last || !testControlIsUncovered(name, in: view) { since = .now }
+    last = frame
+    return ContinuousClock.now - since >= .milliseconds(300)
+  }
+}
+
 @MainActor
 func composerEditor(in view: NSView) -> SlashCommandTextView? {
   if let editor = view as? SlashCommandTextView { return editor }

@@ -131,7 +131,8 @@ private final class RemoteAddressCollector: NSObject, URLSessionTaskDelegate, @u
   }
 }
 
-private final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
+/// Answers a redirect with the 3xx response itself. Search and the cloud transports share it.
+final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
   func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                   newRequest request: URLRequest) async -> URLRequest? {
     nil
