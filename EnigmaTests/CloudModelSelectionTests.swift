@@ -186,6 +186,30 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertFalse(settings.hasAPIKey(for: .openAI), "Removed in Keychain Access")
   }
 
+  /// The picker lists every connected provider from the lists on this Mac, and a pick moves to it.
+  func testThePickerListsEveryConnectedProvidersSavedModels() async throws {
+    let directory = temporaryDirectory()
+    let credentials = MemoryCredentials()
+    try credentials.setAPIKey("test-key", for: .openAI)
+    let saved = CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: ["gpt-5.6-luna"]), cacheDirectory: directory)
+    _ = try await saved.models(for: .openAI)
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "PickerModels-\(UUID())"))
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: OfflineTransport(), cacheDirectory: directory),
+      preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
+    settings.preferredProvider = .anthropic
+    await settings.loadPickerModels()
+    XCTAssertEqual(settings.pickerModels.map(\.0), [.openAI], "Anthropic has no key")
+    XCTAssertEqual(settings.pickerModels.first?.1.map(\.id), ["gpt-5.6-luna"])
+    settings.chooseModel("gpt-5.6-luna", from: .openAI)
+    XCTAssertEqual(settings.preferredProvider, .openAI)
+    XCTAssertEqual(settings.preferredModelID, "gpt-5.6-luna")
+    try credentials.setAPIKey("test-key", for: .gemini)
+    await settings.loadPickerModels()
+    XCTAssertEqual(settings.pickerModels.map(\.0), [.openAI, .free], "A Gemini key also brings the free models; Gemini has no list yet")
+  }
+
   func testCompatibilityDoesNotClaimCredentialAccess() {
     let (_, preferences, _) = makeSettings(ids: [], selected: "gpt-5.6-luna")
     let credentials = SelectionCredentials(key: nil)
@@ -308,7 +332,7 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertEqual(settings.selectedModelCompatibility, .unverified)
     XCTAssertTrue(settings.isConfigured)
     // The model menu has a row for it, though the provider doesn't list it.
-    let choices = ModeAndModelMenu.cloudChoices(in: settings)
+    let choices = ModeAndModelMenu.clouds(in: settings).first { $0.provider == .openAI }?.models ?? []
     XCTAssertEqual(choices.last?.id, "my-manual-model")
     XCTAssertEqual(choices.last?.detail, "typed by hand · unverified")
     XCTAssertEqual(choices.map(\.id).dropLast(), settings.models.map(\.id)[...])

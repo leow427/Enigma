@@ -17,10 +17,19 @@ composer's mode and model menu (⌘K also opens it):
 - **Local**, *stays on this Mac*. Uses the selected local model only.
 - **Cloud**, *sent to* the preferred provider. Uses the preferred cloud model.
 
-The menu also lists the models for the current mode: installed local models
-under **On this Mac**, and the preferred provider's models under its name, each
-marked **text + images** or **text only**. Choosing a model switches to its
-mode: a local model to **Local**, a cloud model to **Cloud**, also from Auto.
+The menu asks **Who should answer?** and says where your words would go in the
+mode that's highlighted. Below the modes it lists every model you can use:
+installed local models under **On this Mac**, then each connected provider's
+models under its name. A model that can't read images is marked **text only**.
+The cloud lists are the ones saved on this Mac, so opening the menu asks no
+provider for anything. Choosing a model switches to its mode, and a cloud model
+also makes its provider the preferred one. In Auto, the local and the cloud
+model Auto can use are both ticked.
+
+Type to filter by model or provider, press **1**, **2** or **3** for a mode, and
+use the arrow keys and Return to choose. Escape clears what you typed, then
+closes the menu.
+
 The chat then stays on that mode and model until you change it. A new choice
 made while a reply is running applies to the next request. The composer shows where the next request
 runs: **● local** or **○ cloud**. **General → Start mode** sets the mode new
@@ -286,7 +295,7 @@ For the subscription routes:
 | Keychain | `KeychainCredentialStore` | `Enigma/Cloud/KeychainCredentialStore.swift` |
 | Routing and budgets | `AutoRouter`, `ModelContextPolicy`, `CloudContext` | `Enigma/Chat/AutoRouter.swift`, `Enigma/Chat/ChatContext.swift` |
 | Native tools | `NativeTools`, `CloudModelCapabilities.supportsNativeTools`, `CloudToolLoop`, the stream assemblers | `Enigma/Chat/NativeTools.swift`, `Enigma/Cloud/CloudToolCalling.swift`, `Enigma/Cloud/CloudToolStreaming.swift` |
-| Mode menu | `ModeAndModelMenu`, `ComposerRouteIndicator` | `Enigma/App/EnigmaMainWindowLogic.swift` |
+| Mode and model menu | `ModeAndModelMenu`, `ComposerRouteIndicator`, `EnigmaPickerList` | `Enigma/App/EnigmaMainWindowLogic.swift`, `Enigma/App/EnigmaModelPicker.swift` |
 
 The API clients stream over server-sent events: OpenAI uses
 `POST /v1/responses`, Anthropic `POST /v1/messages`, and Gemini

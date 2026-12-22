@@ -1186,6 +1186,8 @@ struct EnigmaMenuItem: Identifiable {
   var detail: String?
   var isSelected = false
   var isEnabled = true
+  /// Marks before a mode in the model picker: true for this Mac, false for the cloud.
+  var glyphs: [Bool] = []
   let action: () -> Void
 
   /// Everything a row shows, so an open menu can tell when its rows change.
@@ -1205,10 +1207,13 @@ struct EnigmaMenuItem: Identifiable {
 /// A group of menu rows, with an optional caption above them.
 struct EnigmaMenuSection {
   var title: String?
+  /// Whether its models run on this Mac, in the model picker.
+  var staysHere: Bool?
   var items: [EnigmaMenuItem]
 
-  init(_ title: String? = nil, items: [EnigmaMenuItem]) {
+  init(_ title: String? = nil, staysHere: Bool? = nil, items: [EnigmaMenuItem]) {
     self.title = title
+    self.staysHere = staysHere
     self.items = items
   }
 
@@ -1285,6 +1290,10 @@ final class EnigmaMenuPresenter: ObservableObject {
     var anchor: CGRect
     var minimumWidth: CGFloat
     var sections: [EnigmaMenuSection]
+    /// Set for the model picker.
+    var picker: EnigmaPickerHeader?
+    /// Opened from the keyboard, so it is there at once.
+    var isInstant = false
     /// Runs whenever the menu closes, however it closes.
     var onDismiss: (() -> Void)?
     /// Hands keyboard focus back to the trigger once the closed list has left
@@ -1296,6 +1305,10 @@ final class EnigmaMenuPresenter: ObservableObject {
   @Published private(set) var presentation: Presentation?
   /// Counts the times the open list was asked to take keyboard focus again.
   @Published private(set) var listFocusRequest = 0
+  /// Counts the times Escape asked the open picker to clear what was typed.
+  @Published private(set) var clearRequest = 0
+  /// Something is typed in the open picker.
+  private var isFiltering = false
   /// The open menu's rows, measured, for placing it where they fit.
   @Published private(set) var contentHeight: CGFloat?
   /// The window the host is in, so a window's Escape can close its own menu.
@@ -1309,7 +1322,12 @@ final class EnigmaMenuPresenter: ObservableObject {
 
   func present(_ presentation: Presentation) {
     contentHeight = nil
+    isFiltering = false
     self.presentation = presentation
+  }
+
+  func reportFiltering(_ filtering: Bool, for id: UUID) {
+    if presentation?.id == id { isFiltering = filtering }
   }
 
   func reportContentHeight(_ height: CGFloat, for id: UUID) {
@@ -1317,25 +1335,27 @@ final class EnigmaMenuPresenter: ObservableObject {
     contentHeight = height
   }
 
-  /// Closes the menu open in `window`, handing focus back as any close does.
+  /// Closes the menu open in `window`, handing focus back as any close does. The model picker first
+  /// clears what was typed.
   /// Returns false when none is open there. A window that takes Escape as a
   /// key equivalent, like the chat panel, asks this first.
   static func dismissOpenMenu(in window: NSWindow) -> Bool {
     guard let presenter = live.allObjects.first(where: { $0.window === window && $0.presentation != nil })
     else { return false }
-    presenter.dismiss()
+    if presenter.isFiltering { presenter.clearRequest += 1 } else { presenter.dismiss() }
     return true
   }
 
   /// While menu `id` is open, its trigger keeps it in step: where the trigger
   /// is, and what the rows show.
-  func update(_ id: UUID, anchor: CGRect? = nil, sections: [EnigmaMenuSection]? = nil) {
+  func update(_ id: UUID, anchor: CGRect? = nil, sections: [EnigmaMenuSection]? = nil, picker: EnigmaPickerHeader? = nil) {
     guard var current = presentation, current.id == id else { return }
     if let anchor {
       current.anchor = anchor
       current.minimumWidth = max(anchor.width, current.minimumWidth)
     }
     if let sections { current.sections = sections }
+    if let picker { current.picker = picker }
     presentation = current
   }
 
@@ -1435,21 +1455,34 @@ private struct EnigmaMenuHostModifier: ViewModifier {
               .accessibilityHidden(true)
               let placement = EnigmaMenuPlacement(anchor: presentation.anchor, container: proxy.size,
                                                   contentHeight: presenter.contentHeight)
-              EnigmaMenuList(presentation: presentation, maximumHeight: placement.maximumHeight,
-                             focusRequest: presenter.listFocusRequest,
-                             reportHeight: { presenter.reportContentHeight($0, for: presentation.id) }) {
-                presenter.dismiss(presentation.id)
+              Group {
+                if let picker = presentation.picker {
+                  EnigmaPickerList(header: picker, presentation: presentation, maximumHeight: placement.maximumHeight,
+                                   focusRequest: presenter.listFocusRequest, clearRequest: presenter.clearRequest,
+                                   reportHeight: { presenter.reportContentHeight($0, for: presentation.id) },
+                                   reportFiltering: { presenter.reportFiltering($0, for: presentation.id) }) {
+                    presenter.dismiss(presentation.id)
+                  }
+                } else {
+                  EnigmaMenuList(presentation: presentation, maximumHeight: placement.maximumHeight,
+                                 focusRequest: presenter.listFocusRequest,
+                                 reportHeight: { presenter.reportContentHeight($0, for: presentation.id) }) {
+                    presenter.dismiss(presentation.id)
+                  }
+                }
               }
               .onAppear { presenter.listAppeared(presentation.id) }
               .onDisappear { presenter.listDisappeared(presentation.id) }
               .offset(placement.offset)
               .frame(width: proxy.size.width, height: proxy.size.height, alignment: placement.alignment)
-              .transition(reduceMotion ? .opacity
-                : .scale(scale: 0.96, anchor: placement.scaleAnchor).combined(with: .opacity))
+              .transition(.asymmetric(
+                insertion: presentation.isInstant ? .identity : reduceMotion ? .opacity
+                  : .scale(scale: 0.96, anchor: placement.scaleAnchor).combined(with: .opacity),
+                removal: .opacity.animation(.easeOut(duration: 0.1))))
               .id(presentation.id)
             }
           }
-          // Menus open from their trigger without overshoot. Reduce Motion fades.
+          // Menus open from their trigger without overshoot, and only fade as they close. Reduce Motion fades.
           .animation(reduceMotion ? .easeOut(duration: 0.12) : EnigmaMotion.menu.animation,
                      value: presenter.presentation?.id)
         }
@@ -1589,18 +1622,7 @@ private struct EnigmaMenuList: View {
     } action: { _, more in hasMoreBelow = more }
     .overlay(alignment: .bottom) {
       if hasMoreBelow {
-        VStack(spacing: 0) {
-          EnigmaHairline()
-          Image(systemName: "chevron.down")
-            .font(EnigmaTypography.disclosureSymbol)
-            .foregroundStyle(palette.textTertiary.color)
-            .frame(maxWidth: .infinity)
-            .frame(height: 16)
-            .background(palette.menu.color)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .enigmaTestMarker("Menu has more rows")
+        EnigmaMoreRowsStrip()
       }
     }
     .frame(height: min(contentHeight ?? estimatedHeight, maximumHeight))
@@ -1711,6 +1733,26 @@ private struct EnigmaMenuList: View {
   }
 }
 
+/// Along the bottom of a menu whose last rows don't fit.
+struct EnigmaMoreRowsStrip: View {
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    VStack(spacing: 0) {
+      EnigmaHairline()
+      Image(systemName: "chevron.down")
+        .font(EnigmaTypography.disclosureSymbol)
+        .foregroundStyle(palette.textTertiary.color)
+        .frame(maxWidth: .infinity)
+        .frame(height: 16)
+        .background(palette.menu.color)
+    }
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+    .enigmaTestMarker("Menu has more rows")
+  }
+}
+
 /// How a menu's trigger looks: outlined like a secondary button in Settings
 /// rows, or plain text for places like the composer.
 enum EnigmaMenuTriggerStyle: Sendable {
@@ -1735,6 +1777,8 @@ struct EnigmaMenu<Label: View>: View {
   /// A frame in the host's space whose top and bottom the menu opens from,
   /// instead of the trigger's, like the box a trigger sits in.
   var anchorBounds: CGRect?
+  /// Makes the menu the model picker.
+  var picker: EnigmaPickerHeader?
   @ViewBuilder let label: () -> Label
   @Environment(\.enigmaMenuPresenter) private var presenter
   @Environment(\.enigmaPalette) private var palette
@@ -1752,7 +1796,7 @@ struct EnigmaMenu<Label: View>: View {
 
   init(_ title: String, sections: [EnigmaMenuSection], style: EnigmaMenuTriggerStyle = .field,
        accessibilityValue: String? = nil, isPresented: Binding<Bool>? = nil, returnFocus: (() -> Void)? = nil,
-       anchorBounds: CGRect? = nil, @ViewBuilder label: @escaping () -> Label) {
+       anchorBounds: CGRect? = nil, picker: EnigmaPickerHeader? = nil, @ViewBuilder label: @escaping () -> Label) {
     self.title = title
     self.sections = sections
     self.style = style
@@ -1760,6 +1804,7 @@ struct EnigmaMenu<Label: View>: View {
     self.isPresented = isPresented
     self.returnFocus = returnFocus
     self.anchorBounds = anchorBounds
+    self.picker = picker
     self.label = label
   }
 
@@ -1821,6 +1866,7 @@ struct EnigmaMenu<Label: View>: View {
     .onChange(of: anchor) { _, _ in presenter?.update(id, anchor: menuAnchor) }
     .onChange(of: anchorBounds) { _, _ in presenter?.update(id, anchor: menuAnchor) }
     .onChange(of: EnigmaMenuSection.signature(of: sections)) { _, _ in presenter?.update(id, sections: sections) }
+    .onChange(of: picker) { _, _ in presenter?.update(id, picker: picker) }
     // A shortcut can open or close it from outside.
     .onChange(of: isPresented?.wrappedValue ?? false) { _, open in setOpen(open) }
     .onAppear { if isPresented?.wrappedValue == true { setOpen(true) } }
@@ -1852,7 +1898,7 @@ struct EnigmaMenu<Label: View>: View {
 
   private var presentation: EnigmaMenuPresenter.Presentation {
     EnigmaMenuPresenter.Presentation(id: id, label: title, anchor: menuAnchor,
-                                     minimumWidth: max(anchor.width, 160), sections: sections,
+                                     minimumWidth: max(anchor.width, 160), sections: sections, picker: picker,
                                      onDismiss: closeAction, returnFocus: focusReturnAction)
   }
 
@@ -1887,10 +1933,12 @@ struct EnigmaMenu<Label: View>: View {
       isPresented?.wrappedValue = false
       return
     }
-    toggle()
+    toggle(isInstant: true)
   }
 
-  private func toggle() {
+  private func toggle() { toggle(isInstant: false) }
+
+  private func toggle(isInstant: Bool) {
     guard isEnabled else { return }
     guard let presenter else {
       isOpenInPlace.toggle()
@@ -1900,7 +1948,9 @@ struct EnigmaMenu<Label: View>: View {
     if presenter.presentation?.id == id {
       presenter.dismiss(id)
     } else {
-      presenter.present(presentation)
+      var opened = presentation
+      opened.isInstant = isInstant
+      presenter.present(opened)
       if isPresented?.wrappedValue == false { isPresented?.wrappedValue = true }
     }
   }

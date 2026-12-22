@@ -46,7 +46,6 @@ struct AppShellView: View {
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
   @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
   @ObservedObject private var searchSettings: WebSearchSettings
-  @State private var isModelImporterPresented = false
   @State private var chatToDelete: ChatHistoryRow?
   @ObservedObject private var startPreferences: StartPreferences
   @State private var shell: ShellPresentation
@@ -344,7 +343,9 @@ struct AppShellView: View {
     }
     // One stage for the whole window, so the character can fall from the
     // welcome into the main page.
-    .enigmaCharacterStage(character, tracksPointer: false)
+    // While the model picker is open its own mark asks, so there are never two.
+    .enigmaCharacterStage(character, tracksPointer: false,
+                          isAway: shell.isModePalettePresented && !shell.isSelectionComposer && !welcomeSetup.isPresented)
     // The tour and open menus draw above the character, so it never covers
     // their rows and buttons or takes their clicks. The tour's scrim stays
     // inside the window's corners.
@@ -421,6 +422,9 @@ struct AppShellView: View {
     .onReceive(NotificationCenter.default.publisher(for: .modePaletteRequested)) { _ in
       guard !welcomeSetup.isPresented, !guidedTour.isActive else { return }
       shell.isModePalettePresented.toggle()
+    }
+    .onChange(of: shell.isModePalettePresented) { _, isOpen in
+      if isOpen { Task { await cloudSettings.loadPickerModels() } }
     }
     .onReceive(NotificationCenter.default.publisher(for: .settingsRequested)) { _ in
       shell.isModePalettePresented = false
@@ -619,19 +623,6 @@ struct AppShellView: View {
     .sheet(isPresented: $shell.isWhatsNewPresented) {
       WhatsNewView(version: whatsNew.newestVersion, notes: whatsNew.notes)
         .enigmaTheme(appearance.appearance)
-    }
-    .fileImporter(
-      isPresented: $isModelImporterPresented,
-      allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data],
-      allowsMultipleSelection: false
-    ) { result in
-      switch result {
-      case .success(let urls):
-        guard let url = urls.first else { return }
-        localChat.installModel(from: url)
-        shell.selectedMode = .local
-      case .failure(let error): localChat.reportImportFailure(error)
-      }
     }
     .task {
       await localChat.refreshInstalledModel()
@@ -955,17 +946,16 @@ struct AppShellView: View {
       },
       selectedLocalID: localChat.pendingModelID ?? localChat.installedModel?.id,
       cloudProvider: cloudSettings.preferredProvider,
-      cloudModels: ModeAndModelMenu.cloudChoices(in: cloudSettings),
-      selectedCloudID: cloudSettings.preferredModelID, hasAutoCloud: autoCloudConfiguration != nil)
+      clouds: ModeAndModelMenu.clouds(in: cloudSettings),
+      selectedCloudID: cloudSettings.preferredModelID, autoCloudID: autoCloudConfiguration?.modelID)
   }
 
   private var modeAndModelActions: ModeAndModelMenu.Actions {
     ModeAndModelMenu.Actions(
       chooseMode: { shell.chooseMode($0) },
       selectLocalModel: { localChat.selectModel(id: $0) },
-      selectCloudModel: { cloudSettings.chooseModel($0) },
+      selectCloudModel: { cloudSettings.chooseModel($1, from: $0) },
       findModel: { Task { await modelAdvisor.replayOnboarding() } },
-      importModel: { isModelImporterPresented = true },
       // After the menu has closed and handed focus back, so Settings keeps it.
       openSettings: { Task { @MainActor in openModelSettings() } })
   }
@@ -1803,7 +1793,7 @@ struct AppShellView: View {
     NotificationCenter.default.post(name: .settingsRequested, object: nil)
   }
 
-  /// The model menu's Advanced settings… (Cloud) or Manage models in Settings… (On this Mac).
+  /// The model picker's Manage models…, on the page for the current mode.
   private func openModelSettings() {
     shell.prepareForSettings()
     NotificationCenter.default.post(name: .settingsRequested, object: shell.selectedMode == .cloud

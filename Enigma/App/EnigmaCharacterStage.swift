@@ -455,8 +455,9 @@ extension View {
   /// things above the stage, like menus, passes `tracksPointer: false` and
   /// applies `.enigmaCharacterPointer(_:)` outside them, so the character
   /// still follows the pointer over them.
-  func enigmaCharacterStage(_ controller: EnigmaCharacterController, tracksPointer: Bool = true) -> some View {
-    modifier(EnigmaCharacterStage(controller: controller, tracksPointer: tracksPointer))
+  /// While `isAway`, only its outline shows where it stands.
+  func enigmaCharacterStage(_ controller: EnigmaCharacterController, tracksPointer: Bool = true, isAway: Bool = false) -> some View {
+    modifier(EnigmaCharacterStage(controller: controller, tracksPointer: tracksPointer, isAway: isAway))
   }
 
   /// Tells `controller` where the pointer is over this view, which must have
@@ -485,6 +486,7 @@ struct EnigmaCharacterStage: ViewModifier {
 
   @ObservedObject var controller: EnigmaCharacterController
   var tracksPointer = true
+  var isAway = false
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isWindowVisible = true
@@ -499,7 +501,7 @@ struct EnigmaCharacterStage: ViewModifier {
       .overlayPreferenceValue(EnigmaCharacterAnchorKey.self) { anchors in
         GeometryReader { proxy in
           EnigmaCharacterLayer(controller: controller, places: EnigmaCharacterPlaces(anchors, in: proxy),
-                               palette: palette, reduceMotion: reduceMotion, pacing: pacing)
+                               palette: palette, reduceMotion: reduceMotion, pacing: pacing, isAway: isAway)
         }
       }
       .background(EnigmaWindowVisibilityReader { isWindowVisible = $0 })
@@ -528,6 +530,8 @@ private struct EnigmaCharacterLayer: View {
   let palette: EnigmaPalette
   let reduceMotion: Bool
   let pacing: EnigmaCharacterPacing
+  let isAway: Bool
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     TimelineView(.animation(minimumInterval: pacing.interval,
@@ -538,6 +542,12 @@ private struct EnigmaCharacterLayer: View {
         Canvas { context, _ in
           // What covers the character hides it, as if drawn above it.
           for cover in places.covers { context.clip(to: cover.path, options: .inverse) }
+          if isAway {
+            guard let slot = controller.activeSlot.flatMap({ places.slots[$0] }) else { return }
+            let rect = CGRect(x: slot.center.x - slot.size / 2, y: slot.center.y - slot.size / 2, width: slot.size, height: slot.size)
+            EnigmaMark.draw(.outline, in: rect, palette: palette, increasedContrast: contrast == .increased, in: &context)
+            return
+          }
           // The stage isn't clipped to the slot, so hats and the umbrella draw above it.
           EnigmaCharacterCostume.draw(frame, wearing: controller.wornCostume, palette: palette,
                                       time: EnigmaCharacterStage.costumeTime(timeline.date, reduceMotion: reduceMotion),
@@ -545,7 +555,7 @@ private struct EnigmaCharacterLayer: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        if !frame.isEmpty {
+        if !frame.isEmpty, !isAway {
           handle
         }
       }

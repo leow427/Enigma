@@ -133,9 +133,18 @@ glyph is Stop, on the solid Send button.
   the chat has been measured, the mode and model menu, and the `accent` Send button, which becomes Stop while a reply runs.
   Typing goes on during a reply; once the field has text, an outlined icon
   Send beside Stop queues the message, so Stop stays the one `accent` control.
-  After the first send it springs to the bottom. `⌘K` opens the mode and
-  model menu. Docked, it has a centered 11 pt `textSecondary` notice under
+  After the first send it springs to the bottom. Docked, it has a centered 11 pt `textSecondary` notice under
   it saying replies can be wrong, worded for the route.
+- **Mode and model menu.** The character asks *Who should answer?* in serif from
+  a ledge like a card's, with a line under it saying where the words would go.
+  In the small panel, where the character is already beside the field, there is
+  no ledge. The modes are a row of three with `●` and `○`, then come the models
+  under a heading per place, and **Manage models…** stays at the bottom. The
+  question is also the search field: any letter filters. It is 340 pt wide, at
+  most 440 pt tall, and keeps its size while it filters. While it is open the
+  character on the page behind shows only its outline, so there is one at a
+  time. From `⌘K` it opens at once; from its button it opens with `menu`; it
+  always closes with a 0.1 s fade.
 - **Chat.** The person's messages are right-aligned `userBubble` bubbles, with
   an edit pencil in the left margin that shows on hover or focus.
   Replies are serif text with the character in a 30 pt slot to their left and
@@ -217,7 +226,7 @@ it can be interrupted. The values are in `EnigmaMotion`.
 | --- | --- | --- | --- |
 | Screen changes: welcome out, empty state to chat | `screenChange` | 0.5 | 1.0 |
 | Window changing size: the compact panel growing into the window, the welcome and the tour | `panelToWindow` | 0.34 | 1.0 |
-| Menus opening from their trigger | `menu` | 0.28 | 1.0 |
+| Menus opening from their trigger | `menu` | 0.22 | 1.0 |
 | Settings page change | `pageChange` | 0.3 | 1.0 |
 | Composer moving to the bottom | `composerDock` | 0.5 | 0.86 |
 | New rows and messages arriving | `rowEnter` | 0.42 | 0.9 |

@@ -138,7 +138,8 @@ struct EnigmaComposer: View {
 
       EnigmaMenu("Mode and model", sections: menu.sections(menuActions), style: .plain,
                  accessibilityValue: menu.label, isPresented: $isMenuPresented, returnFocus: menuClosed,
-                 anchorBounds: boxFrame?.insetBy(dx: 0, dy: -(Self.menuGap - EnigmaMenuPlacement.gap))) {
+                 anchorBounds: boxFrame?.insetBy(dx: 0, dy: -(Self.menuGap - EnigmaMenuPlacement.gap)),
+                 picker: menu.header()) {
         Text(menu.label)
           .lineLimit(1)
           .truncationMode(.middle)

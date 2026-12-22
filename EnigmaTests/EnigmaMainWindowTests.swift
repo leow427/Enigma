@@ -315,72 +315,173 @@ final class EnigmaMainWindowTests: XCTestCase {
   // MARK: Mode and model menu
 
   @MainActor
-  func testModeAndModelMenuListsModesThenTheModelsThatModeUses() {
+  func testThePickerListsTheModesThenEveryModelWhateverTheMode() {
     var calls: [String] = []
     let actions = ModeAndModelMenu.Actions(
       chooseMode: { calls.append("mode \($0.rawValue)") }, selectLocalModel: { calls.append("local \($0)") },
-      selectCloudModel: { calls.append("cloud \($0)") }, findModel: { calls.append("find") },
-      importModel: { calls.append("import") }, openSettings: { calls.append("settings") })
+      selectCloudModel: { calls.append("\($0.rawValue) \($1)") }, findModel: { calls.append("find") },
+      openSettings: { calls.append("settings") })
     var menu = ModeAndModelMenu(
       mode: .local, isBusy: false, hasActiveRequest: false,
       localModels: [.init(id: "q", name: "Qwen3 8B", supportsVision: false),
                     .init(id: "g", name: "Gemma 4", supportsVision: true)],
       selectedLocalID: "q", cloudProvider: .claudeCode,
-      cloudModels: [.init(id: "sonnet", name: "Sonnet", supportsVision: true)], selectedCloudID: "sonnet")
+      clouds: [.init(provider: .chatGPT, models: [.init(id: "gpt", name: "GPT", supportsVision: true)]),
+               .init(provider: .claudeCode, models: [.init(id: "sonnet", name: "Sonnet", supportsVision: true),
+                                                     .init(id: "haiku", name: "Haiku", supportsVision: true)])],
+      selectedCloudID: "sonnet", autoCloudID: "sonnet")
+    func selected() -> [String] { menu.sections(actions).dropFirst().flatMap(\.items).filter(\.isSelected).map(\.title) }
     XCTAssertEqual(menu.label, "Qwen3 8B")
     var sections = menu.sections(actions)
-    XCTAssertEqual(sections.map(\.title), ["Mode", "On this Mac", nil])
+    XCTAssertEqual(sections.map(\.title), [nil, "On this Mac", CloudProviderID.chatGPT.displayName, CloudProviderID.claudeCode.displayName, nil])
+    XCTAssertEqual(sections.map(\.staysHere), [nil, true, false, false, nil])
     XCTAssertEqual(sections[0].items.map(\.title), ["Auto", "Local", "Cloud"])
     XCTAssertEqual(sections[0].items.map(\.isSelected), [false, true, false])
-    XCTAssertEqual(sections[1].items.map(\.detail), ["text only", "text + images"])
-    XCTAssertEqual(sections[1].items.map(\.isSelected), [true, false])
-    XCTAssertEqual(sections[0].items[0].detail, "on this Mac, cloud only when needed")
-    menu.hasAutoCloud = false
-    XCTAssertEqual(menu.sections(actions)[0].items[0].detail, "on this Mac, cloud isn’t connected")
+    XCTAssertEqual(sections[0].items.map(\.glyphs), [[true, false], [true], [false]])
+    XCTAssertEqual(sections[1].items.map(\.detail), ["text only", nil], "Only what's news")
+    XCTAssertEqual(selected(), ["Qwen3 8B"])
     XCTAssertEqual(ModeAndModelMenu.CloudChoice(id: "x", name: "X", supportsVision: true, isUnverified: true).detail,
                    "typed by hand · unverified")
-    XCTAssertEqual(sections[2].items.map(\.title),
-                   ["Find a model for this Mac…", "Import a text GGUF…", "Manage models in Settings…"])
+    XCTAssertEqual(sections[4].items.map(\.title), ["Manage models…"])
+
+    // Picking a model also picks its mode, and its provider.
     sections[0].items[2].action()
     sections[1].items[1].action()
-    sections[2].items.forEach { $0.action() }
-    XCTAssertEqual(calls, ["mode cloud", "local g", "mode local", "find", "import", "settings"])
+    sections[2].items[0].action()
+    sections[4].items[0].action()
+    XCTAssertEqual(calls, ["mode cloud", "local g", "mode local", "chatgpt-codex gpt", "mode cloud", "settings"])
 
     menu.mode = .cloud
     XCTAssertEqual(menu.label, "sonnet")
-    sections = menu.sections(actions)
-    XCTAssertEqual(sections.map(\.title), ["Mode", CloudProviderID.claudeCode.displayName, nil])
-    XCTAssertEqual(sections[2].items.map(\.title), ["Advanced settings…"])
-    calls = []
-    sections[1].items[0].action()
-    XCTAssertEqual(calls, ["cloud sonnet", "mode cloud"])
+    XCTAssertEqual(selected(), ["Sonnet"])
+    menu.selectedCloudID = "typed-by-hand"
+    XCTAssertEqual(menu.sections(actions)[3].items.map(\.title), ["typed-by-hand", "Sonnet", "Haiku"], "In use, so it's listed")
+    menu.selectedCloudID = "sonnet"
 
     menu.mode = .auto
     menu.isBusy = true
     menu.hasActiveRequest = true
     XCTAssertEqual(menu.label, "Auto")
+    XCTAssertEqual(selected(), ["Qwen3 8B", "Sonnet"], "Both that Auto can use")
     sections = menu.sections(actions)
-    XCTAssertEqual(sections.map(\.title), ["Next request", "On this Mac", CloudProviderID.claudeCode.displayName, nil])
-    XCTAssertTrue(sections[0].items.allSatisfy(\.isEnabled), "The mode for the next request can change mid-reply")
-    XCTAssertTrue(sections[1...2].flatMap(\.items).allSatisfy(\.isEnabled), "A model picked mid-reply is for the next request (B21)")
-    // B20: in Auto, a model pick switches to that model's mode.
-    calls = []
-    sections[1].items[1].action()
-    sections[2].items[0].action()
-    XCTAssertEqual(calls, ["local g", "mode local", "cloud sonnet", "mode cloud"])
+    XCTAssertTrue(sections.dropLast().flatMap(\.items).allSatisfy(\.isEnabled), "A pick mid-reply is for the next request (B21)")
     menu.isManagingModels = true
     XCTAssertFalse(menu.sections(actions)[1].items.contains(where: \.isEnabled), "Local models still wait for a model install")
 
     menu = ModeAndModelMenu(mode: .auto, isBusy: false, hasActiveRequest: false, localModels: [], selectedLocalID: nil,
-                            cloudProvider: .chatGPT, cloudModels: [], selectedCloudID: "")
+                            cloudProvider: .chatGPT, clouds: [], selectedCloudID: "", autoCloudID: nil)
+    calls = []
     sections = menu.sections(actions)
-    XCTAssertEqual(sections[1].items.map(\.title), ["No installed models"])
-    XCTAssertEqual(sections[2].items.map(\.title), ["No discovered models"])
-    XCTAssertFalse(sections[1].items[0].isEnabled)
+    XCTAssertEqual(sections.map { $0.items.map(\.title) }, [["Auto", "Local", "Cloud"], ["Find a model for this Mac…"], ["Manage models…"]])
+    sections[1].items[0].action()
+    XCTAssertEqual(calls, ["find"])
     menu.mode = .local
     XCTAssertEqual(menu.label, "Choose model")
     menu.mode = .cloud
     XCTAssertEqual(menu.label, "Choose cloud model")
+  }
+
+  @MainActor
+  func testThePickerSaysWhereTheWordsWouldGo() {
+    var menu = ModeAndModelMenu(
+      mode: .cloud, isBusy: false, hasActiveRequest: false, localModels: [.init(id: "q", name: "Qwen3 8B", supportsVision: false)],
+      selectedLocalID: "q", cloudProvider: .chatGPT, clouds: [.init(provider: .chatGPT, models: [])], selectedCloudID: "gpt", autoCloudID: "gpt")
+    func places() -> [String] { menu.header().places.map { ($0.staysHere ? "● " : "○ ") + $0.text } }
+    XCTAssertEqual(places(), ["● On this Mac first. Cloud only when needed.", "● Stays on this Mac.", "○ Sent to ChatGPT."])
+    menu.hasActiveRequest = true
+    XCTAssertEqual(places(), ["● On this Mac first, from your next message.", "● Stays on this Mac, from your next message.",
+                              "○ Sent to ChatGPT, from your next message."])
+    menu.hasActiveRequest = false
+    menu.cloudProvider = .free
+    XCTAssertEqual(places().last, "○ Sent to \(CloudProviderID.free.recipientName).", "Google, not a pool's name")
+    menu.clouds = []
+    menu.localModels = []
+    menu.autoCloudID = nil
+    XCTAssertEqual(places(), ["● On this Mac. Cloud isn’t connected.", "● Stays on this Mac. Needs a model first.",
+                              "○ Needs a cloud connection first."])
+  }
+
+  @MainActor
+  func testThePickerFiltersByModelAndHeading() {
+    let groups = [EnigmaMenuSection("On this Mac", items: ["Qwen3 8B", "Gemma 4 12B"].map { EnigmaMenuItem(id: $0, title: $0) {} }),
+                  EnigmaMenuSection("Gemini", items: ["Gemini 3.8 Flash"].map { EnigmaMenuItem(id: $0, title: $0) {} })]
+    func titles(_ query: String) -> [String] { EnigmaPickerList.matching(query, in: groups).flatMap(\.items).map(\.title) }
+    XCTAssertEqual(titles("gem"), ["Gemma 4 12B", "Gemini 3.8 Flash"])
+    XCTAssertEqual(titles("8B "), ["Qwen3 8B"])
+    XCTAssertEqual(titles("mac gem"), ["Gemma 4 12B"], "Every word, in the name or its heading")
+    XCTAssertEqual(titles("llama"), [])
+    XCTAssertEqual(titles(" "), ["Qwen3 8B", "Gemma 4 12B", "Gemini 3.8 Flash"])
+  }
+
+  @MainActor
+  func testOnlyOneCharacterShowsWhileThePickerIsOpen() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    let character = fixture.character
+    try await waitForUI("the character on the main page", in: host.view) {
+      character.activeSlot == MainWindowCharacter.mainSlot && character.isPresent
+    }
+    let slot = try XCTUnwrap(character.model.slot?.center)
+    try await holdCharacter(character, at: slot, in: host.view)
+    let radius = character.model.bodyRadius
+    XCTAssertEqual(try characterBodyPixels(host.capture(), around: slot, bodyRadius: radius), 2)
+    NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
+    try await waitForUI("only its outline", in: host.view) {
+      host.shows("Picker question") && (try? characterBodyPixels(host.capture(), around: slot, bodyRadius: radius)) == 0
+    }
+    NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
+    try await waitForUI("the character back", in: host.view) {
+      !host.shows("Picker question") && (try? characterBodyPixels(host.capture(), around: slot, bodyRadius: radius)) == 2
+    }
+  }
+
+  @MainActor
+  func testThePickerIsWorkedFromTheKeyboard() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    var spoken: [String] = []
+    SpokenStatus.onAnnounce = { spoken.append($0) }
+    addTeardownBlock { @MainActor in SpokenStatus.onAnnounce = nil }
+    let window = host.window
+    func press(_ characters: String, _ keyCode: UInt16 = 0) throws {
+      for type: NSEvent.EventType in [.keyDown, .keyUp] {
+        window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+      }
+    }
+    func open() async throws {
+      NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
+      try await waitForUI("the picker", in: host.view) { host.shows("Picker question") }
+      try await waitForOpenMenuToTakeFocus(in: host.view)
+    }
+    try await waitForUI("the local route", in: host.view) { host.shows("Route ● local") }
+    try await open()
+    XCTAssertTrue(spoken.contains { $0.hasPrefix("Who should answer? Stays on this Mac. Fixture 8B, ") }, "\(spoken)")
+    // Typing finds a model, and Escape clears it before it closes.
+    try press("8", 28)
+    try press("b", 11)
+    try await waitForUI("what was typed", in: host.view) { host.shows("Picker query 8b") && host.shows("Menu item Fixture 8B") }
+    try press("z", 6)
+    try await waitForUI("no match", in: host.view) { host.shows("No models match") && !host.shows("Menu item Fixture 8B") }
+    XCTAssertEqual(spoken.last, "No models match")
+    try press("\u{7F}", 51)
+    try await waitForUI("one letter less", in: host.view) { host.shows("Picker query 8b") && host.shows("Menu item Fixture 8B") }
+    XCTAssertTrue(EnigmaMenuPresenter.dismissOpenMenu(in: window))
+    try await waitForUI("the question again", in: host.view) { host.shows("Picker question") && host.shows("Menu item Auto") }
+    // Up from the model in use are the modes, whose line says where the words would go.
+    try press("\u{F700}", 126)
+    try press("\u{F703}", 124)
+    try await waitForUI("what Cloud would mean", in: host.view) { host.shows("Picker place Needs a cloud connection first.") }
+    XCTAssertTrue(EnigmaMenuPresenter.dismissOpenMenu(in: window))
+    try await waitForUI("the picker closed", in: host.view) { !host.shows("Picker question") }
+    // A number picks a mode.
+    try await open()
+    try await waitForUI("Local still, as looking changes nothing", in: host.view) { host.shows("Picker place Stays on this Mac.") }
+    try press("1", 18)
+    try await waitForUI("the picker closed by its number", in: host.view) { !host.shows("Picker question") }
+    try await open()
+    try await waitForUI("Auto chosen", in: host.view) { host.shows("Picker place On this Mac. Cloud isn’t connected.") }
   }
 
   // MARK: Examples and layout
@@ -2205,7 +2306,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       }
     }
     try await waitForUI("the last row in view", in: host.view) {
-      host.shows("Menu item Manage models in Settings…")
+      host.shows("Menu item Manage models…")
     }
     try await waitForUI("the more-rows strip gone at the end", in: host.view) { !host.shows("Menu has more rows") }
   }
@@ -2314,7 +2415,7 @@ final class EnigmaMainWindowTests: XCTestCase {
 
     try await clickTestControl("Routing mode: Auto", in: host.view)
     NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
-    try await snapshot("mode-palette", host, fixture) { host.shows("Menu item Auto") && host.shows("Menu item No discovered models") }
+    try await snapshot("mode-palette", host, fixture) { host.shows("Menu item Auto") && host.shows("Menu item Manage models…") }
     NotificationCenter.default.post(name: .modePaletteRequested, object: nil)
     try await waitForUI("palette closed", in: host.view) { !host.shows("Menu item Auto") }
 

@@ -246,9 +246,9 @@ enum MainWindowCharacter {
 
 // MARK: Mode and model menu
 
-/// The rows of the composer's mode and model menu, which is also the mode
-/// palette that ⌘K opens. Mode rows choose where requests run. Model rows
-/// choose the local or cloud model that the mode uses.
+/// What the composer's mode and model picker lists, which `⌘K` also opens: the three modes, every
+/// model the person could use whatever the mode, and where to manage them. Picking a model also picks
+/// its mode and provider.
 struct ModeAndModelMenu {
   struct LocalChoice: Equatable {
     let id: String
@@ -264,34 +264,43 @@ struct ModeAndModelMenu {
     var outUntil: Date? = nil
     var isUnverified = false
 
-    var detail: String {
+    /// Only what's news about it.
+    var detail: String? {
       if let outUntil { return "out until \(outUntil.formatted(date: .omitted, time: .shortened))" }
-      return isUnverified ? "typed by hand · unverified" : supportsVision ? "text + images" : "text only"
+      return isUnverified ? "typed by hand · unverified" : supportsVision ? nil : "text only"
     }
+  }
+
+  /// One connected provider and its models.
+  struct Cloud: Equatable {
+    let provider: CloudProviderID
+    var models: [CloudChoice]
   }
 
   struct Actions {
     var chooseMode: (ChatMode) -> Void
     var selectLocalModel: (String) -> Void
-    var selectCloudModel: (String) -> Void
+    var selectCloudModel: (CloudProviderID, String) -> Void
     var findModel: () -> Void
-    var importModel: () -> Void
     var openSettings: () -> Void
   }
 
-  /// The provider's models, then the chosen one when its ID was typed and isn't listed.
+  /// Every connected provider's models. The chosen one gets a row even when its ID was typed and isn't listed.
   @MainActor
-  static func cloudChoices(in settings: CloudSettingsModel, now: Date = Date()) -> [CloudChoice] {
+  static func clouds(in settings: CloudSettingsModel, now: Date = Date()) -> [Cloud] {
     let id = settings.preferredModelID
-    var choices = settings.models.map {
-      CloudChoice(id: $0.id, name: $0.displayName, supportsVision: $0.supportsVision,
-                  outUntil: $0.provider == .free && FreeModelUsage.shared.isExhausted($0.id, now: now)
-                    ? FreeModelUsage.shared.resetTime($0.id) : nil)
+    return settings.pickerModels.map { provider, models in
+      var choices = models.map {
+        CloudChoice(id: $0.id, name: $0.displayName, supportsVision: $0.supportsVision,
+                    outUntil: $0.provider == .free && FreeModelUsage.shared.isExhausted($0.id, now: now)
+                      ? FreeModelUsage.shared.resetTime($0.id) : nil)
+      }
+      if provider == settings.preferredProvider, settings.selectedModelCompatibility == .unverified,
+         !choices.contains(where: { $0.id == id }) {
+        choices.append(CloudChoice(id: id, name: id, supportsVision: false, isUnverified: true))
+      }
+      return Cloud(provider: provider, models: choices)
     }
-    if settings.selectedModelCompatibility == .unverified, !choices.contains(where: { $0.id == id }) {
-      choices.append(CloudChoice(id: id, name: id, supportsVision: false, isUnverified: true))
-    }
-    return choices
   }
 
   var mode: ChatMode
@@ -303,17 +312,28 @@ struct ModeAndModelMenu {
   var localModels: [LocalChoice]
   var selectedLocalID: String?
   var cloudProvider: CloudProviderID
-  var cloudModels: [CloudChoice]
+  var clouds: [Cloud]
   var selectedCloudID: String
-  /// Whether Auto has a cloud model to use.
-  var hasAutoCloud = true
+  /// The cloud model Auto may use, or nil when it has none.
+  var autoCloudID: String?
 
-  static func modeDetail(_ mode: ChatMode, provider: CloudProviderID, hasAutoCloud: Bool = true) -> String {
+  /// Where a mode sends the words, as its line under the question says.
+  func place(_ mode: ChatMode) -> EnigmaPickerHeader.Place {
+    let next = hasActiveRequest ? ", from your next message." : "."
     switch mode {
-    case .auto: hasAutoCloud ? "on this Mac, cloud only when needed" : "on this Mac, cloud isn’t connected"
-    case .local: "stays on this Mac"
-    case .cloud: "sent to \(provider.recipientName)"
+    case .auto:
+      guard autoCloudID != nil else { return .init(staysHere: true, text: "On this Mac\(next) Cloud isn’t connected.") }
+      return .init(staysHere: true, text: hasActiveRequest ? "On this Mac first\(next)" : "On this Mac first. Cloud only when needed.")
+    case .local:
+      return .init(staysHere: true, text: localModels.isEmpty ? "Stays on this Mac. Needs a model first." : "Stays on this Mac\(next)")
+    case .cloud:
+      guard !clouds.isEmpty else { return .init(staysHere: false, text: "Needs a cloud connection first.") }
+      return .init(staysHere: false, text: "Sent to \(cloudProvider == .free ? cloudProvider.recipientName : cloudProvider.shortName)\(next)")
     }
+  }
+
+  func header(hasLedge: Bool = true) -> EnigmaPickerHeader {
+    EnigmaPickerHeader(places: ChatMode.allCases.map(place), hasLedge: hasLedge)
   }
 
   /// What the trigger shows: the mode, or the model a fixed mode uses.
@@ -325,53 +345,45 @@ struct ModeAndModelMenu {
     }
   }
 
-  var modeSectionTitle: String { hasActiveRequest ? "Next request" : "Mode" }
-
   func sections(_ actions: Actions) -> [EnigmaMenuSection] {
-    var sections = [EnigmaMenuSection(modeSectionTitle, items: ChatMode.allCases.map { option in
-      EnigmaMenuItem(id: AnyHashable("mode.\(option.rawValue)"), title: option.displayName,
-                     detail: Self.modeDetail(option, provider: cloudProvider, hasAutoCloud: hasAutoCloud), isSelected: option == mode) {
+    var sections = [EnigmaMenuSection(items: ChatMode.allCases.map { option in
+      EnigmaMenuItem(id: AnyHashable("mode.\(option.rawValue)"), title: option.displayName, isSelected: option == mode,
+                     glyphs: option == .auto ? [true, false] : [option == .local]) {
         actions.chooseMode(option)
       }
     })]
-    if mode != .cloud {
-      let items = localModels.isEmpty
-        ? [EnigmaMenuItem(id: AnyHashable("local.none"), title: "No installed models", isEnabled: false) {}]
-        : localModels.map { model in
-          EnigmaMenuItem(id: AnyHashable("local.\(model.id)"), title: model.name,
-                         detail: model.supportsVision ? "text + images" : "text only",
-                         isSelected: model.id == selectedLocalID, isEnabled: !isManagingModels) {
-            // A pick is for the next request, in that model's mode (B20, B21).
-            actions.selectLocalModel(model.id)
-            actions.chooseMode(.local)
-          }
+    let isFindEnabled = !isBusy && !isManagingModels
+    let local = localModels.isEmpty
+      ? [EnigmaMenuItem(id: AnyHashable("action.find"), title: "Find a model for this Mac…", isEnabled: isFindEnabled,
+                        action: actions.findModel)]
+      : localModels.map { model in
+        EnigmaMenuItem(id: AnyHashable("local.\(model.id)"), title: model.name, detail: model.supportsVision ? nil : "text only",
+                       isSelected: mode != .cloud && model.id == selectedLocalID, isEnabled: !isManagingModels) {
+          // A pick is for the next request, in that model's mode (B20, B21).
+          actions.selectLocalModel(model.id)
+          actions.chooseMode(.local)
         }
-      sections.append(EnigmaMenuSection("On this Mac", items: items))
-    }
-    if mode != .local {
-      let items = cloudModels.isEmpty
-        ? [EnigmaMenuItem(id: AnyHashable("cloud.none"), title: "No discovered models", isEnabled: false) {}]
-        : cloudModels.map { model in
-          EnigmaMenuItem(id: AnyHashable("cloud.\(model.id)"), title: model.name,
-                         detail: model.detail,
-                         isSelected: model.id == selectedCloudID) {
-            actions.selectCloudModel(model.id)
-            actions.chooseMode(.cloud)
-          }
+      }
+    sections.append(EnigmaMenuSection("On this Mac", staysHere: true, items: local))
+    for cloud in clouds {
+      let isCurrent = cloud.provider == cloudProvider
+      let selected = mode == .cloud ? selectedCloudID : mode == .auto ? autoCloudID : nil
+      var models = cloud.models
+      // An ID typed in Settings, or one that has left the provider's list.
+      if isCurrent, let selected, !selected.isEmpty, !models.contains(where: { $0.id == selected }) {
+        models.insert(CloudChoice(id: selected, name: selected, supportsVision: true), at: 0)
+      }
+      guard !models.isEmpty else { continue }
+      sections.append(EnigmaMenuSection(cloud.provider.displayName, staysHere: false, items: models.map { model in
+        EnigmaMenuItem(id: AnyHashable("cloud.\(cloud.provider.rawValue).\(model.id)"), title: model.name, detail: model.detail,
+                       isSelected: isCurrent && model.id == selected, isEnabled: model.outUntil == nil) {
+          actions.selectCloudModel(cloud.provider, model.id)
+          actions.chooseMode(.cloud)
         }
-      sections.append(EnigmaMenuSection(cloudProvider.displayName, items: items))
+      }))
     }
-    var more: [EnigmaMenuItem] = []
-    if mode != .cloud {
-      more.append(EnigmaMenuItem(id: AnyHashable("action.find"), title: "Find a model for this Mac…",
-                                 isEnabled: !isBusy && !isManagingModels, action: actions.findModel))
-      more.append(EnigmaMenuItem(id: AnyHashable("action.import"), title: "Import a text GGUF…",
-                                 isEnabled: !isBusy && !isManagingModels, action: actions.importModel))
-    }
-    more.append(EnigmaMenuItem(id: AnyHashable("action.settings"),
-                               title: mode == .cloud ? "Advanced settings…" : "Manage models in Settings…",
-                               isEnabled: !isBusy, action: actions.openSettings))
-    sections.append(EnigmaMenuSection(items: more))
+    sections.append(EnigmaMenuSection(items: [EnigmaMenuItem(
+      id: AnyHashable("action.settings"), title: "Manage models…", isEnabled: !isBusy, action: actions.openSettings)]))
     return sections
   }
 }

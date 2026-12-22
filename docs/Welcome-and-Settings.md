@@ -144,9 +144,8 @@ System Settings and come back to the same stop.
 
 Open Settings with **⌘,** while Enigma is active, the menu bar item's
 **Settings**, the sidebar's **Settings** row (or the gear when the sidebar is
-hidden), or the mode and model menu (**⌘K**): **Advanced settings…** opens
-**Cloud** with Advanced open, and **Manage models in Settings…** opens **On
-this Mac**. Connection buttons elsewhere in the app open **Cloud**.
+hidden), or **Manage models…** in the mode and model menu (**⌘K**), which opens
+**On this Mac**. Connection buttons elsewhere in the app open **Cloud**.
 
 The Settings window is 820 × 680 points. It follows the appearance setting,
 floats at the same level as the chat window, and, like the chat window, asks
