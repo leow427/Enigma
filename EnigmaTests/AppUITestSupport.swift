@@ -272,3 +272,17 @@ extension TestHost {
     try XCTSkipIf(isIsolated, "Also set TEST_RUNNER_ENIGMA_LIVE_TESTS=1, so the test can use this Mac's own models and accounts.")
   }
 }
+
+extension ToolPermissionCoordinator {
+  /// Answers whatever card is open, as a click on it does.
+  func answer(_ answer: ToolPermissionAnswer) {
+    if let pending { self.answer(answer, to: pending.id) }
+  }
+}
+
+extension MessagesCoordinator {
+  /// Answers whatever send card is open, as a click on it does.
+  func answer(_ approved: Bool) {
+    if let pendingSend { answer(approved, to: pendingSend.id) }
+  }
+}

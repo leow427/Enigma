@@ -42,7 +42,7 @@ final class NativeToolPartsTests: XCTestCase {
     XCTAssertEqual(asked.values, ["Alice's address"])
     XCTAssertTrue(queries.values.isEmpty, "A declined query never reaches the search engine")
     XCTAssertNil(sources.value)
-    XCTAssertEqual(result.text, "The user declined.")
+    XCTAssertEqual(result.text, MessagesTools.declinedResult)
     XCTAssertFalse(result.success)
     XCTAssertFalse(result.terminal)
   }

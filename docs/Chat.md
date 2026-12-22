@@ -283,8 +283,8 @@ listed source means its excerpt was sent, not that the full page was read.
 
 On a model that chooses its own tools, a reply can pause on a card in the chat
 before a tool reads private data: **Allow reading your chat with ‹name›?**,
-**Search all your messages for “‹query›”?**, or, once message text is in the
-chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
+**Search all your messages for “‹query›”?**, or, once message text, names or
+numbers of people you know, or your files on this Mac are in the chat, **Search the web for “‹query›”?** (Enigma's search), **Find ‹what› near
 you?** or **Check the weather for ‹place›?**, or **Let ‹provider› search the web
 in this chat?** (ChatGPT's or Claude Code's own search). The detail line says
 where the data goes (**It stays on this Mac.**, **It will be sent to ‹company›.**,

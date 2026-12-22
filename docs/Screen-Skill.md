@@ -98,6 +98,8 @@ aliases. See [Cloud model selection](Cloud-Model-Selection.md#images).
 
 In Auto, if a cloud image request fails because the Mac is offline before any
 reply arrives, Enigma retries with the selected local model when it supports images.
+ChatGPT's and Claude's own tools report a lost connection only as their own failure, so
+one of those counts only while macOS says the Mac is offline.
 
 ### Screenshots and web search
 

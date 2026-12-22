@@ -62,7 +62,7 @@ struct MessagesTools: AgentToolbox {
   var ledger = MessagesSendLedger()
 
   static let maximumTextLength = 4_000
-  static let declinedResult = "The user declined."
+  static let declinedResult = "The user declined. Don't ask for this again in this reply: answer without it."
   /// Flagged routes only (F32 CP5): every model tried searched all chats for a question about one
   /// person's chat, which asks the user for more than the question needs.
   static let namedChatInstruction = "For a question about one person's or group's messages, find their chat_id with search_contacts or list_conversations, then read that chat with get_messages. Use search_messages only when the user asks to search across all their chats or names no person or group."
@@ -158,6 +158,9 @@ struct MessagesTools: AgentToolbox {
       return AgentToolResult(text: String(decoding: try encoder.encode(output), as: UTF8.self), success: true)
     } catch is CancellationError {
       return AgentToolResult(text: "The request was stopped.", success: false, terminal: true, stop: .cancelled)
+    } catch let error as MessagesError where error.namesPeople {
+      await gate?.didReturnContactDetails()
+      return AgentToolResult(text: error.localizedDescription, success: false)
     } catch is AccessDeclined {
       return AgentToolResult(text: Self.declinedResult, success: false)
     } catch is ProviderSearchRestart {
@@ -197,6 +200,7 @@ struct MessagesTools: AgentToolbox {
       conversation["last_message"] = preview
       conversations.append(.object(conversation))
     }
+    if !conversations.isEmpty { await gate?.didReturnContactDetails() }
     if showedText { try await gate?.didReturnMessageText() }
     return .object(["conversations": .array(conversations), "contacts_access": .string(await names.access.rawValue)])
   }
@@ -213,7 +217,8 @@ struct MessagesTools: AgentToolbox {
     guard let chat = try database.chat(guid: chatID) else { throw MessagesError.chatNotFound }
     var result = try await summary(of: chat)
     if let gate {
-      guard await gate.mayRead(chatGUID: chat.guid, name: result["name"]?.string ?? chat.guid) else {
+      let name = result["name"]?.string ?? chat.guid
+      guard await gate.mayRead(chatGUID: chat.guid, name: name, participants: await participants(of: chat, shownAs: name)) else {
         try Task.checkCancellation()
         throw AccessDeclined()
       }
@@ -223,6 +228,7 @@ struct MessagesTools: AgentToolbox {
     for record in records { messages.append(await message(record)) }
     result["messages"] = .array(messages)
     result["next_before"] = records.count == limit ? records.first.map { .number(Double($0.rowID)) } ?? .null : .null
+    await gate?.didReturnContactDetails()
     if !records.isEmpty { try await gate?.didReturnMessageText() }
     return .object(result)
   }
@@ -289,6 +295,7 @@ struct MessagesTools: AgentToolbox {
       if contacts.count == 20 { break }
     }
     let unnamed = try database.handles().filter { matches($0) && !named.contains(MessagesHandle.key($0)) }.prefix(20)
+    if !contacts.isEmpty || !unnamed.isEmpty { await gate?.didReturnContactDetails() }
     return .object([
       "contacts": .array(contacts),
       "other_handles": .array(unnamed.map { handle in
@@ -331,6 +338,7 @@ struct MessagesTools: AgentToolbox {
     let confirmed = if let lastMessageID {
       await waitForOutgoing(text, to: approval.target, after: lastMessageID, since: started)
     } else { false }
+    await gate?.didReturnContactDetails()
     return .object([
       "status": .string(confirmed ? "sent" : "handed_to_messages"),
       "recipients": .array(approval.recipients.map { .string($0.name.map { "\($0) (\(approval.service))" } ?? $0.handle) }),
@@ -474,6 +482,16 @@ struct MessagesTools: AgentToolbox {
     let name = chat.displayName ?? (participantNames.isEmpty ? chat.identifier : participantNames.joined(separator: ", "))
     return ["chat_id": .string(chat.guid), "name": .string(name), "is_group": .bool(chat.isGroup),
       "service": chat.service.map(CodexValue.string) ?? .null, "participants": .array(participants)]
+  }
+
+  /// Who the permission card shows under a chat's name: a named group's members, or the number or
+  /// address behind a person's. Empty when the name already says so.
+  private func participants(of chat: MessagesChatRecord, shownAs name: String) async -> [String] {
+    var people: [String] = []
+    for handle in chat.handles {
+      people.append(chat.isGroup ? await names.name(for: handle) ?? handle : handle)
+    }
+    return people.joined(separator: ", ") == name ? [] : people
   }
 
   private func message(_ record: MessagesMessageRecord, preview: Bool = false) async -> CodexValue {

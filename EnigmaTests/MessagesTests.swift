@@ -1190,6 +1190,28 @@ final class MessagesCoordinatorTests: XCTestCase {
     XCTAssertTrue(approved)
   }
 
+  func testAClickMeantForAnotherSendCardNeverSends() async {
+    let defaults = UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!
+    let coordinator = MessagesCoordinator(defaults: defaults)
+    let pending = Task { await coordinator.confirm(approval()) }
+    while coordinator.pendingSend == nil { await Task.yield() }
+    coordinator.answer(true, to: UUID())
+    coordinator.answer(false, to: UUID())
+    XCTAssertNotNil(coordinator.pendingSend, "Neither answer was for this card")
+    coordinator.answer(false, to: coordinator.pendingSend!.id)
+    let sent = await pending.value
+    XCTAssertFalse(sent)
+
+    let slow = MessagesCoordinator(defaults: defaults, grantDelay: .seconds(600))
+    let next = Task { await slow.confirm(approval()) }
+    while slow.pendingSend == nil { await Task.yield() }
+    XCTAssertFalse(slow.answer(true, to: slow.pendingSend!.id))
+    XCTAssertNotNil(slow.pendingSend, "Too soon to have read what it sends")
+    slow.answer(false)
+    let sentNext = await next.value
+    XCTAssertFalse(sentNext)
+  }
+
   func testApprovalResolvesOnlyFromTheUsersAnswer() async {
     let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
     let pending = Task { await coordinator.confirm(approval()) }
@@ -1243,6 +1265,8 @@ actor RecordingMessagesGate: MessagesAccessGate {
   private(set) var searches: [String] = []
   private(set) var previewChecks: [String] = []
   private(set) var messageTextMarks = 0
+  private(set) var contactMarks = 0
+  private(set) var participants: [[String]] = []
 
   init(allowsReads: Bool = true, allowsSearch: Bool = true, allowedChats: Set<String> = []) {
     self.allowsReads = allowsReads
@@ -1250,8 +1274,9 @@ actor RecordingMessagesGate: MessagesAccessGate {
     self.allowedChats = allowedChats
   }
 
-  func mayRead(chatGUID: String, name: String) async -> Bool {
+  func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool {
     reads.append((chatGUID, name))
+    self.participants.append(participants)
     return allowsReads
   }
 
@@ -1266,11 +1291,12 @@ actor RecordingMessagesGate: MessagesAccessGate {
   }
 
   func didReturnMessageText() async { messageTextMarks += 1 }
+  func didReturnContactDetails() async { contactMarks += 1 }
 }
 
 /// Holds every read back, as F30's gate does on a provider-search request.
 private struct RestartingMessagesGate: MessagesAccessGate {
-  func mayRead(chatGUID: String, name: String) async -> Bool { true }
+  func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool { true }
   func maySearch(query: String) async -> Bool { true }
   func isAllowed(chatGUID: String) async -> Bool { true }
   func didReturnMessageText() async throws { throw ProviderSearchRestart() }
@@ -1320,6 +1346,39 @@ extension MessagesToolsTests {
     _ = try json(await read(MessagesFixture.aliceChat, with: gated(direct)))
     let directNames = await direct.reads.map(\.name)
     XCTAssertEqual(directNames, ["Alice Smith"], "A direct chat is named as summary(of:) names it")
+    let members = await gate.participants
+    XCTAssertEqual(members.first?.contains("Alice Smith"), true, "Anyone in a group can name it, so the card names its members")
+    XCTAssertGreaterThan(members.first?.count ?? 0, 1)
+    let number = await direct.participants
+    XCTAssertEqual(number, [["+15551230001"]])
+  }
+
+  /// Names and numbers are free to read, but a later lookup asks before a model can put them in a query.
+  func testNamesAndNumbersMarkTheChat() async {
+    let calls: [(String, [String: CodexValue], Int)] = [
+      ("list_conversations", [:], 1), ("search_contacts", ["query": .string("Alice")], 1),
+      ("search_contacts", ["query": .string("Nobody at all")], 0),
+    ]
+    for (name, arguments, expected) in calls {
+      let gate = RecordingMessagesGate()
+      let result = await gated(gate).execute(name: name, arguments: .object(arguments))
+      XCTAssertTrue(result.success, result.text)
+      let marks = await gate.contactMarks
+      XCTAssertEqual(marks, expected, "\(name) \(arguments)")
+    }
+    // A send answers with who got it, and one that can't be delivered names the handle.
+    for (recipient, isReachable) in [("Alice", true), ("+15559990000", false)] {
+      let gate = RecordingMessagesGate(), runner = RecordingRunner()
+      if !isReachable {
+        runner.result = ProcessOutput(status: 1, output: "", error: "execution error: Messages got an error: Can’t get participant. (-1728)")
+      }
+      var tools = tools(runner: runner) { _ in true }
+      tools.gate = gate
+      _ = await tools.execute(name: "send_message",
+                              arguments: .object(["recipient": .string(recipient), "text": .string("Hi")]))
+      let marks = await gate.contactMarks
+      XCTAssertEqual(marks, 1, recipient)
+    }
   }
 
   func testDeclinedReadReturnsNoText() async {
@@ -1327,7 +1386,7 @@ extension MessagesToolsTests {
     let result = await read(MessagesFixture.aliceChat, with: gated(gate))
     XCTAssertFalse(result.success)
     XCTAssertFalse(result.terminal, "The model carries on without the data")
-    XCTAssertEqual(result.text, "The user declined.")
+    XCTAssertEqual(result.text, MessagesTools.declinedResult)
     let marks = await gate.messageTextMarks
     XCTAssertEqual(marks, 0)
   }
@@ -1353,7 +1412,7 @@ extension MessagesToolsTests {
     let gate = RecordingMessagesGate(allowsSearch: false)
     let result = await gated(gate).execute(name: "search_messages", arguments: .object(["query": .string("café")]))
     XCTAssertFalse(result.success)
-    XCTAssertEqual(result.text, "The user declined.")
+    XCTAssertEqual(result.text, MessagesTools.declinedResult)
     XCTAssertFalse(result.text.contains("Luna"))
     let marks = await gate.messageTextMarks
     XCTAssertEqual(marks, 0)

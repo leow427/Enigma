@@ -142,6 +142,9 @@ struct ChatSession: Codable, Sendable, Equatable, Identifiable {
   /// Message text from Messages entered this chat (F32), so a capable model's web searches
   /// ask first, after a relaunch too. Only this flag is saved, never the text or any grant.
   var holdsMessageText: Bool? = nil
+  /// People's names, numbers or addresses from Messages or Contacts entered this chat, so Enigma's
+  /// lookups ask first. Like `holdsMessageText`, only the flag is saved.
+  var holdsContactDetails: Bool? = nil
   /// A File Mode task ran on this Mac in this chat, so a reply may quote those files and Auto keeps
   /// the chat here. Nil in chats saved before this was recorded, and in chats without file tasks.
   var usedLocalFiles: Bool? = nil

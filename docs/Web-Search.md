@@ -242,8 +242,15 @@ calls ask with **Find ‹what› near you?** or **Find ‹what› in ‹area›?
 **Check the weather for ‹place›?** or **Check the weather for your area?**,
 naming Apple Maps or Open-Meteo. Each of the three has its own permission:
 allowing web searches, for the chat or always, doesn't allow places lookups or
-weather checks, which ask on their own cards. Don't allow tells the model "The
-user declined." See [Messages](Messages.md#permission-cards).
+weather checks, which ask on their own cards. Don't allow tells the model you
+declined, and that kind of lookup isn't asked about again in the same reply. See
+[Messages](Messages.md#permission-cards).
+
+The same cards appear once names or numbers of people you know are in the chat,
+from a Messages listing or a contact lookup. **In a chat that used your files
+on this Mac**, the first lookup of any kind asks: **Search the web for “‹query›”
+after using your files?** **Allow** then covers every web search, places
+lookup and weather check in that chat; there is no **Always**.
 
 ## Cloud models' own search
 
@@ -258,13 +265,14 @@ plan. The same switch and `/search` apply as above. `find_places` and
 `get_weather` are offered beside the provider's search and run on this Mac as
 above.
 
-**In chats with message text, after a card.** The provider writes and runs its
+**In chats with something private, after a card.** The provider writes and runs its
 own queries on its servers, so no card can show each one. In a chat that holds
 text from your messages (a Messages read, a search hit, an allowed preview, or
-an earlier `/messages` turn, including one reopened from Recents), and on a
+an earlier `/messages` turn, including one reopened from Recents), names or
+numbers of people you know, or replies about your files on this Mac, and on a
 typed `/messages` turn, Enigma asks once before the request: **Let ‹provider›
-search the web in this chat?** *This chat includes text from your messages.
-‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma
+search the web in this chat?** *This chat includes text from your messages.* (or
+what else it holds) *‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma
 can't check each one.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code; a grant covers that provider
 only, and **Always** grants are listed, and removable, under **Settings →
@@ -406,7 +414,8 @@ and the answer.
 - **Your chat and files.** A model that chooses its own tools writes its queries
   after reading the conversation, including its replies about files or messages,
   so a query can repeat words from them. In a chat that read your messages,
-  Enigma asks before the first search. With other models the query comes from
+  listed your chats or contacts, or used your files on this Mac, Enigma asks before the first
+  search. With other models the query comes from
   your question and any attached material, as above.
 - **Never sent as they are:** conversation history, attached files, Messages
   content, model-provider credentials, precise coordinates (except to the model answering), and whole selections or

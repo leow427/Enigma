@@ -48,6 +48,14 @@ enum MessagesError: LocalizedError, Equatable {
     }
   }
 
+  /// Whether the text has names, numbers or addresses of people the user knows.
+  var namesPeople: Bool {
+    switch self {
+    case .ambiguousRecipient, .unreachable: true
+    default: false
+    }
+  }
+
   /// Errors the user resolves in System Settings rather than by rephrasing.
   var privacyPane: MessagesPrivacyPane? {
     switch self {

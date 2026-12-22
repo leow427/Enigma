@@ -19,10 +19,14 @@ final class MessagesCoordinator: ObservableObject {
   private var continuation: CheckedContinuation<Bool, Never>?
   /// The open question, so a late cancellation can't answer the next one.
   private var questionID: UUID?
+  private var opened = CardOpening()
   private let defaults: UserDefaults
   private static let disclosedProvidersKey = "messages.cloudDisclosedProviders"
 
-  init(defaults: UserDefaults = EnigmaStorage.defaults) { self.defaults = defaults }
+  init(defaults: UserDefaults = EnigmaStorage.defaults, grantDelay: Duration = CardOpening.standardDelay) {
+    self.defaults = defaults
+    opened.delay = grantDelay
+  }
 
   /// Suspends the tool call until the user answers. Stop, a new chat, or cancellation declines.
   func confirm(_ approval: MessagesSendApproval) async -> Bool {
@@ -31,17 +35,30 @@ final class MessagesCoordinator: ObservableObject {
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         pendingSend = approval
+        opened.start()
         self.continuation = continuation
         questionID = id
       }
     } onCancel: {
       Task { @MainActor [weak self] in
-        if self?.questionID == id { self?.answer(false) }
+        if self?.questionID == id { self?.decline() }
       }
     }
   }
 
-  func answer(_ approved: Bool) {
+  /// The user's answer to the card for the approval `id`. As on permission cards, a click meant for
+  /// the card before it never sends this one: false says the answer didn't count.
+  @discardableResult
+  func answer(_ approved: Bool, to id: UUID) -> Bool {
+    guard pendingSend?.id == id, !approved || opened.acceptsGrants else { return false }
+    resolve(approved)
+    return true
+  }
+
+  /// Declines whatever is open, as when its request stops.
+  func decline() { resolve(false) }
+
+  private func resolve(_ approved: Bool) {
     let continuation = continuation
     self.continuation = nil
     questionID = nil
