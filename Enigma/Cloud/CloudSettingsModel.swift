@@ -444,8 +444,12 @@ final class CloudSettingsModel: ObservableObject {
 
   /// A model picked from the model picker, which lists every connected provider's.
   func chooseModel(_ modelID: String, from provider: CloudProviderID) {
+    guard provider != preferredProvider || modelID != preferredModelID else { return }
     if provider != preferredProvider {
+      // Both lists stay on screen while the new provider's is read again.
+      if !models.isEmpty { otherModels[preferredProvider] = models }
       preferredProvider = provider
+      if models.isEmpty { models = otherModels[provider] ?? [] }
       Task { await checkAccount(of: provider) }
     }
     chooseModel(modelID)
@@ -454,26 +458,28 @@ final class CloudSettingsModel: ObservableObject {
   /// Every connected provider with its last known models, always in the same order.
   var pickerModels: [(CloudProviderID, [CloudModel])] {
     CloudProviderID.selectableProviders.compactMap { provider in
-      if provider == preferredProvider { return hasCloudAccess(for: provider) ? (provider, models) : nil }
-      return otherModels[provider].map { (provider, $0) }
+      if provider == preferredProvider, !models.isEmpty { return hasCloudAccess(for: provider) ? (provider, models) : nil }
+      if let list = otherModels[provider] { return (provider, list) }
+      return provider == preferredProvider && hasCloudAccess(for: provider) ? (provider, []) : nil
     }
   }
 
-  /// Reads the lists on this Mac, without a request. A plan's sign-in is only checked at launch for
-  /// the preferred provider; a saved list means another one was signed in, so that is checked once.
+  /// Reads the lists on this Mac, without a request. A plan's sign-in is only checked at launch for the
+  /// preferred provider, and not in Local; a saved list means it was signed in, so that is checked once.
   func loadPickerModels() async {
     var lists: [CloudProviderID: [CloudModel]] = [:]
-    for provider in CloudProviderID.selectableProviders where provider != preferredProvider {
+    var unchecked: [CloudProviderID] = []
+    for provider in CloudProviderID.selectableProviders {
       let list = provider == .free
         ? FreeModelCatalog.available(hasGeminiKey: hasAPIKey(for: .gemini), appleAvailable: isApplePCCAvailable)
         : await catalog.lastModels(for: provider)
-      guard !list.isEmpty, hasCloudAccess(for: provider) || (provider.isPlan && !hasCheckedOtherAccounts) else { continue }
-      lists[provider] = list
+      guard !list.isEmpty else { continue }
+      if hasCloudAccess(for: provider) { lists[provider] = list } else if provider.isPlan { unchecked.append(provider) }
     }
     if lists != otherModels { otherModels = lists }
     guard !hasCheckedOtherAccounts else { return }
     hasCheckedOtherAccounts = true
-    for provider in lists.keys where provider.isPlan && !hasCloudAccess(for: provider) { await checkAccount(of: provider) }
+    for provider in unchecked { await checkAccount(of: provider) }
     await loadPickerModels()
   }
 

@@ -322,15 +322,26 @@ struct ModeAndModelMenu {
     let next = hasActiveRequest ? ", from your next message." : "."
     switch mode {
     case .auto:
-      guard autoCloudID != nil else { return .init(staysHere: true, text: "On this Mac\(next) Cloud isn’t connected.") }
+      if localModels.isEmpty {
+        guard autoCloudID != nil else { return .init(staysHere: true, text: "Needs a model or a cloud connection first.") }
+        return .init(staysHere: false, text: "Sent to \(recipient)\(next)\(hasActiveRequest ? "" : " No model on this Mac yet.")")
+      }
+      guard autoCloudID != nil else {
+        return .init(staysHere: true, text: "On this Mac\(next) \(clouds.isEmpty ? "Cloud isn’t connected." : "Auto isn’t using the cloud.")")
+      }
       return .init(staysHere: true, text: hasActiveRequest ? "On this Mac first\(next)" : "On this Mac first. Cloud only when needed.")
     case .local:
       return .init(staysHere: true, text: localModels.isEmpty ? "Stays on this Mac. Needs a model first." : "Stays on this Mac\(next)")
     case .cloud:
       guard !clouds.isEmpty else { return .init(staysHere: false, text: "Needs a cloud connection first.") }
-      return .init(staysHere: false, text: "Sent to \(cloudProvider == .free ? cloudProvider.recipientName : cloudProvider.shortName)\(next)")
+      guard clouds.contains(where: { $0.provider == cloudProvider }) else {
+        return .init(staysHere: false, text: "\(cloudProvider.shortName) isn’t connected. Pick a model below.")
+      }
+      return .init(staysHere: false, text: "Sent to \(recipient)\(next)")
     }
   }
+
+  private var recipient: String { cloudProvider == .free ? cloudProvider.recipientName : cloudProvider.shortName }
 
   func header(hasLedge: Bool = true) -> EnigmaPickerHeader {
     EnigmaPickerHeader(places: ChatMode.allCases.map(place), hasLedge: hasLedge)
@@ -341,7 +352,9 @@ struct ModeAndModelMenu {
     switch mode {
     case .auto: return "Auto"
     case .local: return localModels.first { $0.id == selectedLocalID }?.name ?? "Choose model"
-    case .cloud: return selectedCloudID.isEmpty ? "Choose cloud model" : selectedCloudID
+    case .cloud:
+      let listed = clouds.first { $0.provider == cloudProvider }?.models.first { $0.id == selectedCloudID }
+      return selectedCloudID.isEmpty ? "Choose cloud model" : listed?.name ?? selectedCloudID
     }
   }
 
@@ -359,8 +372,9 @@ struct ModeAndModelMenu {
       : localModels.map { model in
         EnigmaMenuItem(id: AnyHashable("local.\(model.id)"), title: model.name, detail: model.supportsVision ? nil : "text only",
                        isSelected: mode != .cloud && model.id == selectedLocalID, isEnabled: !isManagingModels) {
-          // A pick is for the next request, in that model's mode (B20, B21).
-          actions.selectLocalModel(model.id)
+          // A pick is for the next request, in that model's mode (B20, B21). Choosing the one in use
+          // again would only have it load again.
+          if model.id != selectedLocalID { actions.selectLocalModel(model.id) }
           actions.chooseMode(.local)
         }
       }
@@ -377,7 +391,7 @@ struct ModeAndModelMenu {
       sections.append(EnigmaMenuSection(cloud.provider.displayName, staysHere: false, items: models.map { model in
         EnigmaMenuItem(id: AnyHashable("cloud.\(cloud.provider.rawValue).\(model.id)"), title: model.name, detail: model.detail,
                        isSelected: isCurrent && model.id == selected, isEnabled: model.outUntil == nil) {
-          actions.selectCloudModel(cloud.provider, model.id)
+          if !isCurrent || model.id != selectedCloudID { actions.selectCloudModel(cloud.provider, model.id) }
           actions.chooseMode(.cloud)
         }
       }))
@@ -562,6 +576,7 @@ enum KeyboardShortcutsHelp {
     Shortcut("Choose a command suggestion", "↑ / ↓"),
     Shortcut("Dismiss command suggestions", "Esc"),
     Shortcut("Insert a new line", "⇧ Return"),
+    Shortcut("Replace the selection with an /edit reply", "⌘ Return"),
   ]
 
   static let search = Shortcut("Search for this message only", "/search")

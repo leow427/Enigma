@@ -1225,6 +1225,16 @@ final class EnigmaConversationTests: XCTestCase {
     try await waitForUI("replacing leaves editing", in: card.view) { card.shows("Edit revised text") }
     XCTAssertTrue(updates.isEmpty)
 
+    // ⌘↩ is the same press, and what wasn't sent can be tried again.
+    var tried = 0
+    var failed = ready
+    failed.status = .failed
+    let again = CardHost(SelectionRevisionCard(revision: failed, disabled: false, takesKey: true, update: { _ in },
+                                               replace: { tried += 1 }), test: self)
+    try await waitForUI("Try again", in: again.view) { again.shows("Replace text") }
+    try again.pressCommandReturn()
+    try await waitForUI("⌘↩ on the card", in: again.view) { tried == 1 }
+
     // A sent card has nothing left to replace, and a disabled one waits.
     var sent = ready
     sent.status = .sent
@@ -1284,6 +1294,15 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(fixture.pastes.texts, [], "Something is typed")
     fixture.screen.clearDraft()
     try await waitForUI("the empty field", in: host.view) { composerEditor(in: host.view)?.string == "" }
+    // The key belongs to a message being edited.
+    try await clickTestControl(EnigmaUserMessage.editLabel, in: host.view)
+    try await waitForUI("the message's editor", in: host.view) { host.shows("Cancel edit") }
+    try await Task.sleep(for: .milliseconds(100))
+    try pressCommandReturn(in: host.window)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(fixture.pastes.texts, [], "A message is being edited")
+    try await clickTestControl("Cancel edit", in: host.view)
+    try await waitForUI("the message again", in: host.view) { !host.shows("Cancel edit") }
     try await Task.sleep(for: .milliseconds(100))
     try pressCommandReturn(in: host.window)
     try await waitForUI("the paste", in: host.view) { fixture.pastes.texts == ["Please send the report today."] }

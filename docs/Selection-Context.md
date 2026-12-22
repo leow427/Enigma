@@ -173,7 +173,12 @@ point) in the app the text came from, so moving the selection there first is
 fine. The panel steps aside, Enigma activates that app, sends one **⌘V** to it,
 then restores your clipboard and comes back. The card then says
 **Replaced in** and the app's name. If the paste couldn't be sent, it says
-**Not replaced.** and offers **Try again**.
+**Not replaced.**, why, and offers **Try again**. If the app has quit since, select
+the text again or copy the revised text.
+
+**⌘↩** does the same for the card at the end of the chat, while the message field is
+empty and you aren't editing a message or an earlier card. Enigma waits for you to
+let go of Return first, so a held key never reaches the other app.
 
 "Replaced" means the paste was dispatched; Enigma can't confirm the other app accepted
 it. A sent replacement is never retried. To replace again, select the text and

@@ -216,6 +216,8 @@ struct SelectionRevision: Equatable, Identifiable {
   var text: String
   var automatic: Bool
   var status: Status = .ready
+  /// Why it wasn't sent, when that is known.
+  var problem: String?
 }
 
 @MainActor

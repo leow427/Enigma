@@ -13,7 +13,7 @@ enum EnigmaControlStyle {
   /// The keyboard focus ring, in `accent`.
   static let focusRingWidth: CGFloat = 2
   /// Presses spring without overshoot, so a quick click never wobbles.
-  static let press = EnigmaMotion.menu
+  static let press = EnigmaMotion.press
 
   /// How much a control shrinks while pressed. Reduce Motion keeps it still.
   static func pressScale(isPressed: Bool, reduceMotion: Bool, amount: CGFloat = 0.97) -> CGFloat {

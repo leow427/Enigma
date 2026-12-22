@@ -267,6 +267,7 @@ enum EnigmaMotion {
   static let panelToWindow = EnigmaSpring(response: 0.34, dampingFraction: 1)
   static let composerDock = EnigmaSpring(response: 0.5, dampingFraction: 0.86)
   static let menu = EnigmaSpring(response: 0.22, dampingFraction: 1)
+  static let press = EnigmaSpring(response: 0.28, dampingFraction: 1)
   static let pageChange = EnigmaSpring(response: 0.3, dampingFraction: 1)
   static let rowEnter = EnigmaSpring(response: 0.42, dampingFraction: 0.9)
   static let switchKnob = EnigmaSpring(response: 0.32, dampingFraction: 0.62)

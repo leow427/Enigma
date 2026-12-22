@@ -13,16 +13,17 @@ how Auto picks between this Mac and the cloud.
 Every chat runs in one of three modes, chosen on the main page or in the
 composer's mode and model menu (⌘K also opens it):
 
-- **Auto**, *on this Mac, cloud only when needed*. The default.
-- **Local**, *stays on this Mac*. Uses the selected local model only.
-- **Cloud**, *sent to* the preferred provider. Uses the preferred cloud model.
+- **Auto**: on this Mac first, and the cloud only when needed. The default.
+- **Local**: stays on this Mac. Uses the selected local model only.
+- **Cloud**: sent to the preferred provider. Uses the preferred cloud model.
 
 The menu asks **Who should answer?** and says where your words would go in the
 mode that's highlighted. Below the modes it lists every model you can use:
 installed local models under **On this Mac**, then each connected provider's
 models under its name. A model that can't read images is marked **text only**.
 The cloud lists are the ones saved on this Mac, so opening the menu asks no
-provider for anything. Choosing a model switches to its mode, and a cloud model
+provider for a list. The first time, it checks that ChatGPT and Claude Code are
+still signed in if they were before. Choosing a model switches to its mode, and a cloud model
 also makes its provider the preferred one. In Auto, the local and the cloud
 model Auto can use are both ticked.
 

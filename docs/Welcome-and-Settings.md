@@ -145,7 +145,7 @@ System Settings and come back to the same stop.
 Open Settings with **⌘,** while Enigma is active, the menu bar item's
 **Settings**, the sidebar's **Settings** row (or the gear when the sidebar is
 hidden), or **Manage models…** in the mode and model menu (**⌘K**), which opens
-**On this Mac**. Connection buttons elsewhere in the app open **Cloud**.
+**On this Mac**, or in Cloud mode **Cloud** with **Advanced** open. Connection buttons elsewhere in the app open **Cloud**.
 
 The Settings window is 820 × 680 points. It follows the appearance setting,
 floats at the same level as the chat window, and, like the chat window, asks
@@ -377,7 +377,7 @@ to open the page's Advanced too.
   shortcut, and a shortcut that fails to register.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
   Light and Dark, with Advanced open on Cloud and Search; old destination
-  names; Advanced settings… opening Cloud with Advanced open; search; cards;
+  names; Manage models… opening Cloud with Advanced open; search; cards;
   no monospace; the cloud plan rows; the update switches; API and Brave keys;
   blocked sites; permission status text.
 - `EnigmaTests/LocalModelSelectionTests.swift`: first-run detection, resume,

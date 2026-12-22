@@ -135,6 +135,8 @@ final class LocalChatViewModel: ObservableObject {
   let selectionEditingSettings: SelectionEditingSettings
   /// Pastes a revision: its text, its selection, and whether it's automatic.
   private let replaceSelection: @MainActor (String, UUID, Bool) async -> Bool
+  /// Why the last replacement wasn't sent, when that is known.
+  var replacementProblem: @MainActor () -> String? = { SelectionContextService.shared.replacementProblem }
   private var selectionEditRequest: (id: UUID, contextID: UUID, automatic: Bool)?
   /// The source material the active request carries, for refining its search query.
   private var requestSource: (contexts: [ConversationContext], draft: String?) = ([], nil)
@@ -3079,6 +3081,7 @@ final class LocalChatViewModel: ObservableObject {
     let sent = await replaceSelection(revision.text, revision.contextID, revision.automatic)
     guard selectionRevisions[messageID]?.contextID == revision.contextID else { return }
     selectionRevisions[messageID]?.status = sent ? .sent : .failed
+    selectionRevisions[messageID]?.problem = sent ? nil : replacementProblem()
     if !sent && revision.automatic {
       // Its text would otherwise be hidden, and the request have to run again. The notice says why it
       // waits, often because the person moved on, so the card is a fresh one and not a failure.

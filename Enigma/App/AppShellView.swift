@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct AppShellView: View {
   @ObservedObject private var welcomeSetup: WelcomeSetup
@@ -42,6 +41,7 @@ struct AppShellView: View {
   @State private var copiedReply: CopiedReply?
   /// A sent message is open in its editor.
   @State private var isEditingMessage = false
+  @State private var editedRevisions: Set<UUID> = []
   @Environment(\.enigmaPasteboard) private var pasteboard
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
   @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
@@ -1281,6 +1281,7 @@ struct AppShellView: View {
     }
     .id(localChat.selectedSessionID)
     .onPreferenceChange(EditsMessage.self) { isEditingMessage = $0 }
+    .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
     .environment(\.characterIsAsking, isCharacterAsking && !shell.isSelectionComposer)
   }
 
@@ -1295,15 +1296,17 @@ struct AppShellView: View {
     guard let revision = localChat.selectionRevisions[message.id], !revision.automatic else { return nil }
     let context = localChat.attachedContexts.first { $0.id == revision.contextID }
     return SelectionRevisionState(revision: revision, isDisabled: localChat.isBusy,
-                                  canReplace: context != nil && selectionContext.canReplace,
+                                  canReplace: context != nil && selectionContext.hasTarget,
                                   appName: context?.appName, original: context?.text,
                                   takesKey: replacesFromKeyboard(message))
   }
 
-  /// ⌘↩ replaces the text of the card at the end of the chat, while nothing is typed or asked.
+  /// ⌘↩ replaces the text of the card at the end of the chat, while nothing is typed, asked, or being
+  /// edited somewhere else.
   private func replacesFromKeyboard(_ message: ChatMessage) -> Bool {
     localChat.presentationMessages.last?.id == message.id && localChat.messageQueue.isEmpty && openAsk == nil
       && draft.allSatisfy(\.isWhitespace) && !guidedTour.isActive && !welcomeSetup.isPresented
+      && !isEditingMessage && editedRevisions.isSubset(of: [message.id])
   }
 
   /// The /edit revision card under a reply, when it has one to review.

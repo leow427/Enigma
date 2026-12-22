@@ -13,7 +13,7 @@ struct SelectionRevisionCard: View {
   var appName: String?
   /// The text as it was, to compare.
   var original: String?
-  /// Whether the selection this would replace is still known.
+  /// Whether the app the text came from can still take it.
   var canReplace = true
   /// Whether ⌘↩ replaces the text: the card is the newest thing in the chat, and nothing is typed.
   var takesKey = false
@@ -34,6 +34,10 @@ struct SelectionRevisionCard: View {
   }
 
   private var place: String { appName ?? "the app you came from" }
+  /// What to do about a replacement that wasn't sent.
+  private var problem: String {
+    revision.problem ?? "Check that \(place) is open and Enigma has Accessibility. Password fields can't be replaced."
+  }
   private var isDone: Bool { revision.status == .sent }
   private var replaces: Bool { canReplace && !disabled && !revision.text.isEmpty && !isDone && revision.status != .applying }
 
@@ -56,7 +60,16 @@ struct SelectionRevisionCard: View {
     .enigmaCard()
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Revised text")
-    .onChange(of: isDone) { _, isDone in if isDone { editing = false } }
+    .preference(key: EditsRevision.self, value: editing ? [revision.id] : [])
+    .onChange(of: revision.status) { _, status in
+      if status == .sent { editing = false }
+      // ⌘↩ works from anywhere in the window, so VoiceOver may not be on the card.
+      switch status {
+      case .sent: SpokenStatus.announce("Replaced in \(place).")
+      case .failed: SpokenStatus.announce("Not replaced. \(problem)")
+      case .ready, .applying: break
+      }
+    }
     .task(id: Comparison(original: original, text: revision.text, isEditing: editing)) {
       guard !editing, let original, marks.text != revision.text else { return }
       let text = revision.text
@@ -106,13 +119,13 @@ struct SelectionRevisionCard: View {
     case .failed:
       VStack(alignment: .leading, spacing: 3) {
         EnigmaStatusLine(.problem, "Not replaced.")
-        EnigmaNote("Check that \(place) is open and Enigma has Accessibility. Password fields can't be replaced.")
+        EnigmaNote(problem)
       }
     case .ready, .applying:
       if canReplace || revision.status == .applying {
         EnigmaPlaceLine(staysHere: true, text: "Goes back into \(place), on this Mac.")
       } else {
-        EnigmaNote("Your selection is no longer attached, so copy the text instead.")
+        EnigmaNote("Select the text again to replace it, or copy this.")
       }
     }
   }
@@ -155,6 +168,12 @@ struct SelectionRevisionCard: View {
     .accessibilityLabel(revision.status == .failed ? "Try again" : "Replace text")
     .enigmaTestMarker("Replace text")
   }
+}
+
+/// The revised texts open for editing: ⌘↩ belongs to them, not to a newer card.
+struct EditsRevision: PreferenceKey {
+  static let defaultValue: Set<UUID> = []
+  static func reduce(value: inout Set<UUID>, nextValue: () -> Set<UUID>) { value.formUnion(nextValue()) }
 }
 
 /// The words of a revised text that aren't in the original, to mark. Nothing is marked when more than

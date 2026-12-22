@@ -36,6 +36,8 @@ struct EnigmaPickerList: View {
   @State private var modelsHeight: CGFloat?
   /// Models are hidden below the visible part, so the picker says there's more.
   @State private var hasMoreBelow = false
+  /// Where the pointer was when the rows last moved under it: resting there doesn't highlight a row.
+  @State private var restingPointer = CGPoint.zero
   @FocusState private var isFocused: Bool
 
   static let width: CGFloat = 340
@@ -121,6 +123,7 @@ struct EnigmaPickerList: View {
     .focusEffectDisabled()
     .onAppear {
       highlighted = firstHighlight
+      restingPointer = NSEvent.mouseLocation
       isFocused = true
       announce(prefix: "\(header.question) \(place.text)")
     }
@@ -213,7 +216,7 @@ struct EnigmaPickerList: View {
         }
         .buttonStyle(.plain)
         .disabled(!mode.isEnabled)
-        .onHover { if $0 { highlighted = mode.id } }
+        .onHover { if $0 { hover(mode) } }
         .accessibilityLabel(mode.title)
         .accessibilityValue(header.places.indices.contains(index) ? header.places[index].text : "")
         .accessibilityAddTraits(mode.isSelected ? [.isSelected] : [])
@@ -283,9 +286,9 @@ struct EnigmaPickerList: View {
     .buttonStyle(.plain)
     .disabled(!item.isEnabled)
     .opacity(item.isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
-    .onHover { if $0 { highlighted = item.id } }
+    .onHover { if $0 { hover(item) } }
     .accessibilityLabel(item.title)
-    .accessibilityValue(item.detail ?? "")
+    .accessibilityValue(detail(of: item) ?? "")
     .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
     .enigmaTestMarker("Menu item \(item.title)")
   }
@@ -323,6 +326,16 @@ struct EnigmaPickerList: View {
 
   // MARK: Keys
 
+  private func hover(_ item: EnigmaMenuItem) {
+    if NSEvent.mouseLocation != restingPointer { highlighted = item.id }
+  }
+
+  /// What VoiceOver hears after a model's name: whose it is, as the heading shows, and what's news about it.
+  private func detail(of item: EnigmaMenuItem) -> String? {
+    let details = [groups.first { $0.items.contains { $0.id == item.id } }?.title, item.detail].compactMap(\.self)
+    return details.isEmpty ? nil : details.joined(separator: ", ")
+  }
+
   /// Return on it changes nothing: the model in use, or Auto.
   private var firstHighlight: AnyHashable? {
     guard let chosenMode, chosenMode.glyphs.count < 2 else { return chosenMode?.id }
@@ -332,14 +345,18 @@ struct EnigmaPickerList: View {
   private func setQuery(_ text: String) {
     guard text != query else { return }
     query = text
+    restingPointer = NSEvent.mouseLocation
     reportFiltering(!text.isEmpty)
     highlighted = text.isEmpty ? firstHighlight : groups.flatMap(\.items).first(where: \.isEnabled)?.id
-    if text.isEmpty || highlighted != nil { announce() } else { SpokenStatus.announce("No models match") }
+    if text.isEmpty || highlighted != nil { return announce() }
+    // One that can't be used now is found, but not picked.
+    let found = groups.first?.items.first
+    SpokenStatus.announce(found.map { "\($0.title), \(detail(of: $0) ?? ""), not available" } ?? "No models match")
   }
 
   private func type(_ press: KeyPress) -> KeyPress.Result {
     guard press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
-    if press.key == .delete {
+    if press.key == .delete || press.characters == "\u{7F}" {
       let left = press.modifiers.contains(.option) ? "" : String(query.dropLast())
       Task { setQuery(left) }
       return .handled
@@ -363,6 +380,7 @@ struct EnigmaPickerList: View {
     let stops = stops
     guard !stops.isEmpty else { return }
     let current = stops.firstIndex { $0.id == highlighted }
+    restingPointer = NSEvent.mouseLocation
     highlighted = stops[current.map { ($0 + step + stops.count) % stops.count } ?? (step > 0 ? 0 : stops.count - 1)].id
     announce()
   }
@@ -380,7 +398,7 @@ struct EnigmaPickerList: View {
     guard let index = stops.firstIndex(where: { $0.id == highlighted }) else { return }
     let item = stops[index]
     let isMode = modes.contains { $0.id == item.id }
-    let row = SpokenStatus.row(item.title, detail: isMode ? (prefix == nil ? place.text : nil) : item.detail,
+    let row = SpokenStatus.row(item.title, detail: isMode ? (prefix == nil ? place.text : nil) : detail(of: item),
                                isCurrent: item.isSelected, index: index, count: stops.count)
     SpokenStatus.announce([prefix, row].compactMap(\.self).joined(separator: " "))
   }

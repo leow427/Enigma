@@ -394,11 +394,45 @@ final class EnigmaMainWindowTests: XCTestCase {
     menu.hasActiveRequest = false
     menu.cloudProvider = .free
     XCTAssertEqual(places().last, "○ Sent to \(CloudProviderID.free.recipientName).", "Google, not a pool's name")
-    menu.clouds = []
-    menu.localModels = []
     menu.autoCloudID = nil
-    XCTAssertEqual(places(), ["● On this Mac. Cloud isn’t connected.", "● Stays on this Mac. Needs a model first.",
+    XCTAssertEqual(places().first, "● On this Mac. Auto isn’t using the cloud.", "It is connected")
+    menu.cloudProvider = .anthropic
+    XCTAssertEqual(places().last, "○ Anthropic isn’t connected. Pick a model below.")
+    menu.clouds = []
+    XCTAssertEqual(places().first, "● On this Mac. Cloud isn’t connected.")
+    menu.localModels = []
+    XCTAssertEqual(places(), ["● Needs a model or a cloud connection first.", "● Stays on this Mac. Needs a model first.",
                               "○ Needs a cloud connection first."])
+    menu.cloudProvider = .chatGPT
+    menu.clouds = [.init(provider: .chatGPT, models: [])]
+    menu.autoCloudID = "gpt"
+    XCTAssertEqual(places().first, "○ Sent to ChatGPT. No model on this Mac yet.")
+  }
+
+  /// ⌘K, Return: the model in use isn't chosen again, which would load it again or forget it was typed.
+  @MainActor
+  func testChoosingTheModelInUseChangesNothing() throws {
+    var calls: [String] = []
+    let actions = ModeAndModelMenu.Actions(
+      chooseMode: { calls.append($0.rawValue) }, selectLocalModel: { calls.append($0) },
+      selectCloudModel: { calls.append("\($0.rawValue) \($1)") }, findModel: {}, openSettings: {})
+    func pick(_ title: String, _ mode: ChatMode) throws -> [String] {
+      let menu = ModeAndModelMenu(
+        mode: mode, isBusy: false, hasActiveRequest: false,
+        localModels: [.init(id: "q", name: "Qwen", supportsVision: true), .init(id: "g", name: "Gemma", supportsVision: true)],
+        selectedLocalID: "q", cloudProvider: .openAI,
+        clouds: [.init(provider: .openAI, models: [.init(id: "one", name: "One", supportsVision: true),
+                                                   .init(id: "two", name: "Two", supportsVision: true)])],
+        selectedCloudID: "one", autoCloudID: nil)
+      XCTAssertEqual(menu.label, mode == .cloud ? "One" : "Qwen", "Its name, not its ID")
+      calls = []
+      try XCTUnwrap(menu.sections(actions).flatMap(\.items).first { $0.title == title }).action()
+      return calls
+    }
+    XCTAssertEqual(try pick("Qwen", .local), ["local"])
+    XCTAssertEqual(try pick("Gemma", .local), ["g", "local"])
+    XCTAssertEqual(try pick("One", .cloud), ["cloud"])
+    XCTAssertEqual(try pick("Two", .cloud), ["openai two", "cloud"])
   }
 
   @MainActor
@@ -457,7 +491,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     try await waitForUI("the local route", in: host.view) { host.shows("Route ● local") }
     try await open()
-    XCTAssertTrue(spoken.contains { $0.hasPrefix("Who should answer? Stays on this Mac. Fixture 8B, ") }, "\(spoken)")
+    XCTAssertTrue(spoken.contains { $0.hasPrefix("Who should answer? Stays on this Mac. Fixture 8B, On this Mac, ") }, "\(spoken)")
     // Typing finds a model, and Escape clears it before it closes.
     try press("8", 28)
     try press("b", 11)
@@ -2290,7 +2324,8 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testMenuThatDoesNotFitShowsThereIsMoreAndReachesItsLastRow() async throws {
     let fixture = try await Fixture(test: self)
-    let host = Host(fixture, size: CGSize(width: 1000, height: 560), test: self)
+    try fixture.credentials.setAPIKey("test-key", for: .gemini)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 320), test: self)
     try await clickTestControl("Routing mode: Auto", in: host.view)
     try await clickTestControl("Mode and model", in: host.view)
     try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Auto") }
