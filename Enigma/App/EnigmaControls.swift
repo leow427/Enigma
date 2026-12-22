@@ -36,9 +36,9 @@ enum EnigmaEdge {
   case border
 
   /// Under Increase Contrast, hairlines and borders both use `border` at
-  /// double opacity.
+  /// three times its opacity, which is 3:1 on every surface.
   func color(in palette: EnigmaPalette, increasedContrast: Bool) -> EnigmaColor {
-    if increasedContrast { return palette.border.withOpacity(palette.border.opacity * 2) }
+    if increasedContrast { return palette.border.withOpacity(palette.border.opacity * 3) }
     return self == .hairline ? palette.hairline : palette.border
   }
 }
@@ -317,6 +317,11 @@ struct EnigmaIconButtonStyle: ButtonStyle {
     EnigmaIconButtonBody(isActive: isActive, size: size, isFocused: isFocused, configuration: configuration)
   }
 
+  static func hitPadding(_ size: CGSize) -> EdgeInsets {
+    let x = max(0, 24 - size.width) / 2, y = max(0, 24 - size.height) / 2
+    return EdgeInsets(top: y, leading: x, bottom: y, trailing: x)
+  }
+
   static func glyphColor(isActive: Bool, isHovered: Bool, in palette: EnigmaPalette) -> EnigmaColor {
     isActive ? palette.accentText : isHovered ? palette.textPrimary : palette.textSecondary
   }
@@ -340,16 +345,24 @@ private struct EnigmaIconButtonBody: View {
       .foregroundStyle(EnigmaIconButtonStyle.glyphColor(isActive: isActive, isHovered: hovered, in: palette).color)
       .frame(width: size.width, height: size.height)
       .background { if hovered || isActive { shape.fill(palette.hover.color) } }
-      .contentShape(shape)
       .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
       .scaleEffect(EnigmaControlStyle.pressScale(isPressed: configuration.isPressed, reduceMotion: reduceMotion))
       .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 8, outset: 1)
       .animation(reduceMotion ? nil : EnigmaControlStyle.press.animation, value: configuration.isPressed)
+      .padding(EnigmaIconButtonStyle.hitPadding(size))
+      .contentShape(Rectangle())
       .onHover { isHovered = $0 }
   }
 }
 
 extension View {
+  /// Goes outside a `Button` with `EnigmaIconButtonStyle`: a small icon takes clicks over 24 × 24
+  /// without taking more room. A button only takes clicks inside its own frame.
+  func enigmaIconHitArea(_ size: CGSize) -> some View {
+    let padding = EnigmaIconButtonStyle.hitPadding(size)
+    return self.padding(EdgeInsets(top: -padding.top, leading: -padding.leading, bottom: -padding.bottom, trailing: -padding.trailing))
+  }
+
   /// Styles a `Button` as an icon button, with the `accent` focus ring.
   func enigmaIconButtonStyle(isActive: Bool = false, size: CGSize = CGSize(width: 30, height: 28)) -> some View {
     modifier(EnigmaIconButtonStyleModifier(isActive: isActive, size: size))
@@ -364,6 +377,7 @@ private struct EnigmaIconButtonStyleModifier: ViewModifier {
   func body(content: Content) -> some View {
     content
       .buttonStyle(EnigmaIconButtonStyle(isActive: isActive, size: size, isFocused: isFocused))
+      .enigmaIconHitArea(size)
       .focused($isFocused)
       .focusEffectDisabled()
   }
@@ -795,8 +809,12 @@ struct EnigmaInfoButton: View {
       Image(systemName: "info.circle")
         .font(.system(size: 11.5))
         .foregroundStyle(palette.textTertiary.color)
+        // Easier to hit than the glyph, without making the row taller.
+        .frame(width: 22, height: 22)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .padding(.vertical, -4)
     .accessibilityLabel("About \(title)")
     .enigmaTestMarker("About \(title)")
     .popover(isPresented: $isShown, arrowEdge: .bottom) {
@@ -942,13 +960,15 @@ struct EnigmaProgressBar: View {
 
   var body: some View {
     let clamped = min(1, max(0, fraction))
+    // Under Increase Contrast the track gets an outline: a darker track would hide the fill.
     Capsule()
-      .fill(EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased).color)
+      .fill(palette.border.color)
       .overlay(alignment: .leading) {
         GeometryReader { proxy in
           Capsule().fill(palette.accentText.color).frame(width: proxy.size.width * clamped)
         }
       }
+      .overlay { if contrast == .increased { EnigmaEdgeStroke(shape: Capsule(), edge: .border) } }
       .frame(width: width, height: 4)
       .frame(maxWidth: width == nil ? .infinity : nil)
       .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: clamped)
@@ -1005,8 +1025,8 @@ struct EnigmaSwitch: View {
   /// How far the knob travels from off to on.
   static var knobTravel: CGFloat { trackSize.width - knobDiameter - 2 * knobInset }
 
-  /// `accent` when on. Off, the track is the `border` color, at double
-  /// opacity under Increase Contrast.
+  /// `accent` when on. Off, the track is the `border` color, stronger
+  /// under Increase Contrast.
   static func trackColor(isOn: Bool, in palette: EnigmaPalette, increasedContrast: Bool) -> EnigmaColor {
     isOn ? palette.accent : EnigmaEdge.border.color(in: palette, increasedContrast: increasedContrast)
   }
@@ -1564,6 +1584,7 @@ private struct EnigmaMenuList: View {
     .onAppear {
       highlighted = enabledItems.first(where: \.isSelected)?.id ?? enabledItems.first?.id
       isFocused = true
+      announceHighlighted()
     }
     .onChange(of: focusRequest) { _, _ in isFocused = true }
     .onKeyPress(.downArrow) { move(by: 1); return .handled }
@@ -1585,7 +1606,7 @@ private struct EnigmaMenuList: View {
         if let title = section.title {
           Text(title)
             .font(EnigmaTypography.ui(11.5, weight: .medium))
-            .foregroundStyle(palette.textTertiary.color)
+            .foregroundStyle(palette.textSecondary.color)
             .padding(.horizontal, 8)
             .padding(.top, 4)
             .padding(.bottom, 2)
@@ -1612,7 +1633,7 @@ private struct EnigmaMenuList: View {
           if let detail = item.detail {
             Text(detail)
               .font(EnigmaTypography.mono(11))
-              .foregroundStyle(palette.textTertiary.color)
+              .foregroundStyle(palette.textSecondary.color)
               .lineLimit(1)
           }
         }
@@ -1641,6 +1662,15 @@ private struct EnigmaMenuList: View {
     let current = items.firstIndex { $0.id == highlighted }
     let next = current.map { min(max($0 + step, 0), items.count - 1) } ?? (step > 0 ? 0 : items.count - 1)
     highlighted = items[next].id
+    announceHighlighted()
+  }
+
+  /// The list keeps the focus while the highlight moves, so VoiceOver is told what Return would pick.
+  private func announceHighlighted() {
+    let items = enabledItems
+    guard let index = items.firstIndex(where: { $0.id == highlighted }) else { return }
+    SpokenStatus.announce(SpokenStatus.row(items[index].title, detail: items[index].detail,
+                                           isCurrent: items[index].isSelected, index: index, count: items.count))
   }
 
   private func activateHighlighted() {
@@ -1947,7 +1977,7 @@ struct EnigmaDisclosure<Content: View>: View {
 
 extension View {
   /// A one-pixel `edge` line just inside `shape`, like a field's or a card's
-  /// border. Under Increase Contrast it uses `border` at double opacity.
+  /// border. Under Increase Contrast it uses `border` at three times its opacity.
   func enigmaEdge<S: InsettableShape>(_ shape: S, _ edge: EnigmaEdge = .border) -> some View {
     overlay { EnigmaEdgeStroke(shape: shape, edge: edge) }
   }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 // Logic the main window's views would otherwise hide inline: the greeting,
 // the route status line and indicator, the character's state, the mode and
@@ -45,6 +46,8 @@ struct ChatRouteStatus: Equatable {
   let kind: Kind
   let text: String
   var action: Action?
+  /// Room for a provider's whole explanation when something failed.
+  var lineLimit: Int { kind == .problem ? 6 : 2 }
 
   /// A running request: its phase, like `Preparing…`, and its name, like `Local · Qwen`.
   struct Request: Equatable {
@@ -87,7 +90,8 @@ struct ChatRouteStatus: Equatable {
     case .installing: ChatRouteStatus(kind: .busy, text: "Installing local model…")
     case .deleting: ChatRouteStatus(kind: .busy, text: "Deleting local model…")
     case .downloading(let progress):
-      ChatRouteStatus(kind: .busy, text: "Downloading \(Int((progress.fractionCompleted * 100).rounded()))%")
+      ChatRouteStatus(kind: .busy, text: progress.phase == .waitingForNetwork ? "Download waiting to try again…"
+        : "Downloading \(Int((progress.fractionCompleted * 100).rounded()))%")
     case .waitingToInstall: ChatRouteStatus(kind: .busy, text: "Installing after this reply…")
     }
   }
@@ -584,5 +588,60 @@ extension SensitiveTools {
   static func change(from old: Bool?, to new: Bool?) -> Bool? {
     guard let old, let new, old != new else { return nil }
     return new
+  }
+}
+
+// MARK: VoiceOver
+
+/// What VoiceOver says when something happens away from its focus: a reply ends, a card waits, or the
+/// highlight moves in a list whose field keeps the focus. Never a message's or a reply's text.
+enum SpokenStatus {
+  /// Nil when nothing worth interrupting for happened, such as a reply starting.
+  /// `phase` is the open chat's last reply's: leaving a chat mid-reply says nothing.
+  static func reply(from old: LocalChatViewModel.State, to new: LocalChatViewModel.State,
+                    phase: AssistantActivity.Phase?) -> String? {
+    switch (new, phase) {
+    case (.failed(let message), _): old == new ? nil : message
+    case (.idle, .completed): old == .streaming ? "Reply finished" : nil
+    case (.idle, .cancelled): old == .streaming ? "Reply stopped" : nil
+    default: nil
+    }
+  }
+
+  /// A model's own query can quote a message, so it is on the card but not said unasked.
+  static func permission(_ request: ToolPermissionRequest) -> String {
+    let question = switch request.permission {
+    case .searchChats: "Allow a search of all your messages?"
+    case .searchAfterMessages: "Allow a web search?"
+    case .placesAfterMessages: "Allow a search for places?"
+    case .weatherAfterMessages: "Allow a weather lookup?"
+    case .readChat, .shareMessageText, .shareLocation, .providerSearchAfterMessages: request.title
+    }
+    return "Enigma is waiting for you. \(question)"
+  }
+
+  @MainActor
+  static func send(_ approval: MessagesSendApproval) -> String {
+    let names = approval.recipients.map { ToolPermissionRequest.oneLine($0.name ?? $0.handle) }
+    let people = approval.isGroup ? MessagesSendApprovalCard.groupLabel(approval) : nil
+    return "Enigma is waiting for you. Send a message to \(people ?? names.formatted(.list(type: .and)))?"
+  }
+
+  /// A list's highlighted row: "/search, Search the web, 2 of 7".
+  static func row(_ title: String, detail: String? = nil, isCurrent: Bool = false, index: Int, count: Int) -> String {
+    ([title, detail, isCurrent ? "selected" : nil].compactMap(\.self) + ["\(index + 1) of \(count)"]).joined(separator: ", ")
+  }
+
+  /// Hears each announcement in tests.
+  @MainActor static var onAnnounce: ((String) -> Void)?
+
+  /// `isUrgent` interrupts other speech, for something that waits for an answer.
+  @MainActor
+  static func announce(_ text: String?, isUrgent: Bool = false) {
+    guard let text else { return }
+    onAnnounce?(text)
+    var announcement = AttributedString(text)
+    if isUrgent { announcement.accessibilitySpeechAnnouncementPriority = .high }
+    AccessibilityNotification.Announcement(announcement).post()
   }
 }

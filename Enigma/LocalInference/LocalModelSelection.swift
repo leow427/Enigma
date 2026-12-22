@@ -171,11 +171,12 @@ enum LocalModelSelector {
   /// Speed and memory are gates; quality ranks only what passes them.
   static func select(
     manifest: LocalModelManifest, hardware: LocalHardwareProfile,
-    measurements: [LocalModelBenchmark] = [], installedIDs: Set<String> = [], contextSizes: [String: Int] = [:]
+    measurements: [LocalModelBenchmark] = [], installedIDs: Set<String> = [], contextSizes: [String: Int] = [:],
+    keptBytes: [String: Int64] = [:]
   ) -> LocalModelRecommendations {
     let assessments = manifest.models.map {
       assess($0, hardware: hardware, measurements: measurements, installed: installedIDs.contains($0.id),
-             contextSize: contextSizes[$0.id])
+             contextSize: contextSizes[$0.id], keptBytes: keptBytes[$0.id] ?? 0)
     }
     var families: [String: [LocalModelAssessment]] = [:]
     var familyOrder: [String] = []
@@ -235,7 +236,8 @@ enum LocalModelSelector {
 
   static func assess(
     _ model: LocalModelDescriptor, hardware: LocalHardwareProfile,
-    measurements: [LocalModelBenchmark] = [], installed: Bool = false, contextSize: Int? = nil
+    measurements: [LocalModelBenchmark] = [], installed: Bool = false, contextSize: Int? = nil,
+    keptBytes: Int64 = 0
   ) -> LocalModelAssessment {
     let usable = measurements.filter { $0.isApplicable(to: hardware) }
     // A run counts only at the window the model runs at here (F35), the package's when not given.
@@ -261,8 +263,9 @@ enum LocalModelSelector {
        model.largestTensorBytes > bufferLimit {
       return result(.unsupported, "This model requires larger Metal buffers than this Mac supports.")
     }
-    // Installation copies the verified download before committing the library.
-    let requiredDisk = model.downloadByteCount * 2 + 2 * LocalHardwareProfile.gib
+    // Installation copies the verified download before committing the library. What an earlier
+    // attempt left (`keptBytes`) is already on the disk.
+    let requiredDisk = model.downloadByteCount * 2 - keptBytes + 2 * LocalHardwareProfile.gib
     guard installed || hardware.availableDiskBytes >= requiredDisk else {
       return result(.disk, "Needs room for the download, installation copy, and 2 GB of free space.")
     }

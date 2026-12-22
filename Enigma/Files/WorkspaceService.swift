@@ -55,8 +55,11 @@ struct WorkspaceChangeSet: Codable, Equatable, Sendable, Identifiable {
   var createdAt: Date? = nil
   var count: Int { changes.filter { $0.before != $0.after }.count }
 
+  /// "1 file" or "2 files".
+  var countText: String { "\(count) \(count == 1 ? "file" : "files")" }
+
   /// Names the task in a menu of several, with its date below so a long folder name can't cut it off.
-  var menuTitle: String { "\(selection.displayName) · \(count) \(count == 1 ? "file" : "files")" }
+  var menuTitle: String { "\(selection.displayName) · \(countText)" }
   var menuDetail: String? {
     createdAt?.formatted(date: .abbreviated, time: .shortened)
   }

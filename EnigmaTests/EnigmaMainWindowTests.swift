@@ -41,6 +41,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(operation(.deleting).text, "Deleting local model…")
     let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
     XCTAssertEqual(operation(download).text, "Downloading 42%")
+    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork))).text,
+                   "Download waiting to try again…")
     XCTAssertEqual(operation(download, state: .streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"),
                    "A reply during a download shows the reply")
     for state in [LocalChatViewModel.State.preparing, .refiningSearch, .searching] {
@@ -97,6 +99,84 @@ final class EnigmaMainWindowTests: XCTestCase {
     context.request = .init(phase: "Preparing…", name: "Local · Qwen3 8B")
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .busy, text: "Preparing… · Local · Qwen3 8B"),
                    "A running request is described first, as before")
+  }
+
+  @MainActor
+  func testVoiceOverHearsWhatHappensAwayFromItsFocus() {
+    typealias State = LocalChatViewModel.State
+    func reply(_ old: State, _ new: State, _ phase: AssistantActivity.Phase? = .completed) -> String? {
+      SpokenStatus.reply(from: old, to: new, phase: phase)
+    }
+    XCTAssertEqual(reply(.streaming, .idle), "Reply finished")
+    XCTAssertEqual(reply(.streaming, .idle, .cancelled), "Reply stopped")
+    for phase in [nil, .failed, .generating] as [AssistantActivity.Phase?] { XCTAssertNil(reply(.streaming, .idle, phase)) }
+    XCTAssertEqual(reply(.preparing, .failed("No connection.")), "No connection.")
+    for quiet in [(State.idle, State.preparing), (.preparing, .streaming), (.failed("x"), .idle), (.failed("x"), .failed("x"))] {
+      XCTAssertNil(reply(quiet.0, quiet.1))
+    }
+
+    func send(_ recipients: [MessagesSendApproval.Recipient], group: String? = nil, isGroup: Bool = false) -> String {
+      SpokenStatus.send(MessagesSendApproval(conversationName: group, isGroup: isGroup, recipients: recipients,
+                                             service: "iMessage", text: "A secret", target: .chat("x")))
+    }
+    XCTAssertEqual(send([.init(name: "Alice", handle: "+15550100")]), "Enigma is waiting for you. Send a message to Alice?")
+    XCTAssertEqual(send([.init(name: nil, handle: "+15550100")]), "Enigma is waiting for you. Send a message to +15550100?")
+    XCTAssertEqual(send([.init(name: "Alice", handle: "a"), .init(name: "Bob", handle: "b")], group: "Trip", isGroup: true),
+                   "Enigma is waiting for you. Send a message to Group: Trip?")
+    let read = ToolPermissionRequest(permission: .readChat(chatGUID: "g", name: "Mom"), destination: .thisMac, session: UUID())
+    XCTAssertEqual(SpokenStatus.permission(read), "Enigma is waiting for you. Allow reading your chat with Mom?")
+    for permission in [ToolPermission.searchChats(query: "a secret"), .searchAfterMessages(query: "a secret"),
+                       .placesAfterMessages(title: "a secret"), .weatherAfterMessages(title: "a secret")] {
+      let said = SpokenStatus.permission(ToolPermissionRequest(permission: permission, destination: .thisMac, session: UUID()))
+      XCTAssertFalse(said.contains("secret"), said)
+    }
+
+    XCTAssertEqual(SpokenStatus.row("/search", detail: "Search the web", index: 1, count: 7), "/search, Search the web, 2 of 7")
+    XCTAssertEqual(SpokenStatus.row("Auto", isCurrent: true, index: 0, count: 3), "Auto, selected, 1 of 3")
+  }
+
+  /// What the window says as replies end: once each, and nothing for a chat left mid-reply.
+  @MainActor
+  func testRepliesAreAnnouncedAsTheyEnd() async throws {
+    var said: [String] = []
+    SpokenStatus.onAnnounce = { said.append($0) }
+    addTeardownBlock { @MainActor in SpokenStatus.onAnnounce = nil }
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    func ask(_ question: String) async throws {
+      let count = fixture.engine.requestCount
+      fixture.screen.draft = question
+      // The first send moves the composer down, and a click on a moving button can miss it.
+      var place: NSRect?, unmoved = 0
+      try await waitForUI("Send, at rest", in: host.view) {
+        let now = host.marker("Send message").map { frameFromTop(of: $0, in: host.view) }
+        unmoved = now != nil && now == place ? unmoved + 1 : 0
+        place = now
+        return unmoved >= 5
+      }
+      try await clickTestControl("Send message", in: host.view)
+      try await waitForUI("the request running", in: host.view) { fixture.engine.requestCount == count + 1 }
+      fixture.engine.send("An answer. ")
+      try await waitForUI("the answer streaming", in: host.view) {
+        fixture.chat.state == .streaming && fixture.chat.presentationMessages.last?.content.isEmpty == false
+      }
+    }
+    try await ask("One")
+    fixture.engine.finish()
+    try await waitForUI("the finished reply said, not \(said)", in: host.view) { said == ["Reply finished"] }
+    try await ask("Two")
+    try await clickTestControl("Stop response", in: host.view)
+    try await waitForUI("the stopped reply said, not \(said)", in: host.view) { said == ["Reply finished", "Reply stopped"] }
+    try await ask("Three")
+    fixture.chat.newChat()
+    try await waitForUI("the new chat", in: host.view) { fixture.chat.state == .idle && fixture.chat.presentationMessages.isEmpty }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(said, ["Reply finished", "Reply stopped"], "Leaving a chat mid-reply isn't a finished reply")
+  }
+
+  func testAFailureHasRoomForItsWholeExplanation() {
+    XCTAssertEqual(ChatRouteStatus(kind: .problem, text: "Long").lineLimit, 6)
+    XCTAssertEqual(ChatRouteStatus(kind: .ready, text: "Short").lineLimit, 2)
   }
 
   func testRouteIndicatorShowsWhereTheNextRequestRuns() {

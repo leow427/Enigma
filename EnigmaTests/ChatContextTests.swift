@@ -508,7 +508,7 @@ final class ChatMarkdownTests: XCTestCase {
     for index in 0..<80 {
       reply += index.isMultiple(of: 10) ? "## Section \(index / 10)\n\n" : ""
       reply += String(repeating: paragraph, count: 3) + "\n\n"
-      reply += index.isMultiple(of: 7) ? "```swift\nlet value = \(index)\n\nprint(value)\n```\n\n" : ""
+      reply += index.isMultiple(of: 7) ? "```swift\nlet value = \(index)\nif row[0]: pass\n<!DOCTYPE html>\n\nprint(value)\n```\n\n" : ""
     }
     XCTAssertGreaterThan(reply.utf8.count, 20_000)
     let stream = ChatMarkdownStream()
@@ -533,7 +533,35 @@ final class ChatMarkdownTests: XCTestCase {
     XCTAssertEqual(stream.lastParsedLength, edited.utf8.count)
   }
 
+  /// V7-13: the pair repairs take quadratic time, so a very long line of openers is left alone.
+  func testAVeryLongLineOfOpenersIsLeftAlone() {
+    let line = String(repeating: #"\*\*a "#, count: 3_000)
+    let start = Date()
+    XCTAssertEqual(ChatResponseNormalizer.normalize(line, escapingPathsForParser: false), line)
+    XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+    XCTAssertEqual(ChatResponseNormalizer.normalize(#"\*\*bold\*\*"#, escapingPathsForParser: false), "**bold**")
+  }
+
+  /// V7-6: a page or message a reply quotes can't put a link in it that opens an app or hides its site.
+  func testOnlyWebAndMailLinksStayLinks() {
+    func link(_ target: String) -> URL? {
+      let blocks = ChatMarkdown.blocks("See [this](\(target)) now")
+      XCTAssertEqual(blocks.map { String($0.text.characters) }, ["See this now"], target)
+      return blocks.first?.text.runs.compactMap(\.link).first
+    }
+    for target in ["https://example.com/a?b=c", "http://example.com", "HTTPS://example.com", "mailto:a@example.com"] {
+      XCTAssertNotNil(link(target), target)
+    }
+    for target in ["file:///etc/passwd", "shortcuts://run-shortcut?name=x", "x-apple.systempreferences:", "javascript:alert(1)",
+                   "https://bank.example@evil.example/", "https://user:password@example.com", "https:///path", "/local/path", "page.html"] {
+      XCTAssertNil(link(target), target)
+    }
+  }
+
   private static let markdownEdgeCases = [
+    "- a\n===\n   ```\n```\n\n\n| 1 |  |\n",
+    "- a\n\n  ```\n  x[0]: 1\n\nout of the list\n\n[x]: https://example.com\n\nsee [x]",
+    "```html\n<!DOCTYPE html>\n\n<pre>\n```\n\nAfter\n\n~~~\na[0]:\n~~~\n\nEnd",
     "# Heading\n\n- **bold** and *italic* and `code` and [link](https://example.com)\n- second\n\n3. third\n\n> quote\n\n```swift\nlet path = #\"C:\\temp\"#\n```\n\n| A | B |\n|---|---|\n| x | y |",
     "1. one\n\n2. two\n\nPara\n\n3. three\n\n5. five",
     "- a\n\n- b\n\n  continued in b\n\n* c\n\n+ d\n\nAfter the list",

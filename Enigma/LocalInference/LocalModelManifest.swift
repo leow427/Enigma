@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 struct LocalModelDescriptor: Codable, Sendable, Equatable, Identifiable {
   let id: String
@@ -149,8 +150,12 @@ struct LocalModelManifest: Codable, Sendable, Equatable {
 }
 
 struct ModelDownloadProgress: Sendable, Equatable {
+  enum Phase: Sendable, Equatable { case downloading, waitingForNetwork, verifying }
+
   let receivedByteCount: Int64
   let expectedByteCount: Int64
+  /// In every update, because a slow reader sees only the newest.
+  var phase = Phase.downloading
 
   var fractionCompleted: Double {
     guard expectedByteCount > 0 else { return 0 }
@@ -163,6 +168,8 @@ enum LocalModelCatalogError: LocalizedError, Equatable {
   case unexpectedDownloadSize(expected: Int64, actual: Int64)
   case checksumMismatch
   case invalidResponse
+  /// The server, or something between, can't send the rest of a file.
+  case resumeRefused
 
   var errorDescription: String? {
     switch self {
@@ -172,7 +179,7 @@ enum LocalModelCatalogError: LocalizedError, Equatable {
       "The downloaded model size did not match the manifest."
     case .checksumMismatch:
       "The downloaded model checksum did not match the manifest."
-    case .invalidResponse:
+    case .invalidResponse, .resumeRefused:
       "The model server returned an invalid response."
     }
   }
@@ -191,7 +198,7 @@ struct LocalModelCatalog: Sendable {
     session: URLSession = .shared,
     detectHardware: @escaping @Sendable (URL) -> LocalHardwareProfile = LocalHardwareProfile.detect,
     availableDisk: @escaping @Sendable (URL) -> Int64 = LocalHardwareProfile.availableDisk,
-    transferPolicy: ArtifactTransferPolicy = .standard,
+    transferPolicy: ArtifactTransferPolicy = .models,
     activity: DownloadActivity = .system
   ) {
     self.installationStore = installationStore
@@ -212,8 +219,9 @@ struct LocalModelCatalog: Sendable {
     guard descriptor.supportsVision else {
       throw LocalInferenceError.bridgeFailure("Choose a recommended model that supports text and images. Existing text-only files remain available.")
     }
-    let hardware = detectHardware(installationStore.modelsDirectoryURL)
-    let assessment = LocalModelSelector.assess(descriptor, hardware: hardware)
+    let directory = installationStore.modelsDirectoryURL
+    let assessment = LocalModelSelector.assess(descriptor, hardware: detectHardware(directory),
+                                               keptBytes: PartialDownload.byteCount(of: descriptor, in: directory))
     guard assessment.canInstall else { throw LocalInferenceError.bridgeFailure(assessment.reason) }
     return try await downloadVision(descriptor.visionDescriptor!, runtime: runtime, catalogDescriptor: descriptor,
                                     beforeCommit: beforeCommit, progress: progress)
@@ -235,25 +243,35 @@ struct LocalModelCatalog: Sendable {
       throw LocalInferenceError.bridgeFailure("This model does not leave enough memory for macOS, image processing and context. Review Settings → On this Mac for a suitable package.")
     }
     let total = descriptor.model.expectedByteCount + descriptor.projector.expectedByteCount + runtime.archive.expectedByteCount
-    guard availableDisk(directory) >= total * 2 + 2 * LocalHardwareProfile.gib else {
+    // What an earlier attempt left is already on the disk.
+    let kept = [descriptor.model, descriptor.projector].reduce(0) { $0 + PartialDownload.byteCount(of: $1, in: directory) }
+    guard availableDisk(directory) >= total * 2 - kept + 2 * LocalHardwareProfile.gib else {
       throw LocalInferenceError.bridgeFailure("Free more disk space before downloading this image model.")
     }
     // Downloading, verifying and installing must not be interrupted by idle sleep.
     let endActivity = activity.begin("Downloading the local model \(descriptor.displayName)")
     defer { endActivity() }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let staging = directory.appending(path: ".vision-download-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let staging = directory.appending(path: LocalModelInstallationStore.stagingPrefix + UUID().uuidString, directoryHint: .isDirectory)
     let runtimeDirectory = directory.appending(path: "vision-runtime-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    // Held until this returns; the system drops it if Enigma quits or crashes, and the next
+    // launch then removes the folder.
+    let stagingLock = FileLock(staging)
+    defer { stagingLock?.release() }
+    let partials = [descriptor.model, descriptor.projector].map { PartialDownload($0, in: directory, staging: staging) }
     // Cleanup is explicit rather than a throwing call in `defer`, so a failed
     // removal of a directory that was never created can never stand in for
     // the error that ended the download.
     do {
       let installed = try await installPackage(descriptor, runtime: runtime, catalogDescriptor: catalogDescriptor,
-        staging: staging, runtimeDirectory: runtimeDirectory, total: total, beforeCommit: beforeCommit, progress: progress)
+        partials: partials, staging: staging, runtimeDirectory: runtimeDirectory, total: total,
+        beforeCommit: beforeCommit, progress: progress)
       FileManager.default.removeItemIfPresent(at: staging)
       return installed
     } catch {
+      // A part that came wrong is gone already. Whatever else failed, the rest is still good.
+      partials.forEach { $0.finish(keeps: !Task.isCancelled && !(error is CancellationError)) }
       FileManager.default.removeItemIfPresent(at: staging)
       FileManager.default.removeItemIfPresent(at: runtimeDirectory)
       throw error
@@ -262,39 +280,164 @@ struct LocalModelCatalog: Sendable {
 
   private func installPackage(
     _ descriptor: LocalVisionModelDescriptor, runtime: LocalVisionRuntime, catalogDescriptor: LocalModelDescriptor?,
-    staging: URL, runtimeDirectory: URL, total: Int64,
+    partials: [PartialDownload], staging: URL, runtimeDirectory: URL, total: Int64,
     beforeCommit: @escaping @Sendable () async throws -> Void,
     progress: @escaping @Sendable (ModelDownloadProgress) async -> Void
   ) async throws -> LocalModel {
     let directory = installationStore.modelsDirectoryURL
-    let artifacts = [descriptor.model, descriptor.projector, runtime.archive]
-    let names = ["model.gguf", "mmproj.gguf", "runtime.tar.gz"]
-    var completed: Int64 = 0
-    for (artifact, name) in zip(artifacts, names) {
+    @Sendable func report(_ update: ModelDownloadProgress, after completed: Int64) async {
+      await progress(ModelDownloadProgress(receivedByteCount: completed + update.receivedByteCount,
+                                           expectedByteCount: total, phase: update.phase))
+    }
+    // The runtime is the smallest part and the only one that has to start on this Mac, so a
+    // problem with it shows before the gigabytes.
+    let archive = staging.appending(path: "runtime.tar.gz")
+    try await runtime.archive.download(to: archive, part: "runtime", session: session, policy: transferPolicy) {
+      await report($0, after: 0)
+    }
+    try Task.checkCancellation()
+    let stagedRuntime = staging.appending(path: "runtime", directoryHint: .isDirectory)
+    let stagedServer = try await runtime.install(archive: archive, staging: staging, destination: stagedRuntime)
+    var completed = runtime.archive.expectedByteCount
+    for (partial, part) in zip(partials, ["model", "projector"]) {
       let offset = completed
-      try await artifact.download(to: staging.appending(path: name), session: session, policy: transferPolicy) { update in
-        await progress(ModelDownloadProgress(receivedByteCount: offset + update.receivedByteCount,
-                                             expectedByteCount: total))
-      }
-      completed += artifact.expectedByteCount
+      try await partial.download(part: part, session: session, policy: transferPolicy) { await report($0, after: offset) }
+      completed += partial.artifact.expectedByteCount
     }
     try Task.checkCancellation()
     // Keep room for the model/projector copies and the extracted runtime.
     guard availableDisk(directory) >= total + 2 * LocalHardwareProfile.gib else {
       throw LocalInferenceError.bridgeFailure("Free disk space changed during the download. Free some space and try again.")
     }
-    let server = try await runtime.install(archive: staging.appending(path: "runtime.tar.gz"),
-                                           staging: staging, destination: runtimeDirectory)
-    try Task.checkCancellation()
     // The install below is the commit point and may select the new model.
     try await beforeCommit()
     try Task.checkCancellation()
-    let installed = try installationStore.install(LocalModel(id: descriptor.id, displayName: descriptor.displayName,
-      fileURL: staging.appending(path: "model.gguf"), catalogDescriptor: catalogDescriptor,
-      visionConfiguration: LocalVisionConfiguration(projectorURL: staging.appending(path: "mmproj.gguf"),
-        serverExecutableURL: server, contextWindow: catalogDescriptor?.recommendedContextSize ?? 8192,
-        managedRuntimeDirectory: runtimeDirectory, packageRevision: catalogDescriptor?.packageRevision ?? descriptor.packageRevision)))
-    return installed
+    // Only now, so quitting during that wait leaves nothing outside the staging folder.
+    try FileManager.default.moveItem(at: stagedRuntime, to: runtimeDirectory)
+    let server = runtimeDirectory.appending(path: String(stagedServer.path.dropFirst(stagedRuntime.path.count + 1)))
+    let model = staging.appending(path: "model.gguf"), projector = staging.appending(path: "mmproj.gguf")
+    do {
+      try partials[0].move(to: model)
+      try partials[1].move(to: projector)
+      return try installationStore.install(LocalModel(id: descriptor.id, displayName: descriptor.displayName,
+        fileURL: model, catalogDescriptor: catalogDescriptor,
+        visionConfiguration: LocalVisionConfiguration(projectorURL: projector,
+          serverExecutableURL: server, contextWindow: catalogDescriptor?.recommendedContextSize ?? 8192,
+          managedRuntimeDirectory: runtimeDirectory, packageRevision: catalogDescriptor?.packageRevision ?? descriptor.packageRevision)))
+    } catch {
+      // The files are whole, so another try needs only to install them.
+      partials[0].moveBack(from: model)
+      partials[1].moveBack(from: projector)
+      throw error
+    }
+  }
+}
+
+/// A `flock` on a file or folder, which the system drops when its owner quits or crashes. It tells
+/// a download in progress, in this or another copy of Enigma, from one that was left behind.
+final class FileLock: @unchecked Sendable {
+  private let descriptor: Mutex<Int32?>
+
+  /// Nil when another owner holds it, or the item can't be opened. `creating` makes a missing file.
+  init?(_ url: URL, creating: Bool = false) {
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | (creating ? O_CREAT : 0), 0o600)
+    guard descriptor >= 0 else { return nil }
+    var info = stat()
+    // An item removed between opening and locking is no longer the one with this name.
+    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0, fstat(descriptor, &info) == 0, info.st_nlink > 0 else {
+      close(descriptor)
+      return nil
+    }
+    self.descriptor = Mutex(descriptor)
+  }
+
+  deinit { release() }
+
+  func release() {
+    descriptor.withLock { open in
+      if let descriptor = open { close(descriptor) }
+      open = nil
+    }
+  }
+}
+
+/// A model file while it downloads. It stays for a week if the network or Enigma stops first, so
+/// installing the same model again goes on from there; its name is the checksum it must have.
+struct PartialDownload: Sendable {
+  static let prefix = ".partial-"
+  static let lifetime: TimeInterval = 7 * 24 * 60 * 60
+
+  let artifact: VerifiedModelArtifact
+  private let url: URL
+  private let lock: FileLock?
+
+  init(_ artifact: VerifiedModelArtifact, in directory: URL, staging: URL) {
+    self.artifact = artifact
+    let kept = Self.url(of: artifact, in: directory)
+    // The lock is on the file, not its name, so from here on it is only ever changed in place.
+    lock = FileLock(kept, creating: true)
+    // Another copy of Enigma is downloading the same file, so this one goes with its staging folder.
+    url = lock == nil ? staging.appending(path: UUID().uuidString) : kept
+  }
+
+  private static func url(of artifact: VerifiedModelArtifact, in directory: URL) -> URL {
+    directory.appending(path: prefix + artifact.checksumSHA256)
+  }
+
+  static func byteCount(of artifact: VerifiedModelArtifact, in directory: URL) -> Int64 {
+    min(artifact.expectedByteCount, FileManager.default.byteCount(atPath: url(of: artifact, in: directory).path))
+  }
+
+  static func byteCount(of model: LocalModelDescriptor, in directory: URL) -> Int64 {
+    guard let vision = model.visionDescriptor else { return 0 }
+    return byteCount(of: vision.model, in: directory) + byteCount(of: vision.projector, in: directory)
+  }
+
+  /// Whether a transfer's own error means its bytes are wrong, or that they filled the disk.
+  private static func isDiscarded(after error: Error) -> Bool {
+    switch error as? LocalModelCatalogError {
+    case .checksumMismatch: return true
+    case .unexpectedDownloadSize(let expected, let actual): return actual > expected
+    default: break
+    }
+    let error = error as NSError
+    return error.domain == NSCocoaErrorDomain && error.code == CocoaError.fileWriteOutOfSpace.rawValue
+      || error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC)
+  }
+
+  func download(part: String, session: URLSession, policy: ArtifactTransferPolicy,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws {
+    let hadBytes = FileManager.default.byteCount(atPath: url.path) > 0
+    func transfer() async throws {
+      try await artifact.download(to: url, part: part, resumesFile: true, session: session, policy: policy, progress: progress)
+    }
+    do {
+      do { try await transfer() }
+      catch let error as LocalModelCatalogError where error == .resumeRefused || error == .checksumMismatch && hadBytes {
+        // It can't go on, or was damaged when Enigma stopped: once from the start before that's a
+        // failure, or every install after it would meet the same.
+        try empty()
+        try await transfer()
+      }
+    } catch {
+      if Self.isDiscarded(after: error) { try? empty() }
+      throw error
+    }
+  }
+
+  private func empty() throws {
+    let handle = try FileHandle(forWritingTo: url)
+    defer { try? handle.close() }
+    try handle.truncate(atOffset: 0)
+  }
+
+  func move(to destination: URL) throws { try FileManager.default.moveItem(at: url, to: destination) }
+  func moveBack(from place: URL) { try? FileManager.default.moveItem(at: place, to: url) }
+
+  /// Ends a failed install, keeping the file only if it `keeps` anything.
+  func finish(keeps: Bool) {
+    if !keeps || FileManager.default.byteCount(atPath: url.path) == 0 { FileManager.default.removeItemIfPresent(at: url) }
+    lock?.release()
   }
 }
 
@@ -314,8 +457,10 @@ struct VerifiedModelArtifact: Codable, Sendable, Equatable {
   }
 
   /// Downloads to `temporaryURL`, resuming after transient network failures,
-  /// then verifies the size and SHA-256. A failed transfer leaves no file behind.
-  func download(to temporaryURL: URL, session: URLSession, policy: ArtifactTransferPolicy = .standard,
+  /// then verifies the size and SHA-256. A failed transfer leaves no file behind, unless it
+  /// `resumesFile`, whose owner decides whether it can go on later from what is there.
+  func download(to temporaryURL: URL, part: String = "file", resumesFile: Bool = false,
+                session: URLSession, policy: ArtifactTransferPolicy = .standard,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws {
     try validate()
     try Task.checkCancellation()
@@ -327,35 +472,43 @@ struct VerifiedModelArtifact: Codable, Sendable, Equatable {
     }
     do {
       try await ResumableArtifactTransfer(url: url, expectedByteCount: expectedByteCount,
-        destination: temporaryURL, policy: policy, updates: updates.continuation).run(session: session)
-      let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-      guard Int64(size) == expectedByteCount else {
-        throw LocalModelCatalogError.unexpectedDownloadSize(expected: expectedByteCount, actual: Int64(size))
+        destination: temporaryURL, part: part, resumesFile: resumesFile, policy: policy,
+        updates: updates.continuation).run(session: session)
+      let size = FileManager.default.byteCount(atPath: temporaryURL.path)
+      guard size == expectedByteCount else {
+        throw LocalModelCatalogError.unexpectedDownloadSize(expected: expectedByteCount, actual: size)
       }
-      updates.continuation.yield(ModelDownloadProgress(receivedByteCount: Int64(size), expectedByteCount: expectedByteCount))
+      updates.continuation.yield(ModelDownloadProgress(receivedByteCount: size, expectedByteCount: expectedByteCount,
+                                                       phase: .verifying))
       updates.continuation.finish()
       await reporter.value
       try Task.checkCancellation()
-      guard try sha256(of: temporaryURL).caseInsensitiveCompare(checksumSHA256) == .orderedSame else {
-        throw LocalModelCatalogError.checksumMismatch
-      }
+      let started = policy.now()
+      let matches = try Self.sha256(of: temporaryURL).caseInsensitiveCompare(checksumSHA256) == .orderedSame
+      policy.log("Check of the \(part): \(matches ? "matches" : "doesn't match") after "
+                 + String(format: "%.1f s", started.duration(to: policy.now()) / .seconds(1)))
+      guard matches else { throw LocalModelCatalogError.checksumMismatch }
     } catch {
       updates.continuation.finish()
       await reporter.value
-      FileManager.default.removeItemIfPresent(at: temporaryURL)
+      if !resumesFile { FileManager.default.removeItemIfPresent(at: temporaryURL) }
       throw error
     }
   }
 
-  private func sha256(of fileURL: URL) throws -> String {
+  static func sha256(of fileURL: URL) throws -> String {
     let fileHandle = try FileHandle(forReadingFrom: fileURL)
     defer { try? fileHandle.close() }
     var hash = SHA256()
     while true {
       try Task.checkCancellation()
-      let data = try fileHandle.read(upToCount: 1_048_576) ?? Data()
-      guard !data.isEmpty else { break }
-      hash.update(data: data)
+      // Without a pool, every chunk stays in memory until the end: the size of the whole model.
+      let isAtEnd = try autoreleasepool {
+        let data = try fileHandle.read(upToCount: 1_048_576) ?? Data()
+        hash.update(data: data)
+        return data.isEmpty
+      }
+      if isAtEnd { break }
     }
     return hash.finalize().map { String(format: "%02x", $0) }.joined()
   }

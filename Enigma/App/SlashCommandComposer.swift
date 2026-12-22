@@ -110,6 +110,7 @@ private struct EnigmaSlashSuggestions: View {
 
   @ObservedObject var completion: CommandCompletionModel
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.enigmaTourDemo) private var isTourDemo
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -152,8 +153,17 @@ private struct EnigmaSlashSuggestions: View {
     .enigmaEdge(shape)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Slash commands")
+    // The field keeps the focus, so VoiceOver is told which command Return would pick.
+    .onChange(of: spokenSelection, initial: true) { _, text in if !isTourDemo { SpokenStatus.announce(text) } }
     .frame(width: 400)
     .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var spokenSelection: String? {
+    guard completion.commands.indices.contains(completion.selected) else { return nil }
+    let command = completion.commands[completion.selected]
+    return SpokenStatus.row(command.token, detail: command.description, index: completion.selected,
+                            count: completion.commands.count)
   }
 }
 
@@ -251,6 +261,8 @@ final class SlashCommandTextView: NSTextView {
   var commandTextColor: NSColor = EnigmaPalette.paper.accentText.nsColor
   var submit: (() -> Void)?
   var focusChanged: ((Bool) -> Void)?
+  /// Text an input method is still composing, which AppKit doesn't report as a change.
+  var compositionChanged: ((String) -> Void)?
   /// Files and images dropped or pasted on the field (F4). Returns whether
   /// they were attached. Nil keeps AppKit's plain-text behavior.
   var attach: (@MainActor @Sendable (ComposerPasteboard.Item) -> Bool)? {
@@ -313,10 +325,56 @@ final class SlashCommandTextView: NSTextView {
     return attach(item)
   }
 
+  override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    suggestion = nil
+    let marked = markedRange()
+    if let string = string as? NSAttributedString, marked.location != NSNotFound {
+      string.enumerateAttribute(Self.suggestionKey, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+        if value != nil { suggestion = NSRange(location: marked.location + range.location, length: range.length) }
+      }
+    }
+    compositionChanged?(draft)
+  }
+
+  /// How AppKit tags the grey words it suggests, which it shows as marked text.
+  static let suggestionKey = NSAttributedString.Key("NSTextCompletion")
+  private var suggestion: NSRange?
+
+  /// The text without a suggestion that hasn't been accepted: nobody typed that part.
+  var draft: String {
+    guard hasMarkedText(), let suggestion, NSMaxRange(suggestion) <= (string as NSString).length else { return string }
+    return (string as NSString).replacingCharacters(in: suggestion, with: "")
+  }
+
+  /// Replaces the draft, dropping text still being composed. The old undo steps describe text that
+  /// is gone, so they go too: running one would raise, and leave undo stuck.
+  func replaceDraft(with text: String, undo: UndoManager) {
+    // Without the delegate, ending a composition would leave its step with the window's undo.
+    allowsUndo = false
+    defer { allowsUndo = true }
+    if hasMarkedText() {
+      let changed = compositionChanged
+      compositionChanged = nil
+      inputContext?.discardMarkedText()
+      unmarkText()
+      compositionChanged = changed
+    }
+    string = text
+    breakUndoCoalescing()
+    undo.removeAllActions()
+  }
+
+  /// Shift-Return adds a line, also when an input method commits on it and passes the key on.
+  static func isShiftReturn(_ event: NSEvent?) -> Bool {
+    guard let event, event.type == .keyDown else { return false }
+    return [36, 76].contains(event.keyCode)
+      && event.modifierFlags.intersection([.shift, .option, .control, .command]) == .shift
+  }
+
   override func keyDown(with event: NSEvent) {
     if completion?.handle(event) == true { return }
-    if !hasMarkedText(), [36, 76].contains(event.keyCode),
-       event.modifierFlags.intersection([.shift, .option, .control, .command]) == .shift {
+    if !hasMarkedText(), Self.isShiftReturn(event) {
       insertText("\n", replacementRange: selectedRange())
       return
     }
@@ -354,16 +412,33 @@ final class SlashCommandTextView: NSTextView {
 
   func highlightCommands() {
     guard !hasMarkedText(), let storage = textStorage else { return }
-    let selection = selectedRanges
-    storage.beginEditing()
-    storage.addAttributes([.foregroundColor: plainTextColor, .font: NSFont.systemFont(ofSize: font?.pointSize ?? 15)],
-                          range: NSRange(location: 0, length: storage.length))
-    for token in SlashCommand.tokens(in: string) {
-      storage.addAttribute(.foregroundColor, value: commandTextColor, range: token.range)
+    let font = NSFont.systemFont(ofSize: font?.pointSize ?? 15)
+    // Only runs that look wrong are touched: restyling all of a long draft lays all of it out again.
+    var changes: [(range: NSRange, color: NSColor)] = []
+    func style(_ range: NSRange, _ color: NSColor) {
+      guard range.length > 0 else { return }
+      storage.enumerateAttributes(in: range) { attributes, run, _ in
+        // By size: AppKit swaps in another font for Korean, Chinese, Japanese and emoji.
+        if attributes[.foregroundColor] as? NSColor != color || (attributes[.font] as? NSFont)?.pointSize != font.pointSize {
+          changes.append((run, color))
+        }
+      }
     }
-    storage.endEditing()
-    selectedRanges = selection
-    typingAttributes = [.foregroundColor: plainTextColor, .font: NSFont.systemFont(ofSize: font?.pointSize ?? 15)]
+    var end = 0
+    for token in SlashCommand.tokens(in: string) {
+      style(NSRange(location: end, length: token.range.location - end), plainTextColor)
+      style(token.range, commandTextColor)
+      end = NSMaxRange(token.range)
+    }
+    style(NSRange(location: end, length: storage.length - end), plainTextColor)
+    if !changes.isEmpty {
+      let selection = selectedRanges
+      storage.beginEditing()
+      for change in changes { storage.addAttributes([.foregroundColor: change.color, .font: font], range: change.range) }
+      storage.endEditing()
+      selectedRanges = selection
+    }
+    typingAttributes = [.foregroundColor: plainTextColor, .font: font]
   }
 }
 
@@ -396,6 +471,9 @@ private struct CommandTextEditor: NSViewRepresentable {
     let editor = SlashCommandTextView(frame: .zero)
     editor.isRichText = false
     editor.allowsUndo = true
+    // Straight quotes and dashes stay as typed: code is pasted and typed here.
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    editor.isAutomaticDashSubstitutionEnabled = false
     editor.drawsBackground = false
     editor.textContainerInset = .zero
     editor.textContainer?.lineFragmentPadding = 0
@@ -441,12 +519,15 @@ private struct CommandTextEditor: NSViewRepresentable {
       editor.commandTextColor = colors.command
     }
     if editor.insertionPointColor != colors.caret { editor.insertionPointColor = colors.caret }
-    if needsColorUpdate, editor.string == text, !needsFontUpdate, !editor.hasMarkedText() {
+    if needsColorUpdate, editor.draft == text, !needsFontUpdate, !editor.hasMarkedText() {
       editor.highlightCommands()
     }
-    if (editor.string != text || needsFontUpdate), !editor.hasMarkedText() {
+    // Composed text is mirrored to `text`, so a difference is a draft the app replaced.
+    editor.compositionChanged = { context.coordinator.parent.text = $0 }
+    let isReplaced = editor.draft != text
+    if isReplaced || (needsFontUpdate && !editor.hasMarkedText()) {
       editor.delegate = nil
-      editor.string = text
+      if isReplaced { editor.replaceDraft(with: text, undo: context.coordinator.undo) }
       editor.highlightCommands()
       editor.delegate = context.coordinator
       DispatchQueue.main.async { completion.refresh() }
@@ -462,22 +543,30 @@ private struct CommandTextEditor: NSViewRepresentable {
     }
   }
 
+  @MainActor
   final class Coordinator: NSObject, NSTextViewDelegate {
     var parent: CommandTextEditor
     /// Read-only keeps Return (the tour's next step) but refuses typing and pastes.
     var rejectsEdits = false
+    /// The field's own, not the window's: a replaced draft clears it.
+    let undo = UndoManager()
     init(_ parent: CommandTextEditor) { self.parent = parent }
     func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
       !rejectsEdits
     }
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
       guard commandSelector == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText() else { return false }
+      if SlashCommandTextView.isShiftReturn(NSApp.currentEvent) {
+        textView.insertText("\n", replacementRange: textView.selectedRange())
+        return true
+      }
       parent.submit()
       return true
     }
     func textDidChange(_ notification: Notification) {
       guard let editor = notification.object as? SlashCommandTextView else { return }
-      parent.text = editor.string
+      parent.text = editor.draft
       editor.highlightCommands()
       parent.completion.refresh()
     }

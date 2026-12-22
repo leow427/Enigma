@@ -917,15 +917,19 @@ struct WeatherCardModel: Equatable, Sendable, Identifiable {
 
   /// The card for `days` of `forecast`, or nil when those days aren't in it or its figures are missing.
   /// `isNamed` shows the region of a place the question named, so a wrong match shows.
-  init?(forecast: WeatherForecast, placeName: String, isNamed: Bool = false, days: WeatherDays, now: Date) {
+  init?(forecast: WeatherForecast, placeName: String, isNamed: Bool = false, days: WeatherDays, now: Date,
+        locale: Locale = .autoupdatingCurrent) {
     let daily = forecast.daily
     guard let range = days.indices(in: daily.time) else { return nil }
     let offset = TimeZone(secondsFromGMT: forecast.utcOffsetSeconds) ?? .gmt
     let local = TimeZone(identifier: forecast.timezone) ?? offset
     let parse = WeatherLookup.formatter("yyyy-MM-dd'T'HH:mm", offset)
-    // "4 PM" on the strip, "5:49 PM" for sunset.
-    let clock = WeatherLookup.formatter("h a", local)
-    let sunsetClock = WeatherLookup.formatter("h:mm a", local)
+    // "4 PM" on the strip and "5:49 PM" for sunset, or "16:00" and "17:49" where the Mac's clock has 24
+    // hours, like the time under each reply.
+    // Looks for a 24-hour symbol, since a 12-hour format may have "B" ("下午") instead of "a".
+    let has24Hours = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains { "Hk".contains($0) } == true
+    let clock = WeatherLookup.formatter(has24Hours ? "HH:mm" : "h a", local)
+    let sunsetClock = WeatherLookup.formatter(has24Hours ? "HH:mm" : "h:mm a", local)
     func element<T>(_ values: [T?]?, _ index: Int) -> T? {
       guard let values, values.indices.contains(index) else { return nil }
       return values[index]

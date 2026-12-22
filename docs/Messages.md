@@ -382,7 +382,7 @@ a second request is answered Don't allow) and `ToolPermissionCard.swift`.
 | --- | --- |
 | `list_conversations(limit, sort)` | Conversations by latest message (`recent` or `oldest`, up to 50), with participants, a last-message preview, and its time. On flagged routes the preview's text is left out for chats not yet allowed. |
 | `get_messages(chat_id, limit, before)` | Up to 100 messages from one conversation, oldest first within the page. `before` takes the `next_before` cursor from the previous page. |
-| `search_messages(query, limit)` | Case- and diacritic-insensitive text search across all conversations, newest first, up to 20 matches with two messages of context on each side. Scans at most the newest 100,000 messages and reports when it stopped early. |
+| `search_messages(query, limit)` | Case- and diacritic-insensitive text search across all conversations, newest first, up to 20 matches with two messages of context on each side. Scans at most the newest 100,000 messages. `searched_all_messages` is false when it stopped early, and `more_matches` says the match limit stopped it, so the results are no total. Stop ends a search at once. |
 | `search_contacts(query)` | Name, phone, or email lookup across Contacts and known Messages handles. |
 | `send_message(recipient, text)` | Resolves the recipient (a `chat_id`, phone number, email, contact name, or group name), then waits for approval. Text is limited to 4,000 characters. Left out on a local model that may not send (`MessagesTools.allowsSending`), and a call to it is refused. |
 

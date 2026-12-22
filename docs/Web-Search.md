@@ -189,7 +189,8 @@ the details sit on the card's surface, so they follow Paper and Ink.
   next 6 hours.
 - **One later day** (tomorrow, Friday): that day's high and low, its chance of
   rain (or snow, with the amount in cm or inches), wind, sunset, and 6 AM to
-  9 PM in 3-hour steps. Times read with AM and PM ("4 PM", "5:49 PM").
+  9 PM in 3-hour steps. Times follow this Mac's clock: "4 PM" and
+  "5:49 PM", or "16:00" and "17:49".
 - **Several days** ("this weekend", "this week"): one column per day, which
   fits 7 days in the compact panel.
 

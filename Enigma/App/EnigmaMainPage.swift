@@ -179,7 +179,8 @@ struct EnigmaMainPageHeader: View {
         .accessibilityAddTraits(.isHeader)
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
-          .lineLimit(2)
+          .lineLimit(status.lineLimit)
+          .help(status.kind == .problem ? status.text : "")
           .multilineTextAlignment(.center)
           .enigmaTestMarker("Page status \(status.text)")
         if let action = status.action, let title = status.actionTitle {
@@ -207,7 +208,8 @@ struct EnigmaRouteStatusLine: View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Spacer(minLength: 0)
       EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
-        .lineLimit(2)
+        .lineLimit(status.lineLimit)
+        .help(status.kind == .problem ? status.text : "")
         .enigmaTestMarker("Route status \(status.text)")
       if let action = status.action, let title = status.actionTitle {
         Button(title) { performAction(action) }

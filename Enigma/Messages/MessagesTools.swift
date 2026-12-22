@@ -118,7 +118,7 @@ struct MessagesTools: AgentToolbox {
           "before": .object(["type": .string("integer"), "description": .string("A next_before cursor from a previous get_messages result.")])],
         required: ["chat_id"]),
       AgentToolDefinition(name: "search_messages",
-        description: "Search message text across all conversations, newest first, with two messages of context on each side."
+        description: "Search all conversations' text, newest first, up to limit, with two messages of context on each side."
           + (gate == nil ? "" : " Only for searching across all chats; for a named person or group, read their chat with get_messages."),
         properties: ["query": string, "limit": integer(20, "Defaults to 10.")], required: ["query"]),
       AgentToolDefinition(name: "search_contacts",
@@ -257,7 +257,9 @@ struct MessagesTools: AgentToolbox {
       ]))
     }
     if !hits.isEmpty { try await gate?.didReturnMessageText() }
-    return .object(["results": .array(hits), "searched_all_messages": .bool(result.searchedAll)])
+    var output: [String: CodexValue] = ["results": .array(hits), "searched_all_messages": .bool(result.searchedAll)]
+    if result.mayHaveMore { output["more_matches"] = .bool(true) }
+    return .object(output)
   }
 
   private func searchContacts(_ arguments: CodexValue) async throws -> CodexValue {
@@ -425,7 +427,7 @@ struct MessagesTools: AgentToolbox {
       service: chat.service ?? "Messages", text: text, target: .chat(chat.guid))
   }
 
-  /// Checks at least once, then until `sendConfirmationTimeout`, for the message among those added
+  /// Checks at least once (unless stopped), then until `sendConfirmationTimeout`, for the message among those added
   /// after `lastMessageID`. Any failed copy of it means not sent, even if another copy went out.
   private func waitForOutgoing(_ text: String, to target: MessagesSender.Target, after lastMessageID: Int64,
                                since start: Date) async -> Bool {
