@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 import Synchronization
 import XCTest
@@ -111,9 +112,9 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertEqual(store.load().first?.messages.last?.content, reply.content)
   }
 
-  /// A revision whose paste failed still shows its card, so it keeps the
-  /// chat on return; an automatic one shows none, so it doesn't.
-  func testAFailedRevisionIsPendingOnlyWhenItsCardShows() async throws {
+  /// A revision whose paste failed shows its card, an automatic one too, so its text isn't lost
+  /// and it keeps the chat on return.
+  func testAFailedRevisionKeepsItsTextInACard() async throws {
     for automatic in [false, true] {
       let provider = SelectionTestCloud(output: revisionOutput)
       let chat = LocalChatViewModel(engine: SelectionTestEngine(), selectionEditingSettings: revisionSettings(automatic: automatic),
@@ -126,9 +127,10 @@ final class SelectionContextTests: XCTestCase {
       if !automatic { await chat.applySelectionRevision(messageID: revisionID) }
       for _ in 0..<1_000 where chat.selectionRevisions[revisionID]?.status != .failed { await Task.yield() }
       XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, .failed, "automatic \(automatic)")
-      XCTAssertEqual(chat.selectionRevisions[revisionID]?.automatic, automatic)
-      XCTAssertEqual(chat.hasPendingSelectionRevision, !automatic, "automatic \(automatic)")
-      XCTAssertEqual(ChatReturnState(chat: chat, screen: nil).hasUnsentWork, !automatic, "automatic \(automatic)")
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.automatic, false, "automatic \(automatic)")
+      XCTAssertTrue(chat.hasPendingSelectionRevision, "automatic \(automatic)")
+      XCTAssertTrue(ChatReturnState(chat: chat, screen: nil).hasUnsentWork, "automatic \(automatic)")
+      XCTAssertEqual(chat.contextNotice, automatic ? "Automatic replacement was not sent. The revised text is in the card." : nil)
     }
   }
 
@@ -504,10 +506,11 @@ final class SelectionContextTests: XCTestCase {
   /// A chain where node `i`'s parent is `i + 1` and `application` is the application.
   private func chainIsSafe(application: Int?, secureAt: Int? = nil, protectedAt: Int? = nil,
                            missingParentAt: Int? = nil, parent: ((Int) -> Int?)? = nil) -> Bool {
-    SelectionAncestry.isSafe(from: 0, info: { node in
+    SelectionAncestry.isSafe(from: 0) { node in
       let role = node == application ? kAXApplicationRole as String : node == secureAt ? "AXSecureTextField" : "AXGroup"
-      return SelectionAncestry.NodeInfo(role: role, subrole: nil, isProtected: { node == protectedAt })
-    }, parent: parent ?? { $0 == missingParentAt ? nil : $0 + 1 })
+      return SelectionAncestry.NodeInfo(role: role, isProtected: node == protectedAt,
+                                        parent: parent.map { $0(node) } ?? (node == missingParentAt ? nil : node + 1))
+    }
   }
 
   func testAncestorWalkReachesTheApplicationInDeepWebTrees() {
@@ -526,13 +529,151 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertFalse(chainIsSafe(application: nil))
     var parentReads = 0
     XCTAssertFalse(chainIsSafe(application: nil, parent: { parentReads += 1; return ($0 + 1) % 5 }))
-    XCTAssertEqual(parentReads, SelectionAncestry.maximumHops, "a cycle ends at the hop limit")
-    let secureSubrole = SelectionAncestry.isSafe(from: 0, info: { node in
+    XCTAssertEqual(parentReads, SelectionAncestry.maximumHops + 1, "a cycle ends at the hop limit")
+    let secureSubrole = SelectionAncestry.isSafe(from: 0) { node in
       SelectionAncestry.NodeInfo(role: node == 3 ? kAXApplicationRole as String : "AXTextField",
-        subrole: node == 1 ? "AXSecureTextField" : nil, isProtected: { false })
-    }, parent: { $0 + 1 })
+        subrole: node == 1 ? "AXSecureTextField" : nil, parent: node + 1)
+    }
     XCTAssertFalse(secureSubrole)
-    XCTAssertFalse(SelectionAncestry.isSafe(from: 0, info: { _ in nil }, parent: { $0 + 1 }))
+    XCTAssertFalse(SelectionAncestry.isSafe(from: 0) { _ in nil })
+    var reads = 0
+    XCTAssertTrue(SelectionAncestry.isSafe(from: 0) { node in
+      reads += 1
+      return SelectionAncestry.NodeInfo(role: node == 36 ? kAXApplicationRole as String : "AXGroup", parent: node + 1)
+    })
+    XCTAssertEqual(reads, 37, "One read for each element")
+  }
+
+  /// One Accessibility call returns an error in the place of each value it couldn't read.
+  func testAnElementIsUnsafeWhenAnythingAboutItCannotBeTold() throws {
+    func failed(_ error: AXError) throws -> AnyObject {
+      var error = error
+      return try XCTUnwrap(AXValueCreate(.axError, &error))
+    }
+    func info(_ values: [AnyObject]) -> SelectionAncestry.NodeInfo<String>? {
+      SelectionAncestry.NodeInfo(values: values, parent: { $0 as? String })
+    }
+    let none = try failed(.noValue), unsupported = try failed(.attributeUnsupported), late = try failed(.cannotComplete)
+    let role = "AXTextField" as NSString, parent = "parent" as NSString
+    let plain = try XCTUnwrap(info([role, none, unsupported, parent]))
+    XCTAssertEqual(plain.role, "AXTextField")
+    XCTAssertNil(plain.subrole)
+    XCTAssertFalse(plain.isProtected)
+    XCTAssertEqual(plain.parent, "parent")
+    let full = try XCTUnwrap(info([role, "AXSecureTextField" as NSString, true as NSNumber, none]))
+    XCTAssertEqual(full.subrole, "AXSecureTextField")
+    XCTAssertTrue(full.isProtected)
+    XCTAssertNil(full.parent)
+    XCTAssertNil(info([role, late, unsupported, parent]), "It may be a password field")
+    XCTAssertNil(info([role, none, late, parent]))
+    XCTAssertNil(info([role, none, unsupported, late]))
+    XCTAssertNil(info([none, none, unsupported, parent]))
+    XCTAssertNil(info([]))
+  }
+
+  func testCopyAndPasteUseTheKeysThatTypeThemInThisLayout() {
+    func types(_ keys: [CGKeyCode: String]) -> (CGKeyCode) -> String? { { keys[$0] } }
+    let qwerty = types([7: "x", 8: "c", 9: "v"])
+    let dvorak = types([7: "q", 8: "j", 9: "k", 34: "c", 47: "v", 11: "x"])
+    let dvorakRight = types([8: "x", 9: ",", 2: "C", 17: "v"])
+    XCTAssertEqual(["c", "v", "x"].map { CommandKey.code(for: $0, types: qwerty) }, [8, 9, 7])
+    XCTAssertEqual(["c", "v", "x"].map { CommandKey.code(for: $0, types: dvorak) }, [34, 47, 11])
+    XCTAssertEqual(CommandKey.code(for: "c", types: dvorakRight), 2)
+    XCTAssertNil(CommandKey.code(for: "c", types: types([8: "ψ"])))
+    XCTAssertTrue(SelectionInteractionPolicy.isUserCopy(type: .keyDown, flags: .command, keyCode: 34, copyKeys: [34, 11], isOwnEvent: false))
+    XCTAssertFalse(SelectionInteractionPolicy.isUserCopy(type: .keyDown, flags: .command, keyCode: 8, copyKeys: [34, 11], isOwnEvent: false))
+  }
+
+  /// The layouts macOS ships, read the way the app reads the one in use.
+  func testCommandKeysInTheLayoutsMacOSShips() throws {
+    let expected: [String: [CGKeyCode]] = ["US": [8, 9], "Dvorak": [34, 47], "DVORAK-QWERTYCMD": [8, 9], "Colemak": [8, 9],
+                                         "Dvorak-Right": [37, 43], "Turkish": [9, 8]]
+    var checked = 0
+    for (name, keys) in expected {
+      let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout.\(name)"] as CFDictionary
+      let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource] ?? []
+      guard let source = sources.first, let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { continue }
+      let layout = Unmanaged<CFData>.fromOpaque(data).takeUnretainedValue() as Data
+      XCTAssertEqual(["c", "v"].map { CommandKey.code(for: $0, layout: layout) }, keys, name)
+      checked += 1
+    }
+    XCTAssertGreaterThan(checked, 0)
+    // Every capture and paste asks, so a layout let go of once too often crashes within a few.
+    for _ in 0..<50 { XCTAssertNotNil(CommandKey.code(for: "c"), "Whatever this Mac uses, it can copy") }
+  }
+
+  func testAnAutomaticPasteNeedsTheSelectionItWasAskedAbout() {
+    func allows(readable: Bool = true, _ selected: String?) -> Bool {
+      AutomaticReplacementPolicy.allows(captured: "send the\nreport now", readable: readable, selected: selected)
+    }
+    XCTAssertTrue(allows("send the\nreport now"))
+    XCTAssertTrue(allows("send the  report now\n"), "Two ways of reading it can differ in spaces and line breaks")
+    XCTAssertFalse(allows("another paragraph"))
+    XCTAssertFalse(allows(readable: false, "another paragraph"))
+    XCTAssertFalse(allows(nil), "Only an insertion point is left, or the focus is in a list")
+    XCTAssertTrue(allows(readable: false, nil), "An app that never shared its selection isn't held to it")
+  }
+
+  func testAPasswordCopyGoesBackForThisMacOnly() throws {
+    for (type, expected) in [("org.nspasteboard.ConcealedType", true), ("org.nspasteboard.TransientType", true),
+                             ("org.nspasteboard.AutoGeneratedType", false)] {
+      let board = NSPasteboard(name: .init(UUID().uuidString))
+      defer { board.releaseGlobally() }
+      board.clearContents()
+      board.setString("secret", forType: .string)
+      board.setData(Data(), forType: .init(type))
+      let snapshot = try XCTUnwrap(SelectionPasteboardSnapshot(board))
+      XCTAssertEqual(snapshot.needsHostOnly, expected, type)
+      board.clearContents()
+      snapshot.restore(board, ifUnchanged: board.changeCount)
+      XCTAssertEqual(SelectionPasteboardSnapshot(board)?.items, snapshot.items, type)
+    }
+  }
+
+  /// A new chat started right after an automatic paste mustn't hand a slow app the old clipboard.
+  func testACancelledPasteStillWaitsBeforeRestoringTheClipboard() async throws {
+    let board = NSPasteboard(name: .init(UUID().uuidString))
+    defer { board.releaseGlobally() }
+    board.setString("old", forType: .string)
+    let posted = expectation(description: "pasted")
+    let paste = Task { @MainActor in
+      await SelectionPasteTransaction.perform(text: "new", pid: 1, board: board, isAvailable: { true }, activate: { true },
+        isSafeToPaste: { true }, postPaste: { _ in posted.fulfill(); return true },
+        settle: { await SelectionClipboardLoan.wait(.milliseconds(600)) })
+    }
+    await fulfillment(of: [posted], timeout: 2)
+    paste.cancel()
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(board.string(forType: .string), "new")
+    let result = await paste.value
+    XCTAssertEqual(result, .sent)
+    XCTAssertEqual(board.string(forType: .string), "old")
+  }
+
+  func testQuittingDuringAPasteOrCopyPutsTheClipboardBack() async {
+    let board = NSPasteboard(name: .init(UUID().uuidString))
+    defer { board.releaseGlobally() }
+    board.setString("old", forType: .string)
+    _ = await SelectionPasteTransaction.perform(text: "new", pid: 1, board: board, isAvailable: { true }, activate: { true },
+      isSafeToPaste: { true }, postPaste: { _ in true }, settle: {
+        XCTAssertEqual(board.string(forType: .string), "new")
+        SelectionClipboardLoan.restoreNow()
+        XCTAssertEqual(board.string(forType: .string), "old")
+      })
+    XCTAssertEqual(board.string(forType: .string), "old")
+
+    var restored = false
+    _ = await SelectionCopyTransaction.perform(board: board, resend: false, mayContinue: { true }, postCopy: { true },
+      accept: { _ in true }, wait: { _ in
+        guard board.string(forType: .string) == nil, !restored else { return }
+        restored = true
+        SelectionClipboardLoan.restoreNow()
+        XCTAssertEqual(board.string(forType: .string), "old")
+      })
+    XCTAssertTrue(restored)
+    let count = board.changeCount
+    SelectionClipboardLoan.restoreNow()
+    XCTAssertEqual(board.changeCount, count, "Nothing is borrowed any more")
   }
 
   func testWebAreaIsTheNearestStrictAncestorBelowTheApplication() {

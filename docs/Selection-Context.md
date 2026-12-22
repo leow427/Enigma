@@ -179,9 +179,17 @@ answers, translations, failed, stopped or incomplete replies, or a reply whose
 selection was removed. Turning it off cancels any pending automatic paste and
 shows the card instead.
 
+An automatic paste also needs the selection you asked about. If another app is in
+front, or the app reports a different selection or none, nothing is pasted and the
+revised text waits in the card. If Enigma is hidden then, it stays hidden, because
+you have moved on: summon it to see the card and the reason.
+An app that doesn't share its selection (see [Limitations](#limitations)) can't be
+checked this way, so there the paste goes to whatever is selected.
+
 After an automatic paste, Enigma stays hidden, as if you had pressed Escape, so
 you stay in your app looking at the edited text. Summon Enigma again to see the
-same chat. If the automatic paste fails, Enigma comes back to show why. After
+same chat. If a paste that was tried fails, Enigma comes back to show why, with the
+revised text and **Replace text** in a card. After
 you click **Replace text** yourself, Enigma comes back once the paste is sent.
 
 ### Opening the chat in the main window
@@ -272,6 +280,11 @@ and add the app you're running.
 - While the selection is on the clipboard, a clipboard manager (Maccy, Raycast,
   Paste) may record it, and Universal Clipboard may offer it to your other
   devices. Enigma can't mark the source app's copy as temporary.
+- A clipboard item marked as a password or as temporary (`org.nspasteboard.ConcealedType`,
+  `TransientType`), as password managers do, is put back for this Mac only, so Universal
+  Clipboard doesn't offer it to your other devices. Replacement text is on the clipboard
+  for this Mac only too. Putting an item back counts as a new copy, so a password manager
+  that clears its own copy after a while may no longer do it.
 - Editors that copy the whole current line when nothing is selected are handled
   apart. VS Code and editors built on it (VS Code Insiders, VSCodium, Cursor,
   Windsurf): Enigma uses their copy only when VS Code's own clipboard data says
@@ -450,7 +463,9 @@ selection may shape the query.
   `SelectionPasteTransaction`: check permission and the source app, activate it,
   check the focused field (an app that reports none, such as ChatGPT, relies on the
   Secure Event Input check), snapshot the clipboard, write the text with transient
-  and auto-generated markers, post ⌘V to the source process, wait 600 ms, restore.
+  and auto-generated markers, post ⌘V to the source process, wait 600 ms (even if the
+  request is cancelled), restore. `SelectionClipboardLoan` puts the clipboard back if
+  Enigma quits during a copy or a paste.
   It posts `.selectionReplacementBegan`, which orders the window out, and
   `.selectionReplacementEnded` with a `SelectionReplacementEnd`: after a sent
   automatic paste `SpotlightPanelController` hides the window as a normal hide
@@ -477,8 +492,9 @@ selection may shape the query.
 - In an editor built on CodeMirror (Obsidian, JupyterLab, Overleaf, Joplin),
   invoking Enigma with nothing selected attaches the current line, because
   CodeMirror copies it and leaves no marker saying so. Remove it with **×**.
-- ⌘C and ⌘V are sent as the C and V key codes. On a layout such as Dvorak,
-  where those keys type other letters, the copy and the paste may not work.
+- ⌘C and ⌘V are sent as the keys that type C and V with ⌘ held in the current
+  keyboard layout (`CommandKey`), or, when it has no Latin letters, in the layout macOS
+  uses for shortcuts. If neither has the letter, nothing is copied or pasted.
 - What ChatGPT (`com.openai.codex`), Chrome and Electron apps such as Slack
   answer, with their accessibility off, when asked what is focused hasn't been
   recorded. "No value" (-25212) and "not supported" (-25205, -25208) count as
@@ -585,8 +601,9 @@ documents.
   AX fallbacks and their order, the ancestor walk, the one-pass capture flow over
   a fake tree (no focus, unsafe focus, web areas), which apps ⌘C runs in, the ⌘C
   transaction on a private clipboard (the resend, a late first copy, another
-  write, nothing selected, cancelling, a rejected VS Code copy, the restore),
-  which events cancel a capture, the
+  write, nothing selected, cancelling, a rejected VS Code copy, the restore, a
+  password copy, quitting midway), the copy and paste keys in several keyboard
+  layouts, which events cancel a capture, when an automatic paste is refused, the
   capture notices, clipboard preservation, paste transactions
   and their failure paths, which turns carry the selection, **/edit** and
   **/translate** handling, revision recovery, automatic replacement, temporary and

@@ -24,9 +24,16 @@ struct SelectionPasteboardSnapshot {
     items = snapshot
   }
 
+  /// A password manager's copy, which it had kept off this account's other devices.
+  var needsHostOnly: Bool {
+    let markers = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].map { NSPasteboard.PasteboardType($0) }
+    return items.contains { item in markers.contains { item[$0] != nil } }
+  }
+
   func restore(_ board: NSPasteboard, ifUnchanged count: Int) {
     guard board.changeCount == count else { return }
-    board.clearContents()
+    // The board can't say it was limited to this Mac, so a marked copy always goes back that way.
+    if needsHostOnly { board.prepareForNewContents(with: .currentHostOnly) } else { board.clearContents() }
     let restored = items.map { values in
       let item = NSPasteboardItem()
       for (type, data) in values { item.setData(data, forType: type) }
@@ -47,6 +54,76 @@ enum SelectionCapture: Equatable {
   case ownWindow
 }
 
+/// Puts the clipboard back at once if Enigma quits while a copy or paste is borrowing it.
+@MainActor
+enum SelectionClipboardLoan {
+  private static var restore: (id: UUID, now: () -> Void)?
+
+  static func begin(_ now: @escaping () -> Void) -> UUID {
+    let id = UUID()
+    restore = (id, now)
+    return id
+  }
+
+  static func end(_ id: UUID) { if restore?.id == id { restore = nil } }
+
+  static func restoreNow() {
+    restore?.now()
+    restore = nil
+  }
+
+  /// A wait that a cancelled request can't cut short: restoring early would hand a slow app the old clipboard.
+  static func wait(_ duration: Duration) async { await Task { try? await Task.sleep(for: duration) }.value }
+}
+
+/// The keys that type a letter with ⌘ held. Key codes name places on the keyboard, so on Dvorak
+/// the QWERTY place of C types another command.
+enum CommandKey {
+  /// The QWERTY places of C, V and X are tried first: a layout can type a letter from two keys.
+  static func code(for letter: String, types: (CGKeyCode) -> String?) -> CGKeyCode? {
+    ([8, 9, 7] + Array(0...127)).first { types($0)?.lowercased() == letter }
+  }
+
+  /// In the layout in use, or, when that has no Latin letters, the one macOS reads shortcuts with. Nil if
+  /// neither types it.
+  @MainActor static func code(for letter: String) -> CGKeyCode? {
+    // A loop, because each copy must be taken exactly once; a lazy sequence can run its closure twice.
+    for copy in [TISCopyCurrentKeyboardLayoutInputSource, TISCopyCurrentASCIICapableKeyboardLayoutInputSource] {
+      guard let source = copy()?.takeRetainedValue(),
+            let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { continue }
+      if let key = code(for: letter, layout: Unmanaged<CFData>.fromOpaque(data).takeUnretainedValue() as Data) { return key }
+    }
+    return nil
+  }
+
+  static func code(for letter: String, layout: Data) -> CGKeyCode? {
+    layout.withUnsafeBytes { bytes in
+      guard let keys = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
+      return code(for: letter) { key in
+        var dead: UInt32 = 0, length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let status = UCKeyTranslate(keys, key, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()),
+                                    OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, characters.count, &length, &characters)
+        return status == noErr && length > 0 ? String(utf16CodeUnits: characters, count: length) : nil
+      }
+    }
+  }
+}
+
+/// Whether an /edit revision may paste itself. Nobody chose the spot just now, as with Replace text,
+/// so the selection it was asked about must still be there, in the app in front.
+enum AutomaticReplacementPolicy {
+  /// `readable`: Accessibility gave the captured text, not ⌘C. `selected`: what the app reports now.
+  /// Only an app that never reported its selection isn't held to it.
+  static func allows(captured: String, readable: Bool, selected: String?) -> Bool {
+    guard let selected else { return !readable }
+    return words(selected) == words(captured)
+  }
+
+  /// The ways of reading a selection differ in their line breaks.
+  private static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
+}
+
 @MainActor
 final class SelectionContextService: ObservableObject {
   static let shared = SelectionContextService()
@@ -61,6 +138,9 @@ final class SelectionContextService: ObservableObject {
     // Retaining the running application also lets us detect its termination;
     // a later application that reuses its PID must not receive this paste.
     let app: NSRunningApplication
+    let text: String
+    /// Accessibility gave the text, so it can also say whether it's still selected.
+    let isReadable: Bool
     var pid: pid_t { app.processIdentifier }
   }
 
@@ -87,7 +167,8 @@ final class SelectionContextService: ObservableObject {
     isWorking = true
     defer { isWorking = false }
     emptyPanelNotice = SelectionCaptureNotice.text(for: .noSource, appName: nil)
-    let interaction = SelectionInteractionGuard()
+    let copyKey = CommandKey.code(for: "c")
+    let interaction = SelectionInteractionGuard(copyKeys: [copyKey, CommandKey.code(for: "x")].compactMap { $0 })
     defer { interaction.stop() }
     let app = NSWorkspace.shared.frontmostApplication
     guard NSApp.keyWindow?.isKeyWindow != true, app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
@@ -113,14 +194,7 @@ final class SelectionContextService: ObservableObject {
     let started = ContinuousClock.now
     let application = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(application, Self.messagingTimeout)
-    let outcome = SelectionCaptureFlow.read(tree: SelectionCaptureFlow.Tree(
-      focused: { self.focus(application) },
-      isSafe: { self.isSafe($0) },
-      role: { self.attribute($0, kAXRoleAttribute) as? String },
-      parent: { self.element($0, kAXParentAttribute) },
-      selectedText: { self.selectedText($0) },
-      rangeText: { node in self.selectedRange(node).flatMap { self.textForRange(node, range: $0) } },
-      markerText: { self.markerText($0) }))
+    let outcome = readSelection(of: application)
     var result: SelectionLog.Result = .nothingRead
     var usedCopy = false
     defer {
@@ -131,7 +205,8 @@ final class SelectionContextService: ObservableObject {
     let range = outcome.element.flatMap { selectedRange($0) }
     var text = outcome.selection?.text
     if text == nil {
-      guard mayCapture(), let resend = SelectionCapturePolicy.copyResend(mayCopy: outcome.mayCopy, range: range,
+      // A layout that types no C can't be asked to copy.
+      guard mayCapture(), let copyKey, let resend = SelectionCapturePolicy.copyResend(mayCopy: outcome.mayCopy, range: range,
               inWebContent: outcome.inWebContent, bundleID: app.bundleIdentifier) else { return missed() }
       usedCopy = true
       text = await SelectionCopyTransaction.perform(board: .general, resend: resend, mayContinue: mayCapture,
@@ -139,7 +214,7 @@ final class SelectionContextService: ObservableObject {
         // Before each ⌘C, the focus must still be what the read saw and still safe; a busy app times out here.
         postCopy: {
           self.focus(application).isCurrent(outcome.element, same: { CFEqual($0, $1) }, isSafe: { self.isSafe($0) })
-            && self.postCommand(key: 8, pid: app.processIdentifier)
+            && self.postCommand(key: copyKey, pid: app.processIdentifier)
         },
         accept: { SelectionCapturePolicy.acceptsCopy(range: range, bundleID: app.bundleIdentifier, webCustomData: $0()) })
     }
@@ -161,18 +236,29 @@ final class SelectionContextService: ObservableObject {
       if let element = outcome.element, let range, range.length > 0 { capturedBounds = bounds(element: element, range: range) }
     }
     let context = ConversationContext(sourceName: app.localizedName ?? "Application", text: text)
-    remember(context, from: app)
+    remember(context, from: app, isReadable: !usedCopy)
 
     return .attached(context)
+  }
+
+  private func readSelection(of application: AXUIElement) -> SelectionCaptureFlow.Outcome<AXUIElement> {
+    SelectionCaptureFlow.read(tree: SelectionCaptureFlow.Tree(
+      focused: { self.focus(application) },
+      isSafe: { self.isSafe($0) },
+      role: { self.attribute($0, kAXRoleAttribute) as? String },
+      parent: { self.element($0, kAXParentAttribute) },
+      selectedText: { self.selectedText($0) },
+      rangeText: { node in self.selectedRange(node).flatMap { self.textForRange(node, range: $0) } },
+      markerText: { self.markerText($0) }))
   }
 
   func selectionBounds() -> NSRect? { capturedBounds }
 
   /// Replace text pastes `context`'s revision back into `app`, as long as `app`
   /// is the one running then.
-  func remember(_ context: ConversationContext, from app: NSRunningApplication) {
+  func remember(_ context: ConversationContext, from app: NSRunningApplication, isReadable: Bool = false) {
     objectWillChange.send()
-    target = Target(contextID: context.id, app: app)
+    target = Target(contextID: context.id, app: app, text: context.text, isReadable: isReadable)
   }
 
   private func bounds(element: AXUIElement, range: CFRange) -> NSRect? {
@@ -210,6 +296,11 @@ final class SelectionContextService: ObservableObject {
       notice = "Replacement is unavailable. Select text and invoke Enigma again."
       return false
     }
+    // Empty text is refused below, before any Accessibility check.
+    if automatic, !text.isEmpty, let reason = reasonNotToPaste(target) {
+      notice = reason
+      return false
+    }
     isWorking = true
     defer { isWorking = false }
     NotificationCenter.default.post(name: .selectionReplacementBegan, object: nil)
@@ -237,8 +328,8 @@ final class SelectionContextService: ObservableObject {
         // Secure Event Input, which password fields turn on, is checked in `isAvailable`.
         return self.focus(application).allowsPaste(isSafe: { self.isSafe($0) })
       },
-      postPaste: { self.postCommand(key: 9, pid: $0) },
-      settle: { try? await Task.sleep(for: .milliseconds(600)) })
+      postPaste: { pid in CommandKey.code(for: "v").map { self.postCommand(key: $0, pid: pid) } ?? false },
+      settle: { await SelectionClipboardLoan.wait(.milliseconds(600)) })
     switch outcome {
     case .sent:
       sent = true
@@ -253,6 +344,22 @@ final class SelectionContextService: ObservableObject {
       notice = "The paste could not be sent to the source app."
     }
     return false
+  }
+
+  /// Why an automatic paste shouldn't go ahead, if it shouldn't. The window stays as it is: the
+  /// person has moved on, and finds the reason with the card.
+  private func reasonNotToPaste(_ target: Target) -> String? {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let name = target.app.localizedName ?? "the source app"
+    guard front == target.pid || front == ProcessInfo.processInfo.processIdentifier else {
+      return "You had moved to another app, so nothing was pasted into \(name)."
+    }
+    guard AXIsProcessTrusted() else { return nil }
+    let application = AXUIElementCreateApplication(target.pid)
+    AXUIElementSetMessagingTimeout(application, Self.messagingTimeout)
+    let isSame = AutomaticReplacementPolicy.allows(captured: target.text, readable: target.isReadable,
+                                                   selected: readSelection(of: application).selection?.text)
+    return isSame ? nil : "The selection in \(name) has changed since you asked."
   }
 
   @discardableResult
@@ -270,11 +377,19 @@ final class SelectionContextService: ObservableObject {
 
   private func isSafe(_ element: AXUIElement) -> Bool {
     guard !IsSecureEventInputEnabled() else { return false }
-    return SelectionAncestry.isSafe(from: element, info: { node in
-      guard let role = self.attribute(node, kAXRoleAttribute) as? String else { return nil }
-      return SelectionAncestry.NodeInfo(role: role, subrole: self.attribute(node, kAXSubroleAttribute) as? String,
-        isProtected: { self.attribute(node, "AXProtectedContent") as? Bool == true })
-    }, parent: { self.element($0, kAXParentAttribute) })
+    return SelectionAncestry.isSafe(from: element) { self.safetyInfo($0) }
+  }
+
+  /// Everything the safety walk needs from one element, in one call to its app.
+  private func safetyInfo(_ element: AXUIElement) -> SelectionAncestry.NodeInfo<AXUIElement>? {
+    var values: CFArray?
+    let keys = [kAXRoleAttribute, kAXSubroleAttribute, "AXProtectedContent", kAXParentAttribute]
+    guard AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &values) == .success,
+          let info = SelectionAncestry.NodeInfo<AXUIElement>(values: values as? [AnyObject] ?? [], parent: {
+            CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
+          }) else { return nil }
+    if let parent = info.parent { AXUIElementSetMessagingTimeout(parent, Self.messagingTimeout) }
+    return info
   }
 
   private static let selectedTextMarkerRange = "AXSelectedTextMarkerRange"
@@ -509,8 +624,8 @@ enum SelectionCopyTransaction {
   /// capture, whose copy must never be restored over. `accept` may read the copy's
   /// `org.chromium.web-custom-data` before the clipboard is restored.
   static func perform(board: NSPasteboard, resend: Bool = true, mayContinue: () -> Bool,
-                      userCopied: () -> Bool = { false }, postCopy: () -> Bool, accept: (() -> Data?) -> Bool,
-                      wait: (Duration) async -> Void = { try? await Task.sleep(for: $0) }) async -> String? {
+                      userCopied: @escaping () -> Bool = { false }, postCopy: () -> Bool, accept: (() -> Data?) -> Bool,
+                      wait: (Duration) async -> Void = SelectionClipboardLoan.wait) async -> String? {
     // Yield once, so input during the Accessibility read cancels the capture before anything is sent.
     await wait(interval)
     guard mayContinue(), let snapshot = SelectionPasteboardSnapshot(board) else { return nil }
@@ -518,6 +633,11 @@ enum SelectionCopyTransaction {
     board.setString(UUID().uuidString, forType: marker)
     let base = board.changeCount
     var sent = 0, elapsed = Duration.zero, budget = Duration.zero
+    let loan = SelectionClipboardLoan.begin {
+      let count = board.changeCount
+      if count >= base, count <= base + sent, !userCopied() { snapshot.restore(board, ifUnchanged: count) }
+    }
+    defer { SelectionClipboardLoan.end(loan) }
     sending: for limit in resend ? attempts : [attempts[0]] {
       guard board.changeCount == base, mayContinue(), postCopy() else { break }
       sent += 1
@@ -555,22 +675,22 @@ enum SelectionCopyTransaction {
 enum SelectionAncestry {
   static let maximumHops = 128
 
-  struct NodeInfo {
+  struct NodeInfo<Node> {
     let role: String
-    let subrole: String?
-    /// Read only when the role and subrole aren't already secure.
-    let isProtected: () -> Bool
+    var subrole: String?
+    var isProtected = false
+    var parent: Node?
   }
 
-  static func isSafe<Node>(from start: Node, maximumHops: Int = maximumHops,
-                           info: (Node) -> NodeInfo?, parent: (Node) -> Node?) -> Bool {
+  /// One read per element, which gives nil when anything about it can't be told.
+  static func isSafe<Node>(from start: Node, maximumHops: Int = maximumHops, info: (Node) -> NodeInfo<Node>?) -> Bool {
     var node = start
     for hop in 0...max(0, maximumHops) {
       guard let info = info(node) else { return false }
       if info.role.lowercased().contains("secure") || (info.subrole ?? "").lowercased().contains("secure")
-        || info.isProtected() { return false }
+        || info.isProtected { return false }
       if info.role == kAXApplicationRole { return true }
-      guard hop < maximumHops, let next = parent(node) else { return false }
+      guard hop < maximumHops, let next = info.parent else { return false }
       node = next
     }
     return false
@@ -586,6 +706,33 @@ enum SelectionAncestry {
       node = next
     }
     return nil
+  }
+}
+
+extension SelectionAncestry.NodeInfo {
+  /// `values` holds the role, subrole, protected content and parent, as one Accessibility call returns
+  /// them: a missing one is an error in its place. "No value" and "not supported" mean it has none, as in `SelectionFocus`; a
+  /// timeout or any other error means it can't be told, and gives nil.
+  init?(values: [AnyObject], parent: (AnyObject) -> Node?) {
+    guard values.count == 4, let role = values[0] as? String else { return nil }
+    self.role = role
+    for (index, value) in values.enumerated().dropFirst() {
+      if let error = Self.error(in: value) {
+        guard [.noValue, .attributeUnsupported, .notImplemented].contains(error) else { return nil }
+        continue
+      }
+      switch index {
+      case 1: subrole = value as? String
+      case 2: isProtected = value as? Bool == true
+      default: self.parent = parent(value)
+      }
+    }
+  }
+
+  private static func error(in value: AnyObject) -> AXError? {
+    guard CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var error = AXError.failure
+    return AXValueGetValue(value as! AXValue, .axError, &error) ? error : nil
   }
 }
 
@@ -640,9 +787,14 @@ enum SelectionPasteTransaction {
     guard !Task.isCancelled, !text.isEmpty, text.utf8.count <= 256_000, isAvailable(), await activate(),
           !Task.isCancelled, isAvailable(), isSafeToPaste() else { return .unavailable }
     guard let snapshot = SelectionPasteboardSnapshot(board) else { return .clipboardUnavailable }
-    board.clearContents()
+    // There for a moment, and meant for this Mac only.
+    board.prepareForNewContents(with: .currentHostOnly)
     var ownedCount = board.changeCount
-    defer { snapshot.restore(board, ifUnchanged: ownedCount) }
+    let loan = SelectionClipboardLoan.begin { snapshot.restore(board, ifUnchanged: ownedCount) }
+    defer {
+      SelectionClipboardLoan.end(loan)
+      snapshot.restore(board, ifUnchanged: ownedCount)
+    }
     let written = board.setString(text, forType: .string)
       && board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
       && board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
@@ -666,8 +818,11 @@ private final class SelectionInteractionGuard {
   private var local: Any?
   /// Releasing the shortcut's modifiers (⇧⌥ after ⇧⌥Space) must not cancel the capture it started.
   private var modifiers = SelectionModifierTracker(previous: NSEvent.modifierFlags)
+  /// Where this keyboard layout has C and X.
+  private let copyKeys: [CGKeyCode]
 
-  init() {
+  init(copyKeys: [CGKeyCode]) {
+    self.copyKeys = copyKeys
     let mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
     global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.receive(event) }
     local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
@@ -686,7 +841,7 @@ private final class SelectionInteractionGuard {
     let isOwn = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.eventMarker
     if modifiers.interrupts(type: event.type, flags: event.modifierFlags, isOwnEvent: isOwn) { interrupted = true }
     if SelectionInteractionPolicy.isUserCopy(type: event.type, flags: event.modifierFlags, keyCode: event.keyCode,
-                                             isOwnEvent: isOwn) { copied = true }
+                                             copyKeys: copyKeys, isOwnEvent: isOwn) { copied = true }
   }
 }
 
@@ -717,9 +872,10 @@ enum SelectionInteractionPolicy {
     return !before.isSuperset(of: now)
   }
 
-  /// The user pressed ⌘C or ⌘X, so the clipboard is theirs.
-  static func isUserCopy(type: NSEvent.EventType, flags: NSEvent.ModifierFlags, keyCode: UInt16, isOwnEvent: Bool) -> Bool {
-    !isOwnEvent && type == .keyDown && flags.contains(.command) && [7, 8].contains(keyCode)
+  /// The user pressed ⌘C or ⌘X, so the clipboard is theirs. `copyKeys` are those letters' keys.
+  static func isUserCopy(type: NSEvent.EventType, flags: NSEvent.ModifierFlags, keyCode: UInt16,
+                         copyKeys: [CGKeyCode] = [7, 8], isOwnEvent: Bool) -> Bool {
+    !isOwnEvent && type == .keyDown && flags.contains(.command) && copyKeys.contains(keyCode)
   }
 }
 
