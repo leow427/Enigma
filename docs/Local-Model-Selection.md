@@ -54,30 +54,36 @@ catalogue package includes image support.
 
 The page is the one place to choose and manage local models. From the top:
 
-1. **This Mac**: memory **available for inference**, **free disk**, **chip**
-   and **memory bandwidth** (measured, or **Not measured**), and a line with
-   its CPU count, Metal support and Metal's working set.
-   - **Check this Mac** checks the Mac again, measures its memory bandwidth
-     again, and re-reads the catalogue.
-   - **Check performance** measures the selected model (see below).
-2. **For this Mac**: up to three rows tagged **recommended**, **faster** and
-   **smarter, slower replies**. Each shows its fit, publisher, download size
-   and estimated or measured speed, with **Install**, **Update**, **Use** or
-   **Selected**. **Model details** adds the quantization, the context size it
-   runs at on this Mac (see [Context size](#context-size)), estimated memory
-   (at the package's 8,192-token size) and a **Model card and license** link.
-3. **On this Mac**: every installed model, from the catalogue or not, with
-   **Use** (or **Selected**) and **Delete**. Catalogue packages show their
-   quantization and publisher; packages that have left the catalogue and
-   imported GGUFs are marked legacy/imported. An installed package that needs
-   an update stays usable here while For this Mac offers **Update**.
-4. **All models** (collapsed): one row per catalogue family with its fit on
-   this Mac. A package over the memory budget keeps its memory warning and can
-   still be installed.
-5. **Files** holds **Local file tools** and **Saved file changes** for File Mode
+1. **On this Mac**: every installed model, from the catalogue or not, with
+   **Use** (or **Selected**) and **Delete**. One that is also a choice for this
+   Mac keeps its tag. Imported GGUFs and packages that have left the catalogue
+   say **Imported or older model**. An installed package that needs an update
+   stays usable here while For this Mac or All models offers **Update**.
+2. **For this Mac**: the choices tagged **recommended**, **faster** and
+   **smarter, slower replies** that aren't installed yet, with **Install** or
+   **Update**. With all of them installed there is nothing to list. A note says
+   each one can also see images, as it does under All models.
+3. **All models** (collapsed): one row per catalogue family. A package over
+   the memory budget keeps its memory warning and can still be installed.
+4. **Files** holds **Local file tools** and **Saved file changes** for File Mode
    (see [File-Mode.md](File-Mode.md)), then **Advanced: Import text GGUF…**.
-   The footer shows the catalogue version (currently 9).
-6. **› Advanced** (closed until opened) holds **Context size** (see below).
+5. **This Mac in one line**: chip, memory for models and free disk space.
+   **Check again** checks the Mac again, measures its memory bandwidth again,
+   and re-reads the catalogue.
+6. **› Advanced** (closed until opened) holds **Context size** (see below), the
+   CPU count, Metal support, Metal's working set, the memory bandwidth, and the
+   catalogue version (currently 9).
+
+A model's row says what it is in a sentence, then its size, its speed and how
+well it fits: `8.3 GB · about 26 tokens a second · fits well`. "About" goes once
+the speed has been measured here. A further line appears only when it matters:
+why it can't run, or that it can't change files or send messages.
+
+**Model details** adds whether the speed is estimated or measured, the
+quantization, the context size it runs at on this Mac (see [Context
+size](#context-size)), estimated memory (at the package's 8,192-token size), the
+publisher, and a **Model card and license** link. The selected model's details
+also have **Check performance** and what the last check measured.
 
 **Delete** asks first and removes the model and its support files. Deleting the
 selected model selects another installed one, if any.
@@ -141,7 +147,8 @@ the model's status, apart from chat errors, until the next model action.
 
 After an install, Enigma runs a short performance check (**checking performance
 on this Mac…**, cancellable) and shows first-token time, generation and prompt
-speed, and peak app memory. **Check performance** repeats it at any time. If
+speed, and peak app memory. **Check performance**, in the selected model's
+details, repeats it at any time. If
 the model ran well below its estimate, Enigma suggests a faster package. A
 failed check never undoes an install. Welcome setup checks this Mac before
 it recommends anything, so installs from setup skip this check.
@@ -278,9 +285,8 @@ entry from its repository.
 
 Each family also says whether it may change files and send messages (F27,
 `allowsSensitiveTools`): every family except the 4B-and-under ones (Qwen3.5 2B
-and 4B, Gemma 4 E4B and Bonsai 2 4B). Each model in Settings → Local models
-says **Can change files and send messages** or **Can't change files or send
-messages**. When none of the models picked for this Mac may, and no cloud
+and 4B, Gemma 4 E4B and Bonsai 2 4B). Those that may not say **Can't change
+files or send messages** in Settings → Local models. When none of the models picked for this Mac may, and no cloud
 provider is connected, setup's model step and Settings suggest Free models or
 another cloud provider. See [File Mode](File-Mode.md#local-auto-and-cloud).
 Imported GGUFs never may. An install saved before the field existed goes by its
@@ -509,11 +515,11 @@ minimum Mac memory is its estimate.
   passes, drops the first, and keeps the best reading, clamped to 50–1,500 GB/s.
   It takes well under a quarter of a second and runs off the main thread, once
   per hardware fingerprint and Low Power Mode state; the result is saved in
-  `hardware.json` and is not part of the fingerprint. **Check this Mac** runs it
+  `hardware.json` and is not part of the fingerprint. **Check again** runs it
   again. Without Metal, or if the test fails, `measuredBandwidth` is empty and a
   conservative prior from the performance-core count is used (`min(100, 18 + 5
   × cores)` GB/s with Metal), reduced by 35% in Low Power Mode. A failed test
-  isn't retried until the next launch or **Check this Mac**. Chip names are
+  isn't retried until the next launch or **Check again**. Chip names are
   never used.
 - **Decode** = bandwidth × efficiency ÷ active weight bytes. Active weight bytes
   are the file size × active ÷ total parameters: the whole file for a dense
@@ -693,7 +699,7 @@ The runtimes are pinned:
 but only when `LocalModelCatalogURL` (HTTPS) and a base64 Ed25519
 `LocalModelCatalogPublicKey` are set in `Info.plist`. They are not set, so the
 app uses the bundled catalogue, and new models ship with app releases. When
-configured, it checks at most every 30 days (**Check this Mac** forces a check),
+configured, it checks at most every 30 days (**Check again** forces a check),
 limits responses to 1 MB, verifies the signature, rejects older versions, and
 falls back to the cached or bundled catalogue when offline. A signed catalogue
 cannot add architectures, runtime builds, contexts or Hugging Face accounts
@@ -815,7 +821,7 @@ The suites are offline and deterministic; none touches the GPU:
   the response checks, a long time offline, replacing slow connections, the log
   lines, and the memory a checksum uses.
 - `EnigmaWelcomeTests` and `EnigmaSettingsTests` cover the welcome step and the
-  Settings pages, including **On this Mac**, **Check this Mac** and the removed
+  Settings pages, including **On this Mac**, the hardware line and the removed
   Discover destination.
 
 Run one suite with

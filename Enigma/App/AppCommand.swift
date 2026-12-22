@@ -32,6 +32,9 @@ extension Notification.Name {
   /// The selection shortcut found nothing and left the open chat alone; the object is the line that says so.
   static let selectionNotCaptured = Notification.Name("enigma.selectionNotCaptured")
   static let selectionContextRequested = Notification.Name("enigma.selectionContextRequested")
+  /// The summon shortcut opened the compact panel for a new question; the object is whether that
+  /// leaves the open chat for a new one.
+  static let questionPanelRequested = Notification.Name("enigma.questionPanelRequested")
   static let sidebarToggleRequested = Notification.Name("aiSpotlight.sidebarToggleRequested")
   static let fileModeRequested = Notification.Name("aiSpotlight.fileModeRequested")
   static let settingsRequested = Notification.Name("aiSpotlight.settingsRequested")

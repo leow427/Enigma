@@ -129,6 +129,13 @@ struct ChatReturnState: Equatable {
   var hasUnsentWork = false
   /// A reply, file work, or a model operation holding the chat.
   var isBusy = false
+  /// A selection is still attached to the open chat.
+  var hasSelection = false
+  /// A new chat set a draft aside, which only the window offers to restore.
+  var holdsDraft = false
+
+  /// Nothing to come back to: Enigma can open on a new question.
+  var isEmpty: Bool { lastUsedAt == nil && !hasUnsentWork && !isBusy && !hasSelection && !holdsDraft }
 }
 
 extension ChatReturnState {
@@ -152,6 +159,8 @@ extension ChatReturnState {
     hasUnsentWork = Self.hasDraft(screen) || !chat.messageQueue.isEmpty || chat.files.selection != nil
       || chat.hasPendingSelectionRevision || awaitsCodex
     isBusy = chat.isBusy
+    hasSelection = !chat.attachedContexts.isEmpty
+    holdsDraft = screen?.heldDraft != nil
   }
 }
 
@@ -183,6 +192,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private var normalSize: NSSize?
   private var selectionNormalFrame: NSRect?
   private(set) var isSelectionComposer = false
+  /// The compact panel holds a new question of its own, not one about a selection.
+  private(set) var isQuestionPanel = false
+  private let opensPanel: @MainActor () -> Bool
   /// The latest composer the content reported.
   private(set) var selectionComposer: SelectionComposerReport?
   /// The panel's top edge at rest, where it was placed: an open list, menu,
@@ -228,6 +240,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     visibleFrame: @escaping @MainActor (NSWindow) -> NSRect? = { $0.screen?.visibleFrame },
     now: @escaping @MainActor () -> Date = { .now },
     chatState: (@MainActor () -> ChatReturnState)? = nil,
+    /// Whether the summon shortcut opens a new question in the compact panel.
+    opensPanel: (@MainActor () -> Bool)? = nil,
     // Summoned with the open chat's text still selected, Enigma comes back to that chat.
     captureSelection: @escaping @MainActor (_ returnsToChat: Bool) async -> SelectionCapture = { returnsToChat in
       let open = returnsToChat ? LocalChatViewModel.shared.attachedContexts.map(\.id) : []
@@ -239,6 +253,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     }
   ) {
     self.captureSelection = captureSelection
+    // Content given by a test may not have a panel to show.
+    let isApp = contentView == nil
+    self.opensPanel = opensPanel ?? { isApp && StartPreferences.shared.summonOpens == .panel }
     self.activeVisibleFrame = activeVisibleFrame
     self.sizeStore = sizeStore
     self.now = now
@@ -351,11 +368,41 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
 
   private var selectionInvocation: Task<Void, Never>?
 
+  /// The summon shortcut: hides Enigma, or opens it on a new question or the chat the user left.
+  func summon() {
+    guard !isCapturingScreen else { return }
+    isInFront ? hide() : openForSummon()
+  }
+
   /// The summon shortcut, when it also asks about selections: a
-  /// fresh selection opens the selection panel, and anything else the window.
+  /// fresh selection opens the selection panel, and anything else what `summon()` does.
   func summonOrSelect() {
     guard !isInFront else { hide(); return }
-    summonSelectionContext(orElse: { [weak self] in self?.show() })
+    summonSelectionContext(orElse: { [weak self] in self?.openForSummon() })
+  }
+
+  /// With no chat, draft or queue to come back to, a new question in the compact panel, if
+  /// Settings says so; otherwise the window.
+  private func openForSummon() {
+    guard !isCapturingScreen else { return }
+    // Back as it was left, with whatever was typed: in the window, if Settings says so now.
+    if isQuestionPanel { opensPanel() ? presentQuestionPanel(startsNewChat: nil) : show(); return }
+    let leavesChat = returnsToANewChat
+    guard opensPanel(), !panel.isVisible, selectionNormalFrame == nil || leavesChat, normalSize == nil,
+          panel.attachedSheet == nil, !GuidedTour.shared.isActive else { show(); return }
+    let chat = chatState()
+    guard chat.isEmpty || leavesChat && !chat.holdsDraft else { show(); return }
+    presentQuestionPanel(startsNewChat: leavesChat)
+  }
+
+  /// The compact panel for a new question, always at the same spot of the pointer's display.
+  /// `startsNewChat` is whether it leaves a chat for that, or nil to keep the question already there.
+  private func presentQuestionPanel(startsNewChat: Bool?) {
+    let visible = activeVisibleFrame() ?? panel.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    isQuestionPanel = true
+    presentCompactPanel(at: SelectionPanelPlacement.questionFrame(size: composerSize, visible: visible), visible: visible) {
+      if let startsNewChat { NotificationCenter.default.post(name: .questionPanelRequested, object: startsNewChat) }
+    }
   }
 
   /// The selection shortcut. Only a captured selection replaces a chat with something unsent or
@@ -400,17 +447,25 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   func presentSelectionContext(_ context: ConversationContext?, cursor: NSPoint, selection: NSRect?, visible: NSRect?) {
     // The tour's selection stop opens it while the tour has the window enlarged.
     guard normalSize == nil || GuidedTour.shared.stop == .selection else { return }
+    let visible = visible ?? panel.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    isQuestionPanel = false
+    presentCompactPanel(at: SelectionPanelPlacement.frame(size: composerSize, cursor: cursor, selection: selection, visible: visible),
+                        visible: visible) {
+      NotificationCenter.default.post(name: .selectionContextRequested, object: context)
+    }
+  }
+
+  /// Opens the compact panel at `frame`; `prepare` sets up its chat before it's shown.
+  private func presentCompactPanel(at frame: NSRect, visible: NSRect, prepare: () -> Void) {
     finishMove()
     if selectionNormalFrame == nil { selectionNormalFrame = panel.frame }
     isSelectionComposer = true
     panel.minSize = NSSize(width: 640, height: 72)
-    let visible = visible ?? panel.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    panel.setFrame(SelectionPanelPlacement.frame(size: composerSize,
-      cursor: cursor, selection: selection, visible: visible), display: true)
+    panel.setFrame(frame, display: true)
     selectionRestingTop = panel.frame.maxY
     selectionAppliedFrame = panel.frame
     NotificationCenter.default.post(name: .selectionPanelPlaced, object: panel.frame.minY - visible.minY)
-    NotificationCenter.default.post(name: .selectionContextRequested, object: context)
+    prepare()
     hiddenAt = nil
     cancelFade()
     panel.orderFrontRegardless()
@@ -518,6 +573,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     guard let normal = selectionNormalFrame else { return }
     selectionNormalFrame = nil
     isSelectionComposer = false
+    isQuestionPanel = false
     selectionRestingTop = nil
     selectionAppliedFrame = nil
     let frame = visibleFrame(panel).map { PanelSizeStore.centeredFrame(size: chosenSize(for: normal.size), in: $0) } ?? normal
@@ -620,6 +676,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     guard let frame = selectionNormalFrame else { return }
     selectionNormalFrame = nil
     isSelectionComposer = false
+    isQuestionPanel = false
     panel.minSize = PanelSizeStore.minimumSize
     // The window stays on the display the panel is on; the one it came from may even be gone.
     let visible = visibleFrame(panel)
@@ -633,8 +690,15 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     !panel.isVisible && ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatState())
   }
 
+  /// The window, as the menu bar and reopening the app ask for it.
   func show() {
     guard !isCapturingScreen else { return }
+    // A question left in the compact panel comes along.
+    if isQuestionPanel {
+      openSelectionChatInWindow()
+      // The window is centered on the pointer's display below, so it doesn't glide there first.
+      finishMove()
+    }
     // Back after more than five minutes away: a new chat, through the same
     // path as ⌘N, so a compact panel returns to the window too. Applied and
     // laid out before the panel is ordered front, so it opens on the new chat.
@@ -724,6 +788,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       normalSize = nil
       animates = true
     case .welcome, .tour, .rail:
+      // The compact panel's size isn't the window's to go back to.
+      if normalSize == nil { restoreNormalPanel() }
       let base = normalSize ?? panel.frame.size
       animates = normalSize != nil
       normalSize = base

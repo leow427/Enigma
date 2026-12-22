@@ -1609,7 +1609,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     try await Task.sleep(for: .milliseconds(300))
     tour.press()
-    try await waitForUI("the next stop back in the window", in: view) { tour.stop == .files && window.isVisible }
+    try await waitForUI("the next stop back in the window", in: view) { tour.stop == .permissions && window.isVisible }
   }
 
   /// The tour's text to Sam waits on the real approval card,
@@ -1730,6 +1730,60 @@ final class EnigmaMainWindowTests: XCTestCase {
     NotificationCenter.default.post(name: .newChatRequested, object: nil)
     try await waitForUI("a fresh chat", in: host.view) { !fixture.chat.isTemporaryChat }
     XCTAssertEqual(fixture.chat.historySessions.map(\.id), before, "Leaving the tour doesn't keep its chat")
+  }
+
+  /// A stop from Help starts once the sheet is gone, and leaving it returns to the chat and mode.
+  @MainActor
+  func testAStopFromHelpReturnsToTheOpenChatAndMode() async throws {
+    let session = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")])
+    let fixture = try await Fixture(test: self, sessions: [session])
+    fixture.start.mode = .cloud
+    let host = Host(fixture, size: CGSize(width: 1280 + GuidedTourPlacement.railWidth, height: 860), test: self)
+    fixture.start.mode = .local
+    let tour = GuidedTour.shared
+    addTeardownBlock { @MainActor in tour.end() }
+    fixture.chat.selectSession(id: session.id)
+    try await waitForUI("the chat in Cloud", in: host.view) { host.shows("Route ○ cloud") }
+
+    func openHelp() async throws -> NSView {
+      try await clickTestControl("Help", in: host.view)
+      try await waitForUI("the Help sheet", in: host.view) { host.window.attachedSheet?.contentView != nil }
+      host.window.attachedSheet?.makeKey()
+      let sheet = try XCTUnwrap(host.window.attachedSheet?.contentView)
+      try await waitForUI("the end of the list", in: sheet) {
+        Self.scrollView(in: sheet).map { scroll in
+          scroll.documentView?.scrollToVisible(NSRect(x: 0, y: (scroll.documentView?.bounds.height ?? 1) - 1, width: 1, height: 1))
+        }
+        return Host.marker("Show \(GuidedTour.Stop.newChat.title)", in: sheet) != nil
+      }
+      return sheet
+    }
+    var sheet = try await openHelp()
+    var hadSheet: Bool?
+    let watch = tour.$stop.sink { if $0 != nil, hadSheet == nil { hadSheet = host.window.attachedSheet != nil } }
+    defer { watch.cancel() }
+    try await clickTestControl("Show \(GuidedTour.Stop.newChat.title)", in: sheet)
+    try await waitForUI("the stop", in: host.view, timeout: .seconds(5)) { tour.stop == .newChat }
+    XCTAssertEqual(hadSheet, false, "The sheet is gone first")
+    // The stop's own step opens a new chat, in the start mode.
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    try await waitForUI("the new chat", in: host.view) { fixture.chat.selectedSessionID != session.id && !host.shows("Route ○ cloud") }
+    tour.requestFinish()
+    try await waitForUI("the chat and mode from before", in: host.view) {
+      tour.stop == nil && fixture.chat.selectedSessionID == session.id && host.shows("Route ○ cloud")
+    }
+
+    // ⌘N leaves another stop for a new chat instead.
+    sheet = try await openHelp()
+    try await clickTestControl("Show \(GuidedTour.Stop.files.title)", in: sheet)
+    try await waitForUI("the files stop", in: host.view, timeout: .seconds(5)) { tour.stop == .files }
+    NotificationCenter.default.post(name: .newChatRequested, object: nil)
+    try await waitForUI("a new chat", in: host.view) { tour.stop == nil && fixture.chat.selectedSessionID != session.id }
+  }
+
+  private static func scrollView(in view: NSView) -> NSScrollView? {
+    if let scroll = view as? NSScrollView, scroll.documentView.map({ $0.bounds.height > scroll.bounds.height }) == true { return scroll }
+    return view.subviews.lazy.compactMap(scrollView).first
   }
 
   /// The card sits in the rail right of the page; its button and Return each take a beat.
