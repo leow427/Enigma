@@ -362,6 +362,7 @@ final class LocalChatViewModel: ObservableObject {
     if let temporarySessionID {
       sessions.removeAll { $0.id == temporarySessionID }
       endToolSessions([temporarySessionID])
+      files.discardChanges(inTemporaryChat: temporarySessionID)
     }
     if let selectionSessionID, selectionSessionID != temporarySessionID,
        sessions.first(where: { $0.id == selectionSessionID })?.messages.isEmpty == true {
@@ -389,6 +390,7 @@ final class LocalChatViewModel: ObservableObject {
       return
     }
     temporarySessionID = nil
+    files.keepChanges(ofTemporaryChat: id)
     // Titled like any new chat: from its first question once that's in it. A
     // question still being prepared isn't, and may never be, if it fails.
     let question = sessions[index].messages.first { $0.role == .user }?.content
@@ -891,7 +893,8 @@ final class LocalChatViewModel: ObservableObject {
     let level: FileAccessLevel = SelectionResponseMode(prompt: prompt) == .translate ? .readOnly
       : local ? model.map { LocalFileCapabilities.production.access(for: $0) } ?? .readOnly : .readWrite
     let fileTools: AgentFileTools
-    do { fileTools = try files.begin(access: level, isLocal: local, prompt: prompt, cloudAvailability: fileCloudAvailability) }
+    do { fileTools = try files.begin(access: level, isLocal: local, prompt: prompt,
+      isTemporary: temporarySessionID != nil && temporarySessionID == selectedSessionID, cloudAvailability: fileCloudAvailability) }
     catch { files.error = error.localizedDescription; return }
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .files
@@ -2628,6 +2631,8 @@ final class LocalChatViewModel: ObservableObject {
   func saveBeforeQuit() {
     showHeldText()
     sessionWriter.flushSynchronously()
+    if let temporarySessionID { files.discardChanges(inTemporaryChat: temporarySessionID) }
+    files.saveBeforeQuit()
   }
 
   func applicationBecameActive() {

@@ -121,16 +121,32 @@ Deleting a file always asks first: **Delete this file?** with **Delete** and
 After a task changes files, a line above the composer shows **N files changed** and
 where, with **Undo** and **Review**, and an **Earlier changes** menu for older tasks in
 the same chat. **Review** lists each file as Created, Edited or Deleted (a move
-shows as both), with before and after previews, and **Undo Changes**.
+shows as both), with **Undo Changes**. Opening an edited file shows the lines that
+changed, with three unchanged lines around them; a new or deleted one shows its
+text. **Save Original…** saves the file as it was before the task, wherever you
+choose.
 
 ![Reviewing a task's file changes](design/ui-revamp/screenshots/phase-7/file-review-paper.png)
 
 Undo restores edited and deleted files, removes created ones, and puts moved files
 back, including permissions, ACLs and extended attributes such as Finder tags. If
 a file was changed outside Enigma since the task, Undo stops with a conflict
-instead of overwriting your newer work. Changes stay available after restarting
-or deleting the chat: **Settings → On this Mac → Files → Saved file changes →
-Review**.
+instead of overwriting your newer work. It also needs the folder where it was.
+When it can't run, the message says why, and **Save Original…** still works.
+Changes stay available after restarting or deleting the chat: **Settings → On
+this Mac → Files → Saved file changes → Review**. Changes made in a
+[temporary chat](Chat.md) can be undone only until that chat ends; the files
+themselves stay as they are.
+
+Each task has a folder in `~/Library/Application Support/AI Spotlight/File
+Changes`, readable only by your account: a small `index.json`, and one file per
+distinct content, named by its SHA-256 hash and checked against it before Undo
+uses it (`WorkspaceJournalStore`). The index is written last, so a crash leaves
+either the earlier record or the new one. A later edit writes only what it
+changed, and lists open only the indexes. Undoing a task deletes its folder. At
+launch, Enigma rewrites records from earlier versions (one JSON file each) in the
+background, deleting each only once its new form has been read back and matches.
+Records it can't read stay on disk, and Settings says how many there are.
 
 **Stop** ends the task's file access at once and cancels a pending delete
 confirmation. Edits made before Stop remain and can be undone.
@@ -163,8 +179,12 @@ confirmation. Edits made before Stop remain and can be undone.
   network tool.
 - **Recovery copies.** Before the first change to a file, Enigma saves its old and
   new contents in `~/Library/Application Support/AI Spotlight/File Changes`, in
-  files readable only by you. They can contain sensitive text, are kept until you
-  delete them yourself (even after Undo), and are separate from chat history.
+  files readable only by you. They can contain sensitive text and are
+  separate from chat history. A task's copies are deleted when you undo it, when
+  you delete them in **Settings → On this Mac → Saved file changes** (one task or
+  **Delete All…**), and, for a temporary chat, when that chat ends or Enigma
+  quits. A temporary task cut short by a crash keeps its copies, since its files
+  may be half changed.
 
 These checks stop the model from reaching outside your attachments. They don't
 protect against other software running as you, and they don't lock files against
@@ -267,7 +287,11 @@ with their date.
 - Small local models can make wrong or incomplete edits, ask for clarification,
   or stop early. The checks confirm what was written, not that it was right, so
   review the changes.
-- Recovery copies are never pruned automatically.
+- Recovery copies are never pruned automatically, except a temporary chat's, which
+  go with the chat. If Enigma quits while a temporary chat's task is still running,
+  that task's copies stay until you delete them.
+- The recovery folder also holds an empty `.lock` file, made at launch, so two
+  copies of Enigma don't tidy it at once.
 - Files you drop or paste aren't checked against the 2 MiB limit when attached,
   only when read, as with the picker.
 
