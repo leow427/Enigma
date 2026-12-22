@@ -808,6 +808,8 @@ final class CloudRetryTests: XCTestCase {
       XCTAssertEqual(result.requests, 2, "\(failure)")
       XCTAssertNil(result.error, "\(failure)")
     }
+    let offlineLater = await run([.http(529), .fails(.notConnectedToInternet)])
+    XCTAssertEqual(offlineLater.error, .connectionLost, "The first try reached the provider")
     let twice = await run([.http(529), .http(529), .http(200, body: Self.event)])
     XCTAssertEqual(twice.requests, 3)
     let thrice = await run([.http(529), .http(529), .http(529), .http(200)])
@@ -823,7 +825,7 @@ final class CloudRetryTests: XCTestCase {
       (.http(500, shouldRetry: false), .requestFailed(statusCode: 500, message: nil)),
       (.fails(.timedOut), .timedOut), (.fails(.notConnectedToInternet), .offline),
       // A reply that has begun is never started again.
-      (.fails(.networkConnectionLost, after: Self.event), .offline),
+      (.fails(.networkConnectionLost, after: Self.event), .connectionLost),
     ]
     for (failure, expected) in cases {
       let result = await run([failure, .http(200, body: Self.event)])
@@ -936,6 +938,6 @@ final class CloudRetryTests: XCTestCase {
     XCTAssertEqual(CloudProviderError.requestFailed(statusCode: 403, message: "Country not supported").localizedDescription,
                    "Country not supported")
     XCTAssertEqual(normalizedCloudError(URLError(.timedOut)) as? CloudProviderError, .timedOut)
-    XCTAssertEqual(normalizedCloudError(URLError(.networkConnectionLost)) as? CloudProviderError, .offline)
+    XCTAssertEqual(normalizedCloudError(URLError(.networkConnectionLost)) as? CloudProviderError, .connectionLost)
   }
 }

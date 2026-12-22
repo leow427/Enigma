@@ -178,7 +178,15 @@ glyph is Stop, on the solid Send button.
   outlined `userBubble` bubbles of equal weight: the safe one first, with `esc`, none
   filled, and none on Return. Allowing answers wake after half a second. A card that
   deletes a file or changes a settings file has no character and a plain semibold question: it looks different on
-  purpose. Requests that come from macOS, notices and failures aren't asked this way.
+  purpose. Requests that come from macOS and notices aren't asked this way.
+- **Failure cards** (`EnigmaFailureCard`, words in `ReplyFailure`). One serif sentence
+  says what failed. The route line under it draws `●` and `○` with what happened between
+  them, then says where the message is, only when that's known. Then a note, and outlined answers with
+  **Answer on this Mac** first. With no reply above it, the character stands on the
+  card's ledge. No red and no warning icon: the character's `warning` amber is the only alarm,
+  and only for a fault, not for a limit, a sign-in or a rule.
+- **Chat notes** (`EnigmaChatNote`). A line about the chat starts at the left with one
+  mark: `●` for what's so, `›` for something to do, `!` for a problem.
 - **The edit card.** The revised text is the card: no title and no icon, as the
   character is beside the reply. New words have a `userBubble` fill, unless more
   than half are new. Under the text, `●` says which app it goes back into. Edit,
