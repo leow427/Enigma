@@ -234,10 +234,16 @@ extension PassageRanker {
     tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lemma,
                          options: [.omitPunctuation, .omitWhitespace, .omitOther]) { tag, range in
       let lemma = tag?.rawValue.lowercased() ?? ""
-      result.append(lemma.isEmpty ? text[range].lowercased() : lemma)
+      if isUnitedStates(text[range]) { result.append("u.s.") }
+      else { result.append(lemma.isEmpty ? text[range].lowercased() : lemma) }
       return true
     }
     return result
+  }
+
+  /// "US" and "U.S." in capitals are the country, not the stop-word "us".
+  private static func isUnitedStates(_ word: Substring) -> Bool {
+    word.filter { $0 != "." } == "US"
   }
 
   /// Lemmas minus `stopWords`.
@@ -246,26 +252,28 @@ extension PassageRanker {
   }
 
   static func score(_ pages: [[Passage]], question: String) -> [[Passage]] {
-    scoreWithLemmas(pages, question: question).pages
+    scoreWithLemmas(pages, lemmas: pages.map { passageLemmas($0) }, question: question).pages
+  }
+
+  /// Each passage's lemmas. Stops after `wordLimit` words: later passages get none.
+  static func passageLemmas(_ passages: [Passage], wordLimit: Int = .max) -> [[String]] {
+    let tagger = NLTagger(tagSchemes: [.lemma])
+    var words = 0
+    return passages.map { passage in
+      // Tagging can't be interrupted, so a stopped search leaves between passages.
+      guard words < wordLimit, !Task.isCancelled else { return [] }
+      let lemmas = lemmas(passage.text, tagger: tagger)
+      words += lemmas.count
+      return lemmas
+    }
   }
 
   /// BM25 over every passage of every page, with document frequencies across them all, plus
-  /// each page's content lemmas for the off-topic check. Lemmatizing stops on a page after
-  /// `wordLimit` words: later passages keep a score of 0.
-  static func scoreWithLemmas(_ pages: [[Passage]], question: String, wordLimit: Int = .max)
+  /// each page's content lemmas for the off-topic check. `tokens` are each page's `passageLemmas`;
+  /// a passage without any keeps a score of 0.
+  static func scoreWithLemmas(_ pages: [[Passage]], lemmas tokens: [[[String]]], question: String)
     -> (pages: [[Passage]], pageLemmas: [Set<String>]) {
     let questionLemmas = contentLemmas(question)
-    let tagger = NLTagger(tagSchemes: [.lemma])
-    var tokens: [[[String]]] = []
-    for page in pages {
-      var words = 0
-      tokens.append(page.map { passage in
-        guard words < wordLimit else { return [] }
-        let lemmas = lemmas(passage.text, tagger: tagger)
-        words += lemmas.count
-        return lemmas
-      })
-    }
     let pageLemmas = tokens.map { Set($0.joined()).subtracting(stopWords) }
     let all = tokens.joined().filter { !$0.isEmpty }
     guard !questionLemmas.isEmpty, !all.isEmpty else { return (pages, pageLemmas) }

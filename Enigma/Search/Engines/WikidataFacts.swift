@@ -48,13 +48,17 @@ struct WikidataFacts: Sendable {
              ("type", "item"), ("limit", "1"), ("format", "json")])
   }
 
-  static func sitelinkRequest(title: String, language: String) -> URLRequest {
-    request([("action", "wbgetentities"), ("sites", "\(language)wiki"), ("titles", title), ("props", "info"),
-             ("format", "json")])
+  /// The item behind a Wikipedia article, by its title.
+  static func entityRequest(title: String, language: String) -> URLRequest {
+    entityRequest([("sites", "\(language)wiki"), ("titles", title)], language: language)
   }
 
   static func entityRequest(id: String, language: String) -> URLRequest {
-    request([("action", "wbgetentities"), ("ids", id), ("props", "labels|descriptions|claims"),
+    entityRequest([("ids", id)], language: language)
+  }
+
+  private static func entityRequest(_ item: [(String, String)], language: String) -> URLRequest {
+    request([("action", "wbgetentities")] + item + [("props", "labels|descriptions|claims"),
              ("languages", language == "en" ? "en" : "\(language)|en"), ("format", "json")])
   }
 
@@ -79,24 +83,23 @@ struct WikidataFacts: Sendable {
   func lookup(entity: String?, wikipediaTitle: String?, preferredLanguages: [String],
               using client: any SearchHTTPClient) async -> WikidataEntityFacts? {
     let language = WikipediaSearch.language(for: preferredLanguages)
-    var id: String?
+    func item(_ request: URLRequest) async -> Entity? {
+      guard let json = await Self.json(request, client: client), let id = Self.parseItemID(json) else { return nil }
+      return Self.parseEntity(json, id: id)
+    }
+    var found: Entity?
     if let entity {
       // "Swift (programming language)" is a Wikipedia title: its sitelink is exact. A bare name
       // goes to the entity search, whose first hit is the best known item ("Rust" → the language).
       let bare = Self.withoutQualifier(entity)
-      if bare != entity, let json = await Self.json(Self.sitelinkRequest(title: entity, language: language), client: client) {
-        id = Self.parseSitelink(json)
-      }
-      if id == nil, let json = await Self.json(Self.searchRequest(entity: bare, language: language), client: client) {
-        id = Self.parseSearch(json)
+      if bare != entity { found = await item(Self.entityRequest(title: entity, language: language)) }
+      if found == nil, let json = await Self.json(Self.searchRequest(entity: bare, language: language), client: client),
+         let id = Self.parseSearch(json) {
+        found = await item(Self.entityRequest(id: id, language: language))
       }
     }
-    if id == nil, let wikipediaTitle,
-       let json = await Self.json(Self.sitelinkRequest(title: wikipediaTitle, language: language), client: client) {
-      id = Self.parseSitelink(json)
-    }
-    guard let id, let json = await Self.json(Self.entityRequest(id: id, language: language), client: client),
-          let entity = Self.parseEntity(json, id: id) else { return nil }
+    if found == nil, let wikipediaTitle { found = await item(Self.entityRequest(title: wikipediaTitle, language: language)) }
+    guard let entity = found else { return nil }
     let wanted = Self.referencedIDs(entity)
     var labels: [String: String] = [:]
     if !wanted.isEmpty {
@@ -148,7 +151,7 @@ struct WikidataFacts: Sendable {
     return id
   }
 
-  static func parseSitelink(_ json: [String: Any]) -> String? {
+  static func parseItemID(_ json: [String: Any]) -> String? {
     guard let entities = json["entities"] as? [String: Any] else { return nil }
     return entities.keys.filter(isItemID).sorted().first
   }

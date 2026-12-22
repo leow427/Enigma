@@ -466,17 +466,21 @@ A web search on this Mac goes through these steps:
    words and at most 80 characters). If there's no local model, or it fails,
    times out or writes something unusable, a code-only clean-up drops question
    words, filler and punctuation and keeps names, numbers and words such as
-   "latest". At most 2 queries go to DuckDuckGo; Wikipedia gets the first.
+   "latest" ("the us president" keeps "us"; "tell us" doesn't). At most 2
+   queries go to DuckDuckGo; Wikipedia gets the first.
    Capable models' queries, queries written from attached material, and nearby
    questions are sent as written.
 2. **The search sites.** DuckDuckGo's HTML results (the first page, in the
-   Mac's region) and Wikipedia's full-text search (the first usable article among its top 3
-   hits, in your preferred language's edition among the largest, otherwise
-   English; not for today or this-week questions) run together. Each site waits at least 1 second between requests and gets 2
-   seconds to answer. A site that blocks or rate-limits Enigma sits out for 1,
-   5, 15, then 60 minutes while the others carry on. Beside them run Wikidata's
-   facts (within 2.5 seconds) and, for news and recency questions, Google News
-   headlines (within 2 seconds, up to 8, newest first).
+   Mac's region). A site waits at least 1 second between requests and gets 2
+   seconds to answer. One that blocks or rate-limits Enigma sits out for 1, 5,
+   15, then 60 minutes, and a search in that time that finds nothing elsewhere
+   says the site is limiting requests. Three lanes run beside the site and the reading, so pages never wait
+   for them: Wikipedia's full-text search (the first usable article among its top
+   3 hits, in your preferred language's edition among the largest, otherwise
+   English; within 2 seconds; not for today or this-week questions), Wikidata's
+   facts (within 2.5 seconds, and at most 0.7 seconds more once a page and
+   Wikipedia are in) and, for news and recency questions, Google News headlines
+   (within 2 seconds, up to 8, newest first).
 3. **Ranking.** Results are cleaned of tracking parameters, merged across
    queries and sites, and scored by position. Blocked sites and sites on the
    bundled unsafe and spam lists are dropped. Trusted sources (government,
@@ -485,7 +489,8 @@ A web search on this Mac goes through these steps:
    unreliable sites and sites that can't be read half. Anything under 0.08 of
    the top score is dropped.
 4. **Reading.** Up to 6 pages are read at a time, within 3 seconds of the
-   results arriving, stopping once 5 pass the checks. Each page is fetched over
+   results arriving, stopping once 5 pass the checks, or once 3 have passed and
+   no other does for 0.7 seconds. Each page is fetched over
    HTTPS only (at most 3 MB and 5 redirects; addresses on your local network are
    refused), and Readability extracts its text in a sealed WebKit view with
    scripts, images and every other subresource blocked, within 0.8 seconds.

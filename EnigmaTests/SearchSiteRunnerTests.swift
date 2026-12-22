@@ -11,65 +11,38 @@ final class SearchSiteRunnerTests: XCTestCase {
                      log: log, clock: clock)
   }
 
-  private func stubWikipediaArticle(_ client: FakeSearchHTTPClient) {
-    client.stub(WikipediaSearch.searchRequest(for: query.text, language: "en").url!,
-                .response(status: 200, body: SearchFixture.data("wikipedia-search.json")))
-    client.stub(WikipediaSearch.extractRequest(title: "Synthetic Topic", language: "en").url!,
-                .response(status: 200, body: SearchFixture.data("wikipedia-extract.json")))
-  }
-
-  private func isWikipedia(_ request: URLRequest) -> Bool { request.url?.host()?.hasSuffix("wikipedia.org") == true }
-
-  func testPrimariesRunTogether() async {
+  /// The sites never wait for Wikipedia, which is asked on its own within the same limit.
+  func testWikipediaIsAskedOnItsOwn() async {
     let clock = ManualClock()
-    let engine = FakeEngine(.hang)
     let client = FakeSearchHTTPClient()
     client.stub(where: { $0.url?.host()?.hasSuffix("wikipedia.org") == true }, .hang)
-    let health = EngineHealth()
-    let runner = runner(engine: engine, client: client, health: health, clock: clock)
-    let run = Task { [query] in await runner.run(query, includeWikipedia: true, preferredLanguages: ["en-US"]) }
-
-    await engine.waitUntilStarted()
+    let runner = runner(engine: FakeEngine(.outcome(.noResults)), client: client, health: EngineHealth(), clock: clock)
+    let lookup = Task { await runner.lookUpWikipedia("synthetic topic", preferredLanguages: ["en-US"]) }
     await client.waitForRequests(1)
-    // Both are in flight at once, and neither has finished.
-    XCTAssertEqual(engine.calls, 1)
-    XCTAssertEqual(client.requests.filter(isWikipedia).count, 1)
-    await clock.waitForSleepers(2)
-    clock.advance(by: SearchSiteRunner.primaryTimeout)
-
-    let result = await run.value
+    let sites = await runner.run(query)
+    XCTAssertEqual(sites[.duckDuckGo], .noResults)
+    XCTAssertEqual(client.requests.count, 1, "The sites ask Wikipedia nothing")
+    await clock.waitForSleepers(1)
     XCTAssertEqual(SearchSiteRunner.primaryTimeout, .seconds(2))
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .failed)
-    XCTAssertEqual(result.wikipedia, .failed)
+    clock.advance(by: SearchSiteRunner.primaryTimeout)
+    let outcome = await lookup.value
+    XCTAssertEqual(outcome, .failed)
+    XCTAssertEqual(client.cancellations, 1)
   }
 
-  func testResultsAndArticleComeBackTogether() async {
+  func testResultsComeBackThroughTheRealEngine() async {
     let client = FakeSearchHTTPClient()
     client.stub(DuckDuckGoEngine.request(for: query).url!,
                 .response(status: 200, body: SearchFixture.data("duckduckgo-results.html")))
-    stubWikipediaArticle(client)
     let health = EngineHealth()
-    let result = await runner(engine: DuckDuckGoEngine(), client: client, health: health, clock: ManualClock())
-      .run(query, includeWikipedia: true, preferredLanguages: ["en-US"])
-    guard case .results(let results)? = result.outcomes[.duckDuckGo] else {
-      return XCTFail("Expected results, got \(String(describing: result.outcomes[.duckDuckGo]))")
+    let result = await runner(engine: DuckDuckGoEngine(), client: client, health: health, clock: ManualClock()).run(query)
+    guard case .results(let results)? = result[.duckDuckGo] else {
+      return XCTFail("Expected results, got \(String(describing: result[.duckDuckGo]))")
     }
     XCTAssertEqual(results.count, 10)
-    guard case .article(let article) = result.wikipedia else { return XCTFail("Expected an article") }
-    XCTAssertEqual(article.title, "Synthetic Topic")
     XCTAssertEqual(client.maximumBytes.first, 2_097_152)
     let cooling = await health.isCoolingDown(.duckDuckGo)
     XCTAssertFalse(cooling)
-  }
-
-  func testWikipediaSkippedWhenNotIncluded() async {
-    let client = FakeSearchHTTPClient()
-    let result = await runner(engine: FakeEngine(.outcome(.noResults)), client: client, health: EngineHealth(),
-                              clock: ManualClock())
-      .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(result.wikipedia, WikipediaOutcome.none)
-    XCTAssertTrue(client.requests.filter(isWikipedia).isEmpty)
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .noResults)
   }
 
   func testCoolingDownSiteIsSkipped() async {
@@ -78,8 +51,8 @@ final class SearchSiteRunnerTests: XCTestCase {
     await health.recordFailure(.duckDuckGo)
     let engine = FakeEngine(.outcome(.results([])))
     let result = await runner(engine: engine, client: FakeSearchHTTPClient(), health: health, clock: ManualClock())
-      .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .failed)
+      .run(query)
+    XCTAssertEqual(result[.duckDuckGo], .rateLimited, "Not a connection problem")
     XCTAssertEqual(engine.calls, 0)
     // Skipping isn't another failure: the cooldown still ends at 60 s.
     time.advance(.seconds(60))
@@ -93,14 +66,14 @@ final class SearchSiteRunnerTests: XCTestCase {
     let engine = FakeEngine(.hang)
     let health = EngineHealth()
     let runner = runner(engine: engine, client: FakeSearchHTTPClient(), health: health, clock: clock)
-    let run = Task { [query] in await runner.run(query, includeWikipedia: false, preferredLanguages: ["en-US"]) }
+    let run = Task { [query] in await runner.run(query) }
     await engine.waitUntilStarted()
     await clock.waitForSleepers(1)
     clock.advance(by: .milliseconds(1_999))
     XCTAssertEqual(engine.cancellations, 0, "still waiting just before 2 s")
     clock.advance(by: .milliseconds(1))
     let result = await run.value
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .failed)
+    XCTAssertEqual(result[.duckDuckGo], .failed)
     XCTAssertEqual(engine.cancellations, 1, "the timed-out request is cancelled")
     let cooling = await health.isCoolingDown(.duckDuckGo)
     XCTAssertFalse(cooling, "a timeout records nothing")
@@ -119,8 +92,8 @@ final class SearchSiteRunnerTests: XCTestCase {
       let health = EngineHealth()
       let result = await runner(engine: FakeEngine(.outcome(outcome)), client: FakeSearchHTTPClient(), health: health,
                                 clock: ManualClock())
-        .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
-      XCTAssertEqual(result.outcomes[.duckDuckGo], outcome)
+        .run(query)
+      XCTAssertEqual(result[.duckDuckGo], outcome)
       let cooling = await health.isCoolingDown(.duckDuckGo)
       XCTAssertEqual(cooling, coolsDown, "\(outcome)")
     }
@@ -137,8 +110,8 @@ final class SearchSiteRunnerTests: XCTestCase {
     for (run, text) in ["first query", "second query"].enumerated() {
       let result = await runner(engine: FakeEngine(.outcome(.rateLimited)), client: FakeSearchHTTPClient(),
                                 health: health, clock: clock)
-        .run(query(text), includeWikipedia: false, preferredLanguages: ["en-US"])
-      XCTAssertEqual(result.outcomes[.duckDuckGo], .rateLimited)
+        .run(query(text))
+      XCTAssertEqual(result[.duckDuckGo], .rateLimited)
       let cooling = await health.isCoolingDown(.duckDuckGo)
       XCTAssertEqual(cooling, run == 1, "run \(run + 1)")
       time.advance(.seconds(2))
@@ -153,14 +126,14 @@ final class SearchSiteRunnerTests: XCTestCase {
     let clock = ManualClock()
     let challenged = FakeEngine(.outcome(.rateLimited))
     _ = await runner(engine: challenged, client: FakeSearchHTTPClient(), health: health, clock: clock)
-      .run(query("challenged"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("challenged"))
     time.advance(.seconds(2))
 
     let retry = FakeEngine(.outcome(.rateLimited))
     let retried = await runner(engine: retry, client: FakeSearchHTTPClient(), health: health, clock: clock)
-      .run(query("challenged"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("challenged"))
     // Reported as rate limited, so the user sees "limiting requests", not a connection error.
-    XCTAssertEqual(retried.outcomes[.duckDuckGo], .rateLimited)
+    XCTAssertEqual(retried[.duckDuckGo], .rateLimited)
     XCTAssertEqual(retry.calls, 0, "no request for the challenged query")
     let cooling = await health.isCoolingDown(.duckDuckGo)
     XCTAssertFalse(cooling, "the skip doesn't climb the ladder")
@@ -168,9 +141,9 @@ final class SearchSiteRunnerTests: XCTestCase {
 
     let other = FakeEngine(.outcome(.noResults))
     let otherResult = await runner(engine: other, client: FakeSearchHTTPClient(), health: health, clock: clock)
-      .run(query("another question"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("another question"))
     XCTAssertEqual(other.calls, 1)
-    XCTAssertEqual(otherResult.outcomes[.duckDuckGo], .noResults)
+    XCTAssertEqual(otherResult[.duckDuckGo], .noResults)
   }
 
   func testSameChallengedQueryIsSentAgainAfterAMinute() async {
@@ -179,13 +152,13 @@ final class SearchSiteRunnerTests: XCTestCase {
     let clock = ManualClock()
     _ = await runner(engine: FakeEngine(.outcome(.rateLimited)), client: FakeSearchHTTPClient(), health: health,
                      clock: clock)
-      .run(query("challenged"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("challenged"))
     time.advance(.seconds(60))
     let again = FakeEngine(.outcome(.noResults))
     let result = await runner(engine: again, client: FakeSearchHTTPClient(), health: health, clock: clock)
-      .run(query("challenged"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("challenged"))
     XCTAssertEqual(again.calls, 1)
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .noResults)
+    XCTAssertEqual(result[.duckDuckGo], .noResults)
   }
 
   /// HTTP 429 follows the 202 rule, through the real engine and client.
@@ -196,20 +169,20 @@ final class SearchSiteRunnerTests: XCTestCase {
     let client = FakeSearchHTTPClient()
     client.stub(DuckDuckGoEngine.searchURL, .response(status: 429, body: Data()))
     let first = await runner(engine: DuckDuckGoEngine(), client: client, health: health, clock: clock)
-      .run(query("first query"), includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(first.outcomes[.duckDuckGo], .rateLimited)
+      .run(query("first query"))
+    XCTAssertEqual(first[.duckDuckGo], .rateLimited)
     let coolingAfterOne = await health.isCoolingDown(.duckDuckGo)
     XCTAssertFalse(coolingAfterOne)
     time.advance(.seconds(2))
 
     let retry = await runner(engine: DuckDuckGoEngine(), client: client, health: health, clock: clock)
-      .run(query("first query"), includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(retry.outcomes[.duckDuckGo], .rateLimited)
+      .run(query("first query"))
+    XCTAssertEqual(retry[.duckDuckGo], .rateLimited)
     XCTAssertEqual(client.requests.count, 1, "the retried query sends nothing")
     time.advance(.seconds(2))
 
     _ = await runner(engine: DuckDuckGoEngine(), client: client, health: health, clock: clock)
-      .run(query("second query"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("second query"))
     XCTAssertEqual(client.requests.count, 2)
     let cooling = await health.isCoolingDown(.duckDuckGo)
     XCTAssertTrue(cooling, "a second, different 429 cools the site down")
@@ -224,13 +197,13 @@ final class SearchSiteRunnerTests: XCTestCase {
     let engine = FakeEngine(.outcome(.rateLimited))
     let runner = runner(engine: engine, client: FakeSearchHTTPClient(), health: health, clock: clock)
     let q = query("same question")
-    let run = Task { await runner.run(q, includeWikipedia: false, preferredLanguages: ["en-US"]) }
+    let run = Task { await runner.run(q) }
     await clock.waitForSleepers(1)
     await health.recordRateLimited(.duckDuckGo, query: q.text.hashValue)
     clock.advance(by: .seconds(1))
     let result = await run.value
     XCTAssertEqual(engine.calls, 0, "the just-challenged query isn't sent after the pacing wait")
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .rateLimited)
+    XCTAssertEqual(result[.duckDuckGo], .rateLimited)
   }
 
   /// A skipped query books no pacing slot, so it doesn't delay the next search.
@@ -240,11 +213,11 @@ final class SearchSiteRunnerTests: XCTestCase {
     let clock = ManualClock()
     _ = await runner(engine: FakeEngine(.outcome(.rateLimited)), client: FakeSearchHTTPClient(), health: health,
                      clock: clock)
-      .run(query("challenged"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("challenged"))
     time.advance(.seconds(2))
     _ = await runner(engine: FakeEngine(.outcome(.rateLimited)), client: FakeSearchHTTPClient(), health: health,
                      clock: clock)
-      .run(query("challenged"), includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query("challenged"))
     let delay = await health.pacingDelay(.duckDuckGo)
     XCTAssertEqual(delay, .zero)
   }
@@ -256,8 +229,8 @@ final class SearchSiteRunnerTests: XCTestCase {
     let health = EngineHealth()
     let result = await runner(engine: DuckDuckGoEngine(), client: client, health: health, log: log,
                               clock: ManualClock())
-      .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .unrecognized)
+      .run(query)
+    XCTAssertEqual(result[.duckDuckGo], .unrecognized)
     XCTAssertEqual(log.entries.map(\.status), [404])
     XCTAssertEqual(log.entries.map(\.bytes), [4])
     let cooling = await health.isCoolingDown(.duckDuckGo)
@@ -271,8 +244,8 @@ final class SearchSiteRunnerTests: XCTestCase {
     let health = EngineHealth()
     let result = await runner(engine: DuckDuckGoEngine(), client: client, health: health, log: log,
                               clock: ManualClock())
-      .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .failed)
+      .run(query)
+    XCTAssertEqual(result[.duckDuckGo], .failed)
     XCTAssertEqual(log.failures.map(\.status), [500])
     XCTAssertEqual(log.failures.map(\.bytes), [4])
     XCTAssertTrue(log.entries.isEmpty)
@@ -283,7 +256,7 @@ final class SearchSiteRunnerTests: XCTestCase {
     let unreachable = RecordingSearchLog()
     _ = await runner(engine: DuckDuckGoEngine(), client: FakeSearchHTTPClient(), health: EngineHealth(),
                      log: unreachable, clock: ManualClock())
-      .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
+      .run(query)
     XCTAssertTrue(unreachable.entries.isEmpty)
     XCTAssertTrue(unreachable.failures.isEmpty)
   }
@@ -295,13 +268,13 @@ final class SearchSiteRunnerTests: XCTestCase {
     let clock = ManualClock()
     let engine = FakeEngine(.outcome(.results([])))
     let runner = runner(engine: engine, client: FakeSearchHTTPClient(), health: health, clock: clock)
-    let run = Task { [query] in await runner.run(query, includeWikipedia: false, preferredLanguages: ["en-US"]) }
+    let run = Task { [query] in await runner.run(query) }
     await clock.waitForSleepers(1)
     // Another search hits a block while this one waits for its pacing slot.
     await health.recordFailure(.duckDuckGo)
     clock.advance(by: .seconds(1))
     let result = await run.value
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .failed)
+    XCTAssertEqual(result[.duckDuckGo], .rateLimited, "The site is limiting requests; the connection is fine")
     XCTAssertEqual(engine.calls, 0, "the site isn't queried once it is cooling down")
     // Nothing more was recorded: the cooldown is still the first 60 s step.
     time.advance(.seconds(60))
@@ -316,8 +289,8 @@ final class SearchSiteRunnerTests: XCTestCase {
     let log = RecordingSearchLog()
     let result = await runner(engine: DuckDuckGoEngine(), client: client, health: EngineHealth(), log: log,
                               clock: ManualClock())
-      .run(query, includeWikipedia: false, preferredLanguages: ["en-US"])
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .unrecognized)
+      .run(query)
+    XCTAssertEqual(result[.duckDuckGo], .unrecognized)
     XCTAssertEqual(log.entries.count, 1)
     XCTAssertEqual(log.entries.first?.engine, .duckDuckGo)
     XCTAssertEqual(log.entries.first?.status, 200)
@@ -332,17 +305,13 @@ final class SearchSiteRunnerTests: XCTestCase {
   func testCancellationStopsAllSites() async {
     let clock = ManualClock()
     let engine = FakeEngine(.hang)
-    let client = FakeSearchHTTPClient()
-    client.stub(where: { $0.url?.host()?.hasSuffix("wikipedia.org") == true }, .hang)
     let health = EngineHealth()
-    let runner = runner(engine: engine, client: client, health: health, clock: clock)
-    let run = Task { [query] in await runner.run(query, includeWikipedia: true, preferredLanguages: ["en-US"]) }
+    let runner = runner(engine: engine, client: FakeSearchHTTPClient(), health: health, clock: clock)
+    let run = Task { [query] in await runner.run(query) }
     await engine.waitUntilStarted()
-    await client.waitForRequests(1)
     run.cancel()
     _ = await run.value
     XCTAssertEqual(engine.cancellations, 1)
-    XCTAssertEqual(client.cancellations, 1)
     XCTAssertEqual(clock.sleeperCount, 0, "no timeout is left waiting")
     // Stop isn't the site's fault: nothing is recorded.
     let cooling = await health.isCoolingDown(.duckDuckGo)
@@ -357,7 +326,7 @@ final class SearchSiteRunnerTests: XCTestCase {
     let clock = ManualClock()
     let engine = FakeEngine(.outcome(.noResults))
     let runner = runner(engine: engine, client: FakeSearchHTTPClient(), health: health, clock: clock)
-    let run = Task { [query] in await runner.run(query, includeWikipedia: false, preferredLanguages: ["en-US"]) }
+    let run = Task { [query] in await runner.run(query) }
     await clock.waitForSleepers(1)
     XCTAssertEqual(engine.calls, 0, "waits for the pacing slot first")
     clock.advance(by: .milliseconds(699))
@@ -365,7 +334,7 @@ final class SearchSiteRunnerTests: XCTestCase {
     clock.advance(by: .milliseconds(1))
     let result = await run.value
     XCTAssertEqual(engine.calls, 1)
-    XCTAssertEqual(result.outcomes[.duckDuckGo], .noResults)
+    XCTAssertEqual(result[.duckDuckGo], .noResults)
   }
 }
 

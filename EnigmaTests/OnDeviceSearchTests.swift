@@ -91,6 +91,7 @@ final class OnDeviceSearchTests: XCTestCase {
     let engine: RecordingEngine
     var quality = SourceQualityFixture.quality()
     var resolver = FakeHostResolver()
+    let health = EngineHealth()
     let activity = LockedEvents()
     var places = FakePlaces(error: URLError(.notConnectedToInternet))
     var weather = FakeWeather(error: URLError(.notConnectedToInternet))
@@ -111,7 +112,7 @@ final class OnDeviceSearchTests: XCTestCase {
     func provider(trace: (any SearchTracing)? = nil) -> OnDeviceSearchProvider {
       let quality = self.quality
       let sites = SearchSiteRunner(engines: [.duckDuckGo: engine], wikipedia: WikipediaSearch(), client: client,
-                                   health: EngineHealth(), log: RecordingSearchLog())
+                                   health: health, log: RecordingSearchLog())
       let reader = PageReader(client: client, networkGuard: NetworkGuard(resolver: resolver),
                               isBlocked: { quality.isBlocked($0) })
       return OnDeviceSearchProvider(sites: sites, reader: reader, extractor: extractor, quality: { quality },
@@ -132,13 +133,9 @@ final class OnDeviceSearchTests: XCTestCase {
     }
 
     func stubWikipedia(title: String, text: String, query: String = OnDeviceSearchTests.question) {
-      let search = WikipediaSearch.searchRequest(for: query, language: "en").url!
-      let extract = WikipediaSearch.extractRequest(title: title, language: "en").url!
-      let searchBody = try! JSONSerialization.data(withJSONObject: ["query": ["search": [["title": title]]]])
-      let extractBody = try! JSONSerialization.data(withJSONObject:
-        ["query": ["pages": ["1": ["title": title, "extract": text]]]])
-      client.stub(search, .response(status: 200, body: searchBody))
-      client.stub(extract, .response(status: 200, body: extractBody))
+      let body = try! JSONSerialization.data(withJSONObject:
+        ["batchcomplete": "", "query": ["pages": ["1": ["title": title, "extract": text]]]])
+      client.stub(WikipediaSearch.topArticleRequest(for: query, language: "en").url!, .response(status: 200, body: body))
     }
   }
 
@@ -329,7 +326,7 @@ final class OnDeviceSearchTests: XCTestCase {
   // MARK: Failures
 
   func testAllSitesFailedIsUnavailable() async {
-    for outcome in [EngineOutcome.failed, .blocked, .unrecognized] {
+    for outcome in [EngineOutcome.failed, .unrecognized] {
       let harness = Harness([], engineOutcome: outcome)
       do {
         _ = try await harness.search()
@@ -340,14 +337,78 @@ final class OnDeviceSearchTests: XCTestCase {
     }
   }
 
+  /// A challenge page, like a rate limit, is the site holding back, not the Mac's connection.
   func testAnyRateLimitIsRateLimited() async {
-    let harness = Harness([], engineOutcome: .rateLimited)
+    for outcome in [EngineOutcome.rateLimited, .blocked] {
+      let harness = Harness([], engineOutcome: outcome)
+      do {
+        _ = try await harness.search()
+        XCTFail("Expected rateLimited")
+      } catch {
+        XCTAssertEqual(error as? WebSearchError, .rateLimited, "\(outcome)")
+      }
+    }
+    let every: [[SearchEngineID: EngineOutcome]] = [[.duckDuckGo: .failed], [.duckDuckGo: .rateLimited]]
+    XCTAssertEqual(OnDeviceSearchProvider.failure(every), .rateLimited, "The second query counts too")
+  }
+
+  /// A search while DuckDuckGo cools down says it's limiting requests.
+  func testCoolingDownSiteIsReportedAsRateLimited() async {
+    let harness = Harness([("alpha", .article(Self.article("alpha")))])
+    await harness.health.recordFailure(.duckDuckGo)
     do {
       _ = try await harness.search()
       XCTFail("Expected rateLimited")
     } catch {
       XCTAssertEqual(error as? WebSearchError, .rateLimited)
     }
+    XCTAssertTrue(harness.engine.queries.isEmpty)
+  }
+
+  // MARK: Not waiting
+
+  func testPagesAreReadWhileWikipediaHangs() async throws {
+    let harness = Harness([("alpha", .article(Self.article("alpha"))), ("beta", .article(Self.article("beta")))])
+    harness.client.stub(where: { $0.url?.host()?.hasSuffix("wikipedia.org") == true }, .hang)
+    let task = Task { try await harness.search() }
+    for _ in 0..<5_000 where harness.extractor.finished < 2 { try await Task.sleep(for: .milliseconds(1)) }
+    XCTAssertEqual(harness.extractor.finished, 2, "Both pages were read while Wikipedia hadn't answered")
+    XCTAssertEqual(harness.client.cancellations, 0, "Read before Wikipedia's time ran out, not after")
+    task.cancel()
+    _ = try? await task.value
+  }
+
+  func testStopCancelsTheWikipediaLookup() async throws {
+    let harness = Harness([("alpha", .article(Self.article("alpha")))])
+    harness.client.stub(where: { $0.url?.host()?.hasSuffix("wikipedia.org") == true || $0.url?.host == Self.host("alpha") }, .hang)
+    let task = Task { try await harness.search() }
+    for _ in 0..<5_000 where harness.client.requests.count < 2 { try await Task.sleep(for: .milliseconds(1)) }
+    task.cancel()
+    for _ in 0..<1_000 where harness.client.cancellations < 2 { try await Task.sleep(for: .milliseconds(1)) }
+    XCTAssertEqual(harness.client.cancellations, 2, "The page and Wikipedia both stop")
+    _ = try? await task.value
+  }
+
+  /// Three good pages are enough once no other passes for a while: one slow site can't hold the
+  /// search for the whole window.
+  func testASlowPageIsLeftBehindOnceThreePass() async throws {
+    let names = ["s1", "s2", "s3"]
+    let harness = Harness((names + ["slow"]).map { ($0, .article(Self.article($0))) })
+    harness.client.stub(where: { $0.url?.host == Self.host("slow") }, .hang)
+    let task = Task { try await harness.search() }
+    // The third page to pass starts the settling timer.
+    await harness.clock.waitForSleep(of: OnDeviceSearchTiming.settleTime)
+    harness.clock.advance(by: OnDeviceSearchTiming.settleTime)
+    // Without the rule the search waits for the window's end, which never comes on this clock.
+    for _ in 0..<3_000 where harness.client.cancellations < 1 { try await Task.sleep(for: .milliseconds(1)) }
+    guard harness.client.cancellations == 1 else {
+      task.cancel()
+      return XCTFail("The slow page still holds the search")
+    }
+    let results = try await task.value
+    XCTAssertEqual(Set(self.names(results)), Set(names))
+    XCTAssertEqual(harness.client.cancellations, 1)
+    XCTAssertEqual(harness.clock.now.offset, OnDeviceSearchTiming.settleTime, "Well before the window's end")
   }
 
   func testNothingUsableIsNoResults() async {
@@ -492,11 +553,13 @@ final class OnDeviceSearchTests: XCTestCase {
     let harness = Harness(names.map { ($0, .article(Self.article($0))) })
     harness.stubWikipedia(title: "Solar panel", text: "Solar panel cost has fallen.")
     _ = try await harness.search()
-    guard case .sourcesDiscovered(let sources)? = harness.activity.values.first else {
-      return XCTFail("Expected discovered sources first")
+    let reported = harness.activity.values.compactMap { event -> [WebSearchSource]? in
+      if case .sourcesDiscovered(let sources) = event { return sources }
+      return nil
     }
-    XCTAssertEqual(sources.map(\.url), names.prefix(OnDeviceSearchTiming.readLimit).map(Self.url)
-                   + [URL(string: "https://en.wikipedia.org/wiki/Solar_panel")!])
+    XCTAssertEqual(reported.first?.map(\.url), names.prefix(OnDeviceSearchTiming.readLimit).map(Self.url),
+                   "The pages first, without waiting for Wikipedia")
+    XCTAssertEqual(reported.dropFirst().first?.map(\.url), [URL(string: "https://en.wikipedia.org/wiki/Solar_panel")!])
   }
 }
 

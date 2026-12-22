@@ -61,6 +61,16 @@ final class SearchAssistTests: XCTestCase {
     XCTAssertEqual(SearchQueryRewrite.keywords("how to tie a tie"), "how to tie tie")
     XCTAssertEqual(SearchQueryRewrite.keywords("Will it rain tomorrow?"), "rain tomorrow", "Not a name before a lowercase word")
     XCTAssertEqual(SearchQueryRewrite.keywords("Can I renew my passport online?"), "renew passport online")
+    // "us", "it" and "may" are often the subject, in lowercase too.
+    XCTAssertEqual(SearchQueryRewrite.keywords("who is the us president"), "us president")
+    XCTAssertTrue(SearchQueryRewrite.keywords("how many people live in the us").hasSuffix("us"))
+    XCTAssertEqual(SearchQueryRewrite.keywords("IT jobs in Austin"), "IT jobs in Austin")
+    XCTAssertEqual(SearchQueryRewrite.keywords("what is the us inflation rate"), "us inflation rate")
+    XCTAssertEqual(SearchQueryRewrite.keywords("best it certifications for beginners"), "best it certifications for beginners")
+    XCTAssertEqual(SearchQueryRewrite.keywords("what happened in may 2026"), "happened in may 2026")
+    XCTAssertEqual(SearchQueryRewrite.keywords("tell us about the eiffel tower"), "eiffel tower")
+    XCTAssertEqual(SearchQueryRewrite.keywords("Tell US voters what changed"), "US voters changed")
+    XCTAssertEqual(SearchQueryRewrite.keywords("may i renew my passport online"), "renew passport online")
   }
 
   // MARK: The check
@@ -79,6 +89,15 @@ final class SearchAssistTests: XCTestCase {
     XCTAssertEqual(SearchSufficiencyCheck.parse("no: python 3.12 node.js"), .missing("python 3.12 node.js"),
                    "Version numbers and names aren't domains")
     XCTAssertNil(SearchQueryRewrite.parse("query: nobel winner nobelprize.org"), "The rewrite rejects domains too")
+    // A name from the question itself isn't an address the model made up.
+    XCTAssertEqual(SearchQueryRewrite.parse("query: asp.net core latest version", question: "What's the newest ASP.NET?")?.queries,
+                   ["asp.net core latest version"])
+    XCTAssertEqual(SearchQueryRewrite.parse("query: booking.com outage\nentity: Booking.com", question: "is booking.com down?")?.entity,
+                   "Booking.com")
+    XCTAssertNil(SearchQueryRewrite.parse("query: nobel nobelprize.org", question: "is booking.com down?"))
+    XCTAssertNil(SearchQueryRewrite.parse("query: https://booking.com", question: "is booking.com down?"))
+    XCTAssertEqual(SearchSufficiencyCheck.parse("no: booking.com status", question: "is booking.com down?"),
+                   .missing("booking.com status"))
   }
 
   func testCheckPromptCapsThePassages() {
@@ -268,6 +287,57 @@ final class SearchAssistTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertFalse(harness.client.requests.contains { ["news.google.com", "www.wikidata.org"].contains($0.url?.host) })
     XCTAssertTrue(engine.queries.isEmpty)
+  }
+
+  /// Facts that hang cost only the grace, not their own whole time limit.
+  func testHangingWikidataDelaysOnlyByTheGrace() async throws {
+    let harness = harness()
+    harness.client.stub(where: { $0.url?.host == "www.wikidata.org" }, .hang)
+    let provider = provider(harness, engine: ScriptedEngine(["rust newest release": ["alpha", "beta"]]))
+    let request = request("which rust release is the newest?")
+    let assistant = ScriptedAssistant(["query: rust newest release\nentity: Rust", "yes"])
+    let search = Task { try await provider.search(request, assistant: assistant, onActivity: { _ in }) }
+    for _ in 0..<5_000 where harness.extractor.finished < 2 { try await Task.sleep(for: .milliseconds(1)) }
+    // The grace starts once the pages are in.
+    await harness.clock.waitForSleep(of: OnDeviceSearchTiming.factsGrace)
+    harness.clock.advance(by: OnDeviceSearchTiming.factsGrace)
+    guard await endsPromptly(search) else {
+      search.cancel()
+      return XCTFail("The facts still hold the search")
+    }
+    let results = try await search.value
+    XCTAssertFalse(results.contains { $0.kind == .facts })
+    XCTAssertEqual(results.count, 2)
+    XCTAssertEqual(harness.client.cancellations, 1, "The late lookup is cancelled")
+  }
+
+  /// With no page to read, the facts are worth their whole time even beside Wikipedia's article.
+  func testFactsAreWaitedForWhenNoPageWasRead() async throws {
+    let harness = harness()
+    harness.stubWikipedia(title: "Rust (programming language)", text: "Rust is a programming language.", query: "rust newest release")
+    harness.client.stub(where: { $0.url?.host == "www.wikidata.org" }, .hang)
+    let provider = provider(harness, engine: ScriptedEngine([:]))
+    let request = request("which rust release is the newest?")
+    let assistant = ScriptedAssistant(["query: rust newest release\nentity: Rust", "yes"])
+    let search = Task { try await provider.search(request, assistant: assistant, onActivity: { _ in }) }
+    for _ in 0..<5_000 where harness.client.requests.count < 2 { try await Task.sleep(for: .milliseconds(1)) }
+    try await Task.sleep(for: .milliseconds(200))
+    harness.clock.advance(by: OnDeviceSearchTiming.factsGrace)
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(harness.client.cancellations, 0, "Still waiting after the grace")
+    search.cancel()
+    _ = try? await search.value
+  }
+
+  /// Wikidata is asked about Wikipedia's article only when the article is about the question.
+  func testAnUnrelatedWikipediaArticleIsNotLookedUpInWikidata() async throws {
+    for (title, asked) in [("Tennis", false), ("Rust (programming language)", true)] {
+      let harness = harness()
+      harness.stubWikipedia(title: title, text: "\(title) in short.", query: "rust newest release")
+      _ = try await provider(harness, engine: ScriptedEngine(["rust newest release": ["alpha", "beta"]]))
+        .search(request("rust newest release", typed: false), assistant: nil, onActivity: { _ in })
+      XCTAssertEqual(harness.client.requests.contains { $0.url?.host == "www.wikidata.org" }, asked, title)
+    }
   }
 
   // MARK: Blocked sites in the new lanes (D125)
