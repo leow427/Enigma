@@ -1543,7 +1543,7 @@ final class LocalChatViewModel: ObservableObject {
     func merged(_ existing: [WeatherCardModel]?) -> [WeatherCardModel] {
       var all = existing ?? []
       for card in cards {
-        if let index = all.firstIndex(where: { $0.place == card.place }) { all[index] = card } else { all.append(card) }
+        if let index = all.firstIndex(where: { $0.id == card.id }) { all[index] = card } else { all.append(card) }
       }
       return all
     }
@@ -2733,15 +2733,23 @@ final class LocalChatViewModel: ObservableObject {
     // Only the typed question itself is rewritten; a query a model wrote goes as written (D107).
     request.isTypedQuestion = writtenQuery == nil && toolRecency == nil && !refined
     // A declined share-location card keeps web_search from the location too (D89).
-    if decision.needsCurrentLocation, !skipsLocation, let locationProvider {
-      let location = try await locationProvider.currentLocation()
-      try Task.checkCancellation()
-      guard activeRequest?.id == requestID else { throw CancellationError() }
-      // The model gets the exact location, local or cloud; the search sites only the city (owner, 2026-10-31).
-      requestLocationContext = location.modelContext
-      request.city = location.searchCity
-      request.coordinate = location.coordinate
-      request.distanceOrigin = location.exactCoordinate
+    // Nor does a query a model wrote ask for it without "near me": get_weather answers the weather here.
+    let needsLocation = decision.needsCurrentLocation
+      && (toolRecency == nil || LocationIntent.hasNearbyCue(normalized: WebSearchPolicy.questionText(typedQuestion)))
+    if needsLocation, !skipsLocation, let locationProvider {
+      do {
+        let location = try await locationProvider.currentLocation()
+        try Task.checkCancellation()
+        guard activeRequest?.id == requestID else { throw CancellationError() }
+        // The model gets the exact location, local or cloud; the search sites only the city (owner, 2026-10-31).
+        requestLocationContext = location.modelContext
+        request.city = location.searchCity
+        request.coordinate = location.coordinate
+        request.distanceOrigin = location.exactCoordinate
+      } catch is LocationError where toolRecency != nil {
+        // Location is off or not found: the model's own search still runs, without a city.
+        try Task.checkCancellation()
+      }
     }
     // Only the embedded text engine's models: a vision model on this path gets the code-only
     // clean-up and no check (D120, D124).
