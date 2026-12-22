@@ -339,7 +339,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
   on its way, though it's written only once that question lands.
 - **Coming back.** Summoning Enigma after more than **5 minutes** away opens a
   new chat; within 5 minutes it comes back to the chat you left. Away means
-  hidden (Escape, the show/hide shortcut, or the menu bar's **Privacy Hide**)
+  hidden (Escape, the show/hide shortcut, ⌘H, or the menu bar's **Privacy Hide**)
   and not used: a request that ended while the window was hidden, finished or
   failed, counts as use, and the 5 minutes run from then. A window left open
   behind other apps is not away, and keeps its chat however long it stays

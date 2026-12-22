@@ -60,10 +60,24 @@ struct GoogleNewsSearch: Sendable {
   }()
 
   func search(_ query: String, region: SearchRegion, using client: any SearchHTTPClient) async -> [NewsHeadline]? {
-    guard let response = try? await client.send(Self.request(query: query, region: region),
-                                                maximumBytes: Self.maximumBytes),
-          response.statusCode == 200 else { return nil }
-    return Self.parse(response.body)
+    var request = Self.request(query: query, region: region)
+    guard var response = try? await client.send(request, maximumBytes: Self.maximumBytes) else { return nil }
+    // Outside a few regions Google answers with the region's own address for the same feed.
+    if (300..<400).contains(response.statusCode), let feed = Self.redirectedFeed(response, from: request.url) {
+      request.url = feed
+      guard let second = try? await client.send(request, maximumBytes: Self.maximumBytes) else { return nil }
+      response = second
+    }
+    return response.statusCode == 200 ? Self.parse(response.body) : nil
+  }
+
+  /// Where a redirect leads, only if that's still Google News's search feed over https.
+  private static func redirectedFeed(_ response: SearchHTTPResponse, from url: URL?) -> URL? {
+    guard let location = response.headers["location"], let next = URL(string: location, relativeTo: url)?.absoluteURL,
+          next.scheme?.lowercased() == "https", next.host()?.lowercased() == "news.google.com",
+          next.port == nil || next.port == 443, next.user() == nil, next.password() == nil,
+          next.path() == "/rss/search" else { return nil }
+    return next
   }
 
   /// Items newest first, at most `maximumHeadlines`. nil when the feed doesn't parse.

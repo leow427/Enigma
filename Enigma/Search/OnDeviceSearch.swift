@@ -136,7 +136,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     }
     // The reader asks the same lists, loaded with the user's blocked sites at each search.
     let blockedCheck = BlockedCheck()
-    let reader = PageReader(client: client, networkGuard: NetworkGuard(), isBlocked: { blockedCheck.isBlocked($0) })
+    let reader = PageReader(client: client, networkGuard: NetworkGuard(isProxied: NetworkGuard.usesSystemProxy),
+                            isBlocked: { blockedCheck.isBlocked($0) })
     return OnDeviceSearchProvider(sites: sites, reader: reader, extractor: ArticleExtractor.shared, quality: {
       let current = try await quality()
       blockedCheck.set(current)
@@ -229,7 +230,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     } catch {
       webResults = .failure(error)
     }
-    let mapResults = (await found ?? []).map { MapKitPlaceSearch.measured($0, from: request.distanceOrigin) }
+    let mapResults = MapKitPlaceSearch.nearest(await found ?? [], from: request.distanceOrigin)
     try Task.checkCancellation()
     guard !mapResults.isEmpty else { return try webResults.get() }
     let excerpt = PlaceSearch.excerpt(mapResults, query: mapQuery, units: units())

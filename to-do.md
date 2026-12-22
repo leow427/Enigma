@@ -515,11 +515,11 @@ click-outside-to-close layer.
 > 128 levels and still fails closed, the focused element gets up to 2.5 s (a
 > ready app doesn't wait; an app that never answered waits only 300 ms next
 > time), and the selection is also read through text markers on the focused
-> element and its web area. Releasing ⇧⌥ after ⇧⌥Space no longer cancels the
+> element and its web area. Releasing ⇧⌥ after ⌥⇧Space no longer cancels the
 > wait. Electron apps weren't added to the ⌘C fallback. A failed capture names
 > the app, or says it didn't answer in time. On 2026-10-23 a signed build with
 > these fixes attached the selection in Claude (message box and reply), Slack
-> (cold, double Option), Discord (⇧⌥Space) and Safari (page text), with the
+> (cold, double Option), Discord (⌥⇧Space) and Safari (page text), with the
 > first capture in a cold app still taking about 2 s; the other apps' results
 > come from the probe. To remove that delay, Enigma now turns on an app's
 > accessibility support when it comes to the front (and on the first tap of the
@@ -750,8 +750,8 @@ same path.
 
 > **Solved:** The tour's history step says ⌃⌘S. The Accessibility row, the
 > chat's Accessibility card and Settings → Selection name the chosen key
-> and the ⇧⌥Space backup ("when you double-tap Command or press ⇧⌥Space")
-> through `SelectionShortcutPhrase`, or only ⇧⌥Space while the double tap is
+> and the ⌥⇧Space backup ("when you double-tap Command or press ⌥⇧Space")
+> through `SelectionShortcutPhrase`, or only ⌥⇧Space while the double tap is
 > turned off. The stale comments now say ⌘O and ⌃⌘S, and the test is
 > `testCommandOOpensThePanelsChatInTheWindowBeforeTheFirstAnswer`.
 
@@ -2633,16 +2633,16 @@ group, after General.
 Mostly done in F14: **Settings → Shortcuts** changes every shortcut (keys,
 modifiers together, or a double tap), refuses Enigma clashes, warns on a short
 list of macOS ones, says when a global shortcut can't be registered, and
-Restore Defaults; Help lists your shortcuts. Left: read system shortcuts with
-`CopySymbolicHotKeys()` instead of the fixed list, and make the compact panel's
-and composer's hint labels read the store.
+Restore Defaults; Help lists your shortcuts, and every hint label follows them.
+Left: read system shortcuts with `CopySymbolicHotKeys()` instead of the fixed
+list.
 
 - Let people change Enigma's shortcuts: show/hide (⌥⌃), the selection
-  shortcut (double-tap Option/Command/Shift, backup ⇧⌥Space) and the in-app
+  shortcut (double-tap Option/Command/Shift, backup ⌥⇧Space) and the in-app
   ones (⌘N, ⌘K, ⌘., ⇧⌘A, ⌃Tab, ⌃⌘S, ⌘O). Keep ⌘, (Settings) and Esc (hide)
   fixed.
 - They work three ways today: ⌥⌃ and the selection double-tap are `NSEvent`
-  monitors (`PanelShortcutChord`, `SelectionShortcut.swift`), ⇧⌥Space is one
+  monitors (`PanelShortcutChord`, `SelectionShortcut.swift`), ⌥⇧Space is one
   hard-coded Carbon hot key (`GlobalHotKeyMonitor`), and in-app keys are
   matched by hand in `PanelShortcut.swift`. Their labels are hard-coded in
   several places (`EnigmaMainWindowLogic.swift`, `EnigmaCompactPanelLogic.swift`,
@@ -2652,7 +2652,7 @@ and composer's hint labels read the store.
   Control). Read system shortcuts with Carbon's `CopySymbolicHotKeys()`
   rather than parsing the `com.apple.symbolichotkeys` preferences. Neither
   lists Dictation's press-twice shortcuts or other modifier-only gestures, so
-  keep a short fixed list for those (like `selectionKeyNote`). Other apps'
+  keep a short fixed list for those. Other apps'
   global shortcuts cannot be listed reliably, so the warning should say it only
   checks Enigma and macOS.
 - Offer "Restore defaults". Put the section in Settings (under Advanced, F14)
@@ -2669,8 +2669,7 @@ and composer's hint labels read the store.
   (`accept` in `SlashCommandComposer.swift`), so nothing downstream sees a new
   command.
 - Names are letters only (commands are matched as `/[A-Za-z]*`) and must not
-  clash with any built-in command, including hidden ones (`/search` is hidden
-  without an API key, so check `SlashCommand.allCases`).
+  clash with any built-in command (`SlashCommand.allCases`).
 - Optional per-command route (Local / Cloud / Auto), which needs more than text
   expansion.
 

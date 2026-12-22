@@ -20,25 +20,18 @@ enum SelectionModifier: String, CaseIterable, Identifiable {
     guard let modifier = Self.allCases.first(where: { $0.flags == flags }) else { return nil }
     self = modifier
   }
-
-  /// What captures a selection, to follow "when you": the double tap of the chosen key
-  /// while it's on, and the ⇧⌥Space backup, which is always registered.
-  static func shortcutPhrase(modifier: String, isEnabled: Bool) -> String {
-    guard isEnabled else { return "press ⇧⌥Space" }
-    return "double-tap " + (SelectionModifier(rawValue: modifier) ?? .option).title + " or press ⇧⌥Space"
-  }
 }
 
 /// How you ask about a selection, to follow "when you", kept current with Settings → Shortcuts.
 @MainActor @propertyWrapper struct SelectionShortcutPhrase: DynamicProperty {
   @ObservedObject private var store = ShortcutStore.shared
   var wrappedValue: String {
-    if store.selectionSameAsSummon, let summon = store.binding(.summon) { return "press \(summon.display) or ⇧⌥Space" }
-    guard let binding = store.binding(.selection) else { return "press ⇧⌥Space" }
+    if store.selectionSameAsSummon, let summon = store.binding(.summon) { return "press \(summon.display) or ⌥⇧Space" }
+    guard let binding = store.binding(.selection) else { return "press ⌥⇧Space" }
     if binding.kind == .doubleTap, let modifier = SelectionModifier(flags: binding.flags) {
-      return "double-tap \(modifier.title) or press ⇧⌥Space"
+      return "double-tap \(modifier.title) or press ⌥⇧Space"
     }
-    return "press \(binding.display) or ⇧⌥Space"
+    return "press \(binding.display) or ⌥⇧Space"
   }
 }
 
@@ -48,6 +41,11 @@ struct OptionDoubleTap {
   private var pressedAt: TimeInterval?
   private var releasedAt: TimeInterval?
   private var pressedKey: UInt16?
+  /// A count of key presses, clicks and scrolls: a change since the first press means the taps weren't alone.
+  private let inputCounter: () -> UInt32
+  private var startCounter: UInt32 = 0
+
+  init(inputCounter: @escaping () -> UInt32 = { 0 }) { self.inputCounter = inputCounter }
 
   /// What a modifier event meant: nothing yet, a first complete tap (which may become
   /// a double tap), or the double tap itself.
@@ -64,6 +62,8 @@ struct OptionDoubleTap {
     // Caps Lock is a latched state, not a held key, so it never counts as a chord.
     let flags = modifiers.intersection([.option, .command, .control, .shift, .function])
     guard modifier.keyCodes.contains(keyCode), flags.isEmpty || flags == modifier.flags else { reset(); return .none }
+    let counter = inputCounter()
+    if counter != startCounter { reset(); startCounter = counter }
     if flags == modifier.flags {
       guard pressedAt == nil else { reset(); return .none }
       pressedAt = timestamp
@@ -92,7 +92,9 @@ final class SelectionShortcutMonitor {
   private var activationObserver: NSObjectProtocol?
   private var global: Any?
   private var local: Any?
-  private var detector = OptionDoubleTap()
+  private var detector = OptionDoubleTap {
+    SystemInput.count([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel])
+  }
   private let handler: @MainActor () -> Void
   /// The action whose double tap this watches for, as chosen in Settings.
   private let action: ShortcutAction
@@ -118,9 +120,9 @@ final class SelectionShortcutMonitor {
           }
         }
       }
-    let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
-    global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.receive(event) }
-    local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+    // Only modifiers wake Enigma; keys, clicks and scrolls between taps show in the count.
+    global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in self?.receive(event) }
+    local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
       self?.receive(event)
       return event
     }
@@ -143,7 +145,6 @@ final class SelectionShortcutMonitor {
     if detector.modifier != modifier { detector.reset(); detector.modifier = modifier }
     let configured = EnigmaStorage.defaults.double(forKey: Self.intervalKey)
     detector.interval = configured >= 0.2 && configured <= 0.6 ? configured : 0.35
-    guard event.type == .flagsChanged else { detector.reset(); return }
     switch detector.tap(keyCode: event.keyCode, modifiers: event.modifierFlags, timestamp: event.timestamp) {
     case .double: handler()
     case .first, .none: break

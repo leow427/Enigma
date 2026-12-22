@@ -99,13 +99,11 @@ struct PlaceSearchTool: AgentToolbox {
       return PlacesAndWeatherTools.stopped
     } catch {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
-      return AgentToolResult(text: (error as? PlaceSearchError)?.localizedDescription ?? PlacesAndWeatherTools.noPlaces,
-                             success: false)
+      return AgentToolResult(text: ((error as? PlaceSearchError) ?? .unreachable).localizedDescription, success: false)
     }
     guard !found.isEmpty else { return AgentToolResult(text: PlacesAndWeatherTools.noPlaces, success: false) }
     // Apple Maps searched around the rounded location; the model gets distances from the exact one.
-    let listed = found.prefix(MapKitPlaceSearch.maximumResults)
-      .map { MapKitPlaceSearch.measured($0, from: near?.exactCoordinate) }
+    let listed = MapKitPlaceSearch.nearest(found, from: near?.exactCoordinate)
     // The saved source names the query only: never the area, which a model could fill with the
     // user's city, nor coordinates.
     await onSources([WebSearchSource(title: PlaceSearch.sourceTitle, url: Self.sourceURL(query: query, city: near?.searchCity ?? area))])

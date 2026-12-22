@@ -855,7 +855,7 @@ final class LocalChatViewModel: ObservableObject {
           let request = ChatRequest(sessionID: sessionID, messages: history.map(ConversationContextPrompt.expand), route: route)
           // As the client prepares it.
           self?.show(try CloudContext.prepare(request, fileMode: fileTools.workspace.selection))
-          for try await event in fileCodex.stream(request, fileTools: fileTools) {
+          for try await event in NewestModelProvider.streamFiles(fileCodex, request, fileTools: fileTools) {
             try Task.checkCancellation()
             if case .activity(let update) = event { self?.receiveActivity(update, requestID: active.id) }
             if case .token(let text) = event {
@@ -910,7 +910,8 @@ final class LocalChatViewModel: ObservableObject {
         appleMessages.report("Choose a cloud model in Settings to use Messages in the cloud.")
         return
       }
-      provider = cloudProvider == .chatGPT ? fileCodex : cloudProviders.provider(for: cloudProvider) as? any ToolCallingChatProvider
+      provider = (cloudProvider == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
+        : cloudProviders.provider(for: cloudProvider)) as? any ToolCallingChatProvider
       guard provider != nil else {
         appleMessages.report("\(cloudProvider.displayName) can't use Messages tools. Choose another provider or a local model.")
         return
@@ -1110,7 +1111,8 @@ final class LocalChatViewModel: ObservableObject {
         state = .failed(CloudProviderError.invalidResponse.localizedDescription)
         return
       }
-      provider = providerID == .chatGPT ? fileCodex : cloudProviders.provider(for: providerID) as? any ToolCallingChatProvider
+      provider = (providerID == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
+        : cloudProviders.provider(for: providerID)) as? any ToolCallingChatProvider
       guard provider != nil else {
         state = .failed("\(providerID.displayName) can't use tools. Choose another provider or a local model.")
         return
@@ -2908,9 +2910,9 @@ final class LocalChatViewModel: ObservableObject {
     activityMessageID = nil
     braveSearchRequest = nil
     activity = AssistantActivity(id: request.id)
-    if let nextReplyNotice {
-      activity?.apply(.notice(nextReplyNotice))
-      self.nextReplyNotice = nil
+    if let notice = nextReplyNotice ?? CloudPreferencesStore().takeMoveNotice(for: request.route) {
+      activity?.apply(.notice(notice))
+      nextReplyNotice = nil
     }
     return request
   }

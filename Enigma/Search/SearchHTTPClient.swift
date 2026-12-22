@@ -51,83 +51,108 @@ final class URLSessionSearchHTTPClient: SearchHTTPClient {
     return last.isProxy ? nil : last.address
   }
 
-  /// How long to wait, after the body, for the connection's metrics (the remote address).
-  static let metricsWait: Duration = .milliseconds(250)
+  /// Text, JSON and XML, or no type at all. Nothing in search reads anything else.
+  static func isReadable(_ contentType: String?) -> Bool {
+    guard let type = contentType?.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased(),
+          !type.isEmpty else { return true }
+    return type.hasPrefix("text/") || type.contains("json") || type.contains("xml")
+  }
 
   func send(_ request: URLRequest, maximumBytes: Int) async throws -> SearchHTTPResponse {
-    let metrics = RemoteAddressCollector()
-    let (bytes, response) = try await session.bytes(for: request, delegate: metrics)
-    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-    var body = Data()
-    body.reserveCapacity(min(max(Int(http.expectedContentLength), 0), maximumBytes))
-    var truncated = false
-    for try await byte in bytes {
-      if body.count >= maximumBytes {
-        truncated = true
-        break
+    let transfer = Transfer(maximumBytes: maximumBytes)
+    let task = session.dataTask(with: request)
+    task.delegate = transfer
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        transfer.start(continuation)
+        task.resume()
       }
-      body.append(byte)
+    } onCancel: {
+      task.cancel()
     }
-    if truncated { bytes.task.cancel() }
-    var headers: [String: String] = [:]
-    for (name, value) in http.allHeaderFields {
-      if let name = name as? String { headers[name.lowercased()] = "\(value)" }
-    }
-    let remoteAddress = await metrics.remoteAddress(within: Self.metricsWait)
-    return SearchHTTPResponse(url: http.url ?? request.url ?? URL(string: "about:blank")!,
-                              statusCode: http.statusCode, headers: headers, body: body, truncated: truncated,
-                              remoteAddress: remoteAddress)
   }
 }
 
-/// A per-task delegate that reads the address the connection reached from the task's metrics,
-/// and refuses redirects like the session's own delegate. Through a proxy the address is the
-/// proxy's, so it reports none.
-private final class RemoteAddressCollector: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-  private let lock = NSLock()
-  private var collected = false
+/// One request: refuses redirects like the session's own delegate, and stops at the headers when
+/// the body won't be read (an error, a redirect, an image) and at the byte limit otherwise.
+private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private let maximumBytes: Int
+  // URLSession calls one at a time, on its delegate queue.
+  private var response: HTTPURLResponse?
+  private var body = Data()
+  private var truncated = false
+  /// The rest was turned away here, so the cancellation that follows isn't an error.
+  private var stopped = false
   private var address: String?
-  private var waiter: CheckedContinuation<String?, Never>?
+
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<SearchHTTPResponse, any Error>?
+  private var result: Result<SearchHTTPResponse, any Error>?
+
+  init(maximumBytes: Int) { self.maximumBytes = maximumBytes }
+
+  func start(_ continuation: CheckedContinuation<SearchHTTPResponse, any Error>) {
+    let early = lock.withLock {
+      if result == nil { self.continuation = continuation }
+      return result
+    }
+    if let early { continuation.resume(with: early) }
+  }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                  newRequest request: URLRequest) async -> URLRequest? {
-    nil
+                  newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+    completionHandler(nil)
   }
 
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                  completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+    self.response = response as? HTTPURLResponse
+    guard let http = self.response, (200..<300).contains(http.statusCode),
+          URLSessionSearchHTTPClient.isReadable(http.value(forHTTPHeaderField: "Content-Type")) else {
+      stopped = self.response != nil
+      return completionHandler(.cancel)
+    }
+    body.reserveCapacity(min(max(Int(clamping: http.expectedContentLength), 0), maximumBytes))
+    completionHandler(.allow)
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard !stopped else { return }
+    let room = maximumBytes - body.count
+    body.append(data.prefix(room))
+    guard data.count > room else { return }
+    truncated = true
+    stopped = true
+    dataTask.cancel()
+  }
+
+  /// Arrives before the task completes.
   func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-    let reached = URLSessionSearchHTTPClient.reachedAddress(
+    address = URLSessionSearchHTTPClient.reachedAddress(
       metrics.transactionMetrics.map { (isProxy: $0.isProxyConnection, address: $0.remoteAddress) })
-    let waiting: CheckedContinuation<String?, Never>? = lock.withLock {
-      guard !collected else { return nil }
-      collected = true
-      address = reached
-      defer { waiter = nil }
-      return waiter
-    }
-    waiting?.resume(returning: reached)
   }
 
-  /// The address, or nil if the metrics don't arrive within `limit`.
-  func remoteAddress(within limit: Duration) async -> String? {
-    await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
-      let ready: String?? = lock.withLock {
-        if collected { return .some(address) }
-        waiter = continuation
-        return nil
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    let outcome: Result<SearchHTTPResponse, any Error>
+    if let error, !stopped {
+      outcome = .failure(error)
+    } else if let response {
+      var headers: [String: String] = [:]
+      for (name, value) in response.allHeaderFields {
+        if let name = name as? String { headers[name.lowercased()] = "\(value)" }
       }
-      if let ready { return continuation.resume(returning: ready) }
-      let seconds = Double(limit.components.seconds) + Double(limit.components.attoseconds) / 1e18
-      DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
-        guard let self else { return }
-        let late: CheckedContinuation<String?, Never>? = self.lock.withLock {
-          guard !self.collected else { return nil }
-          self.collected = true
-          defer { self.waiter = nil }
-          return self.waiter
-        }
-        late?.resume(returning: nil)
-      }
+      outcome = .success(SearchHTTPResponse(url: response.url ?? task.originalRequest?.url ?? URL(string: "about:blank")!,
+                                            statusCode: response.statusCode, headers: headers, body: body,
+                                            truncated: truncated, remoteAddress: address))
+    } else {
+      outcome = .failure(error ?? URLError(.badServerResponse))
     }
+    let waiting = lock.withLock {
+      result = outcome
+      defer { continuation = nil }
+      return continuation
+    }
+    waiting?.resume(with: outcome)
   }
 }
 

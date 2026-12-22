@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class LocalModelAdvisor: ObservableObject {
   static let shared = LocalModelAdvisor(measureBandwidth: { LocalBandwidthProbe.measure() })
+  nonisolated static let onboardingDismissedKey = "localModelOnboardingDismissed"
 
   @Published private(set) var hardware: LocalHardwareProfile?
   @Published private(set) var manifest = LocalModelManifest.bundled
@@ -49,7 +50,7 @@ final class LocalModelAdvisor: ObservableObject {
     guard !initialized else { return }
     initialized = true
     await detectHardware()
-    if presentOnboarding && installedModels.isEmpty && !defaults.bool(forKey: "localModelOnboardingDismissed") {
+    if presentOnboarding && installedModels.isEmpty && !defaults.bool(forKey: Self.onboardingDismissedKey) {
       isOnboardingPresented = true
     }
     await refreshCatalog()
@@ -157,7 +158,7 @@ final class LocalModelAdvisor: ObservableObject {
   }
 
   func dismissOnboarding() {
-    defaults.set(true, forKey: "localModelOnboardingDismissed")
+    defaults.set(true, forKey: Self.onboardingDismissedKey)
     isOnboardingPresented = false
   }
 

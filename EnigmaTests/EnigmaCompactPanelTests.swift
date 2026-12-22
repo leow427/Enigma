@@ -33,18 +33,13 @@ final class EnigmaCompactPanelTests: XCTestCase {
   /// Every hint names a shortcut the panel handles today.
   @MainActor
   func testHintsNameOnlyShortcutsThatWork() {
-    XCTAssertEqual(CompactPanelHints.hints(isResponding: false).map(\.text), ["/ commands", "⌘O open in window", "esc close"])
-    XCTAssertEqual(CompactPanelHints.hints(isResponding: true).map(\.text), ["⌘. stop", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: false, stop: "⌘.", open: "⌘O").map(\.text), ["/ commands", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: true, stop: "⌘.", open: "⌘O").map(\.text), ["⌘. stop", "⌘O open in window", "esc close"])
+    XCTAssertEqual(CompactPanelHints.hints(isResponding: true, stop: nil, open: nil).map(\.text), ["esc close"], "No shortcut, no hint")
     // Key glyphs are drawn in the system font, as the welcome's command lines draw them.
     XCTAssertEqual(EnigmaCommandLine.runs("⌘O open in window").map(\.text), ["⌘", "O open in window"])
     XCTAssertEqual(EnigmaCommandLine.runs("⌘O open in window").map(\.isSymbol), [true, false])
     XCTAssertEqual(EnigmaCommandLine.runs("⌘. stop").map(\.isSymbol), [true, false])
-    let panelKeys = Set(KeyboardShortcutsHelp.panel.map(\.keys))
-    XCTAssertTrue(panelKeys.contains("Esc"))
-    XCTAssertTrue(panelKeys.contains("⌘ O"), "⌘O opens the panel's chat in the window")
-    XCTAssertTrue(panelKeys.contains("⌘ ."))
-    XCTAssertEqual(PanelShortcut.resolve(characters: ".", modifiers: .command), .stopStreaming)
-    XCTAssertEqual(PanelShortcut.resolve(characters: "o", modifiers: .command), .openInWindow)
     XCTAssertFalse(SlashCommand.available().isEmpty, "/ opens the commands")
   }
 

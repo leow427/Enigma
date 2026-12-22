@@ -192,24 +192,6 @@ final class EnigmaWelcomeTests: XCTestCase {
   }
 
   @MainActor
-  func testSelectionShortcutLineFollowsTheSetting() {
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "option", isEnabled: true), "⌥⌥")
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "command", isEnabled: true), "⌘⌘")
-    XCTAssertEqual(WelcomeSetup.selectionShortcut(modifier: "nonsense", isEnabled: true), "⌥⌥")
-    XCTAssertNil(WelcomeSetup.selectionShortcut(modifier: "option", isEnabled: false))
-  }
-
-  @MainActor
-  func testSelectionTextsNameTheChosenKey() {
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "option", isEnabled: true), "double-tap Option or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "command", isEnabled: true), "double-tap Command or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "shift", isEnabled: true), "double-tap Shift or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "nonsense", isEnabled: true), "double-tap Option or press ⇧⌥Space")
-    XCTAssertEqual(SelectionModifier.shortcutPhrase(modifier: "command", isEnabled: false), "press ⇧⌥Space",
-                   "The backup shortcut is always registered")
-  }
-
-  @MainActor
   func testWelcomeRendersEveryStepAtMinimumAndDefaultPanelSizes() async throws {
     let fixture = try await Fixture(test: self)
     fixture.setup.replay()
