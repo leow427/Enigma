@@ -453,6 +453,10 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertTrue(LocalModelSelector.assess(model, hardware: mac, installed: true).fit.canRun)
     mac.availableDiskBytes += 1
     XCTAssertTrue(LocalModelSelector.assess(model, hardware: mac).fit.canRun)
+    // What an earlier attempt left has used its share already.
+    mac.availableDiskBytes -= 1_000
+    XCTAssertEqual(LocalModelSelector.assess(model, hardware: mac, keptBytes: 999).fit, .disk)
+    XCTAssertTrue(LocalModelSelector.assess(model, hardware: mac, keptBytes: 1_000).fit.canRun)
   }
 
   func testCompatibilityRejectsUnsupportedArchitectureTemplateQuantizationContextAndBuild() throws {
