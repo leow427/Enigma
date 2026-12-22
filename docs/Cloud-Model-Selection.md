@@ -262,6 +262,15 @@ The API clients stream over server-sent events: OpenAI uses
 Anthropic), `v1beta/models` (Gemini), Codex's `model/list` (hidden models
 excluded) and Claude Code's sign-in status (the four aliases are fixed).
 
+Each API has one stream assembler, used with and without tools
+(`CloudToolLoop.streamStep`). It also records why the model stopped
+(`CloudToolLoop.EarlyEnd`). When that was the length limit, a refusal or anything
+else but a normal end, the text that arrived stays, with "This reply reached its
+length limit." or "Anthropic stopped this reply." beside it; without any text the
+request fails and says why. Tool calls from such a turn never run, since their
+arguments may be cut off too. A stream that stops before the provider ends it is a
+dropped connection, and the reply says it ended before it was complete.
+
 `CloudModelCatalog` caches each provider's raw list for 24 hours. Every read
 reapplies the current compatibility rules and drops empty, duplicate and
 wrong-provider entries, so a rules change takes effect without a refresh.
@@ -316,7 +325,7 @@ model's, is raised to it. Older messages are trimmed to fit; see [Chat.md](Chat.
 
 | Route | Reviewed model | Unknown model |
 |---|---|---|
-| OpenAI, Anthropic, Gemini APIs | Published context, at least 262,144; reply up to 4,096 tokens; 512 reserved | 262,144-token context; 4,096 reply; 512 reserved |
+| OpenAI, Anthropic, Gemini APIs | Published context, at least 262,144; reply up to 32,000 tokens or the model's own maximum, with 4,096 set aside for it; 512 reserved | 262,144-token context; 4,096 reply; 512 reserved |
 | ChatGPT via Codex | Published context and maximum output; 3,840 reserved. A Codex-listed model without a reviewed entry: 262,144 context; 32,000 output; 3,840 reserved | 262,144 context; 16,384 reply; 3,840 reserved |
 | Claude via Claude Code | 262,144 context; 32,000 output; 1,280 reserved | 262,144 context; 8,192 reply; 1,280 reserved |
 
@@ -404,6 +413,8 @@ or paid request:
   `CloudToolStreamingTests.swift`: each provider's streamed tool calls (text
   only, one call, several, text between calls, a stream cut mid-call) and its
   forced tool choice.
+- `CloudReplyEndingTests`: every way a reply can end, on each API with and
+  without tools, and the reply limits.
 - `CodexSubscriptionTests` and `ClaudeCodeSubscriptionTests`: the subscription
   routes, sign-in, default models, `inputModalities` parsing and old caches, and
   the exact Codex `turn/start` input and Claude Code standard input with and

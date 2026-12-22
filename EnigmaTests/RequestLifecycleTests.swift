@@ -844,11 +844,18 @@ final class RequestLifecycleTests: XCTestCase {
     }
   }
 
+  /// Each Anthropic text comes in a block of its own, since its blocks are announced once.
+  private var apiBlocks = 0
+
   private func apiToken(_ text: String, provider: CloudProviderID) -> CloudNetworkEvent {
+    let index = apiBlocks
+    apiBlocks += 1
+    let opening = provider == .openAI ? ""
+      : "{\"type\":\"content_block_start\",\"index\":\(index),\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: "
     let payload = provider == .openAI
       ? "{\"type\":\"response.output_text.delta\",\"delta\":\"\(text)\"}"
-      : "{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"\(text)\"}}"
-    return .data(Data("data: \(payload)\n\n".utf8))
+      : "{\"type\":\"content_block_delta\",\"index\":\(index),\"delta\":{\"type\":\"text_delta\",\"text\":\"\(text)\"}}"
+    return .data(Data("data: \(opening)\(payload)\n\n".utf8))
   }
 
   // MARK: Regenerate (F3)

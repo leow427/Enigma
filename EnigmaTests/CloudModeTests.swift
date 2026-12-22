@@ -51,7 +51,7 @@ final class CloudModeTests: XCTestCase {
     let transport = MockCloudTransport(streamHandler: { _ in
       AsyncThrowingStream { continuation in
         continuation.yield(.response(statusCode: 200))
-        continuation.yield(.data(Data("event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".utf8)))
+        continuation.yield(.data(Data("event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".utf8)))
         continuation.finish()
       }
     })

@@ -768,9 +768,14 @@ for Claude Code 2.1.312. Each reserve is that figure rounded up to the next
 
 | Provider | Context window | Output reserve | Protocol reserve | Input cap |
 |---|---:|---:|---:|---:|
-| OpenAI, Anthropic, Gemini | Reviewed model's published limit, at least 262,144; 262,144 otherwise | 4,096 (lower if the model's maximum is lower), sent as the max-output parameter | 512 | 65,536 |
+| OpenAI, Anthropic, Gemini | Reviewed model's published limit, at least 262,144; 262,144 otherwise | 4,096 (lower if the model's maximum is lower) | 512 | 65,536 |
 | ChatGPT via Codex | 1,050,000 for the reviewed GPT-5.6 models; 262,144 otherwise | 128,000; 16,384 otherwise | 3,840 | 65,536 |
 | Claude via Claude Code | 262,144 | 32,000; 8,192 otherwise | 1,280 | 65,536 |
+
+The API reserve only decides how much of the chat fits. The limit those requests
+send is larger (`ModelContextPolicy.replyLimit`): 32,000 tokens, thinking
+included, or a reviewed model's own maximum if that is lower, and 4,096 for other
+models (owner, 2026-12-21).
 
 Every cloud model is assumed to have a window of at least 262,144 tokens
 (owner, 2026-11-03; `ModelContextPolicy.cloudMinimumContextWindow`): a smaller

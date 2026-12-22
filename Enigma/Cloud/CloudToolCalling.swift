@@ -18,6 +18,37 @@ enum CloudToolLoop {
   struct Turn: Sendable, Equatable {
     var text: String
     var calls: [Call]
+    /// Set when the provider stopped the model before it was done. Such a turn runs no calls.
+    var earlyEnd: EarlyEnd?
+  }
+
+  /// Why a turn that arrived whole isn't a whole answer.
+  struct EarlyEnd: Sendable, Equatable {
+    enum Reason: Sendable, Equatable { case length, refused, other(String) }
+    let provider: CloudProviderID
+    let reason: Reason
+
+    /// Shown with the text that did arrive.
+    var notice: String {
+      reason == .length ? "This reply reached its length limit." : "\(provider.displayName) stopped this reply."
+    }
+    /// The error of a reply without any.
+    var message: String {
+      switch reason {
+      case .length: "\(provider.displayName) reached its reply limit before answering."
+      case .refused: "\(provider.displayName) declined to answer this."
+      case .other(let reason): "\(provider.displayName) stopped before answering: \(reason)."
+      }
+    }
+  }
+
+  /// Ends a reply with its last turn: cut-off text stays, with a notice saying so.
+  private static func end(_ turn: Turn, showedText: Bool, emit: (ChatEvent) -> Void) throws {
+    if let early = turn.earlyEnd {
+      guard showedText else { throw CloudProviderError.providerMessage(early.message) }
+      emit(.activity(.cutOff(early.notice)))
+    }
+    emit(.completed)
   }
 
   static let maximumSteps = 12
@@ -63,9 +94,9 @@ enum CloudToolLoop {
       }
       emittedText = emittedText || text.started
       try Task.checkCancellation()
-      guard !turn.calls.isEmpty else {
-        emit(.completed)
-        return
+      // Calls of a turn that was cut off may be cut off too, even when they look whole.
+      guard turn.earlyEnd == nil, !turn.calls.isEmpty else {
+        return try end(turn, showedText: emittedText, emit: emit)
       }
       guard offersTools else { throw AgentToolError.stepLimit }
       var results: [(Call, AgentToolResult)] = []
@@ -186,6 +217,19 @@ enum CloudToolLoop {
     return try assembler.finish()
   }
 
+  /// A request without tools: one step whose text is shown as it comes.
+  static func streamReply<Assembler: ToolStreamAssembler>(
+    _ assembler: Assembler, _ events: AsyncThrowingStream<ServerSentEvent, Error>, emit: (ChatEvent) -> Void
+  ) async throws {
+    var assembler = assembler
+    var showedText = false
+    let turn = try await streamStep(&assembler, events) { text in
+      showedText = showedText || !text.allSatisfy(\.isWhitespace)
+      emit(.token(text))
+    }
+    try end(turn, showedText: showedText, emit: emit)
+  }
+
   static func json(_ value: CodexValue) throws -> Any {
     try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: [.fragmentsAllowed])
   }
@@ -256,7 +300,7 @@ extension OpenAIResponsesClient: ToolCallingChatProvider {
         var body: [String: Any] = [
           "model": request.route.modelID, "instructions": CloudToolLoop.systemPrompt(toolbox, offersTools: offersTools),
           "input": input, "tools": tools, "parallel_tool_calls": false, "store": false,
-          "max_output_tokens": prepared.budget.outputTokens, "stream": true,
+          "max_output_tokens": ModelContextPolicy.replyLimit(provider: .openAI, modelID: request.route.modelID), "stream": true,
         ]
         if ThinkCommand.enabled(in: prepared.messages), CloudModelCapabilities.reasons(openAIModel: request.route.modelID) {
           body["reasoning"] = ["effort": "high"]
@@ -287,8 +331,13 @@ extension OpenAIResponsesClient: ToolCallingChatProvider {
     for item in output {
       switch item["type"] as? String {
       case "message":
-        for part in item["content"] as? [[String: Any]] ?? [] where part["type"] as? String == "output_text" {
-          turn.text += part["text"] as? String ?? ""
+        for part in item["content"] as? [[String: Any]] ?? [] {
+          switch part["type"] as? String {
+          case "output_text": turn.text += part["text"] as? String ?? ""
+          // The model's own words for no: an answer like any other.
+          case "refusal": turn.text += part["refusal"] as? String ?? ""
+          default: break
+          }
         }
       case "function_call":
         guard let id = item["call_id"] as? String, let name = item["name"] as? String else { throw CloudProviderError.invalidResponse }
@@ -296,8 +345,14 @@ extension OpenAIResponsesClient: ToolCallingChatProvider {
       default: break
       }
     }
-    if turn.calls.isEmpty, response["status"] as? String == "incomplete", turn.text.isEmpty {
-      throw CloudProviderError.providerMessage("OpenAI stopped before answering.")
+    if response["status"] as? String == "incomplete" {
+      let reason = (response["incomplete_details"] as? [String: Any])?["reason"] as? String
+      let early: CloudToolLoop.EarlyEnd.Reason = switch reason {
+      case "max_output_tokens": .length
+      case "content_filter": .refused
+      default: .other(reason ?? "incomplete")
+      }
+      turn.earlyEnd = .init(provider: .openAI, reason: early)
     }
     return turn
   }
@@ -335,7 +390,8 @@ extension AnthropicMessagesClient: ToolCallingChatProvider {
           }
         }, emit: { continuation.yield($0) }, step: { isFirst, offersTools, onText in
         var body: [String: Any] = [
-          "model": request.route.modelID, "max_tokens": prepared.budget.outputTokens,
+          "model": request.route.modelID,
+          "max_tokens": ModelContextPolicy.replyLimit(provider: .anthropic, modelID: request.route.modelID),
           "system": CloudToolLoop.systemPrompt(toolbox, offersTools: offersTools), "messages": messages, "tools": tools,
           "stream": true,
         ]
@@ -380,6 +436,15 @@ extension AnthropicMessagesClient: ToolCallingChatProvider {
       default: break
       }
     }
+    if let reason = response["stop_reason"] as? String {
+      let early: CloudToolLoop.EarlyEnd.Reason? = switch reason {
+      case "end_turn", "tool_use", "stop_sequence": nil
+      case "max_tokens", "model_context_window_exceeded": .length
+      case "refusal": .refused
+      default: .other(reason)
+      }
+      turn.earlyEnd = early.map { .init(provider: .anthropic, reason: $0) }
+    }
     return turn
   }
 }
@@ -392,15 +457,14 @@ extension GeminiContentClient: ToolCallingChatProvider {
       guard request.route.providerID == CloudProviderID.gemini.rawValue else { throw CloudProviderError.invalidResponse }
       guard let key = try credentialStore.apiKey(for: .gemini), !key.isEmpty else { throw CloudProviderError.missingAPIKey(.gemini) }
       let model = request.route.modelID
-      guard model.range(of: #"^[a-zA-Z0-9._-]+$"#, options: .regularExpression) != nil else { throw CloudProviderError.invalidResponse }
-      let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse")!
+      let url = try Self.streamURL(model: model)
       let prepared = try CloudContext.prepare(request, toolbox: toolbox)
       var contents = try MultimodalSerialization.messages(prepared.messages, image: nil, format: .gemini)
       let declarations = try toolbox.definitions.map { definition -> [String: Any] in
         ["name": definition.name, "description": definition.description,
          "parameters": Self.geminiSchema(try CloudToolLoop.json(definition.schema))]
       }
-      var generationConfig: [String: Any] = ["maxOutputTokens": prepared.budget.outputTokens]
+      var generationConfig: [String: Any] = ["maxOutputTokens": ModelContextPolicy.replyLimit(provider: .gemini, modelID: model)]
       generationConfig["thinkingConfig"] = Self.thinkingConfig(model: model, thinks: ThinkCommand.enabled(in: prepared.messages))
       var searches = CloudToolLoop.SearchResults<(content: Int, part: Int, text: String)>()
       try await CloudToolLoop.run(toolbox: toolbox, budget: prepared.budget, count: { CloudToolLoop.estimatedTokens(contents) },
@@ -458,8 +522,13 @@ extension GeminiContentClient: ToolCallingChatProvider {
           arguments: CloudToolLoop.jsonString(call["args"] ?? [:])))
       }
     }
-    if turn.calls.isEmpty, let reason = candidate["finishReason"] as? String, reason != "STOP" {
-      throw CloudProviderError.providerMessage("Gemini stopped the response: \(reason).")
+    if let reason = candidate["finishReason"] as? String, reason != "STOP" {
+      let early: CloudToolLoop.EarlyEnd.Reason = switch reason {
+      case "MAX_TOKENS": .length
+      case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII": .refused
+      default: .other(reason)
+      }
+      turn.earlyEnd = .init(provider: .gemini, reason: early)
     }
     return (turn, content)
   }

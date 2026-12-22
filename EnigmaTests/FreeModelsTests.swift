@@ -162,6 +162,17 @@ final class FreeModelsTests: XCTestCase {
     XCTAssertEqual(switches.items, [], "Busy isn't a daily limit, so the choice stays")
   }
 
+  /// A reply has one notice, so it says both why the model changed and that the answer was cut off.
+  func testACutOffReplyKeepsTheReasonTheModelChanged() async throws {
+    let fake = ScriptedFreeProvider(["gemini-3.8-flash": .fail(CloudProviderError.requestFailed(statusCode: 503, message: "overloaded")),
+                                     "apple-pcc": .tokenThenCutOff("Half", "This reply reached its length limit.")])
+    let all = try await events(pool(fake, usage: FreeModelUsage()).stream(request("gemini-3.8-flash")))
+    XCTAssertEqual(all.suffix(3), [.token("Half"), .activity(.cutOff("This reply reached its length limit.")), .completed])
+    var activity = AssistantActivity(id: UUID())
+    for case .activity(let event) in all { activity.apply(event) }
+    XCTAssertEqual(activity.notice, "Answered with Apple's cloud model: Gemini 3.8 Flash is busy right now. This reply reached its length limit.")
+  }
+
   func testAModelThatSaysNothingStepsDownAtTheDeadline() async throws {
     let fake = ScriptedFreeProvider(["gemini-3.8-flash": .silent])
     let all = try await events(pool(fake, usage: FreeModelUsage(), firstEventDeadline: .milliseconds(100))
@@ -587,7 +598,7 @@ final class SwitchLog: @unchecked Sendable {
 /// Answers every free model with one token naming it, unless scripted otherwise. Records each call
 /// as "<route provider>:<model>".
 final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
-  enum Script { case fail(Error), tokenThenFail(String, Error), activityThenFail(Error), silent, tokenThenPause(String, Duration), pauseThenToken(Duration, String) }
+  enum Script { case fail(Error), tokenThenCutOff(String, String), tokenThenFail(String, Error), activityThenFail(Error), silent, tokenThenPause(String, Duration), pauseThenToken(Duration, String) }
   private let lock = NSLock()
   private let scripts: [String: Script]
   private var stored: [String] = []
@@ -600,6 +611,9 @@ final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchec
     return AsyncThrowingStream { continuation in
       switch scripts[model] {
       case .fail(let error)?: continuation.finish(throwing: error)
+      case .tokenThenCutOff(let text, let notice)?:
+        continuation.yield(.token(text)); continuation.yield(.activity(.cutOff(notice)))
+        continuation.yield(.completed); continuation.finish()
       case .tokenThenFail(let text, let error)?: continuation.yield(.token(text)); continuation.finish(throwing: error)
       case .activityThenFail(let error)?: continuation.yield(.activity(.phase(.searching))); continuation.finish(throwing: error)
       case .silent?:

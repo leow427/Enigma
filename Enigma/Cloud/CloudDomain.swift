@@ -178,7 +178,7 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
       message.map { "Cloud request failed (\(statusCode)): \($0)" }
         ?? "Cloud request failed with status \(statusCode)."
     case .streamEndedUnexpectedly:
-      "The cloud response ended before it completed."
+      "The reply ended before it was complete."
     case .providerMessage(let message):
       message
     case .webSearchUnavailable:

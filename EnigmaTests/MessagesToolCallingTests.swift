@@ -1062,7 +1062,7 @@ extension CloudToolLoopTests {
       do {
         _ = try await collect(client(transport).stream(request(provider, model: model), toolbox: toolbox))
         XCTFail("\(folder): expected the request to fail")
-      } catch { XCTAssertEqual(error as? CloudProviderError, .invalidResponse, folder) }
+      } catch { XCTAssertEqual(error as? CloudProviderError, .streamEndedUnexpectedly, folder) }
       XCTAssertTrue(toolbox.calls.isEmpty, "\(folder): a half-built call never runs")
     }
   }

@@ -79,7 +79,7 @@ final class OpenAIToolStreamAssemblerTests: XCTestCase {
   func testStreamCutMidCallRunsNothing() throws {
     var assembler = OpenAIToolStreamAssembler()
     for event in try F32Fixture.events("openai", "cut-mid-call") { _ = try assembler.consume(event) }
-    assertInvalidResponse { _ = try assembler.finish() }
+    XCTAssertThrowsError(try assembler.finish()) { XCTAssertEqual($0 as? CloudProviderError, .streamEndedUnexpectedly) }
   }
 
   func testACallThatIsNeverFinishedRunsNothingEvenIfTheResponseCompletes() throws {
@@ -145,12 +145,19 @@ final class OpenAIToolStreamAssemblerTests: XCTestCase {
     assertEqualJSON(assembler.replayItems, [["type": "function_call", "call_id": "call-0", "name": "get_weather", "arguments": "{}"]])
   }
 
-  func testIncompleteWithNothingFailsAsToday() throws {
-    var assembler = OpenAIToolStreamAssembler()
-    XCTAssertThrowsError(try assemble(&assembler, F32Fixture.events(in: """
-      data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}
+  func testIncompleteWithNothingSaysWhy() throws {
+    for (reason, end, message) in [
+      ("max_output_tokens", CloudToolLoop.EarlyEnd.Reason.length, "OpenAI reached its reply limit before answering."),
+      ("content_filter", .refused, "OpenAI declined to answer this."), ("new", .other("new"), "OpenAI stopped before answering: new."),
+    ] {
+      var assembler = OpenAIToolStreamAssembler()
+      let turn = try assemble(&assembler, F32Fixture.events(in: """
+        data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"\(reason)"}}}
 
-      """))) { XCTAssertEqual($0 as? CloudProviderError, .providerMessage("OpenAI stopped before answering.")) }
+        """)).turn
+      XCTAssertEqual(turn, .init(text: "", calls: [], earlyEnd: .init(provider: .openAI, reason: end)))
+      XCTAssertEqual(turn.earlyEnd?.message, message)
+    }
   }
 
   func testFailedResponseReportsTheProviderMessage() throws {
@@ -207,7 +214,7 @@ final class AnthropicToolStreamAssemblerTests: XCTestCase {
   func testStreamCutMidCallRunsNothing() throws {
     var assembler = AnthropicToolStreamAssembler()
     for event in try F32Fixture.events("anthropic", "cut-mid-call") { _ = try assembler.consume(event) }
-    assertInvalidResponse { _ = try assembler.finish() }
+    XCTAssertThrowsError(try assembler.finish()) { XCTAssertEqual($0 as? CloudProviderError, .streamEndedUnexpectedly) }
   }
 
   func testACallThatIsNeverStoppedRunsNothingEvenIfTheMessageStops() throws {
@@ -228,9 +235,8 @@ final class AnthropicToolStreamAssemblerTests: XCTestCase {
       data: {"type":"content_block_stop","index":0}
 
       """)
-    _ = try assembler.consume(events[0])
-    _ = try assembler.consume(events[1])
-    assertInvalidResponse { _ = try assembler.consume(events[2]) }
+    for event in events + F32Fixture.events(in: "data: {\"type\":\"message_stop\"}\n\n") { _ = try assembler.consume(event) }
+    assertInvalidResponse { _ = try assembler.finish() }
   }
 
   func testReplayMatchesWholeResponse() throws {
@@ -355,7 +361,9 @@ final class GeminiToolStreamAssemblerTests: XCTestCase {
 
   func testStreamCutMidCallRunsNothing() throws {
     var assembler = GeminiToolStreamAssembler()
-    assertInvalidResponse { _ = try assemble(&assembler, F32Fixture.events("gemini", "cut-mid-call")) }
+    XCTAssertThrowsError(try assemble(&assembler, F32Fixture.events("gemini", "cut-mid-call"))) {
+      XCTAssertEqual($0 as? CloudProviderError, .streamEndedUnexpectedly)
+    }
   }
 
   func testStreamWithoutAFinishReasonIsADroppedReply() throws {
@@ -416,12 +424,15 @@ final class GeminiToolStreamAssemblerTests: XCTestCase {
     ]])
   }
 
-  func testOtherFinishReasonsFailAsToday() throws {
-    var assembler = GeminiToolStreamAssembler()
-    XCTAssertThrowsError(try assemble(&assembler, F32Fixture.events(in: """
-      data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"SAFETY"}]}
+  func testOtherFinishReasonsAreEarlyEnds() throws {
+    for (reason, end) in [("SAFETY", CloudToolLoop.EarlyEnd.Reason.refused), ("MAX_TOKENS", .length), ("OTHER", .other("OTHER"))] {
+      var assembler = GeminiToolStreamAssembler()
+      let turn = try assemble(&assembler, F32Fixture.events(in: """
+        data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"\(reason)"}]}
 
-      """))) { XCTAssertEqual($0 as? CloudProviderError, .providerMessage("Gemini stopped the response: SAFETY.")) }
+        """)).turn
+      XCTAssertEqual(turn, .init(text: "", calls: [], earlyEnd: .init(provider: .gemini, reason: end)))
+    }
   }
 
   func testBlockedPromptFailsAsToday() {
@@ -438,6 +449,8 @@ final class GeminiToolStreamAssemblerTests: XCTestCase {
 private final class StreamingTransport: CloudNetworkTransport, @unchecked Sendable {
   private let lock = NSLock()
   private var terminated = false
+  private var sent: [URLRequest] = []
+  var requests: [URLRequest] { lock.withLock { sent } }
   let statusCode: Int
   let body: String
   let hangs: Bool
@@ -452,7 +465,8 @@ private final class StreamingTransport: CloudNetworkTransport, @unchecked Sendab
   func data(for request: URLRequest) async throws -> CloudDataResponse { throw CloudProviderError.invalidResponse }
 
   func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
-    AsyncThrowingStream { continuation in
+    lock.withLock { sent.append(request) }
+    return AsyncThrowingStream { continuation in
       continuation.onTermination = { @Sendable _ in self.lock.withLock { self.terminated = true } }
       continuation.yield(.response(statusCode: statusCode))
       continuation.yield(.data(Data(body.utf8)))
@@ -503,5 +517,235 @@ final class CloudToolStreamPostTests: XCTestCase {
     _ = await task.result
     for _ in 0..<100 where !transport.wasTerminated { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertTrue(transport.wasTerminated)
+  }
+}
+
+/// How a reply ends, on each API with and without tools.
+final class CloudReplyEndingTests: XCTestCase {
+  private struct Credentials: CloudCredentialStore {
+    func apiKey(for provider: CloudProviderID) throws -> String? { "fixture-key" }
+    func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
+    func removeAPIKey(for provider: CloudProviderID) throws {}
+  }
+
+  private struct Outcome: Equatable {
+    var text = ""
+    var notice: String?
+    var completed = false
+    var error: CloudProviderError?
+  }
+
+  private static let partial = "Half an ans"
+
+  private static func text(_ provider: CloudProviderID, _ text: String = partial) -> String {
+    switch provider {
+    case .openAI:
+      """
+      data: {"type":"response.output_text.delta","output_index":0,"delta":"\(text)"}
+
+      data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":"\(text)"}]}}
+
+
+      """
+    case .gemini:
+      """
+      data: {"candidates":[{"content":{"role":"model","parts":[{"text":"\(text)"}]}}]}
+
+
+      """
+    default:
+      """
+      data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+      data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\(text)"}}
+
+      data: {"type":"content_block_stop","index":0}
+
+
+      """
+    }
+  }
+
+  /// A call that looks whole, or whose arguments never came.
+  private static func call(_ provider: CloudProviderID) -> String {
+    switch provider {
+    case .openAI:
+      """
+      data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"c","name":"lookup","arguments":""}}
+
+
+      """
+    case .gemini:
+      """
+      data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{}}}]}}]}
+
+
+      """
+    default:
+      """
+      data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"c","name":"lookup","input":{}}}
+
+      data: {"type":"content_block_stop","index":1}
+
+
+      """
+    }
+  }
+
+  private static func end(_ provider: CloudProviderID, _ reason: String) -> String {
+    switch provider {
+    case .openAI:
+      reason == "completed" ? "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+        : "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"\(reason)\"}}}\n\n"
+    case .gemini: "data: {\"candidates\":[{\"finishReason\":\"\(reason)\"}]}\n\n"
+    default:
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"\(reason)\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+    }
+  }
+
+  private func client(_ provider: CloudProviderID, _ transport: StreamingTransport) -> any ToolCallingChatProvider & ChatProvider {
+    switch provider {
+    case .openAI: OpenAIResponsesClient(credentialStore: Credentials(), transport: transport)
+    case .gemini: GeminiContentClient(credentialStore: Credentials(), transport: transport)
+    default: AnthropicMessagesClient(credentialStore: Credentials(), transport: transport)
+    }
+  }
+
+  private func request(_ provider: CloudProviderID) -> ChatRequest {
+    ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: "Question")],
+      route: Route(mode: .cloud, providerID: provider.rawValue, modelID: CloudModelCapabilities.reviewedModelIDs(for: provider)[0],
+                   usesNetwork: true))
+  }
+
+  private func run(_ provider: CloudProviderID, _ body: String, toolbox: RecordingToolbox?) async -> Outcome {
+    let transport = StreamingTransport(body: body)
+    let client = client(provider, transport), request = request(provider)
+    var outcome = Outcome()
+    do {
+      for try await event in toolbox.map({ client.stream(request, toolbox: $0) }) ?? client.stream(request) {
+        switch event {
+        case .token(let text): outcome.text += text
+        case .activity(.cutOff(let text)): outcome.notice = text
+        case .completed: outcome.completed = true
+        default: break
+        }
+      }
+    } catch { outcome.error = error as? CloudProviderError }
+    for request in transport.requests {
+      let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+      let limit = body?["max_output_tokens"] ?? body?["max_tokens"] ?? (body?["generationConfig"] as? [String: Any])?["maxOutputTokens"]
+      XCTAssertEqual(limit as? Int, 32_000, "\(provider), \(toolbox == nil ? "plain" : "tools")")
+    }
+    XCTAssertFalse(transport.requests.isEmpty)
+    return outcome
+  }
+
+  /// Requests nobody watches, such as a chat's summary, fail instead of passing half an answer on.
+  func testACutOffReplyFailsARequestNobodyWatches() async throws {
+    let reasons: [(CloudProviderID, String)] = [(.openAI, "max_output_tokens"), (.anthropic, "max_tokens"), (.gemini, "RECITATION")]
+    for (provider, reason) in reasons {
+      let body = Self.text(provider) + Self.end(provider, reason)
+      do {
+        for try await _ in client(provider, StreamingTransport(body: body)).textStream(request(provider)) {}
+        XCTFail("\(provider): half a summary was accepted")
+      } catch { XCTAssertNotNil(error as? CloudProviderError, "\(provider)") }
+      var shown = ""
+      for try await text in client(provider, StreamingTransport(body: body)).textStream(request(provider), onActivity: { _ in }) { shown += text }
+      XCTAssertEqual(shown, Self.partial, "\(provider)")
+    }
+  }
+
+  func testACutOffLineFollowsTheLineAlreadyThere() {
+    var activity = AssistantActivity(id: UUID())
+    activity.apply(.cutOff("Cut off."))
+    XCTAssertEqual(activity.notice, "Cut off.")
+    activity.apply(.notice("Answered in the cloud."))
+    activity.apply(.phase(.completed))
+    activity.apply(.cutOff("Cut off."))
+    XCTAssertEqual(activity.notice, "Answered in the cloud. Cut off.")
+  }
+
+  func testEveryEndingOnEveryAPIWithAndWithoutTools() async {
+    let limit = "This reply reached its length limit."
+    let reasons: [(provider: CloudProviderID, whole: String, length: String, refused: String)] = [
+      (.openAI, "completed", "max_output_tokens", "content_filter"), (.anthropic, "end_turn", "max_tokens", "refusal"),
+      (.gemini, "STOP", "MAX_TOKENS", "SAFETY"),
+    ]
+    for (provider, whole, length, refused) in reasons {
+      let name = provider.displayName, partial = Self.partial
+      let cases: [(label: String, body: String, outcome: Outcome)] = [
+        ("whole", Self.text(provider) + Self.end(provider, whole), Outcome(text: partial, completed: true)),
+        ("length", Self.text(provider) + Self.end(provider, length), Outcome(text: partial, notice: limit, completed: true)),
+        ("refused", Self.text(provider) + Self.end(provider, refused),
+         Outcome(text: partial, notice: "\(name) stopped this reply.", completed: true)),
+        ("unknown", Self.text(provider) + Self.end(provider, "novel"),
+         Outcome(text: partial, notice: "\(name) stopped this reply.", completed: true)),
+        ("length, no text", Self.end(provider, length), Outcome(error: .providerMessage("\(name) reached its reply limit before answering."))),
+        ("refused, no text", Self.end(provider, refused), Outcome(error: .providerMessage("\(name) declined to answer this."))),
+        ("dropped", Self.text(provider), Outcome(text: partial, error: .streamEndedUnexpectedly)),
+        ("dropped in a line", Self.text(provider) + "data: {\"type\":\"mess", Outcome(text: partial, error: .streamEndedUnexpectedly)),
+        ("error", Self.text(provider) + "data: {\"type\":\"error\",\"error\":{\"message\":\"Overloaded\"}}\n\n",
+         Outcome(text: partial, error: .providerMessage("Overloaded"))),
+        ("cut-off call", Self.text(provider) + Self.call(provider) + Self.end(provider, length),
+         Outcome(text: partial, notice: limit, completed: true)),
+      ] + (provider != .anthropic ? [] : [
+        // The usual one: half-written arguments.
+        ("cut-off arguments", Self.text(provider) + """
+          data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"c","name":"lookup","input":{}}}
+
+          data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"query\\":\\"x"}}
+
+          data: {"type":"content_block_stop","index":1}
+
+
+          """ + Self.end(provider, length), Outcome(text: partial, notice: limit, completed: true)),
+      ])
+      for (label, body, expected) in cases {
+        let toolbox = RecordingToolbox()
+        let withTools = await run(provider, body, toolbox: toolbox)
+        XCTAssertEqual(withTools, expected, "\(name), tools, \(label)")
+        XCTAssertTrue(toolbox.calls.isEmpty, "\(name), \(label): a call that may be cut off never runs")
+        let plain = await run(provider, body, toolbox: nil)
+        XCTAssertEqual(plain, expected, "\(name), \(label)")
+      }
+    }
+  }
+
+  func testOpenAIRefusalTextAndTopLevelErrorAreShown() async {
+    let refusal = """
+      data: {"type":"response.refusal.delta","output_index":0,"delta":"I can't help with that."}
+
+      data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"refusal","refusal":"I can't help with that."}]}}
+
+
+      """ + Self.end(.openAI, "completed")
+    let error = "data: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"Try later\"}\n\n"
+    for toolbox in [RecordingToolbox(), nil] {
+      let refused = await run(.openAI, refusal, toolbox: toolbox)
+      XCTAssertEqual(refused, Outcome(text: "I can't help with that.", completed: true))
+      let failed = await run(.openAI, error, toolbox: toolbox)
+      XCTAssertEqual(failed, Outcome(error: .providerMessage("Try later")))
+    }
+  }
+
+  func testAnEarlyEndAfterToolsKeepsWhatTheReplySaid() async throws {
+    var steps = [CloudToolLoop.Turn(text: "Checking.", calls: [.init(id: "1", name: "lookup", arguments: #"{"query":"x"}"#)]),
+                 .init(text: "", calls: [], earlyEnd: .init(provider: .anthropic, reason: .length))]
+    var events: [ChatEvent] = []
+    try await CloudToolLoop.run(toolbox: RecordingToolbox(), emit: { events.append($0) }, step: { steps.removeFirst() }, deliver: { _ in })
+    XCTAssertEqual(events.first, .token("Checking."))
+    XCTAssertEqual(events.suffix(2), [.activity(.cutOff("This reply reached its length limit.")), .completed])
+  }
+
+  func testReplyLimits() {
+    func limit(_ provider: CloudProviderID, _ model: String) -> Int { ModelContextPolicy.replyLimit(provider: provider, modelID: model) }
+    for id in CloudModelCapabilities.reviewedModelIDs(for: .anthropic) { XCTAssertEqual(limit(.anthropic, id), 32_000, id) }
+    XCTAssertEqual(limit(.gemini, "gemini-3.6-flash"), 32_000)
+    XCTAssertEqual(limit(.openAI, "gpt-5.6-luna"), 32_000)
+    XCTAssertEqual(limit(.openAI, "gpt-4o-mini"), 16_384, "Its own maximum")
+    XCTAssertEqual(limit(.openAI, "gpt-unknown"), 4_096)
+    // The chat's room is decided as before.
+    XCTAssertEqual(ModelContextPolicy.cloud(provider: .anthropic, modelID: "claude-sonnet-4-6").outputTokens, 4_096)
+    XCTAssertFalse(CloudProviderError.streamEndedUnexpectedly.localizedDescription.lowercased().contains("cloud"), "On-device replies say it too")
   }
 }

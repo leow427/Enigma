@@ -196,7 +196,8 @@ final class CloudModelSelectionTests: XCTestCase {
       XCTAssertEqual(sent.url?.path, "/v1/responses")
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sent.httpBody)) as? [String: Any])
       XCTAssertEqual(body["model"] as? String, id)
-      XCTAssertEqual(body["max_output_tokens"] as? Int, 4_096)
+      let limits = ["gpt-4o-mini-2024-07-18": 16_384, "gpt-5.6": 32_000]
+      XCTAssertEqual(body["max_output_tokens"] as? Int, limits[id] ?? 4_096, id)
       XCTAssertEqual(body["store"] as? Bool, false)
       XCTAssertEqual(body["stream"] as? Bool, true)
       XCTAssertTrue(transport.dataRequests.isEmpty)
