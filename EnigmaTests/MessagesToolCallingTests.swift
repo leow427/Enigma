@@ -532,10 +532,15 @@ private actor RepeatingToolInference: LocalToolInference {
 private actor GatedUnloadInference: LocalToolInference {
   nonisolated let unloading = AsyncStream<Void>.makeStream()
   nonisolated let release = AsyncStream<Void>.makeStream()
+  /// Keeps unloading after the request is stopped, as a real server does.
+  private let ignoresStop: Bool
+
+  init(ignoresStop: Bool = false) { self.ignoresStop = ignoresStop }
 
   func unload() async {
     unloading.continuation.yield()
-    for await _ in release.stream { break }
+    let wait = { @Sendable [release] in for await _ in release.stream { break } }
+    if ignoresStop { await Task { await wait() }.value } else { await wait() }
   }
 
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
@@ -792,6 +797,29 @@ final class MessagesRequestTests: XCTestCase {
     await task?.value
     XCTAssertNil(chat.appleMessages.issue, "Stop must not show the settings card")
     XCTAssertEqual(chat.state, .idle)
+    await chat.sessionWriter.waitForPendingWrites()
+  }
+
+  /// V1-14: the cleanup of a request that was replaced must not decline the next one's approval.
+  func testAStoppedRequestsCleanupLeavesTheNextSendCardOpen() async throws {
+    let inference = GatedUnloadInference(ignoresStop: true)
+    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in StoppingToolbox() }, messagesAccess: {},
+      localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
+    await chat.refreshInstalledModel()
+    chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+    var unloading = inference.unloading.stream.makeAsyncIterator()
+    _ = await unloading.next()
+    let task = chat.stopStreaming()
+    let approval = MessagesSendApproval(conversationName: nil, recipients: [.init(name: "Alice", handle: "+15550100")],
+                                        service: "iMessage", text: "hi", target: .iMessage("+15550100"))
+    let next = Task { await chat.appleMessages.confirm(approval) }
+    while chat.appleMessages.pendingSend == nil { await Task.yield() }
+    inference.release.continuation.yield()
+    await task?.value
+    XCTAssertNotNil(chat.appleMessages.pendingSend, "The next request's card stays")
+    chat.appleMessages.answer(true)
+    let approved = await next.value
+    XCTAssertTrue(approved)
     await chat.sessionWriter.waitForPendingWrites()
   }
 

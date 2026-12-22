@@ -578,6 +578,12 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(condition(), description)
   }
 
+  /// A whole reply: one with no text would be a failure, and hold the queue.
+  private func answer(on stream: ControlledStream<String>) {
+    stream.continuation.yield("Answer")
+    stream.continuation.finish()
+  }
+
   func testQueuedMessagesSendOneAtATimeInOrder() async throws {
     let streams = (0..<3).map { _ in ControlledStream<String>() }
     let engine = LifecycleLocalEngine(streams: streams)
@@ -591,13 +597,13 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.presentationMessages.filter { $0.role == .user }.map(\.content), ["A"],
                    "Queued messages aren't part of the chat")
 
-    streams[0].continuation.finish()
+    answer(on: streams[0])
     await fulfillment(of: [streams[1].started], timeout: 2)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["C"])
-    streams[1].continuation.finish()
+    answer(on: streams[1])
     await fulfillment(of: [streams[2].started], timeout: 2)
     XCTAssertTrue(viewModel.messageQueue.isEmpty)
-    streams[2].continuation.finish()
+    answer(on: streams[2])
     await waitUntil("the last reply ends") { !viewModel.isBusy }
     XCTAssertEqual(engine.requests.map(\.prompt), ["A", "B", "C"])
     XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A", "B", "C"])
@@ -625,7 +631,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[1].started], timeout: 2)
     XCTAssertFalse(viewModel.messageQueue.isHeld, "Send now resumes the queue")
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["B"])
-    streams[1].continuation.finish()
+    answer(on: streams[1])
     await fulfillment(of: [streams[2].started], timeout: 2)
     XCTAssertEqual(engine.requests.map(\.prompt), ["A", "C", "B"])
   }
@@ -638,7 +644,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[0].started], timeout: 2)
     XCTAssertTrue(viewModel.queueMessage("B"))
     XCTAssertTrue(viewModel.queueMessage("C"))
-    streams[0].continuation.finish()
+    answer(on: streams[0])
     await fulfillment(of: [streams[1].started], timeout: 2)
     streams[1].continuation.finish(throwing: LifecycleError.failed)
     await waitUntil("B's failure lands") { !viewModel.isBusy }
@@ -673,7 +679,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[0].started], timeout: 2)
     XCTAssertTrue(viewModel.queueMessage("B"))
     XCTAssertTrue(viewModel.queueMessage("C"))
-    streams[0].continuation.finish()
+    answer(on: streams[0])
     await waitUntil("B's preparation fails") { viewModel.state == .failed("Controlled failure") }
     XCTAssertTrue(viewModel.messageQueue.isHeld)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["B", "C"], "B goes back in front, not lost")
@@ -696,7 +702,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[0].started], timeout: 2)
     XCTAssertTrue(viewModel.queueMessage("B"))
     XCTAssertTrue(viewModel.queueMessage("C"))
-    streams[0].continuation.finish()
+    answer(on: streams[0])
     await fulfillment(of: [preparing], timeout: 2)
     let task = try XCTUnwrap(viewModel.stopStreaming())
     await task.value
@@ -732,7 +738,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertFalse(viewModel.messageQueue.isHeld)
     XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A", "C"])
     XCTAssertEqual(viewModel.messages.first { $0.role == .assistant }?.content, "A partial", "The stopped reply keeps its text")
-    streams[1].continuation.finish()
+    answer(on: streams[1])
     await fulfillment(of: [streams[2].started], timeout: 2)
     XCTAssertEqual(engine.requests.map(\.prompt), ["A", "C", "B"])
   }

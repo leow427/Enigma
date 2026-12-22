@@ -151,6 +151,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     _ = try Self.preparationBudget(messages: messages, image: image, model: model)
     let id = UUID()
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    try Task.checkCancellation()
     if activeID != nil { await unload() }
     idleTask?.cancel()
     idleID = nil
@@ -214,6 +216,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
                         temperature: Float, continuation: AsyncThrowingStream<String, Error>.Continuation) async {
     let id = UUID()
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    guard !Task.isCancelled else { continuation.finish(throwing: CancellationError()); return }
     // Replacing a cancelled consumer cannot race its cleanup into the new child.
     if activeID != nil { await unload() }
     idleTask?.cancel()
@@ -316,6 +320,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     var diagnostic: [String: CodexValue] = ["limit": .number(Double(fileMaximumTokens)),
       "context": .number(Double(fileContextOverride ?? LocalFileRuntime.contextWindow(for: model)))]
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    try Task.checkCancellation()
     if activeID != nil { await unload() }
     idleTask?.cancel()
     idleID = nil
@@ -412,6 +418,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     }
     let id = UUID()
     await finishWarmUp()
+    // A request stopped meanwhile must not take the server from the one after it.
+    guard !Task.isCancelled else { continuation.finish(throwing: CancellationError()); return }
     if activeID != nil { await unload() }
     idleTask?.cancel()
     idleID = nil
