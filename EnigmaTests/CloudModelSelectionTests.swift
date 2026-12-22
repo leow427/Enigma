@@ -301,7 +301,7 @@ final class CloudModelSelectionTests: XCTestCase {
     let baseline = store.load()
     let transport = SelectionTransport(ids: [])
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: CloudProviderRegistry(credentialStore: SelectionCredentials(), transport: transport),
       sessionStore: store
     )

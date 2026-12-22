@@ -227,7 +227,7 @@ struct LocalModelInstallationStore: Sendable {
       }
     }
     return LocalModel(id: record.id, displayName: record.displayName, fileURL: destinationURL, catalogDescriptor: record.catalogDescriptor, visionConfiguration: installedVision,
-                      runtimeContextWindow: record.catalogDescriptor.flatMap(contextWindow))
+                      runtimeContextWindow: runtimeWindow(of: record, at: destinationURL))
   }
 
   func installedModel() -> LocalModel? {
@@ -531,7 +531,15 @@ struct LocalModelInstallationStore: Sendable {
       fileURL: fileURL,
       catalogDescriptor: record.catalogDescriptor,
       visionConfiguration: record.visionConfiguration,
-      runtimeContextWindow: record.catalogDescriptor.flatMap(contextWindow)
+      runtimeContextWindow: runtimeWindow(of: record, at: fileURL)
     )
+  }
+
+  /// An imported model trained on less than Enigma asks for gets no more than that from the server, so
+  /// everything that plans a request for it must know.
+  private func runtimeWindow(of record: Record, at url: URL) -> Int? {
+    if let descriptor = record.catalogDescriptor { return contextWindow(descriptor) }
+    guard record.visionConfiguration == nil else { return nil }
+    return LocalVisionModelValidation.trainedWindow(url).map { min($0, ModelContextPolicy.localContextWindow) }
   }
 }

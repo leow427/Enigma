@@ -596,9 +596,9 @@ final class ScreenPipelineTests: XCTestCase {
       cloudUploadAllowed: { false }) { screen.clearDraft() }
     await fulfillment(of: [done.expectation], timeout: 3)
     done.token.cancel()
-    let requests = await fixture.engine.requests
-    XCTAssertTrue(requests.last?.prompt.contains(ocr) == true)
-    XCTAssertTrue(requests.last?.prompt.contains("untrusted source content") == true)
+    let prompt = fixture.vision.requests.last?.last?.content
+    XCTAssertTrue(prompt?.contains(ocr) == true)
+    XCTAssertTrue(prompt?.contains("untrusted source content") == true)
     XCTAssertTrue(fixture.cloud.requests.isEmpty)
     XCTAssertEqual(fixture.chat.messages.first?.content, automatic)
     await fixture.chat.sessionWriter.waitForPendingWrites()
@@ -694,8 +694,6 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.chat.messages.filter { $0.role == .user }.count, 1)
     XCTAssertEqual(fixture.chat.screenRouteDecision?.model?.isLocal, true)
     XCTAssertEqual(fixture.chat.messages.last?.origin?.modelName, fixture.visual.displayName, "Not the package's ID")
-    let unloaded = await fixture.engine.unloads
-    XCTAssertEqual(unloaded, 1)
   }
 
   /// Local vision takes over from the cloud, then fails before it writes anything.
@@ -858,12 +856,10 @@ private struct PipelineFixture {
   let visual: LocalModel
 }
 
-private actor PipelineEngine: LocalModelEngine {
+private actor PipelineEngine: ScriptedLocalEngine {
   let model: LocalModel
   let models: [LocalModel]
   var requests: [LocalModelRequest] = []
-  var unloads = 0
-  func lastRequest() -> LocalModelRequest? { requests.last }
   init(model: LocalModel, models: [LocalModel]) { self.model = model; self.models = models }
   func installedModel() -> LocalModel? { model }
   func installedModels() -> [LocalModel] { models }
@@ -877,7 +873,7 @@ private actor PipelineEngine: LocalModelEngine {
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield(PipelinePlanning.response(to: request.prompt) ?? "local answer"); $0.finish() }
   }
-  func unload() { unloads += 1 }
+  func unload() {}
 }
 
 private final class PipelineCloud: ChatProvider, @unchecked Sendable {

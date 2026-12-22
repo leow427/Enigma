@@ -64,7 +64,8 @@ struct ContextUsage: Equatable, Sendable {
 /// Shared by request preparation, Auto, and model-selection metadata. Limits for
 /// unverified IDs are application policy, not claims about provider capabilities.
 enum ModelContextPolicy {
-  static let localContextWindow = 4_096
+  /// The window of a local model whose package doesn't give one: every imported model.
+  static let localContextWindow = 8_192
   static let localOutputTokens = 512
 
   /// Cloud input is capped for latency, well below the largest windows.
@@ -125,7 +126,6 @@ extension CloudModel {
 enum ChatContextError: LocalizedError, Equatable {
   case missingCurrentPrompt
   case oversizedPrompt(inputLimit: Int)
-  case invalidText
 
   var errorDescription: String? {
     switch self {
@@ -133,8 +133,6 @@ enum ChatContextError: LocalizedError, Equatable {
       "Enter a message before sending."
     case .oversizedPrompt(let inputLimit):
       "This message and its attached context exceed the selected model's input budget (\(inputLimit) tokens after reserving reply space). Shorten it or choose a model with a larger context. Your draft has been kept."
-    case .invalidText:
-      "This message contains a null character that the local model cannot read. Remove it and try again. Your draft has been kept."
     }
   }
 }

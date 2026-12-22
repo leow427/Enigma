@@ -47,7 +47,7 @@ final class NativeToolRequestTests: XCTestCase {
                         fileCodex: CodexSubscriptionClient = .fileMode,
                         locationProvider: (any LocationProviding)? = nil, sendRunner: RecordingRunner? = nil,
                         writesTitles: Bool = false, log: EnigmaLog = .shared,
-                        vision: any LocalVisionServing = LlamaServerVisionEngine(),
+                        vision: (any LocalVisionServing)? = nil,
                         replace: (@MainActor (String) -> Void)? = nil) -> LocalChatViewModel {
     let provider = cloud ?? NativeToolProvider(steps: [])
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider,
@@ -297,26 +297,30 @@ final class NativeToolRequestTests: XCTestCase {
                   "Sending tries the model again")
   }
 
-  /// A model that answers without tools is warmed too, with its chat but not the draft.
+  /// A model that answers without tools is warmed too, an imported one as well, with its chat but not the draft.
   func testTypingWarmsAModelWithoutTools() async throws {
-    var model = Self.unflaggedModel
-    model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
-                                                         serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    let vision = WarmingVision()
-    let store = ChatSessionStore(applicationSupportDirectory: root)
-    let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Hi"), ChatMessage(role: .assistant, content: "Hello.")])
-    try store.save([saved])
-    let chat = makeChat(model: model, sessionStore: store, vision: vision)
-    await chat.refreshInstalledModel()
-    chat.selectSession(id: saved.id)
-    XCTAssertFalse(chat.warmNativeTurn(draft: "Secret plan", mode: .cloud, hasScreenshot: false))
-    XCTAssertFalse(chat.warmNativeTurn(draft: "Secret plan", mode: .local, hasScreenshot: true))
-    XCTAssertTrue(chat.warmNativeTurn(draft: "/think Secret plan", mode: .auto, hasScreenshot: false))
-    try await waitUntil { !chat.isWarmingUp }
-    let warms = await vision.warms
-    XCTAssertEqual(warms.map { $0.map(\.content) }, [["Hi", "Hello.", "."]])
-    XCTAssertTrue(ThinkCommand.enabled(in: warms[0]), "Read as the turn will send it")
-    XCTAssertFalse(chat.warmNativeTurn(draft: "/think Secret plans", mode: .auto, hasScreenshot: false), "At most every few seconds")
+    for isImported in [false, true] {
+      var model = Self.unflaggedModel
+      if !isImported {
+        model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                             serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
+      }
+      let vision = WarmingVision()
+      let store = ChatSessionStore(applicationSupportDirectory: root)
+      let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Hi"), ChatMessage(role: .assistant, content: "Hello.")])
+      try store.save([saved])
+      let chat = makeChat(model: model, sessionStore: store, vision: vision)
+      await chat.refreshInstalledModel()
+      chat.selectSession(id: saved.id)
+      XCTAssertFalse(chat.warmNativeTurn(draft: "Secret plan", mode: .cloud, hasScreenshot: false))
+      XCTAssertFalse(chat.warmNativeTurn(draft: "Secret plan", mode: .local, hasScreenshot: true))
+      XCTAssertTrue(chat.warmNativeTurn(draft: "/think Secret plan", mode: .auto, hasScreenshot: false))
+      try await waitUntil { !chat.isWarmingUp }
+      let warms = await vision.warms
+      XCTAssertEqual(warms.map { $0.map(\.content) }, [["Hi", "Hello.", "."]])
+      XCTAssertTrue(ThinkCommand.enabled(in: warms[0]), "Read as the turn will send it")
+      XCTAssertFalse(chat.warmNativeTurn(draft: "/think Secret plans", mode: .auto, hasScreenshot: false), "At most every few seconds")
+    }
   }
 
   func testAFailedWarmUpStopsWarmingAModelWithoutToolsUntilTheNextSend() async throws {
@@ -346,9 +350,6 @@ final class NativeToolRequestTests: XCTestCase {
     let off = makeChat(inference: inference, nativeToolsEnabled: false)
     await off.refreshInstalledModel()
     XCTAssertFalse(off.warmNativeTurn(draft: "Hi", mode: .local, hasScreenshot: false), "Switch off: today's path")
-    let small = makeChat(model: Self.unflaggedModel, inference: inference)
-    await small.refreshInstalledModel()
-    XCTAssertFalse(small.warmNativeTurn(draft: "Hi", mode: .local, hasScreenshot: false), "Small models don't change")
 
     let hanging = NativeScriptedInference(steps: [.hang])
     let busy = makeChat(inference: hanging)
@@ -2904,7 +2905,7 @@ final class NativeToolRequestTests: XCTestCase {
 // MARK: Test doubles
 
 /// A flagged or unflagged local model that never loads; plain turns answer "Normal chat".
-actor NativeTestEngine: LocalModelEngine {
+actor NativeTestEngine: ScriptedLocalEngine {
   private(set) var model: LocalModel
   private let models: [LocalModel]
   init(model: LocalModel, others: [LocalModel] = []) { (self.model, models) = (model, [model] + others) }

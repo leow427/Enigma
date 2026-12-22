@@ -211,7 +211,7 @@ need Node, so Enigma can provide its own copy:
   (`LlamaServerVisionEngine.swift`) pins a URL, size and SHA-256 per
   architecture, extracts safely, runs a smoke test and installs into a
   versioned folder, driven by `LocalFileRuntimeSetup`. Follow it.
-  (`Packages/LlamaBridge` is the wrong model: SwiftPM binary targets only work
+  (SwiftPM binary targets are the wrong model: they only work
   for linked frameworks, not helper executables.) New Codex versions ship with
   Enigma releases by bumping the pin.
 - **Keep OpenAI's signature.** The binaries are already Developer ID-signed
@@ -2082,10 +2082,7 @@ panel per save; a chip for small models; dragging out of the chat.
 and no name. The transport layer adds it, so every request through a client
 gets it:
 
-- Local text: `LocalChatBridge.withMessages` (`LlamaCPPModelEngine.swift`)
-  puts it in front of the first message's content, since some templates have
-  no system role.
-- Local vision and llama-server: `LocalMultimodalClient.makeRequest` sends it
+- Every local model (llama-server): `LocalMultimodalClient.makeRequest` sends it
   as a `system` message.
 - Local agent and File Mode runs: `LocalToolAgent.run` (`AgentToolLoop.swift`)
   and `LocalFileAgent.run` (`AgentFileTools.swift`) send it plus the tool
@@ -2111,9 +2108,8 @@ Four places hard-code their own identity instead:
 
 The same clients also carry helper prompts, which get the style text too: the
 web-search query writer (`ScreenPromptContext.queryPrompt`), the `/edit`
-recovery (`SelectionRevisionResponse.recoveryInstructions`) and both
-performance benchmarks (`LlamaCPPModelEngine.benchmark`,
-`LlamaServerVisionEngine.benchmark`). Chat titles use no model (the first 48
+recovery (`SelectionRevisionResponse.recoveryInstructions`) and the
+performance benchmark (`LlamaServerVisionEngine.benchmark`). Chat titles use no model (the first 48
 characters, `ChatDomain.swift`). `MessagesTools.instructions` has no identity
 line and stays as it is.
 
@@ -2149,8 +2145,7 @@ line and stays as it is.
 
 - Change `Enigma/Chat/ChatContext.swift`: the identity line and
   `systemPrompt(additions:)`.
-- Change `Enigma/LocalInference/LlamaCPPModelEngine.swift`,
-  `LocalMultimodalClient.swift` and `LlamaServerVisionEngine.swift`: chat uses
+- Change `Enigma/LocalInference/LocalMultimodalClient.swift` and `LlamaServerVisionEngine.swift`: chat uses
   the function; benchmarks unchanged.
 - Change `Enigma/LocalInference/AgentToolLoop.swift` and
   `Enigma/Files/AgentFileTools.swift`: use the function, `/think` after the
@@ -2316,7 +2311,7 @@ people tend to approve what they're shown.
   switch-to-cloud route action if needed.
 - Change `Enigma/LocalInference/LocalModelManagerSection.swift` and
   `LocalModelViews.swift`: the per-model line in Settings → Local models.
-- Don't touch: `Packages/LlamaBridge` or the Cloud paths.
+- Don't touch the Cloud paths.
 
 **Tests:**
 

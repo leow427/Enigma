@@ -140,7 +140,9 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(completions[0]["temperature"], .number(0))
     XCTAssertEqual(completions[1]["temperature"], .number(0.7))
     guard case .object(let plain) = completions[1] else { return XCTFail("No body") }
-    XCTAssertNil(plain["reasoning_budget_tokens"], "enable_thinking is enough without /think")
+    XCTAssertEqual(plain["reasoning_budget_tokens"], .number(512), "This model is an import, which may think when told not to")
+    XCTAssertEqual(try LocalFileRuntime.payload(messages: messages(), tools: [], alias: "a")["reasoning_budget_tokens"], .null,
+                   "enable_thinking is enough for a catalogue model without /think")
     for body in completions {
       guard case .object(let keys) = body else { return XCTFail("No body") }
       XCTAssertNil(keys["reasoning_budget"], "llama-server ignores this name")
@@ -338,7 +340,7 @@ final class LocalToolStreamingTests: XCTestCase {
                                                      tools: [weather], model: model, requiredTool: nil))
       XCTFail("A request over the context window must fail")
     } catch {
-      let window = LocalFileRuntime.contextWindow(for: model)
+      let window = model.contextWindow
       XCTAssertEqual(error as? ChatContextError, .oversizedPrompt(inputLimit: window - 1_024 - 64),
                      "A chat turn gets the chat's context error, not File Mode's")
     }
@@ -610,6 +612,21 @@ final class LocalToolStreamingTests: XCTestCase {
       let after = await runtime.runtimeProcessIdentifier()
       XCTAssertEqual(after, warmed, name)
     }
+  }
+
+  /// A summary and the search's own questions say how long their replies may be; a turn's stays its own.
+  func testAStepsOwnReplyLimitReachesTheServer() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let hello = [ChatMessage(role: .user, content: "Hello")]
+    let prepared = try await runtime.prepare(messages: hello, model: model, maximumTokens: ChatCompactor.summaryOutputTokens)
+    XCTAssertEqual(prepared.budget.outputTokens, ChatCompactor.summaryOutputTokens)
+    for try await _ in runtime.stream(messages: hello, model: model, maximumTokens: ChatCompactor.summaryOutputTokens, temperature: 0) {}
+    for try await _ in runtime.stream(messages: hello, model: model, maximumTokens: 60, temperature: 0) {}
+    for try await _ in runtime.stream(messages: hello, image: nil, model: model) {}
+    let limits = try requestLog().filter { $0["path"] == .string("/v1/chat/completions") }.map { $0["body"]["max_tokens"] }
+    XCTAssertEqual(limits, [.number(Double(ChatCompactor.summaryOutputTokens)), .number(60), .number(512)])
   }
 
   func testWarmUpRereadsALoadedServerWhosePrefixChanged() async throws {

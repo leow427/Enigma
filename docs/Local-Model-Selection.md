@@ -61,8 +61,9 @@ The page is the one place to choose and manage local models. From the top:
    each one can also see images, as it does under All models.
 3. **All models** (collapsed): one row per catalogue family. A package over
    the memory budget keeps its memory warning and can still be installed.
-4. **Files** holds **Local file tools** and **Saved file changes** for File Mode
-   (see [File-Mode.md](File-Mode.md)), then **Advanced: Import text GGUF…**.
+4. **Files** holds **Engine for imported models** and **Saved file changes** for File Mode
+   (see [File-Mode.md](File-Mode.md)), then **Advanced: Import text GGUF…**, which
+   offers that engine (13 MB) first when nothing on this Mac can run the file.
 5. **This Mac in one line**: chip, memory for models and free disk space.
    **Check again** checks the Mac again, measures its memory bandwidth again,
    and re-reads the catalogue.
@@ -161,11 +162,11 @@ largest size whose memory estimate stays within 4/5 of the inference budget
 (the "comfortable" line), so a larger window never makes a recommended model
 uncomfortable. Catalogue models never go below 8K. The trained maximum is the
 package's GGUF `context_length` (every catalogue family is trained on 131,072
-tokens or more); a package with none counts as 8,192, and imported models keep
-their own window.
+tokens or more); a package with none counts as 8,192, and imported models ask for 8K
+and get what they were trained on when that's less.
 
 It's a runtime choice, not a package change. It reaches llama-server's
-`--ctx-size`, the embedded engine and every context budget, and is never
+`--ctx-size` and every context budget, and is never
 written into the installed package, so it never shows **Update**.
 
 **Settings → On this Mac → › Advanced → Context size** overrides it: **Smaller
@@ -271,7 +272,7 @@ rules. See [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools
 The server stops after a minute without a request, and its cache goes with it. So
 while you type in Local or Auto, Enigma loads the model in the background, reads the
 chat so far and any tool descriptions, and keeps it loaded while you're typing. The
-draft itself isn't read, and imported models aren't warmed. A question sent before
+draft itself isn't read. A question sent before
 that finishes waits for the rest. In Auto, the model can load for a question that then
 goes to the cloud; it unloads a minute later, as after any turn.
 
@@ -530,7 +531,7 @@ CDN, not by the offline tests.
   to 5 minutes). Other errors, such as 401, 403, 404, a body that is too long, a
   checksum mismatch or a non-HTTPS response, fail at once.
 - A model's transfer gives up after 60 failed connections in a row that bring no
-  new bytes, or five such answers from a server; the Codex and file-tools
+  new bytes, or five such answers from a server; the Codex and engine
   installs after five of either. It reports the last network error. Only an attempt that takes the file past
   the furthest point it has reached resets the count, so refilling a restarted
   file doesn't, and a server that always ignores `Range` and drops still runs
@@ -583,14 +584,14 @@ home folder with another name doesn't lose them.
 
 Time Machine skips staging folders, partial files and catalogue packages, which can
 be downloaded again. The library and imported models are backed up. An import must
-start like a GGUF file, and its ID starts with `import:`, so a file with a catalogue
+start like a GGUF file and hold a chat template (a model without one isn't made for chat), and its ID starts with `import:`, so a file with a catalogue
 model's name doesn't replace that package.
 Models live in `~/Library/Application Support/AI Spotlight/Models`; the folder
 name is kept so existing installs carry over.
 
 ### Runtimes
 
-Catalogue packages run in `llama-server` from PrismML's build of llama.cpp,
+Every local model runs in `llama-server` from PrismML's build of llama.cpp,
 `prism-b12387-38ae4ab` (`LocalVisionRuntime`), launched on loopback with a random key, passed in its
 environment so ordinary process listings don't show it, and with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
@@ -605,7 +606,7 @@ and answer requests; every request carries its full prepared conversation, and
 the server keeps no conversation state between requests beyond its prompt cache.
 PrismML's build is llama.cpp b12387 plus kernels for its own files. It is used
 because llama.cpp itself has no Metal kernel for `PTQ1_0`. It runs every other GGUF
-as llama.cpp does, so imported models use it for File Mode. The Bonsai projectors
+as llama.cpp does, so imported models use it too. The Bonsai projectors
 (`qwen3vl_merger`) are causal, like Qwen's.
 Switching models, a request that breaks off, quitting, and deleting all stop
 it, and so does Stop while the model loads or the message is measured. Stop
@@ -652,26 +653,24 @@ to turn, so the server reuses them after the first turn. A flagged turn trims ol
 to fit the context as plain turns do, reserving room for the tools and 1,024
 answer tokens (2,048 with `/think`).
 
-Text-only models (imported GGUFs and older installs) run in the embedded
-`Packages/LlamaBridge` package, which wraps the llama.cpp b5046 XCFramework.
+Text-only models (imported GGUFs and older installs) run in the same server, without a
+projector: the copy a catalogue package brought, or the one **Engine for imported models**
+installs. Until 0.13.4 they ran in llama.cpp b5046, linked into the app, which knew no model
+family newer than April 2025.
 They answer text and OCR text; visual questions explain how to install a
 text-and-image package. An older SmolVLM image package that can't process images
 with its runtime says so and keeps its files.
 
 A local model unloads 60 seconds after its last reply finishes, fails or is
 stopped (`LocalModelIdlePolicy`), even with the chat open. A new request cancels
-the pending unload, and the next idle period starts when that work ends. An
-imported model's File Mode server unloads as soon as its task is done, as chat
-runs that model in the embedded engine. Installed files and chats are kept;
+the pending unload, and the next idle period starts when that work ends. Installed files and chats are kept;
 the first reply after an unload takes longer while the model loads.
 
-The runtimes are pinned:
+The engine is pinned:
 
 - `llama-server`: [PrismML release prism-b12387-38ae4ab](https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12387-38ae4ab),
   `llama-prism-b12387-38ae4ab-bin-macos-arm64.tar.gz` or `-x64.tar.gz`, with size
   and SHA-256 in `LocalVisionRuntime.bundled`.
-- Embedded text engine: [llama.cpp release b5046](https://github.com/ggml-org/llama.cpp/releases/tag/b5046),
-  `llama-b5046-xcframework.zip`, with its checksum in `Packages/LlamaBridge/Package.swift`.
 
 ### Signed catalogue updates
 
@@ -699,8 +698,8 @@ Key files are in `Enigma/LocalInference/`.
 | Fit, speed and roles | `LocalModelSelector`, `LocalModelAssessment`, `LocalModelRecommendations`, `LocalModelRole`, `LocalModelCompatibility` | `LocalModelSelection.swift` |
 | Hardware, budget and bandwidth | `LocalHardwareProfile`, `LocalBandwidthProbe` | `LocalHardwareProfile.swift`, `LocalBandwidthProbe.swift` |
 | State, benchmarks, signed updates | `LocalModelAdvisor`, `LocalModelBenchmark`, `LocalCatalogUpdater` | `LocalModelAdvisor.swift`, `LocalModelBenchmark.swift`, `LocalCatalogUpdates.swift` |
-| Model library on disk | `LocalModelInstallationStore` | `LocalModelInstallationStore.swift` |
-| Runtimes | `LlamaServerVisionEngine`, `LocalVisionRuntime`, `LlamaCPPModelEngine` | `LlamaServerVisionEngine.swift`, `LlamaCPPModelEngine.swift` |
+| Model library on disk | `LocalModelInstallationStore`, `LocalModelLibrary` | `LocalModelInstallationStore.swift`, `LocalModelLibrary.swift` |
+| Runtime | `LlamaServerVisionEngine`, `LocalVisionRuntime`, `LocalFileRuntimeSetup` | `LlamaServerVisionEngine.swift`, `LocalFileRuntimeSetup.swift` |
 | Settings UI and the model sheet | `LocalModelManagerSection`, `LocalModelSettingsLogic`, `LocalModelOnboardingView` | `LocalModelManagerSection.swift`, `LocalModelSettingsLogic.swift`, `LocalModelViews.swift` |
 
 Download orchestration and idle unloading live in `LocalChatViewModel.swift`.
@@ -712,10 +711,10 @@ under Enigma's Application Support folder whose parent is launchd.
 Install progress is `modelOperation` and install failures are `modelFailure`,
 both separate from the chat's `state`;
 `isBusy` gates chat and counts a model operation only when it holds the
-engines (commit, import, delete, performance check), while `isManagingModels`
+engine (commit, import, delete, performance check), while `isManagingModels`
 and `canChangeModels` gate model changes. The engine's `download(_:beforeCommit:progress:)`
 awaits the view model's hold, which waits for the current request to end and
-unloads both engines, just before the atomic install in `LocalModelCatalog`.
+unloads the engine, just before the atomic install in `LocalModelCatalog`.
 `scripts/add-catalogue-model.py` prints a catalogue entry from a repository, and
 `scripts/gguf-header.py` reads one GGUF header; see the catalogue checklist.
 

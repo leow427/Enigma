@@ -49,12 +49,12 @@ final class MapCardTests: XCTestCase {
 
   /// A small model's chat (the plain `submit` route) answering `reply`.
   private func makeSmallChat(results: [WebSearchResult], engine: MapCardEngine = MapCardEngine(),
-                             store: ChatSessionStore? = nil, vision: MapCardVision = MapCardVision(),
+                             store: ChatSessionStore? = nil,
                              cloud: MapCardCloud = MapCardCloud()) -> LocalChatViewModel {
     let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: nil), defaults: defaults)
     return LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
                               toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
-                              visionEngine: vision,
+                              visionEngine: engine,
                               cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
                               webSearch: NativeSearchProvider(results: results), searchSettings: settings,
                               sessionStore: store ?? ChatSessionStore(applicationSupportDirectory: root),
@@ -163,7 +163,7 @@ final class MapCardTests: XCTestCase {
   }
 
   func testScreenPathPlacesReachTheReply() async throws {
-    let engine = MapCardEngine(model: try MapCardEngine.visionModel(in: root))
+    let engine = MapCardEngine(model: try MapCardEngine.visionModel(in: root), reply: "Café de Flore, from the vision model.")
     let chat = makeSmallChat(results: [Self.placesResult([Self.flore, Self.bean])], engine: engine)
     await chat.refreshInstalledModel()
     chat.submit("/search cafes in Paris", searchEnabled: true)
@@ -490,7 +490,7 @@ final class MapCardTests: XCTestCase {
 
 
 /// A small local model that answers `reply`, holding the stream open after it while `holds`.
-actor MapCardEngine: LocalModelEngine {
+actor MapCardEngine: ScriptedLocalEngine {
   /// A vision model whose files exist in `directory` (screen requests check them).
   static func visionModel(in directory: URL) throws -> LocalModel {
     let file = directory.appendingPathComponent("vision.gguf"), projector = directory.appendingPathComponent("vision-mmproj.gguf")
@@ -558,18 +558,6 @@ private final class SequencedPlaces: PlaceSearching, @unchecked Sendable {
       return remaining.isEmpty ? [] : remaining.removeFirst()
     }
   }
-}
-
-/// A vision model's server that answers at once.
-struct MapCardVision: LocalVisionServing {
-  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
-    PreparedConversation(messages: messages, inputTokenCount: 0, omittedMessageCount: 0,
-                         budget: ContextBudget(contextWindow: 8_192, outputTokens: 512, overheadTokens: 256))
-  }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.yield("Café de Flore, from the vision model."); $0.finish() }
-  }
-  func unload() async {}
 }
 
 /// A cloud model that answers at once.

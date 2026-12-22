@@ -1,24 +1,13 @@
 import Foundation
 
 enum LocalModelCompatibility {
-  // Tied to Packages/LlamaBridge/Package.swift. A remote catalog cannot expand
-  // native capabilities; new architectures require an app/bridge review.
-  static let llamaBuild = 5_046
-  static let minimumContext = 4_096
-
+  /// A remote catalogue can't add what the runtime can do: a new architecture needs an app review.
   static func supports(_ model: LocalModelDescriptor) -> Bool {
-    if model.supportsVision {
-      guard let profile = model.resolvedProfile, profile != .miniCPMO45 else { return false }
-      return model.runtimeBuild == LocalVisionRuntime.build && model.minimumLlamaBuild <= LocalVisionRuntime.build
-        && model.architecture == profile.architecture && model.chatTemplate == profile.chatTemplate
-        && model.parameterBillions == profile.parameters
-        && profile.quantizations.contains(model.quantization) && model.recommendedContextSize == 8192
-    }
-    return model.minimumLlamaBuild <= llamaBuild && model.architecture == "qwen2"
-      && model.chatTemplate == "chatml"
-      && ["Q4_K_M", "Q5_K_M", "Q8_0"].contains(model.quantization)
-      && model.recommendedContextSize >= minimumContext
-      && model.recommendedContextSize <= 32_768
+    guard model.supportsVision, let profile = model.resolvedProfile, profile != .miniCPMO45 else { return false }
+    return model.runtimeBuild == LocalVisionRuntime.build && model.minimumLlamaBuild <= LocalVisionRuntime.build
+      && model.architecture == profile.architecture && model.chatTemplate == profile.chatTemplate
+      && model.parameterBillions == profile.parameters
+      && profile.quantizations.contains(model.quantization) && model.recommendedContextSize == 8192
   }
 }
 
@@ -294,7 +283,7 @@ enum LocalModelSelector {
     guard model.supportsVision, (try? model.validate()) != nil, LocalModelCompatibility.supports(model) else {
       return result(.unsupported, "Requires an unsupported architecture, chat format, context, or llama.cpp build.")
     }
-    // The bridge uses GPU offload when Metal exists. Discrete GPU memory needs
+    // The runtime uses GPU offload when Metal exists. Discrete GPU memory needs
     // a separately validated policy; do not assume it is unified CPU memory.
     guard !hardware.hasMetal || (hardware.isAppleSilicon && hardware.hasUnifiedMemory) else {
       return result(.unsupported, "This catalog currently supports Apple unified-memory Metal or CPU inference.")

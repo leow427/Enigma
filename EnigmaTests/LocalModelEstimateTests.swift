@@ -279,7 +279,7 @@ final class LocalModelEstimateTests: XCTestCase {
 
   func testImportedModelBenchmarksNeverCalibrate() throws {
     let imported = record(id: "imported", architecture: "unverified", bytes: 0, parameters: 0, speed: 50,
-                          prompt: 400, build: LocalModelCompatibility.llamaBuild, recordedAt: .now - 60,
+                          prompt: 400, build: LocalVisionRuntime.build, recordedAt: .now - 60,
                           checksum: "unverified-import")
     XCTAssertFalse(imported.isApplicableForCalibration(to: ownersMac))
     let model = try package("gemma-4-12b-q5_k_m")
@@ -422,7 +422,7 @@ final class LocalContextWindowTests: XCTestCase {
     let imported = LocalModel(id: "imported", displayName: "Imported", fileURL: URL(fileURLWithPath: "/tmp/i.gguf"))
     XCTAssertEqual(LocalContextWindowPreference.allCases.map {
       LocalContextWindowChoice.size(for: $0, model: imported, hardware: mac(64))
-    }, [nil, 4_096, nil, nil])
+    }, [nil, 8_192, nil, nil])
   }
 
   /// A screenshot's image tokens don't fit in 4K, so only text packages offer Smaller.

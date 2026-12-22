@@ -221,7 +221,7 @@ final class SelectionContextTests: XCTestCase {
       throw XCTSkip("Opt in to exercise installed Gemma with a synthetic selection.")
     }
     try TestHost.requireRealData()
-    let engine = LlamaCPPModelEngine()
+    let engine = LocalModelLibrary()
     let model = await engine.installedModel()
     XCTAssertTrue(model?.id.contains("12b") == true)
     let vision = LlamaServerVisionEngine()
@@ -276,7 +276,6 @@ final class SelectionContextTests: XCTestCase {
     } else { XCTFail("Gemma recovery failed: \(output)") }
     _ = chat.stopStreaming()
     await vision.unload()
-    await engine.unload()
   }
 
   func testOptionsResponseRecoversOneEditableRevisionOnLocalAndCloud() async throws {
@@ -2444,7 +2443,7 @@ import Combine
 /// waiting, without any text, until the request is stopped.
 private enum SelectionTestReply { case answer, fail, silent }
 
-private final class SelectionTestEngine: LocalModelEngine, @unchecked Sendable {
+private final class SelectionTestEngine: ScriptedLocalEngine, @unchecked Sendable {
   private var replyStore = SelectionTestReply.answer
   var reply: SelectionTestReply {
     get { lock.withLock { replyStore } }

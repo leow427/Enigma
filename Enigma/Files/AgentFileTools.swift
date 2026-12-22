@@ -339,7 +339,7 @@ struct LocalFileAgent: Sendable {
     let tools = (try? encoder.encode(CodexValue.array(AgentFileTools.definitions(access: workspace.accessLevel).map(\.llama))))
       .map { String(decoding: $0, as: UTF8.self) } ?? ""
     let thinks = ThinkCommand.enabled(in: messages)
-    let budget = ContextBudget(contextWindow: LocalFileRuntime.contextWindow(for: model), outputTokens: thinks ? 2_048 : 1_024,
+    let budget = ContextBudget(contextWindow: model.contextWindow, outputTokens: thinks ? 2_048 : 1_024,
       overheadTokens: ContextEstimate.tokens(systemPrompt(workspace) + tools) + 64)
     return try ChatContextPreparer.prepare(messages, budget: budget, reserving: .max,
       countTokens: { $0.reduce(0) { $0 + ContextEstimate.tokens($1.content) + LocalToolAgent.messageTokens } })

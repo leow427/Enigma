@@ -1062,6 +1062,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the offer again", in: host.view) { host.shows("Restore draft") }
     fixture.screen.draft = "Another question"
     try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "Another question" }
+    try await waitForControlToSettle("Send message", in: host.view)
     try await clickTestControl("Send message", in: host.view)
     try await waitForUI("the send ends the offer", in: host.view) {
       fixture.engine.requestCount == 1 && fixture.screen.heldDraft == nil && !host.shows("Restore draft")
@@ -2922,7 +2923,7 @@ final class MainWindowTestFlag: @unchecked Sendable {
 /// A local model whose replies wait until the request is stopped, unless a
 /// test streams words into them with `send(_:)` and ends them with `finish`.
 /// It also answers for a vision model's projector, the same way.
-final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @unchecked Sendable {
+final class MainWindowTestEngine: ScriptedLocalEngine, @unchecked Sendable {
   private let model: LocalModel?
   private let lock = NSLock()
   private var requests = 0

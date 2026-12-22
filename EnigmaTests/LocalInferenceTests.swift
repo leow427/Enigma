@@ -68,6 +68,36 @@ final class LocalInferenceTests: XCTestCase {
     }
   }
 
+  /// The chosen model can go between the last look at the library and a send.
+  @MainActor
+  func testAModelGoneByTheTimeAQuestionIsPreparedAsksForAnother() async {
+    let engine = MockLocalModelEngine(installedModel: fixtureModel())
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    engine.forgetsSelection = true
+    chat.submit("Hello")
+    await waitUntil { !chat.isBusy }
+    XCTAssertEqual(chat.state, .failed(LocalInferenceError.noModelInstalled.localizedDescription))
+    XCTAssertTrue(chat.messages.isEmpty)
+  }
+
+  /// An imported model's question is in the chat before the reply's first word, so a reply that never starts keeps it.
+  @MainActor
+  func testAQuestionToAnImportedModelJoinsTheChatOnceItIsPrepared() async {
+    let (reply, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+    let chat = LocalChatViewModel(engine: MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in reply }),
+                                  sessionStore: makeSessionStore())
+    await chat.refreshInstalledModel()
+    var isAccepted = false
+    chat.submit("Hello", onAccepted: { isAccepted = true })
+    await waitUntil { isAccepted }
+    XCTAssertEqual(chat.messages.map(\.content), ["Hello", ""])
+    XCTAssertNil(chat.pendingUserMessage)
+    continuation.finish(throwing: MockError.failed)
+    await waitUntil { !chat.isBusy }
+    XCTAssertEqual(chat.messages.first?.content, "Hello")
+  }
+
   @MainActor
   func testViewModelStreamsPartialMarkdownIntoAssistantMessage() async {
     let installedModel = fixtureModel()
@@ -139,7 +169,7 @@ final class LocalInferenceTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
     let selectedURL = folder.appending(path: "My Model.gguf"), page = folder.appending(path: "Page.gguf")
     try Data("<!doctype html>".utf8).write(to: page)
-    try Data([0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0]).write(to: selectedURL)
+    try GGUFFixture.chat.write(to: selectedURL)
 
     viewModel.installModel(from: page)
     await waitUntil { viewModel.modelFailure != nil && !viewModel.isManagingModels }
@@ -152,6 +182,81 @@ final class LocalInferenceTests: XCTestCase {
     XCTAssertEqual(viewModel.installedModel?.displayName, "My Model")
     XCTAssertEqual(viewModel.installedModel?.fileURL, selectedURL)
     XCTAssertEqual(viewModel.installedModel?.id, "import:my model")
+  }
+
+  private func importFile(_ data: Data) throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "Mine.gguf")
+    try data.write(to: file)
+    return file
+  }
+
+  /// A base model writes on from the text it's given; it has no format to chat in.
+  @MainActor
+  func testAnImportWithoutAChatTemplateIsRefusedAndTheOldModelStays() async throws {
+    let old = fixtureModel()
+    for file in [GGUFFixture.header + Data(repeating: 0, count: 64), GGUFFixture.header + GGUFFixture.template("")] {
+      let engine = MockLocalModelEngine(installedModel: old)
+      let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+      await chat.refreshInstalledModel()
+      chat.installModel(from: try importFile(file))
+      await waitUntil { chat.modelFailure != nil && !chat.isManagingModels }
+      XCTAssertEqual(chat.modelFailure, "This model has no chat template. Choose a GGUF instruct/chat model.")
+      XCTAssertEqual(chat.installedModel, old)
+      XCTAssertEqual(engine.unloadCount, 0, "Nothing changed, so the model in use stays loaded")
+    }
+  }
+
+  /// Nothing on a Mac with only imports could run them, so importing brings the engine first.
+  @MainActor
+  func testImportingInstallsTheEngineFirstWhenNothingCanRunTheModel() async throws {
+    let engine = MockLocalModelEngine(), installs = Mutex(0)
+    let chat = LocalChatViewModel(engine: engine, localToolRuntime: { _ in installs.withLock { $0 } > 0 }, sessionStore: makeSessionStore(),
+      installEngine: { progress in
+        await progress(ModelDownloadProgress(receivedByteCount: 5, expectedByteCount: 10))
+        let installed = await engine.installedModel()
+        XCTAssertNil(installed, "The engine comes before the model")
+        installs.withLock { $0 += 1 }
+      })
+    let file = try importFile(GGUFFixture.chat)
+    XCTAssertTrue(chat.importNeedsEngine(file))
+    chat.installModel(from: file, installsEngine: true)
+    guard case .downloading = chat.modelOperation else { return XCTFail("\(String(describing: chat.modelOperation))") }
+    XCTAssertEqual(chat.downloadedModelName, LocalFileToolsInstallation.name)
+    await waitUntil { chat.installedModel != nil && !chat.isManagingModels }
+    XCTAssertEqual(chat.installedModel?.displayName, "Mine")
+    XCTAssertEqual(installs.withLock { $0 }, 1)
+    XCTAssertFalse(chat.importNeedsEngine(file), "The next import needs no download")
+  }
+
+  @MainActor
+  func testAnImportWhoseEngineIsRefusedFailsOrIsCancelledImportsNothing() async throws {
+    let old = fixtureModel(), file = try importFile(GGUFFixture.chat)
+    let cases: [(name: String, allows: Bool, failure: String?)] = [
+      ("refused", false, nil), ("failed", true, MockError.failed.localizedDescription), ("cancelled", true, nil)]
+    for (name, allows, failure) in cases {
+      let engine = MockLocalModelEngine(installedModel: old), started = Mutex(false)
+      let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(), allowsDownload: { _, _ in allows },
+        installEngine: { _ in
+          XCTAssertTrue(allows, name)
+          started.withLock { $0 = true }
+          if name == "cancelled" { try await Task.sleep(for: .seconds(60)) }
+          throw MockError.failed
+        })
+      await chat.refreshInstalledModel()
+      chat.installModel(from: file, installsEngine: true)
+      if name == "cancelled" {
+        await waitUntil { started.withLock { $0 } }
+        chat.cancelInstallation()
+      }
+      await waitUntil { !chat.isManagingModels }
+      XCTAssertEqual(chat.modelFailure, failure, name)
+      XCTAssertEqual(chat.installedModel, old, name)
+      XCTAssertEqual(chat.installedModels, [old], name)
+      XCTAssertEqual(engine.unloadCount, 0, name)
+    }
   }
 
   /// A download from the publisher has the catalogue's own name, and mustn't replace that package.
@@ -239,144 +344,6 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testIdlePolicyUnloadsModelWithoutPollingDelays() async {
-    let engine = MockLocalModelEngine(installedModel: fixtureModel())
-    let viewModel = LocalChatViewModel(
-      engine: engine,
-      sessionStore: makeSessionStore(),
-      sleep: { XCTAssertEqual($0, .seconds(60)) }
-    )
-
-    viewModel.applicationBecameInactive()
-    await waitUntil { engine.unloadCount == 1 }
-
-    XCTAssertEqual(engine.unloadCount, 1)
-  }
-
-  @MainActor
-  func testCompletedReplyUnloadsAfterOneMinuteEvenWithTheChatOpen() async {
-    let deadline = ControlledLocalIdleSleep()
-    addTeardownBlock { await deadline.close() }
-    let engine = MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in
-      AsyncThrowingStream { $0.yield("Reply"); $0.finish() }
-    })
-    let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(),
-      sleep: { try await deadline.sleep($0) })
-
-    viewModel.submit("Hello")
-    await fulfillment(of: [deadline.armed[0]], timeout: 2)
-    XCTAssertEqual(viewModel.state, .idle)
-    XCTAssertEqual(engine.unloadCount, 0)
-    // Repeated panel and app notifications must neither cancel nor reset the deadline.
-    viewModel.applicationBecameInactive()
-    viewModel.applicationBecameActive()
-    viewModel.applicationBecameInactive()
-    viewModel.applicationBecameActive()
-    await deadline.expire(0)
-    await waitUntil { engine.unloadCount == 1 }
-
-    XCTAssertEqual(viewModel.messages.map(\.content), ["Hello", "Reply"])
-    let delays = await deadline.delays
-    XCTAssertEqual(delays, [.seconds(60)])
-    viewModel.submit("Follow-up")
-    await waitUntil { engine.requests.count == 2 && viewModel.state == .idle }
-    XCTAssertEqual(engine.requests.last?.messages.map(\.content), ["Hello", "Reply", "Follow-up"])
-  }
-
-  @MainActor
-  func testFollowupCancelsOldIdleDeadlineAndStartsANewOneAfterFinishing() async {
-    let deadline = ControlledLocalIdleSleep(expectedSleeps: 2)
-    addTeardownBlock { await deadline.close() }
-    let (followup, continuation) = AsyncThrowingStream<String, Error>.makeStream()
-    let engine = MockLocalModelEngine(installedModel: fixtureModel(), stream: { request in
-      request.prompt == "Follow-up" ? followup : AsyncThrowingStream { $0.yield("Reply"); $0.finish() }
-    })
-    let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(),
-      sleep: { try await deadline.sleep($0) })
-    viewModel.submit("Hello")
-    await fulfillment(of: [deadline.armed[0]], timeout: 2)
-
-    viewModel.submit("Follow-up")
-    await waitUntil { engine.requests.count == 2 }
-    viewModel.applicationBecameInactive()
-    // Deliberately wake a cancelled sleeper while the replacement is still generating.
-    await deadline.expire(0)
-    continuation.yield("Still working")
-    await waitUntil { viewModel.messages.last?.content == "Still working" }
-    XCTAssertEqual(engine.unloadCount, 0)
-    XCTAssertTrue(viewModel.isBusy)
-
-    continuation.finish()
-    await fulfillment(of: [deadline.armed[1]], timeout: 2)
-    XCTAssertEqual(engine.unloadCount, 0)
-    await deadline.expire(1)
-    await waitUntil { engine.unloadCount == 1 }
-    let delays = await deadline.delays
-    XCTAssertEqual(delays, [.seconds(60), .seconds(60)])
-  }
-
-  @MainActor
-  func testRejectedCloudRequestPreservesPendingLocalUnload() async {
-    let deadline = ControlledLocalIdleSleep()
-    addTeardownBlock { await deadline.close() }
-    let engine = MockLocalModelEngine(installedModel: fixtureModel())
-    let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(),
-      sleep: { try await deadline.sleep($0) })
-    viewModel.submit("Hello")
-    await fulfillment(of: [deadline.armed[0]], timeout: 2)
-
-    viewModel.submitCloud("Invalid chat model", provider: .openAI, modelID: "dall-e-3")
-    XCTAssertEqual(viewModel.state, .failed(CloudProviderError.unsupportedModel(.openAI, modelID: "dall-e-3").localizedDescription))
-    XCTAssertFalse(viewModel.isBusy)
-    await deadline.expire(0)
-    await waitUntil { engine.unloadCount == 1 }
-  }
-
-  @MainActor
-  func testStoppedAndFailedRepliesStillScheduleIdleUnloading() async {
-    for shouldStop in [true, false] {
-      let deadline = ControlledLocalIdleSleep()
-      addTeardownBlock { await deadline.close() }
-      let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
-      let engine = MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in stream })
-      let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(),
-        sleep: { try await deadline.sleep($0) })
-      viewModel.submit("Hello")
-      continuation.yield("Partial reply")
-      await waitUntil { viewModel.messages.last?.content == "Partial reply" }
-      if shouldStop {
-        await viewModel.stopStreaming()?.value
-      } else {
-        continuation.finish(throwing: MockError.failed)
-      }
-      await fulfillment(of: [deadline.armed[0]], timeout: 2)
-      XCTAssertFalse(viewModel.isBusy)
-      XCTAssertEqual(engine.unloadCount, 0)
-      await deadline.expire(0)
-      await waitUntil { engine.unloadCount == 1 }
-      XCTAssertEqual(viewModel.messages.last?.content, "Partial reply")
-      let delays = await deadline.delays
-      XCTAssertEqual(delays, [.seconds(60)])
-    }
-  }
-
-  func testLlamaEngineDoesNotLoadWithoutAnInstalledModel() async {
-    let root = FileManager.default.temporaryDirectory
-      .appending(path: "LlamaCPPModelEngineTests-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let engine = LlamaCPPModelEngine(
-      installationStore: LocalModelInstallationStore(modelsDirectory: root)
-    )
-
-    do {
-      for try await _ in engine.stream(LocalModelRequest(prompt: "Hello")) {}
-      XCTFail("Expected the stream to reject a missing local model")
-    } catch {
-      XCTAssertEqual(error as? LocalInferenceError, .noModelInstalled)
-    }
-  }
-
-  @MainActor
   func testLocalFollowupReceivesHistoryAndSwitchingChatsDoesNotLeakIt() async throws {
     let engine = MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in
       AsyncThrowingStream { $0.yield("response"); $0.finish() }
@@ -417,7 +384,9 @@ final class LocalInferenceTests: XCTestCase {
     try store.save([ChatSession(messages: original)])
     let persistedOriginal = store.load()[0].messages
     // F35 CP3: the summary comes back empty, so turns are dropped.
-    let engine = MockLocalModelEngine(installedModel: fixtureModel()) { request in
+    var model = fixtureModel()
+    model.runtimeContextWindow = 4_096
+    let engine = MockLocalModelEngine(installedModel: model) { request in
       AsyncThrowingStream {
         if request.messages.map(\.content) == ["current"] { $0.yield("Reply.") }
         $0.finish()
@@ -757,7 +726,7 @@ actor ControlledLocalIdleSleep {
   }
 }
 
-private final class MockLocalModelEngine: LocalModelEngine, @unchecked Sendable {
+private final class MockLocalModelEngine: ScriptedLocalEngine, @unchecked Sendable {
   typealias StreamFactory = @Sendable (LocalModelRequest) -> AsyncThrowingStream<String, Error>
 
   private let lock = NSLock()
@@ -766,6 +735,12 @@ private final class MockLocalModelEngine: LocalModelEngine, @unchecked Sendable 
   private var storedRequests: [LocalModelRequest] = []
   private var storedUnloadCount = 0
   private var storedDeletedIDs: [String] = []
+  private var storedForgets = false
+  /// The library still lists the model, but none is chosen.
+  var forgetsSelection: Bool {
+    get { access { storedForgets } }
+    set { access { storedForgets = newValue } }
+  }
 
   init(
     installedModel: LocalModel? = nil,
@@ -794,7 +769,7 @@ private final class MockLocalModelEngine: LocalModelEngine, @unchecked Sendable 
   }
 
   func installedModel() async -> LocalModel? {
-    access { storedModel }
+    access { storedForgets ? nil : storedModel }
   }
 
   func installedModels() async -> [LocalModel] {
@@ -1198,10 +1173,10 @@ final class ConcurrentModelInstallTests: XCTestCase {
     return (advisor, mac)
   }
 
-  func testTheCommitUnloadsBothEnginesBeforeInstallingAndShowsWhatItWaitsFor() async throws {
+  func testTheCommitUnloadsTheServerBeforeInstallingAndShowsWhatItWaitsFor() async throws {
     let (reply, continuation) = AsyncThrowingStream<String, Error>.makeStream()
     let engine = InstallingEngine(stream: reply)
-    let chat = LocalChatViewModel(engine: engine, visionEngine: RecordingVision(engine: engine), sessionStore: makeSessionStore())
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
     await chat.refreshInstalledModel()
     chat.downloadModel(LocalModelManifest.bundled.models[0])
     try await until { engine.isDownloading }
@@ -1218,7 +1193,6 @@ final class ConcurrentModelInstallTests: XCTestCase {
     let events = engine.events
     let commit = try XCTUnwrap(events.firstIndex(of: "commit"))
     XCTAssertTrue(events[..<commit].contains("unload"), "\(events)")
-    XCTAssertTrue(events[..<commit].contains("vision-unload"), "\(events)")
   }
 
   func testCancellingWhileTheCommitWaitsKeepsThePreviousModelAndChat() async throws {
@@ -1351,7 +1325,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
 }
 
 /// Reports these updates, then loses the network.
-private struct ReportingEngine: LocalModelEngine {
+private struct ReportingEngine: ScriptedLocalEngine {
   let updates: [ModelDownloadProgress]
   func download(_ descriptor: LocalModelDescriptor,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
@@ -1366,7 +1340,7 @@ private struct ReportingEngine: LocalModelEngine {
   func unload() async {}
 }
 
-private final class InstallingEngine: LocalModelEngine, @unchecked Sendable {
+private final class InstallingEngine: ScriptedLocalEngine, @unchecked Sendable {
   static let oldID = "old-text"
   static let newID = "new-package"
   private let lock = NSLock()
@@ -1484,14 +1458,6 @@ private final class InstallingEngine: LocalModelEngine, @unchecked Sendable {
     lock.withLock { storedRequests.append(request) }
     return replies(request) ?? AsyncThrowingStream { $0.yield("Local reply"); $0.finish() }
   }
-}
-
-private struct RecordingVision: LocalVisionServing {
-  let engine: InstallingEngine
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async { engine.record("vision-unload") }
 }
 
 private struct DownloadFailure: LocalizedError {

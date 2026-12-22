@@ -18,9 +18,6 @@ the `EnigmaTests` XCTest target. The app currently targets macOS 26.0.
   notices. Add app resources here and update the Xcode project when needed.
 - `EnigmaTests/` contains the XCTest suite. Name tests after the behavior
   or subsystem they cover and use existing test support before adding helpers.
-- `Packages/LlamaBridge/` is a local Swift package that wraps the pinned
-  llama.cpp XCFramework. Its C++ bridge and public header are deliberately
-  isolated from the Swift app target.
 - `scripts/` contains the build and test helper, the install and release
   scripts, the search-list and upstream-change tools, the model-catalogue and
   evaluation helpers, and their Python tests (`scripts/tests`).
@@ -94,8 +91,8 @@ agents. Follow `docs/Agent-Workflow.md`.
 - Keep SwiftUI UI changes consistent with `docs/design/UI-Style.md`, and
   update related screenshots or documentation when the visible behavior
   materially changes.
-- Keep native llama.cpp integration within `Packages/LlamaBridge`; do not add
-  C++ or binary-framework details to app feature code without a clear boundary.
+- Local models run in a separate `llama-server` process, reached only through
+  `LlamaServerVisionEngine`; do not link llama.cpp or C++ into the app.
 - While developing and between review rounds, run only the affected test
   classes (`-only-testing:`). Run `scripts/verify-xcode.sh test` once per
   change, right before pushing, plus `build` or `analyze` when relevant. The

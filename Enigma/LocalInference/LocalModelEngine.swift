@@ -47,33 +47,7 @@ extension LocalModel {
   }
 }
 
-struct LocalModelRequest: Sendable, Equatable {
-  let messages: [ChatMessage]
-
-  var prompt: String { messages.last?.content ?? "" }
-  let maximumTokenCount: Int
-  let temperature: Float
-
-  init(
-    prompt: String,
-    maximumTokenCount: Int = ModelContextPolicy.localOutputTokens,
-    temperature: Float = 0.7
-  ) {
-    self.init(messages: [ChatMessage(role: .user, content: prompt)],
-              maximumTokenCount: maximumTokenCount, temperature: temperature)
-  }
-
-  init(
-    messages: [ChatMessage],
-    maximumTokenCount: Int = ModelContextPolicy.localOutputTokens,
-    temperature: Float = 0.7
-  ) {
-    self.messages = messages
-    self.maximumTokenCount = ThinkCommand.enabled(in: messages) ? max(maximumTokenCount, 2_048) : maximumTokenCount
-    self.temperature = temperature
-  }
-}
-
+/// The library of installed models; `LocalVisionServing` runs the selected one.
 protocol LocalModelEngine: Sendable {
   /// Throws `LocalInferenceError.unreadableLibrary` when nothing could be installed.
   func checkLibrary() async throws
@@ -95,10 +69,6 @@ protocol LocalModelEngine: Sendable {
     beforeCommit: @escaping @Sendable () async throws -> Void,
     progress: @escaping @Sendable (ModelDownloadProgress) async -> Void
   ) async throws -> LocalModel
-  func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation
-  func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error>
-  func unload() async
-  func benchmark() async throws -> LocalBenchmarkMetrics?
 }
 
 enum LocalInferenceError: LocalizedError, Equatable {
@@ -145,17 +115,5 @@ extension LocalModelEngine {
 
   func deleteModel(id: String) async throws {
     throw LocalInferenceError.bridgeFailure("This model cannot be deleted by the current local engine.")
-  }
-
-  func benchmark() async throws -> LocalBenchmarkMetrics? { nil }
-
-  func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation {
-    let contextWindow = await installedModel()?.contextWindow ?? ModelContextPolicy.localContextWindow
-    return try ChatContextPreparer.prepare(
-      request.messages,
-      budget: ContextBudget(contextWindow: contextWindow,
-                            outputTokens: request.maximumTokenCount, overheadTokens: 256),
-      countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count + 32 } }
-    )
   }
 }

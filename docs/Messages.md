@@ -331,8 +331,8 @@ different signing identity, such as the unsigned product of
 
 - **Local** keeps Messages on this Mac, and so does **Auto** for a typed
   `/messages` or a chat that already holds message text. They need an
-  installed local model and the `llama-server` runtime: **Settings → On this
-  Mac → Files → Local file tools → Install**. Only a model that may change
+  installed local model; an imported one also needs its engine: **Settings → On this
+  Mac → Files → Engine for imported models → Install**. Only a model that may change
   files and send messages gets `send_message`; any other reads and searches
   (see [Small local models](#small-local-models)). When Auto picks the cloud for
   a message (a coding request, say), a model that chooses its own tools can
@@ -479,7 +479,7 @@ card, whose button is named after the pane.
 - A new recipient with no existing conversation is sent over iMessage.
 - Search decodes message bodies in Enigma rather than using an index, so very
   large histories are searched newest first up to the scan limit.
-- Local and Auto need a local model and the `llama-server` runtime.
+- Local and Auto need a local model, and an imported one its engine.
 - Enigma doesn't watch for new messages.
 - Recognizing a Messages request without `/messages` follows English wording
   only and needs a messaging word, and a follow-up needs a cue in the new

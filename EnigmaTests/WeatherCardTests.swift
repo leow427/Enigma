@@ -340,7 +340,7 @@ final class WeatherCardTests: XCTestCase {
     let cloud = MapCardCloud()
     let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
                                   toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
-                                  visionEngine: MapCardVision(),
+                                  visionEngine: engine,
                                   cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
                                   webSearch: search, searchSettings: settings,
                                   sessionStore: store ?? ChatSessionStore(applicationSupportDirectory: root),
@@ -502,7 +502,7 @@ final class WeatherCardTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appending(path: "WeatherTour-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
     let chat = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     var script = TourScript.weather
     script.phaseDuration = 1

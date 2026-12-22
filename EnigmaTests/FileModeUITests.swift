@@ -520,13 +520,12 @@ final class FileModeUITests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: project.appendingPathComponent("hello.txt"), encoding: .utf8), "Hello")
   }
 
-  /// Chat's own server stays loaded for the next message; an imported model's file server goes, as
-  /// chat runs that model elsewhere.
-  func testAFileTaskUnloadsOnlyAServerChatDoesNotUse() async throws {
+  /// The server a file task used is chat's own, an imported model's too, so it stays loaded for the next message.
+  func testAFileTaskKeepsTheServerChatUses() async throws {
     var catalogue = FileTestEngine.defaultModel
     catalogue.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
                                                              serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    for (model, unloads) in [(catalogue, 0), (FileTestEngine.defaultModel, 1)] {
+    for model in [catalogue, FileTestEngine.defaultModel] {
       try Data("Hello".utf8).write(to: project.appendingPathComponent("hello.txt"))
       let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
       let inference = UnloadCountingInference()
@@ -542,7 +541,7 @@ final class FileModeUITests: XCTestCase {
       token.cancel()
       XCTAssertNil(files.error)
       let counted = await inference.unloads
-      XCTAssertEqual(counted, unloads)
+      XCTAssertEqual(counted, 0)
     }
   }
 
@@ -885,7 +884,7 @@ private actor SummarizingFileInference: LocalToolInference {
   }
 }
 
-private actor FileTestEngine: LocalModelEngine {
+private actor FileTestEngine: ScriptedLocalEngine {
   /// A family reviewed to change files (F27).
   static let defaultModel = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
                                        catalogDescriptor: WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
@@ -912,7 +911,7 @@ private actor UnloadCountingInference: LocalToolInference {
   }
 }
 
-private actor FileTestNoModelEngine: LocalModelEngine {
+private actor FileTestNoModelEngine: ScriptedLocalEngine {
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { nil }
   func installedModels() async -> [LocalModel] { [] }

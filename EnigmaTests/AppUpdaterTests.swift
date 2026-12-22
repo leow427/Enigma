@@ -370,7 +370,7 @@ final class AppUpdaterTests: XCTestCase {
 }
 
 /// Replies once `finish()` is called.
-private actor PausingEngine: LocalModelEngine {
+private actor PausingEngine: ScriptedLocalEngine {
   private let model = LocalModel(id: "pausing", displayName: "Pausing", fileURL: URL(fileURLWithPath: "/tmp/pausing.gguf"))
   private var isFinished = false
   func finish() { isFinished = true }

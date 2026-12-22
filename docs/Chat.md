@@ -606,8 +606,7 @@ their own paths.
   typed, and a draft changed during a warm-up is looked at again when it ends.
   Only the draft's commands are read, never its text. A model that answers
   without tools is warmed the same way by `LlamaServerVisionEngine.warm`, with
-  the plain turn's own prompt and `.` in place of the draft. Imported models
-  aren't warmed.
+  the plain turn's own prompt and `.` in place of the draft.
 - `warmTools` loads a stopped server and reads the system prompt, tools and
   earlier messages into the prompt cache with a one-token request. A loaded
   server whose cache starts with the same system prompt and tools only
@@ -725,8 +724,7 @@ whose activity ended `.cancelled` or `.failed` don't count, with or without
 text) and its title is still `ChatSession.title(for:)` of the first question. The call reuses F35's
 `compactionSteps` for the reply's route, with a one-message request built by
 `titleRequest(question:reply:)` (the first 1,000 characters of the question,
-300 of the reply). On the embedded engine it has a 24-token cap and
-temperature 0. A model on the local server (vision, or native tools) gets it
+300 of the reply). A local model gets it
 as a streamed step with no tools (`streamTools`), whose stop keeps the server
 loaded. When it ends, it clears `lastWarmUp` and, unless a request is running,
 warms the chat's next-turn prefix again (`warmNativeTurn`), as the title took
@@ -805,17 +803,13 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   8K, 16K or 32K that the model's trained maximum and this Mac's memory allow,
   or the size picked under **Settings → On this Mac → › Advanced → Context
   size** (see [Local-Model-Selection.md](Local-Model-Selection.md#context-size)).
-  Imported models use their vision configuration, then a 4,096-token
-  fallback.
+  Imported models ask for 8K, and get what they were trained on when that's less: the
+  model file says how much, and the server confirms it (`/props`).
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
-  model may think with 1,024, so there is always room for an answer. A llama-server
+  model may think with 1,024, so there is always room for an answer. An imported model may
+  think with half of any reply, since some think even when told not to. A llama-server
   reply that ends at its limit says "This reply reached its length limit." beside it.
-- Text-only models run in the embedded engine (`LlamaCPPModelEngine.swift` and
-  `Packages/LlamaBridge`). Tokens are counted exactly with the model's chat
-  template, the context is capped at the model's training context, and one spare
-  token is reserved. A model without a usable chat template is refused. Each
-  completion clears the KV cache and replays only the prepared conversation.
-- Vision-capable models run in a local llama-server (`LlamaServerVisionEngine.swift`,
+- Every model, imported ones too, runs in a local llama-server (`LlamaServerVisionEngine.swift`,
   `LocalMultimodalClient.swift`) with a 256-token protocol reserve and, for an image,
   the most tokens the model gives one: 1,024 for the Gemma 4 models whose images are
   capped there, 4,096 for the others. Tokens are counted with the server's `apply-template` and
@@ -825,7 +819,8 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   is slow or fails is estimated from its bytes, and the next is exact again. Context
   shifting is off. Prompt caching is on, except for a turn with a picture, so
   the server reads only what's new since the last turn (see
-  [Local models](Local-Model-Selection.md#runtimes)).
+  [Local models](Local-Model-Selection.md#runtimes)). A text-only import without a
+  chat template is refused, when it's imported and when it loads.
 
 **Cloud** (`ModelContextPolicy.cloud`, `ContextEstimate` and `CloudContext`): input
 is estimated as `ceil(bytes / 3)` of the messages as the client serializes them
@@ -888,9 +883,8 @@ Codex drop the oldest turns instead, with the omitted-messages notice.
    route's own model, with no tools, into handoff notes of at most 300 words:
    what the user wants and has decided, their preferences, key facts, what's
    open and where the latest exchange left off. Each summary request is one user
-   message with the instruction and the turns as JSON (a 1,024-token answer
-   allowance in the embedded local engine; other runtimes and cloud clients keep
-   their usual allowance). The status reads "Summarizing earlier messages…". When
+   message with the instruction and the turns as JSON (runtimes and cloud clients keep
+   their usual answer allowance). The status reads "Summarizing earlier messages…". When
    the turns are too many for one summary request, they go in at most two
    chunks of the newest turns, run oldest first, the second folding in the
    first; older turns past them are left out, as Codex trims what it summarizes.

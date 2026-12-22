@@ -616,7 +616,7 @@ final class EnigmaWelcomeTests: XCTestCase {
   }
 }
 
-private actor WelcomeTestEngine: LocalModelEngine {
+private actor WelcomeTestEngine: ScriptedLocalEngine {
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { nil }
   func installedModels() async -> [LocalModel] { [] }
@@ -831,7 +831,7 @@ private final class ProbeCounter: @unchecked Sendable {
 }
 
 /// Records downloads and selections. Downloads then fail, so nothing installs.
-private actor RecordingModelEngine: LocalModelEngine {
+private actor RecordingModelEngine: ScriptedLocalEngine {
   private(set) var downloads: [String] = []
   private(set) var selections: [String] = []
   private let installed: [LocalModel]

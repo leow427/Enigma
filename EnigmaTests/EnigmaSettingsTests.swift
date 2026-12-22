@@ -1687,7 +1687,7 @@ private final class SettingsKeyableTestWindow: NSPanel {
   override var canBecomeKey: Bool { true }
 }
 
-private actor SettingsTestEngine: LocalModelEngine {
+private actor SettingsTestEngine: ScriptedLocalEngine {
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { nil }
   func installedModels() async -> [LocalModel] { [] }
@@ -1734,7 +1734,7 @@ private final class TransferLog: @unchecked Sendable {
 }
 
 /// Records what the Local models page asks of the engine. Downloads fail, so nothing installs.
-private actor SettingsRecordingEngine: LocalModelEngine {
+private actor SettingsRecordingEngine: ScriptedLocalEngine {
   private(set) var downloads: [String] = []
   private(set) var selections: [String] = []
   private(set) var deletions: [String] = []

@@ -2,13 +2,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Local models in Settings, the one place to choose a model: installed models first, then the
-/// choices picked for this Mac, every catalogue family, file tools, and this Mac's numbers.
+/// choices picked for this Mac, every catalogue family, the engine for imports, and this Mac's numbers.
 struct LocalModelManagerSection: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
   @ObservedObject var cloud: CloudSettingsModel = .shared
   @State private var isImporterPresented = false
   @State private var pendingDeletion: LocalModel?
+  /// A picked file that waits for the answer to installing the engine it needs.
+  @State private var pendingImport: URL?
   @AppStorage(LocalContextWindowPreference.key, store: EnigmaStorage.defaults) private var contextPreference = LocalContextWindowPreference.automatic
   @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var contextAccepted = ""
   @Environment(\.enigmaPalette) private var palette
@@ -72,6 +74,13 @@ struct LocalModelManagerSection: View {
         .disabled(!chat.canChangeModels)
         .padding(.leading, -8)
         .padding(.top, 8)
+        .alert("Install the engine for imported models?", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }),
+               presenting: pendingImport) { url in
+          Button("Install and Import") { chat.installModel(from: url, installsEngine: true) }
+          Button("Cancel", role: .cancel) { }
+        } message: { url in
+          Text("“\(url.deletingPathExtension().lastPathComponent)” needs it to run. It is a 13 MB download, once, and sends nothing from this Mac.")
+        }
       if let hardware = advisor.hardware { thisMac(hardware).padding(.top, 6) }
       SettingsAdvanced {
         LocalContextSizeRow(advisor: advisor, chat: chat)
@@ -85,7 +94,9 @@ struct LocalModelManagerSection: View {
     .fileImporter(isPresented: $isImporterPresented,
       allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data], allowsMultipleSelection: false) { result in
       switch result {
-      case .success(let urls): if let url = urls.first { chat.installModel(from: url) }
+      case .success(let urls):
+        guard let url = urls.first else { return }
+        if chat.importNeedsEngine(url) { pendingImport = url } else { chat.installModel(from: url) }
       case .failure(let error): chat.reportImportFailure(error)
       }
     }

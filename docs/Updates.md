@@ -276,8 +276,8 @@ if it is on `main`. Its DerivedData and copies of the archives stay in
    ID certificate, the hardened runtime and a secure timestamp. It follows
    [Sparkle's documented order](https://sparkle-project.org/documentation/sandboxing/#code-signing):
    `Installer.xpc`, `Downloader.xpc` (keeping its entitlements), `Autoupdate`,
-   `Updater.app`, `Sparkle.framework`. Then it signs `llama.framework`, and
-   then `Enigma.app`, keeping its entitlements. It then checks several things:
+   `Updater.app`, `Sparkle.framework`. Then it signs `Enigma.app`,
+   keeping its entitlements. It then checks several things:
    - `codesign --verify --deep --strict` passes.
    - Every one of those items is signed by the Developer ID certificate, with
      the runtime flag and a secure timestamp.

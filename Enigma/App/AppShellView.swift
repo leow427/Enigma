@@ -604,7 +604,6 @@ struct AppShellView: View {
     commandObservedShell
     .onReceive(NotificationCenter.default.publisher(for: .panelPresented)) { _ in
       selectionAccess.refresh()
-      localChat.applicationBecameActive()
       Task { await modelAdvisor.refreshCatalog() }
       shell.isComposerFocused = true
     }
@@ -616,7 +615,6 @@ struct AppShellView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       selectionAccess.refresh()
-      localChat.applicationBecameActive()
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
       localChat.applicationBecameInactive()

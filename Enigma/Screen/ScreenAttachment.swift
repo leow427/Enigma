@@ -175,6 +175,13 @@ enum ThinkCommand {
 
   /// How many of those a local model may think with, so half are left for the answer.
   static let localThinkingTokens = 1_024
+
+  /// The most tokens a request lets the model think with, or nil to leave it to `enable_thinking`. Some
+  /// imported models think whatever they're told, and a reply's whole allowance could go on it.
+  static func localThinkingLimit(thinks: Bool, mayAlwaysThink: Bool, replyTokens: Int) -> Int? {
+    if thinks { return localThinkingTokens }
+    return mayAlwaysThink && replyTokens > 1 ? replyTokens / 2 : nil
+  }
 }
 
 extension ThinkCommand {

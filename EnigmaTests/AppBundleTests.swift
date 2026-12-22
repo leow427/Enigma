@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 
 final class AppBundleTests: XCTestCase {
-  func testEmbeddedLocalInferenceFrameworkResolvesWithoutXcodeSearchPaths() throws {
+  func testEmbeddedFrameworksResolveWithoutXcodeSearchPaths() throws {
     let app = Bundle.main.bundleURL
     let executable = try XCTUnwrap(Bundle.main.executableURL)
     let executableDirectory = executable.deletingLastPathComponent()
@@ -27,13 +27,13 @@ final class AppBundleTests: XCTestCase {
       }
       for line in try inspect(["-L", image.path]).components(separatedBy: "\n") {
         let text = line.trimmingCharacters(in: .whitespaces)
-        if text.hasPrefix("@rpath/llama.framework/"), let end = text.range(of: " (compatibility version") {
+        if text.hasPrefix("@rpath/"), text.contains(".framework/"), let end = text.range(of: " (compatibility version") {
           dependencies.insert(String(text[..<end.lowerBound].dropFirst("@rpath/".count)))
         }
       }
     }
 
-    XCTAssertFalse(dependencies.isEmpty, "The app must link its local inference runtime.")
+    XCTAssertFalse(dependencies.isEmpty, "The app must link Sparkle.")
     for dependency in dependencies {
       let resolvesInsideApp = searchDirectories.contains { directory in
         let candidate = directory.appendingPathComponent(dependency).resolvingSymlinksInPath()

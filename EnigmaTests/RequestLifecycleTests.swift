@@ -1415,7 +1415,7 @@ private struct BrokenSearch: WebSearchProvider {
   func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] { throw WebSearchError.unavailable }
 }
 
-private final class LifecycleLocalEngine: LocalModelEngine, @unchecked Sendable {
+private final class LifecycleLocalEngine: ScriptedLocalEngine, @unchecked Sendable {
   private let lock = NSLock()
   private let streams: [ControlledStream<String>]
   private let preparation: @Sendable (LocalModelRequest) async throws -> PreparedConversation
