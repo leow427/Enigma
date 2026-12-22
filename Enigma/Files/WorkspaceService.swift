@@ -43,6 +43,8 @@ struct WorkspaceChange: Codable, Equatable, Sendable, Identifiable {
   /// Where this task moved the file that was here.
   var movedTo: String? = nil
   static func hash(_ data: Data?) -> Data { data.map { Data(SHA256.hash(data: $0)) } ?? Data() }
+  /// The file as it was before the task, for when Undo can't put it back.
+  func saveOriginal(to url: URL) throws { try before.data?.write(to: url, options: .atomic) }
   var kind: String { before.data == nil ? "Created" : after.data == nil ? "Deleted" : "Edited" }
 }
 
@@ -53,15 +55,13 @@ struct WorkspaceChangeSet: Codable, Equatable, Sendable, Identifiable {
   var conversationID: UUID? = nil
   var isUndone = false
   var createdAt: Date? = nil
+  /// True for a chat that isn't saved.
+  var isTemporary: Bool? = nil
   var count: Int { changes.filter { $0.before != $0.after }.count }
 
-  /// "1 file" or "2 files".
-  var countText: String { "\(count) \(count == 1 ? "file" : "files")" }
-
-  /// Names the task in a menu of several, with its date below so a long folder name can't cut it off.
-  var menuTitle: String { "\(selection.displayName) · \(countText)" }
-  var menuDetail: String? {
-    createdAt?.formatted(date: .abbreviated, time: .shortened)
+  var summary: WorkspaceChangeSummary {
+    WorkspaceChangeSummary(id: id, selection: selection, count: count, conversationID: conversationID,
+      createdAt: createdAt, isTemporary: isTemporary == true)
   }
 }
 
@@ -98,8 +98,12 @@ struct WorkspaceSearchResult: Equatable, Sendable {
 actor WorkspaceService {
   nonisolated let selection: WorkspaceSelection
   nonisolated let accessLevel: FileAccessLevel
+  /// The id of this task's record.
+  nonisolated let recordID = UUID()
   private let access: WorkspaceAccess
-  private let journalDirectory: URL
+  private let store: WorkspaceJournalStore
+  /// The contents this task's record has on disk; nil while it has no record.
+  private var stored: Set<String>?
   private var journal: WorkspaceChangeSet
   private var active = true
   private var mutationInProgress = false
@@ -116,31 +120,23 @@ actor WorkspaceService {
   private var refusedSettings: Set<String> = []
   private var searchReadHandler: (@Sendable () -> Void)?
   private let writePolicy: WorkspaceWritePolicy
-  private let knownOrigins: [String: Set<Data>]
+  /// Read from earlier records at the first write.
+  private var knownOrigins: [String: Set<Data>]?
   private let failureAfterWrite: (@Sendable (Int) throws -> Void)?
 
   init(selection: WorkspaceSelection, accessLevel: FileAccessLevel,
        journalDirectory: URL = WorkspaceService.defaultJournalDirectory,
-       conversationID: UUID? = nil,
+       conversationID: UUID? = nil, isTemporary: Bool = false,
        writePolicy: WorkspaceWritePolicy = .cloud,
        failureAfterWrite: (@Sendable (Int) throws -> Void)? = nil) throws {
     self.selection = selection
     self.accessLevel = accessLevel
     access = try WorkspaceAccess(selection: selection)
-    self.journalDirectory = journalDirectory
-    journal = WorkspaceChangeSet(id: UUID(), selection: selection, changes: [], conversationID: conversationID, createdAt: Date())
+    store = WorkspaceJournalStore(directory: journalDirectory)
+    journal = WorkspaceChangeSet(id: recordID, selection: selection, changes: [], conversationID: conversationID, createdAt: Date(),
+      isTemporary: isTemporary ? true : nil)
     self.failureAfterWrite = failureAfterWrite
     self.writePolicy = writePolicy
-    var origins: [String: Set<Data>] = [:]
-    // Read only app-owned provenance; never resolve or reopen historical attachment bookmarks.
-    for record in Self.savedChanges(in: journalDirectory) {
-      for change in record.changes where change.after.createdBySpotlight == true {
-        if let path = change.absolutePath, let data = change.after.data {
-          origins[path, default: []].insert(Data(SHA256.hash(data: data)))
-        }
-      }
-    }
-    knownOrigins = origins
   }
 
   static var defaultJournalDirectory: URL {
@@ -148,10 +144,14 @@ actor WorkspaceService {
       .appending(path: "AI Spotlight/File Changes", directoryHint: .isDirectory)
   }
 
-  var snapshotURL: URL { journalDirectory.appendingPathComponent(journal.id.uuidString + ".json") }
   func changeSet() -> WorkspaceChangeSet { journal }
   func revoke() { active = false }
-  func finish() -> WorkspaceChangeSet { active = false; return journal }
+  func finish() -> WorkspaceChangeSet {
+    active = false
+    // An unfinished record is still listed, so failing here loses nothing.
+    if stored != nil { try? persist(finished: true) }
+    return journal
+  }
 
   private func checkActive() throws {
     guard active else { throw FileModeError.inactive }
@@ -504,7 +504,12 @@ actor WorkspaceService {
       journal = oldJournal
       throw FileModeError.tooLarge
     }
-    do { try persist() } catch { journal = oldJournal; throw error }
+    do { try persist() } catch {
+      // The first save stopped partway, and nothing names what it wrote.
+      if stored == nil { try? store.delete(journal.id) }
+      journal = oldJournal
+      throw error
+    }
     var written: [String] = []
     do {
       // New contents first, deletions last, so a move never leaves only the journal's copy.
@@ -568,9 +573,10 @@ actor WorkspaceService {
           restored.append(change)
         }
       }
+      try store.delete(saved.id)
+      if saved.id == journal.id { stored = nil }
       var undone = saved
       undone.isUndone = true
-      try persist(undone)
       return undone
     } catch {
       var rollbackFailed = false
@@ -593,7 +599,9 @@ actor WorkspaceService {
     let location = try access.location(path, writing: true)
     guard let info = try access.info(location) else { return (WorkspaceFileState(data: nil, mode: 0o600), nil) }
     let data = try downloading(path) { try access.read(location) }
-    let known = knownOrigins[access.absolutePath(location)]?.contains(Data(SHA256.hash(data: data))) == true
+    let origins = knownOrigins ?? store.origins()
+    knownOrigins = origins
+    let known = origins[access.absolutePath(location)]?.contains(Data(SHA256.hash(data: data))) == true
       || journal.changes.contains { change in
         change.path == path && [change.before, change.after].contains { $0.createdBySpotlight == true && $0.data == data }
       }
@@ -609,25 +617,16 @@ actor WorkspaceService {
       created: value.created, hidden: value.hidden == true)
   }
 
-  private func persist(_ value: WorkspaceChangeSet? = nil) throws {
-    let value = value ?? journal
-    try FileManager.default.createDirectory(at: journalDirectory, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
-    let url = journalDirectory.appendingPathComponent(value.id.uuidString + ".json")
-    try JSONEncoder().encode(value).write(to: url, options: .atomic)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    let file = try FileHandle(forWritingTo: url)
-    defer { try? file.close() }
-    try file.synchronize()
-  }
-
-  static func savedChanges(in directory: URL = defaultJournalDirectory) -> [WorkspaceChangeSet] {
-    guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
-    return urls.filter { $0.pathExtension == "json" }.compactMap { url -> WorkspaceChangeSet? in
-      guard let data = try? Data(contentsOf: url), data.count <= 100 * 1_024 * 1_024 else { return nil }
-      var set = try? JSONDecoder().decode(WorkspaceChangeSet.self, from: data)
-      if set?.createdAt == nil { set?.createdAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
-      return set
-    }.filter { !$0.isUndone && $0.count > 0 }.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+  /// Saves this task's record, or removes one that has nothing left in it: once the task is over,
+  /// that includes changes that cancelled out.
+  private func persist(finished: Bool = false) throws {
+    guard !journal.changes.isEmpty, !finished || journal.count > 0 else {
+      try store.delete(journal.id)
+      stored = nil
+      return
+    }
+    var stored = stored ?? []
+    try store.save(journal, finished: finished, stored: &stored)
+    self.stored = stored
   }
 }

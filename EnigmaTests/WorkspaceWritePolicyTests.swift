@@ -65,7 +65,7 @@ final class WorkspaceWritePolicyTests: XCTestCase {
     let audit = WritePolicyAudit()
     let recovery = recovery!
     let workspace = try service(audit.policy(.unavailable(reason: "Codex is offline.")), failure: { _ in
-      XCTAssertEqual(WorkspaceService.savedChanges(in: recovery).count, 1)
+      XCTAssertEqual(WorkspaceJournalStore(directory: recovery).summaries().records.count, 1)
     })
     try await workspace.apply([.write(path: "code.swift", content: "local fallback")])
     let notices = await audit.notices
