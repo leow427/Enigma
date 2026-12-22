@@ -51,7 +51,7 @@ struct FileRecoveryRow: View {
       if !files.changes.isEmpty {
         EnigmaRow("Saved file changes", subtitle: "Review the files Enigma changed, and undo them.") {
           EnigmaMenu("Review saved file changes", sections: [EnigmaMenuSection(items: files.changes.map { change in
-            EnigmaMenuItem(id: change.id, title: "\(change.selection.displayName) · \(change.count) files") {
+            EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {
               selectedChange = change
             }
           })]) {

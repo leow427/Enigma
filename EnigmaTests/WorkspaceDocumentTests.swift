@@ -119,6 +119,39 @@ final class WorkspaceDocumentTests: XCTestCase {
     XCTAssertEqual(WorkspaceWriteClassifier.classify(path: "disguised.txt", data: original, createdBySpotlight: false), .protectedWrite)
   }
 
+  func testEditsKeepTheByteOrderMark() throws {
+    let mark = Data([0xEF, 0xBB, 0xBF])
+    let data = mark + Data("a,b\n1,2\n".utf8)
+    XCTAssertEqual(try WorkspaceDocument.edit(path: "x.csv", data: data, oldText: "1,2", content: "3,4"), mark + Data("a,b\n3,4\n".utf8))
+    XCTAssertEqual(try WorkspaceDocument.edit(path: "x.csv", data: data, content: "c\n"), mark + Data("c\n".utf8))
+  }
+
+  func testEditsKeepWindowsLineBreaks() async throws {
+    let (root, workspace) = try fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("Project/windows.txt")
+    try Data("one\r\ntwo\r\n".utf8).write(to: file)
+    _ = try await workspace.readExcerpt("windows.txt")
+    try await workspace.apply([.patch(path: "windows.txt", old: "one\ntwo", new: "1\n2")], requireObservedPatch: true)
+    XCTAssertEqual(try Data(contentsOf: file), Data("1\r\n2\r\n".utf8))
+    try await workspace.apply([.append(path: "windows.txt", content: "3\n")])
+    XCTAssertEqual(try Data(contentsOf: file), Data("1\r\n2\r\n3\r\n".utf8))
+    try await workspace.apply([.write(path: "windows.txt", content: "x\ny\n")])
+    XCTAssertEqual(try Data(contentsOf: file), Data("x\r\ny\r\n".utf8))
+    // A file that mixes both keeps what the model sent.
+    XCTAssertEqual(try WorkspaceDocument.edit(path: "x.txt", data: Data("a\r\nb\n".utf8), oldText: "b", content: "c\nd"),
+                   Data("a\r\nc\nd\n".utf8))
+  }
+
+  func testAPatchFindsAccentsStoredTheOtherWay() throws {
+    let stored = "Cafe\u{301} menu\nCafe tables\n"
+    XCTAssertEqual(try WorkspaceDocument.edit(path: "x.txt", data: Data(stored.utf8), oldText: "Caf\u{e9} menu", content: "Bar"),
+                   Data("Bar\nCafe tables\n".utf8))
+    XCTAssertThrowsError(try WorkspaceDocument.edit(path: "x.txt", data: Data((stored + stored).utf8), oldText: "Caf\u{e9} menu", content: "Bar")) {
+      XCTAssertEqual($0 as? FileModeError, .patchAmbiguous)
+    }
+  }
+
   func testRTFReplacementsRespectUnicodeCharacterBoundaries() throws {
     for (before, after) in [("👨 hello", "👩 hello"), ("café 👋", "café 🌈"), ("", "New 👋"),
       ("Remove all", ""), ("heading\nbefore\nend", "heading\nafter\nend")] {

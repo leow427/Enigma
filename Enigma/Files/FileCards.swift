@@ -114,7 +114,7 @@ struct FileChangeSummary: View {
           .enigmaTestMarker("Undo file changes")
         if files.visibleChanges.count > 1 {
           EnigmaMenu("Earlier changes", sections: [EnigmaMenuSection(items: files.visibleChanges.dropFirst().map { change in
-            EnigmaMenuItem(id: change.id, title: "\(change.selection.displayName) · \(change.count) files") {
+            EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {
               files.review = change
             }
           })], style: .plain) {

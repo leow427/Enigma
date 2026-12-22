@@ -92,7 +92,7 @@ struct AgentFileTools: Sendable {
       tools += [
         AgentToolDefinition(name: "apply_patch", description: "Replace a unique exact text match in an existing file. Fails without changes when ambiguous. Recoverable with Undo.",
           properties: ["path": string, "old_text": oldText, "new_text": newText], required: ["path", "old_text", "new_text"]),
-        AgentToolDefinition(name: "write_file", description: "Replace the text of an existing UTF-8 or RTF file, only when a targeted patch is unsuitable. Saves an undo snapshot first.",
+        AgentToolDefinition(name: "write_file", description: "Replace the text of an existing UTF-8 or RTF file, only when a targeted patch is unsuitable. Read the whole file first. Saves an undo snapshot first.",
           properties: ["path": string, "content": string], required: ["path", "content"]),
         AgentToolDefinition(name: "append_file", description: "Append exact text to an existing UTF-8 or RTF file. Read first to check whether it already ends with a newline. Include only the added text, with the requested newlines. Undo is available.",
           properties: ["path": string, "content": string], required: ["path", "content"]),
@@ -142,7 +142,7 @@ struct AgentFileTools: Sendable {
         try await workspace.apply([.patch(path: path, old: arguments["old_text"].string!, new: arguments["new_text"].string!)], requireObservedPatch: requireObservedPatch)
         output = try await editReceipt(path: path, status: "edited", query: arguments["new_text"].string)
       case "write_file":
-        try await workspace.apply([.write(path: path, content: arguments["content"].string!)])
+        try await workspace.apply([.write(path: path, content: arguments["content"].string!)], requireFullRead: true)
         output = try await editReceipt(path: path, status: "edited")
       case "append_file":
         try await workspace.apply([.append(path: path, content: arguments["content"].string!)])
@@ -152,12 +152,12 @@ struct AgentFileTools: Sendable {
         output = try await editReceipt(path: path, status: "created")
       case "move_file":
         try await workspace.apply([.move(from: arguments["from"].string!, to: arguments["to"].string!)])
-        try await workspace.verifyChanges()
+        try await verifySaved([arguments["from"].string!, arguments["to"].string!])
         output = .object(["status": .string("moved"), "from": arguments["from"], "to": arguments["to"],
           "source_exists": .bool(false), "destination_exists": .bool(true), "verified": .bool(true), "undo_available": .bool(true)])
       case "delete_file":
         try await workspace.apply([.delete(path: path)], confirmDeletion: confirmDeletion)
-        try await workspace.verifyChanges()
+        try await verifySaved([path])
         output = .object(["status": .string("deleted"), "path": .string(path), "exists": .bool(false),
           "verified": .bool(true), "undo_available": .bool(true)])
       default: throw FileModeError.invalidArguments
@@ -176,6 +176,10 @@ struct AgentFileTools: Sendable {
          let data = try? encoder.encode(excerpt) {
         message += " The target excerpt is shown below. Copy the complete text you intend to replace, not just its label.\n" + String(decoding: data, as: UTF8.self)
       }
+      if error as? FileModeError == .partlyRead, let path = arguments["path"].string,
+         let excerpt = try? await workspace.readExcerpt(path), let data = try? encoder.encode(excerpt) {
+        message += " Its start is shown below.\n" + String(decoding: data, as: UTF8.self)
+      }
       if error as? FileModeError == .invalidArguments {
         switch name {
         case "apply_patch": message += " old_text must be nonempty. For append, use append_file with only the added text."
@@ -184,16 +188,42 @@ struct AgentFileTools: Sendable {
         default: break
         }
       }
+      let failure = error as? FileModeError ?? .inactive
       return AgentToolResult(text: message, success: false,
         requiresCloudConsent: error as? FileModeError == .protectedWriteRequiresCloud,
-        terminal: ![.invalidArguments, .patchNotFound, .patchAmbiguous, .patchUnobserved, .patchBoundary, .fileNotFound, .readOnly].contains(error as? FileModeError ?? .inactive),
-        canRecoverCompletion: [.invalidArguments, .patchNotFound, .patchUnobserved, .patchBoundary].contains(error as? FileModeError ?? .inactive))
+        // A file that can't be read is refused, and the task goes on without it.
+        terminal: Self.readingTools.contains(name) ? failure == .inactive : !Self.isRecoverable(failure),
+        canRecoverCompletion: Self.isNameMismatch(failure)
+          || [.invalidArguments, .patchNotFound, .patchUnobserved, .patchBoundary, .partlyRead].contains(failure))
+    }
+  }
+
+  static let readingTools: Set<String> = ["list_files", "read_file", "search_files", "get_file_metadata"]
+
+  /// Whether the model can correct a failed edit itself. Nothing was changed.
+  private static func isRecoverable(_ error: FileModeError) -> Bool {
+    isNameMismatch(error) || [.invalidArguments, .patchNotFound, .patchAmbiguous, .patchUnobserved, .patchBoundary, .fileNotFound, .readOnly,
+            .partlyRead].contains(error)
+  }
+
+  private static func isNameMismatch(_ error: FileModeError) -> Bool {
+    if case .nameMismatch = error { return true }
+    return false
+  }
+
+  /// Checks only the files this call changed; the user may be editing the others.
+  private func verifySaved(_ paths: [String]) async throws {
+    do { try await workspace.verifyChanges(paths: paths) }
+    // Whatever stops the check, such as a newer version over the size limit, the edit itself was saved.
+    catch let error as FileModeError where error != .inactive {
+      throw FileModeError.operation("This edit was saved, then another app changed the file. The newer version was kept. Do not repeat the edit.")
     }
   }
 
   private func editReceipt(path: String, status: String, query: String? = nil, fromEnd: Bool = false) async throws -> CodexValue {
-    let excerpt = try await workspace.readExcerpt(path, limit: 500, query: query.map { String($0.prefix(128)) }, fromEnd: fromEnd)
-    try await workspace.verifyChanges()
+    try await verifySaved([path])
+    // The edit is saved: a read-back that can't be shown must not report it as failed.
+    let excerpt = (try? await workspace.readExcerpt(path, limit: 500, query: query.map { String($0.prefix(128)) }, fromEnd: fromEnd)) ?? .null
     return .object(["status": .string(status), "path": .string(path), "verified": .bool(true),
       "undo_available": .bool(true), "read_back": excerpt])
   }
@@ -375,10 +405,15 @@ struct LocalFileAgent: Sendable {
       }
       if result.terminal { throw FileModeError.operation(result.text) }
       if mutating, level == .readWrite {
-        if result.success { unresolvedWrites.remove(path); unresolvedWrites.remove("*") }
-        else { unresolvedWrites.insert(path); canRecoverCompletion = result.canRecoverCompletion }
+        // "readme.md" and "README.md" are one file. A new file refused in a missing folder is
+        // settled by creating it elsewhere.
+        let created = "new:" + (path as NSString).lastPathComponent.lowercased()
+        let key = call.function.name == "create_file" ? created : path.lowercased()
+        if result.success { unresolvedWrites.subtract([key, path.lowercased(), "*"]) }
+        else { unresolvedWrites.insert(path == "*" ? path : key); canRecoverCompletion = result.canRecoverCompletion }
       }
-      if !result.success {
+      // Reads that fail aren't mistakes to correct; the step limit and the repeat check bound them.
+      if !result.success, arguments == nil || !AgentFileTools.readingTools.contains(call.function.name) {
         toolErrors += 1
         guard toolErrors <= maximumRecoveries else {
           throw FileModeError.operation("The local model could not correct its file-tool arguments. No failed calls changed files. Last error: \(String(result.text.prefix(500))) Review and Undo keep earlier edits recoverable.")

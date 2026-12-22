@@ -211,10 +211,21 @@ The local loop asks for one tool call at a time at temperature zero and runs onl
 the first call in a response, so an edit can't run before the model has seen what
 it read. It counts the prompt's tokens before each step and keeps room for a
 1,024-token response (2,048 with **/think**). A patch must use text the model
-actually read. A run stops after 16 steps, a third failed tool call, or the same
-call and result three times with no successful edit between them, and the model
-can't claim success while an edit has failed. After each change, the tool reads
-the file back to confirm it reached disk.
+actually read, and `write_file` replaces a file only once all of its text has been
+read (or written) in the task; a refusal comes with the file's start. A run stops
+after 16 steps, a third failed edit, or the same call and result three times with
+no successful edit between them, and the model can't claim success while an edit
+has failed. A file that can't be read (an image, one over the limit, a missing
+folder) is refused, and the task goes on without it. After each change, the tool
+reads that file back to confirm it reached disk.
+
+Edits keep a file's byte order mark, Windows line breaks, creation date, tags,
+permissions and hidden flag. Only a file's contents count as a change: opening it
+in Finder or tagging it doesn't block Undo, which keeps the new tags, also on a
+file the task moved. An edit or delete is refused when another app saves the file
+at the same moment. Undo is
+refused once the contents have changed. Saved changes are listed newest first,
+with their date.
 
 ## Limitations
 

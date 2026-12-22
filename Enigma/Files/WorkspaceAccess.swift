@@ -3,8 +3,9 @@ import Foundation
 
 enum FileModeError: LocalizedError, Equatable {
   case outsideWorkspace, unsafeFile, readOnly, invalidArguments, tooLarge, conflict, inactive
-  case patchNotFound, patchAmbiguous, patchUnobserved, patchBoundary, incompleteResponse, contextExhausted, alreadyExists, fileNotFound
+  case patchNotFound, patchAmbiguous, patchUnobserved, patchBoundary, incompleteResponse, contextExhausted, alreadyExists, fileNotFound, partlyRead, unsupportedText
   case protectedWriteRequiresCloud, tooManyAttachments
+  case nameMismatch(String)
   case operation(String)
 
   var errorDescription: String? {
@@ -23,6 +24,9 @@ enum FileModeError: LocalizedError, Equatable {
     case .invalidArguments: "The file operation was incomplete or ambiguous. No change was made."
     case .tooLarge: "This file or request exceeds File Mode’s size limit. Choose a smaller file or a more specific folder."
     case .conflict: "A file changed outside this task. Your newer work was kept. Review the files before trying again."
+    case .partlyRead: "Only part of this file has been read. No change was made. Use apply_patch or append_file, or read the rest of the file first."
+    case .nameMismatch(let name): "This file is named \(name). Use that exact path."
+    case .unsupportedText: "This file is not supported text. Choose a text export to work with it."
     case .inactive: "File access has ended. Attach the location again to continue."
     case .protectedWriteRequiresCloud: "This protected edit requires the user's Codex cloud permission. No protected file was changed."
     case .tooManyAttachments: "You can attach up to \(WorkspaceSelection.attachmentLimit) files or folders."
@@ -251,7 +255,7 @@ final class WorkspaceAccess: @unchecked Sendable {
     defer { close(fd) }
     for part in parts {
       let next = openat(fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-      guard next >= 0 else { throw FileModeError.unsafeFile }
+      guard next >= 0 else { throw errno == ENOENT ? FileModeError.fileNotFound : FileModeError.unsafeFile }
       close(fd)
       fd = next
     }
@@ -285,9 +289,10 @@ final class WorkspaceAccess: @unchecked Sendable {
       guard probe >= 0 else { throw FileModeError.unsafeFile }
       defer { close(probe) }
       var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-      guard fcntl(probe, F_GETPATH, &actual) == 0,
-            URL(fileURLWithPath: String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).lastPathComponent == name else {
-        throw FileModeError.unsafeFile
+      guard fcntl(probe, F_GETPATH, &actual) == 0 else { throw FileModeError.unsafeFile }
+      let found = URL(fileURLWithPath: String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).lastPathComponent
+      guard found == name else {
+        throw found.lowercased() == name.lowercased() ? FileModeError.nameMismatch(found) : FileModeError.unsafeFile
       }
       return value
     }
@@ -383,13 +388,31 @@ final class WorkspaceAccess: @unchecked Sendable {
     guard result == 0 || (text == nil && errno == ENOTSUP) else { throw posixError() }
   }
 
-  func replace(_ location: Location, data: Data?, mode: UInt16 = 0o600, attributes: [String: Data] = [:],
-               permissions: WorkspaceFilePermissions? = nil) throws {
+  /// `old` is what stood here when the caller read it (nil: nothing); without it, what stands here now.
+  func replace(_ location: Location, replacing expected: stat?? = nil, data: Data?, mode: UInt16 = 0o600, attributes: [String: Data] = [:],
+               permissions: WorkspaceFilePermissions? = nil, created: [Int]? = nil, hidden: Bool = false,
+               beforeRename: (() throws -> Void)? = nil) throws {
     try withParent(location) { fd, name in
-      if let old = try info(location) {
+      let old = try expected ?? info(location)
+      if let old {
         guard old.st_mode & S_IFMT == S_IFREG, old.st_nlink == 1 else { throw FileModeError.unsafeFile }
       }
+      /// Whether something stands here now. Another app may have saved meanwhile; its version stays.
+      func existsUnchanged() throws -> Bool {
+        var now = stat()
+        guard fstatat(fd, name, &now, AT_SYMLINK_NOFOLLOW) == 0 else {
+          guard old == nil else { throw FileModeError.conflict }
+          return false
+        }
+        guard let old, now.st_ino == old.st_ino, now.st_size == old.st_size,
+              now.st_mtimespec.tv_sec == old.st_mtimespec.tv_sec, now.st_mtimespec.tv_nsec == old.st_mtimespec.tv_nsec else {
+          throw FileModeError.conflict
+        }
+        return true
+      }
       guard let data else {
+        try beforeRename?()
+        guard try existsUnchanged() else { return }
         guard unlinkat(fd, name, 0) == 0 || errno == ENOENT else { throw posixError() }
         return
       }
@@ -425,8 +448,26 @@ final class WorkspaceAccess: @unchecked Sendable {
       }
       // Preserve ownership, access rules and Finder metadata without setuid/setgid privileges.
       guard fchmod(file, mode_t(mode & 0o777)) == 0 else { throw posixError() }
+      if let created, created.count == 2 {
+        var list = attrlist(); list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT); list.commonattr = attrgroup_t(ATTR_CMN_CRTIME)
+        var time = timespec(tv_sec: created[0], tv_nsec: created[1])
+        _ = fsetattrlist(file, &list, &time, MemoryLayout<timespec>.size, 0)
+      }
+      if hidden { _ = fchflags(file, UInt32(UF_HIDDEN)) }
+      // Last: a rule against changing attributes would stop the date and the flag.
       try setACL(permissions?.acl, on: file)
-      guard fsync(file) == 0, renameat(fd, temporary, fd, name) == 0 else { throw posixError() }
+      guard fsync(file) == 0 else { throw posixError() }
+      try beforeRename?()
+      if try existsUnchanged() {
+        guard renameat(fd, temporary, fd, name) == 0 else { throw posixError() }
+      } else if renameatx_np(fd, temporary, fd, name, UInt32(RENAME_EXCL)) != 0 {
+        guard errno != EEXIST else { throw FileModeError.conflict }
+        // Some drives, such as network ones, can't refuse to replace.
+        guard errno == ENOTSUP || errno == EINVAL else { throw posixError() }
+        guard renameat(fd, temporary, fd, name) == 0 else { throw posixError() }
+      }
+      // ExFAT and FAT drop the flag in the rename.
+      if hidden { _ = fchflags(file, UInt32(UF_HIDDEN)) }
       renamed = true
     }
   }
