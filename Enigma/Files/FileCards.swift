@@ -106,8 +106,11 @@ struct FileChangeSummary: View {
   var body: some View {
     if let latest = files.visibleChanges.first {
       HStack(alignment: .center, spacing: 6) {
-        (Text("\(latest.countText) changed").fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
-          + Text(" in \(latest.selection.displayName)").foregroundStyle(palette.textSecondary.color))
+        // With one file attached, that file is what changed.
+        let attached = latest.selection.attachments
+        let isOneFile = attached.count == 1 && !attached[0].isDirectory
+        (Text("\(isOneFile ? attached[0].name : latest.countText) changed").fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
+          + Text(isOneFile ? "" : " in \(latest.selection.displayName)").foregroundStyle(palette.textSecondary.color))
           .font(EnigmaTypography.ui(13))
           .lineLimit(1)
           .truncationMode(.middle)

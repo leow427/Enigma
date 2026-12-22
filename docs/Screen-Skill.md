@@ -131,8 +131,9 @@ before anything is added to the chat, and your draft and screenshot are kept.
 Captures need macOS **Screen Recording** permission. Enigma checks it before
 hiding anything. If it's missing, macOS asks; if access is still not available, a
 card explains what to do and offers to open that page of System Settings. After
-granting access you may need to quit and reopen Enigma, and the card says so.
-Your draft is kept in every case.
+granting access Enigma may need to reopen; the card then has **Reopen Enigma**,
+which asks first if that would lose an unsent message, a reply or a download.
+Until you reopen it, your draft stays where it is.
 
 The permission's status and an **Open Settings…** button are also in
 **Settings → Permissions** and on the welcome tour's permissions stop. See

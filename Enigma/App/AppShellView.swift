@@ -57,10 +57,26 @@ struct AppShellView: View {
   @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
   /// Recognized commands turned off for the current draft. Cleared when the draft empties.
   @State private var dismissedInferences: Set<SlashCommand> = []
+  /// **Sign in…** on the empty page's question was pressed, no provider is connected yet, and nothing
+  /// else was chosen since.
+  @State private var choseProvider = false
   /// The draft as it was sent, and the pending message it became: while that
   /// message waits to be accepted, the field shows blank for the draft, but
   /// keeps anything typed meanwhile.
   @State private var sentDraft: (text: String, messageID: UUID)?
+  /// What the composer last tried to send. A failure's card sends only that again.
+  @State private var lastAttempt: DraftAttempt?
+
+  private struct DraftAttempt: Equatable {
+    let text: String
+    let screenshot: ScreenAttachment?
+    let files: WorkspaceSelection?
+    let contexts: [UUID]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.text == rhs.text && lhs.screenshot?.id == rhs.screenshot?.id && lhs.files == rhs.files && lhs.contexts == rhs.contexts
+    }
+  }
 
   /// The accounts, models and saved settings have no defaults, so a test cannot reach the app's own
   /// by leaving one out.
@@ -107,10 +123,11 @@ struct AppShellView: View {
   /// Notices and cards over the composer, as opaque cards. The compact panel's
   /// details leave out the screenshot that sits under its input, so the
   /// screenshot's consent sheet has one home.
-  private func composerAccessories(showsScreenshot: Bool = true) -> some View {
+  /// `showsStatus` is for a page too short for its header, which says it otherwise.
+  private func composerAccessories(showsScreenshot: Bool = true, showsStatus: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       // The empty page shows the status under its greeting instead. The panel has no page.
-      if !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
+      if showsStatus || !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
         EnigmaRouteStatusLine(status: status, isActionEnabled: !localChat.isBusy,
                               performAction: performRouteAction)
           .transition(.opacity)
@@ -164,6 +181,11 @@ struct AppShellView: View {
       if let error = screen.error {
         ScreenErrorCard(error: error, permission: screen.permissionProblem) {
           MacPermissionRows.openScreenSettings()
+        } reopen: {
+          // Asks first when that would lose a message, a reply or a download.
+          var work = ChatReturnState.unfinishedWork(chat: localChat, screen: screen)
+          if isEditingMessage { work.hasUnsentMessage = true }
+          if work.confirmsRestart(forUpdate: false) { AppRelaunch.restart() }
         }
       }
       // Only the panel has the card; the window shows the selection as a bubble once sent (B22).
@@ -178,7 +200,9 @@ struct AppShellView: View {
       if showsScreenshot, let attachment = screen.attachment, localChat.pendingUserMessage == nil {
         screenshotAttachment(attachment)
       }
-      if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage) {
+      // The decision is the last send's, so not once uploads are on or the picture stays here anyway.
+      if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage),
+         !screenshotsMayGo {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
       }
@@ -248,23 +272,37 @@ struct AppShellView: View {
     guard !guidedTour.isActive, let failure = localChat.failure else { return nil }
     var shown = failure
     shown.answers = failure.answers.filter { offers($0, for: failure) }
+    if !shown.answers.contains(where: { [.tryAgain, .onThisMac].contains($0) }), shown.note?.hasSuffix(ReplyFailure.removesLater) == true {
+      let rest = shown.note?.dropLast(ReplyFailure.removesLater.count).trimmingCharacters(in: .whitespaces)
+      shown.note = rest?.isEmpty == false ? rest : nil
+    }
     return shown
+  }
+
+  private var currentAttempt: DraftAttempt {
+    DraftAttempt(text: draft, screenshot: screen.attachment, files: files.selection, contexts: localChat.attachedContexts.map(\.id))
+  }
+
+  /// Something else is in the composer than the message that failed, which is put within reach again.
+  private func holdFailedDraft() {
+    guard localChat.failure?.isDraft == true, !guidedTour.isActive, let lastAttempt, lastAttempt.text != draft else { return }
+    screen.holdFailed(lastAttempt.text, attachment: lastAttempt.screenshot)
   }
 
   private func offers(_ answer: ReplyFailure.Answer, for failure: ReplyFailure) -> Bool {
     switch answer {
     case .onThisMac:
       guard localChat.installedModel != nil, shell.selectedMode != .local, localChat.messageQueue.isEmpty else { return false }
-      return failure.questionID.map(canResend) ?? (failure.isDraft && draftChatMessage != nil)
+      return failure.questionID.map(canResend) ?? (failure.isDraft && lastAttempt == currentAttempt && draftChatMessage != nil)
     case .tryAgain:
       if let question = failure.questionID { return canResend(question) && canRegenerate }
-      // What failed here isn't sent to the cloud because the mode is Cloud now.
-      return failure.isDraft && canSendDraft && localChat.messageQueue.isEmpty
-        && (!failure.ranHere || shell.selectedMode != .cloud || draftChatMessage != nil)
+      // What failed here isn't sent to the cloud because the mode has changed or the network is back.
+      return failure.isDraft && lastAttempt == currentAttempt && canSendDraft && localChat.messageQueue.isEmpty
+        && (!failure.ranHere || shell.selectedMode == .local || draftChatMessage != nil)
     case .continueWithLocal: return localChat.installedModel != nil && shell.selectedMode != .local
     // The panel's chat has its own way to start again.
     case .newChat: return !shell.isSelectionComposer
-    case .openSettings, .openModelSettings, .chooseModel: return true
+    case .openSettings, .openModelSettings, .openSearchSettings, .openPermissions, .chooseModel: return true
     }
   }
 
@@ -318,6 +356,12 @@ struct AppShellView: View {
       }
     case .openSettings: performRouteAction(.openSettings)
     case .openModelSettings: performRouteAction(.openModelSettings)
+    case .openSearchSettings:
+      shell.prepareForSettings()
+      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.search)
+    case .openPermissions:
+      shell.prepareForSettings()
+      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.permissions)
     case .chooseModel: performRouteAction(.chooseModel)
     case .newChat: NotificationCenter.default.post(name: .newChatRequested, object: nil)
     case .continueWithLocal:
@@ -330,6 +374,7 @@ struct AppShellView: View {
   private func sendDraftHere() {
     guard let message = draftChatMessage else { return }
     let sent = draft
+    lastAttempt = currentAttempt
     submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
     rememberSentDraft(sent)
     finishSendFromPanel()
@@ -394,7 +439,7 @@ struct AppShellView: View {
     let mode = shell.selectedMode
     let canUseCloud = mode == .cloud ? cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
       : mode == .auto && autoCloudConfiguration != nil
-    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil,
+    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil, searches: composerIntent.search,
                  recipient: canUseCloud ? cloudSettings.preferredProvider.recipientName : nil,
                  sendsPictures: screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission
                    && (mode == .auto || CloudModelCapabilities.takesImages(provider: cloudSettings.preferredProvider,
@@ -589,6 +634,7 @@ struct AppShellView: View {
   private var selectionObservedShell: some View {
     observedShell
     .onChange(of: localChat.state) { old, state in
+      if case .failed = state { holdFailedDraft() }
       if shell.isSelectionComposer, case .failed = state { shell.revealSelectionProblem() }
       SpokenStatus.announce(SpokenStatus.reply(from: old, to: state,
         phase: localChat.presentationMessages.last?.activity?.phase, failure: localChat.failure))
@@ -603,8 +649,18 @@ struct AppShellView: View {
       localChat.noteSensitiveTools(allowed: allowed)
       if let notice = localChat.contextNotice { AccessibilityNotification.Announcement(notice).post() }
     }
+    .onChange(of: cloudSettings.hasAnyCloudAccess) { _, connected in
+      if connected { useConnectedProvider() }
+    }
+    // A mode or a model for this Mac chosen after **Sign in…** is the newer answer.
+    .onChange(of: shell.selectedMode) { _, _ in choseProvider = false }
+    .onChange(of: localChat.modelOperation != nil) { _, _ in choseProvider = false }
+    .onChange(of: screenshotsMayGo) { _, may in
+      // What these say is no longer so.
+      if may, [ScreenRoutingPolicy.screenshotUploadDisabledMessage, Self.screenshotKeptMessage].contains(screen.error) { screen.error = nil }
+    }
     .onChange(of: screen.error) { _, error in
-      SpokenStatus.announce(error)
+      SpokenStatus.announce(error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) })
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
     .onChange(of: files.error) { _, error in
@@ -694,7 +750,10 @@ struct AppShellView: View {
                                                targetChanged: { isDropTargeted = $0 }))
     .environment(\.composerDropTargeted, isDropTargeted)
     .sheet(isPresented: $modelAdvisor.isOnboardingPresented, onDismiss: { modelAdvisor.dismissOnboarding() }) {
-      LocalModelOnboardingView(advisor: modelAdvisor, chat: localChat)
+      LocalModelOnboardingView(advisor: modelAdvisor, chat: localChat) {
+        // Auto already prefers this Mac.
+        if shell.selectedMode == .cloud { shell.selectedMode = .local }
+      }
         .enigmaTheme(appearance.appearance)
     }
     .modifier(FileModeDialogs(files: files, reviewAppearance: appearance.appearance))
@@ -919,7 +978,7 @@ struct AppShellView: View {
         .allowsHitTesting(!guidedTour.isActive)
       },
       conversation: { messageList },
-      accessories: { composerAccessories().allowsHitTesting(!guidedTour.isActive) },
+      accessories: { composerAccessories(showsStatus: $0).allowsHitTesting(!guidedTour.isActive) },
       composer: { docked in
         VStack(spacing: 6) {
           composer(docked: docked)
@@ -1033,6 +1092,10 @@ struct AppShellView: View {
         context.cloudCompatibility = cloudSettings.selectedModelCompatibility
       } else {
         context.hasAutoCloud = autoCloudConfiguration != nil
+        context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
+        context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
+        context.cloudCompatibility = cloudSettings.selectedModelCompatibility
+        context.autoMayUseFreeGemini = cloudSettings.autoMayUseFreeGemini
       }
     }
     let status = ChatRouteStatus.make(context)
@@ -1052,7 +1115,26 @@ struct AppShellView: View {
     guard needsSetup else { return nil }
     let recommended = modelAdvisor.recommendations(installedModels: []).recommended
     return EnigmaSetupCard(download: recommended?.downloadByteCount, isEnabled: !localChat.isBusy,
-                           chooseModel: { performRouteAction(.chooseModel) }, signIn: { performRouteAction(.openSettings) })
+                           chooseModel: {
+                             choseProvider = false
+                             performRouteAction(.chooseModel)
+                           }, signIn: {
+                             choseProvider = true
+                             performRouteAction(.openSettings)
+                           })
+  }
+
+  /// "With a provider" was the answer to where to think, and one is connected now. Local can't use it,
+  /// so it becomes Auto; Auto and Cloud stay as they are.
+  private func useConnectedProvider() {
+    guard choseProvider else { return }
+    choseProvider = false
+    guard localChat.installedModels.isEmpty else { return }
+    if !cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider),
+       let connected = CloudProviderID.allCases.first(where: cloudSettings.hasCloudAccess) {
+      cloudSettings.preferredProvider = connected
+    }
+    if shell.selectedMode == .local { shell.selectedMode = .auto }
   }
 
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
@@ -1189,7 +1271,7 @@ struct AppShellView: View {
         isCloudConfigured: cloudSettings.isConfigured, hasAutoCloud: autoCloudConfiguration != nil, isBusy: false),
       hasProblem: hasRouteProblem || hasSelectionProblem,
       isTyping: isTypingInComposer,
-      isAsking: isCharacterAsking || shownFailure?.isProblem == false || (isChatEmpty && needsSetup)))
+      isAsking: isCharacterAsking || shownFailure?.isProblem == false || (isChatEmpty && needsSetup && !shell.isSelectionComposer)))
   }
 
   /// In the compact panel, the selection couldn't be read or Accessibility is missing.
@@ -1497,6 +1579,10 @@ struct AppShellView: View {
     // Not for an earlier reply, where trying again removes what follows: that takes its button.
     if let failure = shownFailure, failure.answers.contains(.tryAgain),
        failure.questionID == nil || failure.replyID == localChat.presentationMessages.last?.id { return answerFailure(.tryAgain) }
+    // The message that failed isn't the last reply's question, so asking that again isn't what was meant.
+    if localChat.failure?.isDraft == true { return }
+    // The key wouldn't show that what failed here now goes to the cloud.
+    if localChat.failure?.ranHere == true, shell.selectedMode != .local { return }
     guard let regenerateAction,
           case .reply(let reply)? = conversationTranscript.rows.last, let question = reply.regeneratesFrom else { return }
     regenerateAction(question)
@@ -1691,6 +1777,7 @@ struct AppShellView: View {
     var finishesSend = true
     defer { if finishesSend { finishSendFromPanel() } }
     let originalDraft = draft
+    lastAttempt = currentAttempt
     let submission = ComposerSubmission.plan(composerIntent(recognizesCommands: recognizesCommands), hasFileSelection: files.selection != nil,
                                              hasScreenshot: screen.isEnabled, canSubmit: canSubmit)
     messages.withdraw([ComposerSubmission.needsPromptMessage, ComposerSubmission.nothingToFindMessage,
@@ -1852,6 +1939,13 @@ struct AppShellView: View {
     }
   }
 
+  /// A screenshot stays here in Local, or may go to a provider.
+  private var screenshotsMayGo: Bool {
+    shell.selectedMode == .local || (screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission)
+  }
+
+  private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."
+
   private func reviewScreenPermission(recognizesCommands: Bool = true) {
     guard shell.selectedMode != .local, let attachment = screen.attachment else { return }
     shell.isSelectionDetailsPresented = false
@@ -1869,7 +1963,7 @@ struct AppShellView: View {
       // Recheck the current route and permission before sending pixels.
       submitDraft(recognizesCommands: consent.recognizesCommands)
     } else {
-      screen.error = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."
+      screen.error = Self.screenshotKeptMessage
     }
   }
 

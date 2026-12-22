@@ -61,6 +61,11 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertEqual(screen.draft, "keep this question")
     XCTAssertNotNil(screen.error)
     XCTAssertEqual(screen.permissionProblem, .permissionDenied)
+    XCTAssertEqual(screen.error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) }?.hasPrefix("Turn on Screen Recording? "), true)
+    screen.error = "Something else"
+    XCTAssertNil(screen.permissionProblem, "Another error isn't about the permission")
+    _ = await screen.capture()
+    XCTAssertEqual(screen.permissionProblem, .permissionDenied)
     screen.clearDraft()
     XCTAssertNil(screen.permissionProblem)
   }
@@ -134,6 +139,36 @@ final class ScreenCaptureTests: XCTestCase {
     screen.forgetHeldDraft()
     screen.clearDraft(holding: false)
     XCTAssertNil(screen.heldDraft, "The tour's own typing is never kept")
+  }
+
+  /// A failed message, and what made way for it, are lost neither to a send nor to a new chat.
+  func testAFailedMessageWaitsWithItsScreenshotUntilItIsRestored() async {
+    let screen = ScreenComposerCoordinator(captureService: CaptureStub())
+    screen.draft = "Set aside"
+    screen.clearDraft()
+    _ = await screen.capture()
+    let screenshot = screen.attachment
+    screen.draft = "B"
+    screen.holdFailed("A", attachment: screenshot)
+    XCTAssertNil(screen.attachment, "A's screenshot isn't sent with B")
+    XCTAssertEqual(screen.heldDraft?.attachment?.id, screenshot?.id)
+    screen.holdFailed("A", attachment: screenshot)
+    screen.clearDraft()
+    XCTAssertEqual(screen.heldDraft?.text, "B", "A new chat replaces only what a new chat set aside")
+    screen.forgetHeldDraft()
+    XCTAssertEqual(screen.heldDraft?.text, "A", "Sending something else leaves it")
+
+    screen.draft = "C"
+    screen.restoreHeldDraft()
+    XCTAssertEqual(screen.draft, "A")
+    XCTAssertEqual(screen.attachment?.id, screenshot?.id)
+    XCTAssertEqual(screen.heldDraft?.text, "C")
+    screen.clearDraft(holding: false)
+    screen.forgetHeldDraft()
+    XCTAssertEqual(screen.heldDraft?.text, "C", "A was sent, and C never was")
+    screen.restoreHeldDraft()
+    XCTAssertEqual(screen.draft, "C")
+    XCTAssertNil(screen.heldDraft)
   }
 
   func testCaptureKeepsSearchVisibleUntilThisTurnIsAcceptedOrEdited() async {

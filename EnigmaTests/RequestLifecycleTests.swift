@@ -1,3 +1,4 @@
+import os
 import Combine
 import Foundation
 import XCTest
@@ -1131,6 +1132,93 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.failure?.isProblem, false)
   }
 
+  /// What an earlier try sent stays known, whatever answered since.
+  func testAQuestionThatMayHaveLeftIsNeverSaidToHaveStayed() async throws {
+    let streams = (0..<8).map { _ in ControlledStream<ChatEvent>() }
+    let answer = ControlledStream<String>()
+    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [answer]),
+                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                       sessionStore: makeStore())
+    let cloud = { (prompt: String, searches: Bool) in
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+    }
+    let local = { (prompt: String, searches: Bool) in
+      viewModel.submit(prompt, searchEnabled: searches, allowsAutomaticSearch: false)
+    }
+    func fail(_ index: Int, _ error: CloudProviderError) async {
+      await fulfillment(of: [streams[index].started], timeout: 2)
+      streams[index].continuation.finish(throwing: error)
+      await waitUntil("the reply ends") { !viewModel.isBusy }
+    }
+    func question() throws -> UUID { try XCTUnwrap(viewModel.messages.last { $0.role == .user }?.id) }
+    let stayed = "Your message didn't leave this Mac."
+
+    // It timed out, was answered here, and is asked again with no connection.
+    cloud("A", false)
+    await fail(0, .timedOut)
+    viewModel.resend(fromUserMessage: try question(), send: local)
+    await fulfillment(of: [answer.started], timeout: 2)
+    answer.continuation.yield("Here")
+    answer.continuation.finish()
+    await waitUntil("the local reply") { !viewModel.isBusy }
+    XCTAssertNil(viewModel.failure)
+    viewModel.resend(fromUserMessage: try question(), send: cloud)
+    await fail(1, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+
+    // It stayed once, then reached the server, which broke.
+    viewModel.newChat()
+    cloud("B", false)
+    await fail(2, .offline)
+    XCTAssertEqual(viewModel.failure?.place?.text, stayed)
+    viewModel.resend(fromUserMessage: try question(), send: cloud)
+    await fail(3, .requestFailed(statusCode: 500, message: nil))
+    viewModel.resend(fromUserMessage: try question(), send: cloud)
+    await fail(4, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+    // Its text unchanged in the editor is the same question.
+    viewModel.resend(fromUserMessage: try question(), text: "B", send: cloud)
+    await fail(5, .offline)
+    XCTAssertNil(viewModel.failure?.place)
+
+    // Stopped on its way. A new chat's first message is another one.
+    viewModel.newChat()
+    cloud("C", false)
+    await fulfillment(of: [streams[6].started], timeout: 2)
+    viewModel.stopStreaming()
+    viewModel.newChat()
+    cloud("D", false)
+    await fail(7, .offline)
+    XCTAssertEqual(viewModel.failure?.place?.text, stayed)
+  }
+
+  /// A message whose search left never says it stayed, whatever was sent between its two tries.
+  func testAMessageSentInBetweenDoesNotVouchForAnEarlierOne() async throws {
+    let answer = ControlledStream<String>()
+    let runsOut = OSAllocatedUnfairLock(initialState: false)
+    let engine = LifecycleLocalEngine(streams: [answer], prepare: {
+      if runsOut.withLock({ $0 }) { throw LocalInferenceError.bridgeFailure("Out of memory.") }
+      return try LifecycleLocalEngine.prepareContext($0)
+    })
+    let viewModel = LocalChatViewModel(engine: engine, webSearch: BrokenSearch(), sessionStore: makeStore())
+    viewModel.submit("A", searchEnabled: true)
+    await waitUntil("the search to fail") { !viewModel.isBusy }
+    XCTAssertEqual(viewModel.failure?.isDraft, true)
+    XCTAssertTrue(viewModel.failure?.sentence.contains("Search") == true, viewModel.failure?.sentence ?? "")
+    XCTAssertNil(viewModel.failure?.place)
+    viewModel.submit("between", searchEnabled: false, allowsAutomaticSearch: false)
+    await fulfillment(of: [answer.started], timeout: 2)
+    answer.continuation.yield("Fine")
+    answer.continuation.finish()
+    await waitUntil("the reply") { !viewModel.isBusy }
+    XCTAssertNil(viewModel.failure)
+    runsOut.withLock { $0 = true }
+    viewModel.submit("A", searchEnabled: false, allowsAutomaticSearch: false)
+    await waitUntil("the model to fail") { !viewModel.isBusy }
+    XCTAssertNotNil(viewModel.failure)
+    XCTAssertNil(viewModel.failure?.place)
+  }
+
   func testAQueuedMessagesFailureIsNotAboutTheDraft() async throws {
     let streams = [ControlledStream<ChatEvent>()]
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
@@ -1321,6 +1409,10 @@ private final class ControlledStream<Element: Sendable>: Sendable {
       if case .cancelled = reason { cancelled.fulfill() }
     }
   }
+}
+
+private struct BrokenSearch: WebSearchProvider {
+  func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] { throw WebSearchError.unavailable }
 }
 
 private final class LifecycleLocalEngine: LocalModelEngine, @unchecked Sendable {

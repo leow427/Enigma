@@ -81,6 +81,9 @@ final class EnigmaMainWindowTests: XCTestCase {
     var context = ChatRouteStatus.Context(mode: .auto)
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
       text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel))
+    let free = ChatRouteStatus.Context(mode: .auto, cloudProvider: .free, hasCloudAccess: true, isCloudConfigured: true)
+    XCTAssertEqual(ChatRouteStatus.make(free)?.action, .openSettings, "Connected, but Auto may not use it yet")
+    XCTAssertEqual(ChatRouteStatus.make(.init(mode: .auto, cloudProvider: .openAI, hasCloudAccess: true))?.action, .openModelSettings)
     context.localModelName = "Qwen3 8B"
     XCTAssertNil(ChatRouteStatus.make(context), "Either route is enough")
     context.hasAutoCloud = true
@@ -2021,14 +2024,56 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the sheet to close", in: host.view) { host.window.attachedSheet == nil }
     XCTAssertNil(fixture.chat.installedModel, "Closing installs nothing")
 
-    // With a provider connected, only the mode that has no model says so.
+    // **Sign in…** was pressed, but a model for this Mac was looked at since, so the mode stays.
     try fixture.cloud.saveAPIKey("test-key", for: .openAI)
+    try await waitForUI("the modes", in: host.view) { host.shows("Routing mode: Local") }
+    XCTAssertTrue(host.shows("Page status Choose a model to chat on this Mac."), "Still Local")
+    XCTAssertEqual(fixture.cloud.preferredProvider, .chatGPT)
+    // With a provider connected, only the mode that has no model says so.
     try await clickTestControl("Routing mode: Local", in: host.view)
     try await waitForUI("the missing-model status and its action", in: host.view) {
       !host.shows("Asks Where should I think?") && host.shows("Page status Choose a model to chat on this Mac.")
         && host.shows("Choose a model…")
     }
     XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
+  }
+
+  /// Connecting after **Sign in…** picks that provider, and moves only Local, which can't use it: to
+  /// Auto, never to Cloud.
+  @MainActor
+  func testConnectingAfterSignInUsesThatProviderWithoutChoosingCloud() async throws {
+    for mode in [ChatMode.local, .auto, .cloud] {
+      let fixture = try await Fixture(test: self, model: nil)
+      fixture.start.mode = mode
+      let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+      try await waitForUI("the question", in: host.view) { host.shows("Sign in…") && host.shows("Asks Where should I think?") }
+      try await clickTestControl("Sign in…", in: host.view)
+      try fixture.cloud.saveAPIKey("test-key", for: .openAI)
+      try await waitForUI("the provider in \(mode)", in: host.view) {
+        fixture.cloud.preferredProvider == .openAI && !host.shows("Asks Where should I think?")
+          && !host.shows("Page status Choose a model to chat on this Mac.")
+      }
+      // No model is chosen, so Auto has no route to show.
+      XCTAssertEqual(host.shows("Route ○ cloud"), mode == .cloud, "\(mode)")
+      XCTAssertFalse(host.shows("Route ● local"), "\(mode)")
+    }
+  }
+
+  /// The smallest window still says what is missing, and how to fix it.
+  @MainActor
+  func testTheSmallestWindowStillOffersSetup() async throws {
+    let fixture = try await Fixture(test: self, model: nil)
+    let missing = "Route status Choose a model to chat on this Mac."
+    let host = Host(fixture, size: PanelSizeStore.minimumSize, test: self)
+    try await waitForUI("a way to choose a model", in: host.view) {
+      host.shows("Choose a model…") && (host.shows("Asks Where should I think?") || host.shows(missing))
+    }
+    let editor = try XCTUnwrap(composerEditor(in: host.view))
+    editor.insertText(String(repeating: "A longer question\n", count: 8), replacementRange: editor.selectedRange())
+    try await waitForUI("the status over a tall composer", in: host.view) {
+      host.shows(missing) && host.shows("Choose a model…")
+        && !host.shows("Asks Where should I think?")
+    }
   }
 
   func testTheSetupCardNamesTheDownloadOnlyWhenOneFits() {
@@ -2075,6 +2120,7 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testTheUploadsOffCardOpensTheScreenSettings() async throws {
     let fixture = try await Fixture(test: self)
+    fixture.start.mode = .auto
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     await fixture.screen.attach(imageData: try ScreenCaptureTests.png())
     fixture.screen.updateDecision(.needsCloudPermission)
@@ -2837,6 +2883,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   private var window = 4_096
   private var preparationGates: [UUID: CheckedContinuation<Void, Never>] = [:]
   private var holdsPreparation = false
+  private var preparationFailure: (any Error)?
 
   init(model: LocalModel?) { self.model = model }
 
@@ -2851,6 +2898,11 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   var withholdsModel: Bool {
     get { lock.withLock { withholds } }
     set { lock.withLock { withholds = newValue } }
+  }
+  /// Preparation ends with this, so a question fails before it's accepted.
+  var preparationError: (any Error)? {
+    get { lock.withLock { preparationFailure } }
+    set { lock.withLock { preparationFailure = newValue } }
   }
   /// Preparation waits until `releasePreparation()`, so a sent message stays pending.
   func holdPreparation() { lock.withLock { holdsPreparation = true } }
@@ -2881,6 +2933,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
       lock.withLock { preparationGates.removeValue(forKey: id) }?.resume()
     }
     try Task.checkCancellation()
+    if let preparationError { throw preparationError }
     return try ChatContextPreparer.prepare(
       request.messages, budget: ContextBudget(contextWindow: contextWindow, outputTokens: request.maximumTokenCount, overheadTokens: 256),
       countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count + 32 } })

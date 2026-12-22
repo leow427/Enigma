@@ -530,7 +530,7 @@ enum TourPermission: CaseIterable {
 
 /// Restarts this copy of Enigma: a helper opens it again once this process has exited.
 @MainActor
-enum TourRelaunch {
+enum AppRelaunch {
   /// A downloaded update installs on quit, so it does the restart: opening the old app meanwhile would get in its way.
   static func restart(updater: AppUpdater = .shared, reopen: @MainActor () -> Void = reopenAfterQuitting) {
     if updater.pendingUpdate?.stage == .readyToInstall { updater.performPendingUpdate(asks: false) } else { reopen() }
@@ -1028,7 +1028,7 @@ struct GuidedTourPermissions: View {
       if granted.contains(permission) {
         EnigmaStatusLine(.on, "on")
       } else if waitsForRestart {
-        Button("Restart now") { TourRelaunch.restart() }
+        Button("Restart now") { AppRelaunch.restart() }
           .enigmaButtonStyle(.text)
       } else {
         Button("Turn on…") {

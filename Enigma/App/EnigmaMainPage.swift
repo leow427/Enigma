@@ -44,7 +44,8 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
   @ViewBuilder let topBar: () -> TopBar
   let header: (MainPageLayout.Header) -> Header
   @ViewBuilder let conversation: () -> Conversation
-  @ViewBuilder let accessories: () -> Accessories
+  /// Given whether the empty page has no room for its header.
+  @ViewBuilder let accessories: (Bool) -> Accessories
   /// Given whether the composer is docked at the bottom.
   let composer: (Bool) -> Composer
   /// Given how many example lines fit.
@@ -58,7 +59,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
 
   init(isEmpty: Bool, showsTopBar: Bool, availableExamples: Int, @ViewBuilder topBar: @escaping () -> TopBar,
        header: @escaping (MainPageLayout.Header) -> Header, @ViewBuilder conversation: @escaping () -> Conversation,
-       @ViewBuilder accessories: @escaping () -> Accessories, composer: @escaping (Bool) -> Composer,
+       @ViewBuilder accessories: @escaping (Bool) -> Accessories, composer: @escaping (Bool) -> Composer,
        examples: @escaping (Int) -> Examples) {
     self.isEmpty = isEmpty
     self.showsTopBar = showsTopBar
@@ -90,7 +91,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -30)))
         }
         VStack(spacing: MainPageLayout.accessoriesSpacing) {
-          accessoriesArea(limit: layout.accessoriesLimit)
+          accessoriesArea(limit: layout.accessoriesLimit, hidesHeader: !docked && layout.header == .hidden)
           composer(docked)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
@@ -118,9 +119,9 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
 
   /// Notices, attachments, and cards over the composer. They scroll once
   /// they'd push the composer out of a small window.
-  private func accessoriesArea(limit: CGFloat) -> some View {
+  private func accessoriesArea(limit: CGFloat, hidesHeader: Bool) -> some View {
     ScrollView {
-      accessories()
+      accessories(hidesHeader)
         .environment(\.enigmaAccessoriesRoom, limit)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoriesHeight = $0 }
@@ -268,7 +269,7 @@ struct EnigmaSetupCard: View {
         .accessibilityAddTraits(.isHeader)
         .enigmaTestMarker("Asks Where should I think?")
       ViewThatFits(in: .horizontal) {
-        HStack(alignment: .top, spacing: 20) { choices.frame(minWidth: 230, maxWidth: .infinity, alignment: .topLeading) }
+        HStack(alignment: .top, spacing: 20) { choices.frame(minWidth: 230, idealWidth: 230, maxWidth: .infinity, alignment: .topLeading) }
         VStack(alignment: .leading, spacing: 14) { choices }
       }
     }

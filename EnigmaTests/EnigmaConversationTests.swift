@@ -683,6 +683,55 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(fixture.chat.messages.map(\.content), ["Explain actors", "They protect state."])
   }
 
+  /// The card never sends what was typed since in place of the message that failed.
+  @MainActor
+  func testTryAgainSendsOnlyTheMessageThatFailed() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.engine.holdPreparation()
+    fixture.engine.preparationError = LocalInferenceError.bridgeFailure("It ran out of memory.")
+    try await send("Explain actors", in: host, fixture)
+    try await waitForUI("the held question", in: host.view) { fixture.engine.isHoldingPreparation }
+    fixture.screen.draft = "Something else"
+    fixture.engine.releasePreparation()
+    try await waitForUI("the card, with the message set aside", in: host.view) {
+      host.shows("Failure Fixture 8B couldn't answer.") && host.shows("Restore draft") && !fixture.chat.isBusy
+    }
+    XCTAssertEqual(fixture.chat.failure?.isDraft, true)
+    XCTAssertFalse(host.shows("Try again"))
+    XCTAssertEqual(fixture.screen.draft, "Something else")
+    try await waitForControlToSettle("Restore draft", in: host.view)
+    try await clickTestControl("Restore draft", in: host.view)
+    try await waitForUI("the failed message, which can be tried again", in: host.view) {
+      fixture.screen.draft == "Explain actors" && host.shows("Try again")
+    }
+    fixture.engine.preparationError = nil
+    try await waitForControlToSettle("Try again", in: host.view)
+    try await clickTestControl("Try again", in: host.view)
+    try await waitForUI("the question asked again", in: host.view) { fixture.engine.requestCount == 1 }
+    XCTAssertEqual(fixture.engine.lastRequest?.messages.last?.content, "Explain actors")
+    XCTAssertEqual(fixture.screen.heldDraft?.text, "Something else", "It was never sent, so it isn't lost")
+    fixture.engine.send("They protect state.")
+    fixture.engine.finish()
+    try await waitForUI("the reply", in: host.view) { fixture.chat.activeRequest == nil && host.shows("Copy reply") }
+
+    // ⌘R asks the failed message again or nothing, never the last question that was answered.
+    fixture.engine.holdPreparation()
+    fixture.engine.preparationError = LocalInferenceError.bridgeFailure("It ran out of memory.")
+    try await send("And isolation?", in: host, fixture)
+    try await waitForUI("the next held question", in: host.view) { fixture.engine.isHoldingPreparation }
+    fixture.screen.draft = "Typed since"
+    fixture.engine.releasePreparation()
+    try await waitForUI("its card", in: host.view) {
+      host.shows("Failure Fixture 8B couldn't answer.") && !fixture.chat.isBusy && fixture.screen.heldDraft?.text == "And isolation?"
+    }
+    fixture.engine.preparationError = nil
+    NotificationCenter.default.post(name: .regenerateReplyRequested, object: nil)
+    XCTAssertNil(fixture.chat.activeRequest)
+    XCTAssertEqual(fixture.chat.messages.map(\.content), ["Explain actors", "They protect state."])
+  }
+
   /// With no connection, one press answers the question here without leaving Cloud.
   @MainActor
   func testACloudFailureCanBeAnsweredOnThisMac() async throws {
@@ -1788,9 +1837,14 @@ final class EnigmaConversationTests: XCTestCase {
     try await clickTestControl("Screen Settings", in: off.view)
     let error = CardHost(ScreenErrorCard(error: "Screen Recording is off.", permission: .permissionDenied) {
       calls.append("recording")
-    }, test: self)
+    } reopen: {}, test: self)
     try await clickTestControl("Open Screen Recording Settings…", in: error.view)
-    XCTAssertEqual(calls, ["retake", "remove", "decline", "allow", "review", "settings", "recording"])
+    // On already: only reopening helps.
+    let reopen = CardHost(ScreenErrorCard(error: "Reopen it.", permission: .restartRequired) { calls.append("wrong") } reopen: {
+      calls.append("reopen")
+    }, test: self)
+    try await clickTestControl("Reopen Enigma", in: reopen.view)
+    XCTAssertEqual(calls, ["retake", "remove", "decline", "allow", "review", "settings", "recording", "reopen"])
   }
 
   @MainActor
@@ -2018,7 +2072,7 @@ final class EnigmaConversationTests: XCTestCase {
       VStack(alignment: .trailing, spacing: 12) {
         ScreenAttachmentCard(attachment: attachment, place: .init(staysHere: false, text: "goes to ChatGPT when you send"), isBusy: false, remove: {}, retake: {})
         ScreenUploadsOffCard(recipient: "ChatGPT", review: {}, openSettings: {})
-        ScreenErrorCard(error: ScreenCaptureError.permissionDenied.localizedDescription, permission: .permissionDenied) {}
+        ScreenErrorCard(error: ScreenCaptureError.permissionDenied.localizedDescription, permission: .permissionDenied) {} reopen: {}
         FileAttachmentCard(files: files, access: .readWrite, isCloud: false, isBusy: false) {}
         FileAttachmentCard(files: files, access: .readWrite, isCloud: true, isBusy: false) {}
         FileChangeSummary(files: files, isBusy: false)

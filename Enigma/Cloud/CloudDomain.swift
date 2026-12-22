@@ -175,6 +175,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
   case requestFailed(statusCode: Int, message: String?)
   case streamEndedUnexpectedly
   case providerMessage(String)
+  /// The model used up its reply before writing any of it.
+  case replyLimit(CloudProviderID)
   /// The provider's own web search can't be used with this model or account (F30).
   case webSearchUnavailable(CloudProviderID)
 
@@ -216,6 +218,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
       "The reply ended before it was complete."
     case .providerMessage(let message):
       message
+    case .replyLimit(let provider):
+      "\(provider.displayName) reached its reply limit before answering."
     case .webSearchUnavailable:
       "Web search isn't available for this model."
     }

@@ -5,14 +5,18 @@ import Synchronization
 @MainActor
 final class ScreenComposerCoordinator: ObservableObject {
   @Published var draft = ""
-  @Published private(set) var heldDraft: HeldDraft?
+  /// What was set aside. The last is offered first.
+  @Published private var heldDrafts: [HeldDraft] = []
+  var heldDraft: HeldDraft? { heldDrafts.last }
   @Published private(set) var attachment: ScreenAttachment?
   var isEnabled: Bool { attachment != nil }
   @Published private(set) var isCapturing = false
   @Published private(set) var isReading = false
   var isBusy: Bool { isCapturing || isReading }
-  @Published var error: String?
-  /// Screen Recording is what the last capture lacked, or can't use until Enigma reopens.
+  @Published var error: String? {
+    didSet { permissionProblem = nil }
+  }
+  /// `error` is about Screen Recording, which the last capture lacked or can't use until Enigma reopens.
   @Published private(set) var permissionProblem: ScreenCaptureError?
   private let captureService: any ScreenCapturing
   private let ocrService: any ScreenOCRReading
@@ -42,7 +46,6 @@ final class ScreenComposerCoordinator: ObservableObject {
     revision = operation
     isCapturing = true
     error = nil
-    permissionProblem = nil
     defer { isCapturing = false; isReading = false }
     do {
       guard let image = try await captureRegion(desktop: desktop) else { return nil }
@@ -61,13 +64,10 @@ final class ScreenComposerCoordinator: ObservableObject {
     } catch is CancellationError {
       return nil
     } catch {
-      if let captureError = error as? ScreenCaptureError {
-        switch captureError {
-        case .permissionDenied, .restartRequired: permissionProblem = captureError
-        default: break
-        }
-      }
       self.error = error.localizedDescription
+      if let captureError = error as? ScreenCaptureError, [.permissionDenied, .restartRequired].contains(captureError) {
+        permissionProblem = captureError
+      }
       return nil
     }
   }
@@ -87,7 +87,6 @@ final class ScreenComposerCoordinator: ObservableObject {
     let operation = UUID()
     revision = operation
     error = nil
-    permissionProblem = nil
     isReading = true
     defer { isReading = false }
     do {
@@ -172,31 +171,49 @@ final class ScreenComposerCoordinator: ObservableObject {
     revision = UUID()
     attachment = nil
     error = nil
-    permissionProblem = nil
   }
 
-  /// Text and a screenshot a new chat took out of the composer: in memory only, until the next send.
+  /// Text and a screenshot taken out of the composer, in memory only.
   struct HeldDraft: Equatable {
     let text: String
     let attachment: ScreenAttachment?
+    /// A message that failed to send, or what made way for it, waits until it's restored. A draft a
+    /// new chat set aside waits only until the next send.
+    var outlastsSends = false
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text && lhs.attachment?.id == rhs.attachment?.id }
   }
 
-  /// Empties the composer for a new chat, setting aside what was in it. An empty one leaves the
-  /// draft already set aside.
+  /// Empties the composer for a new chat, setting aside what was in it in place of the last new
+  /// chat's. An empty one leaves the draft already set aside.
   func clearDraft(holding: Bool = true) {
     if holding, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachment != nil {
-      heldDraft = HeldDraft(text: draft, attachment: attachment)
+      heldDrafts.removeAll { !$0.outlastsSends }
+      heldDrafts.append(HeldDraft(text: draft, attachment: attachment))
     }
+    emptyComposer()
+  }
+
+  private func emptyComposer() {
     removeAttachment()
     draft = ""
   }
 
-  /// Puts the held draft back. Anything in the composer now is set aside in its place.
+  /// Sets aside a message that failed after the composer moved on to another. A screenshot of its
+  /// own goes with it, not with what is typed now.
+  func holdFailed(_ text: String, attachment: ScreenAttachment?) {
+    if let attachment, attachment.id == self.attachment?.id { removeAttachment() }
+    let failed = HeldDraft(text: text, attachment: attachment, outlastsSends: true)
+    guard !heldDrafts.contains(failed), attachment != nil || !text.allSatisfy(\.isWhitespace) else { return }
+    heldDrafts.append(failed)
+  }
+
+  /// Puts the held draft back. Anything in the composer now is set aside in its place, behind any others.
   func restoreHeldDraft() {
-    guard !isBusy, let held = heldDraft else { return }
-    heldDraft = nil
-    clearDraft()
+    guard !isBusy, let held = heldDrafts.popLast() else { return }
+    if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachment != nil {
+      heldDrafts.insert(HeldDraft(text: draft, attachment: attachment, outlastsSends: held.outlastsSends), at: 0)
+    }
+    emptyComposer()
     draft = held.text
     attachment = held.attachment
     // Set aside while its text was being read, which stopped that read: read it again.
@@ -210,7 +227,8 @@ final class ScreenComposerCoordinator: ObservableObject {
     }
   }
 
-  func forgetHeldDraft() { heldDraft = nil }
+  /// After a send: only what a new chat set aside goes.
+  func forgetHeldDraft() { heldDrafts.removeAll { !$0.outlastsSends } }
 }
 
 /// Delivers whichever outcome arrives first; later ones are ignored.

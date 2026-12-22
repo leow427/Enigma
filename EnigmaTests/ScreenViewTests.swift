@@ -1091,6 +1091,11 @@ final class ScreenViewTests: XCTestCase {
       XCTAssertEqual(fixture.screen.attachment?.routingDecision, .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage))
       XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
       XCTAssertNil(fixture.window.attachedSheet)
+      let isOff = { EnigmaMainWindowTests.Host.marker("Screenshot uploads are off", in: fixture.view) != nil }
+      try await waitForUI("the card that says uploads are off", in: fixture.view) { isOff() }
+      // Turned on in Settings meanwhile: the picture would go now.
+      fixture.settings.allowCloudScreenshots = true
+      try await waitForUI("no card once uploads are on", in: fixture.view) { !isOff() && fixture.screen.error == nil }
     }
   }
 

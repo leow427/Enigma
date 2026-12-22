@@ -70,6 +70,9 @@ final class ReplyFailureTests: XCTestCase {
     }
     XCTAssertEqual(failure(CloudProviderError.requestFailed(statusCode: 500, message: "Overloaded")).note, "OpenAI said: “Overloaded”")
     XCTAssertEqual(failure(ReplyEndingError.empty, on: .chatGPT).sentence, "ChatGPT sent an empty reply.")
+    let limit = failure(CloudProviderError.replyLimit(.openAI))
+    XCTAssertEqual(limit.sentence, "OpenAI reached its reply limit before answering.")
+    XCTAssertEqual(limit.place?.text, "OpenAI has your message.")
     XCTAssertEqual(ReplyFailure(ReplyEndingError.empty, context: .init(route: route(.free, model: FreeModelCatalog.applePCC))).destination, "Apple")
   }
 
@@ -89,6 +92,12 @@ final class ReplyFailureTests: XCTestCase {
     let refusedTask = failure(CloudProviderError.providerMessage("GPT-6 didn't work. Try again."), on: .chatGPT)
     XCTAssertNil(refusedTask.trip)
     XCTAssertNil(refusedTask.place)
+    for error in [ReplyEndingError.empty, CloudProviderError.streamEndedUnexpectedly] as [any Error] {
+      XCTAssertNil(failure(error, on: .chatGPT).place, "\(error)")
+      XCTAssertNil(failure(error, on: .claudeCode).trip, "\(error)")
+    }
+    let partly = ReplyFailure(CloudProviderError.streamEndedUnexpectedly, context: .init(route: route(.chatGPT), hasText: true))
+    XCTAssertEqual(partly.place?.text, "ChatGPT has your message.", "Part of a reply arrived")
     XCTAssertEqual(failure(CloudProviderError.providerMessage("No.")).place?.text, "It reached OpenAI.")
     XCTAssertNil(failure(ClaudeCodeError.notSignedIn, on: .claudeCode).place, "Claude Code can find out from the server")
   }
@@ -127,7 +136,8 @@ final class ReplyFailureTests: XCTestCase {
       CodexError.server("You've hit your usage limit."), CodexError.refused("Rate limit reached"), CodexError.notInstalled,
       ClaudeCodeError.server("You've reached your limit."), ClaudeCodeError.exited(1, "Usage limit reached"),
       ChatContextError.oversizedPrompt(inputLimit: 10), ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
-      WebSearchError.noResults, WebSearchError.missingAPIKey,
+      WebSearchError.noResults, WebSearchError.missingAPIKey, WebSearchError.invalidAPIKey, LocationError.unavailable, AgentToolError.stepLimit,
+      FileModeError.contextExhausted, FileModeError.tooLarge, FileModeError.readOnly, CloudProviderError.replyLimit(.openAI),
     ]
     for error in rules { XCTAssertFalse(failure(error, on: .chatGPT).isProblem, "\(error)") }
     for error in [CodexError.disconnected, CodexError.server("It broke"), ClaudeCodeError.exited(1, nil), WebSearchError.unavailable] as [any Error] {
@@ -135,7 +145,41 @@ final class ReplyFailureTests: XCTestCase {
     }
   }
 
+  /// What would only fail the same way isn't offered.
+  func testAnswersFitWhatIsMissing() {
+    XCTAssertEqual(failure(LocationError.unavailable).answers, [.openPermissions])
+    XCTAssertEqual(failure(WebSearchError.invalidAPIKey).answers, [.openSearchSettings])
+    XCTAssertEqual(failure(WebSearchError.missingAPIKey).answers, [.openSearchSettings])
+    XCTAssertEqual(ReplyFailure(WebSearchError.contextTooSmall, context: .init(route: route())).answers, [])
+    let long = ChatContextError.oversizedPrompt(inputLimit: 10)
+    XCTAssertEqual(ReplyFailure(long, context: .init(route: route())).answers, [])
+    XCTAssertEqual(ReplyFailure(long, context: .init(route: route(), isInChat: true)).answers, [.tryAgain], "Another model may take it")
+  }
+
+  /// A server that hangs up after the request arrived; one that was never there.
+  func testTheTransportKnowsWhetherARequestLeft() async throws {
+    let server = try LoopbackListener(reply: Data())
+    try await server.start()
+    defer { server.stop() }
+    func error(from origin: String) async throws -> CloudProviderError? {
+      var request = URLRequest(url: try XCTUnwrap(URL(string: origin)))
+      request.httpMethod = "POST"
+      request.httpBody = Data("A question".utf8)
+      do {
+        for try await _ in URLSessionCloudTransport(privateConfiguration: .ephemeral).stream(for: request) {}
+        return nil
+      } catch { return normalizedCloudError(error) as? CloudProviderError }
+    }
+    let dropped = try await error(from: server.origin)
+    XCTAssertEqual(dropped, .connectionLost)
+    let refused = try await error(from: "http://127.0.0.1:1")
+    XCTAssertEqual(refused, .offline)
+  }
+
   func testARequestThatWasPartlySentDidNotStayHere() {
+    for code in [URLError.Code.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed] {
+      XCTAssertEqual((laterNetworkError(URLError(code)) as? URLError)?.code, .networkConnectionLost)
+    }
     XCTAssertEqual((laterNetworkError(URLError(.notConnectedToInternet)) as? URLError)?.code, .networkConnectionLost)
     XCTAssertEqual((laterNetworkError(URLError(.timedOut)) as? URLError)?.code, .timedOut)
   }
