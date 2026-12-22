@@ -193,7 +193,7 @@ final class FileModeReliabilityEvaluationTests: XCTestCase {
     let modelData = try JSONEncoder().encode(model)
     try record(.object(["event": .string("configuration"), "phase": .string(phase),
       "model": try JSONDecoder().decode(CodexValue.self, from: modelData), "context": .number(Double(context)),
-      "temperature": .number(0), "cache_prompt": .bool(false), "seed": .string("runtime default"),
+      "temperature": .number(0), "cache_prompt": .bool(true), "seed": .string("runtime default"),
       "runtime": .string(LocalFileRuntime.executable(for: model)?.path ?? "missing"),
       "os": .string(ProcessInfo.processInfo.operatingSystemVersionString)]))
     var failures = 0

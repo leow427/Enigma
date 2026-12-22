@@ -854,7 +854,8 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
       // Finish closes the authority before enabling the composer, including Stop and late events.
-      if local { await fileInference.unload() }
+      // An imported model's own server goes, as chat runs it elsewhere; chat's server stays for the next turn.
+      if local, model?.supportsVision != true { await fileInference.unload() }
       let changedFiles = await files.finish(workspace: fileTools.workspace)
       if let failure, self?.activeRequest?.id == active.id { files.error = failure.localizedDescription }
       // An edit without a word is still an answer: the files, or the card asking about one, show it.
@@ -972,7 +973,7 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
       // The server may already be the next request's.
-      if local, self?.activeRequest?.id == active.id { await fileInference.unload() }
+      if local, model?.supportsVision != true, self?.activeRequest?.id == active.id { await fileInference.unload() }
       // A request that ends while an approval is open never sends. One that was stopped declined
       // it then, and a card open now belongs to the next.
       if self?.activeRequest?.id == active.id { self?.appleMessages.answer(false) }
@@ -999,10 +1000,10 @@ final class LocalChatViewModel: ObservableObject {
   /// server unloads, so it stays loaded while the user types.
   static let warmUpInterval: Duration = .seconds(10)
 
-  /// Warms a flagged local model while the user types (F32): starts its server and reads the next
-  /// turn's system prompt, tools and earlier messages into the prompt cache, so the reply after a
-  /// pause doesn't wait for them. Only where a flagged local turn would run: Local, and Auto, which
-  /// starts local. The draft is read for its typed commands only, which shape that prompt; its text
+  /// Warms the local model while the user types (F32): starts its server and reads the next
+  /// turn's system prompt, tools if it has any, and earlier messages into the prompt cache, so the
+  /// reply after a pause doesn't wait for them. Only where a local turn would run: Local, and Auto,
+  /// which starts local. An imported model, which runs on another engine, isn't warmed. The draft is read for its typed commands only, which shape that prompt; its text
   /// is never sent, as it may never be. Returns whether a warm-up started.
   @discardableResult
   func warmNativeTurn(draft: String, mode: ChatMode, hasScreenshot: Bool) -> Bool {
@@ -1016,11 +1017,20 @@ final class LocalChatViewModel: ObservableObject {
           let model = installedModel, model.id != unwarmableModelID else { return false }
     let route = Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false)
     let typed = ComposerCommands(draft)
-    guard NativeTools.isCapable(route: route, localModel: model), !typed.screen, !typed.compact,
+    let usesTools = NativeTools.isCapable(route: route, localModel: model)
+    guard usesTools || model.supportsVision, !typed.screen, !typed.compact,
           let destination = ToolDestination(route: route) else { return false }
     let commands = Set(SlashCommand.tokens(in: draft).map(\.command))
     if let lastWarmUp, lastWarmUp.commands == commands, lastWarmUp.at.duration(to: .now) < Self.warmUpInterval {
       return false
+    }
+    guard usesTools else {
+      // A plain turn, with a stand-in for the draft, which is never read.
+      var message = ThinkCommand.message(draft)
+      message.content = "."
+      let messages = ChatCompactor.applying(appliedSummary, to: requestMessages + [message])
+      startWarmUp(model: model, commands: commands) { [visionEngine] in await visionEngine.warm(messages: messages, model: model) }
+      return true
     }
     // Built as the turn builds it; its tools never run.
     let toolbox = nativeToolbox(plan: nativeToolPlan(for: typed), destination: destination, sessionID: UUID(),
@@ -1036,9 +1046,16 @@ final class LocalChatViewModel: ObservableObject {
                                                      model: model, toolbox: toolbox).messages,
           let last = messages.indices.last, messages[last].content.hasSuffix(standIn) else { return false }
     messages[last].content.removeLast(standIn.count)
+    startWarmUp(model: model, commands: commands) { [fileInference, messages] in
+      await LocalToolAgent(inference: fileInference).warm(messages: messages, model: model, toolbox: toolbox)
+    }
+    return true
+  }
+
+  private func startWarmUp(model: LocalModel, commands: Set<SlashCommand>, _ warm: @escaping @MainActor () async -> Bool) {
     lastWarmUp = (.now, commands)
-    warmUpTask = Task { [weak self, fileInference] in
-      let ready = await LocalToolAgent(inference: fileInference).warm(messages: messages, model: model, toolbox: toolbox)
+    warmUpTask = Task { [weak self] in
+      let ready = await warm()
       guard let self else { return }
       warmUpTask = nil
       if !ready { unwarmableModelID = model.id }
@@ -1048,7 +1065,6 @@ final class LocalChatViewModel: ObservableObject {
         warmNativeTurn(draft: later.draft, mode: later.mode, hasScreenshot: later.hasScreenshot)
       }
     }
-    return true
   }
 
   /// Whether the draft ends in a command still being typed, such as "/thi": the finished one may
@@ -1866,6 +1882,8 @@ final class LocalChatViewModel: ObservableObject {
     let history = requestMessages + [current]
     let pixels = decision.sendsImage ? attachment?.originalImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
     if decision.sendsImage && pixels == nil { state = .failed(ScreenCaptureError.invalidImage.localizedDescription); return }
+    // Sending tries a model whose warm-up failed again; its error, if any, now shows.
+    if model.isLocal { unwarmableModelID = nil }
     let localName = model.isLocal && installedModel?.id == model.id ? installedModel?.displayName : nil
     let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: localName ?? model.id, userMessage: userMessage)
     state = .preparing

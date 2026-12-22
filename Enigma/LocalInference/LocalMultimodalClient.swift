@@ -8,7 +8,7 @@ struct LocalMultimodalClient: Sendable {
   let transport: any CloudNetworkTransport
   var apiKey: String? = nil
 
-  func makeRequest(messages: [ChatMessage], image: PreparedScreenImage?, model: ScreenModel, maximumTokens: Int = 512, temperature: Float = 0.7) throws -> URLRequest {
+  func makeRequest(messages: [ChatMessage], image: PreparedScreenImage?, model: ScreenModel, maximumTokens: Int = 512, temperature: Float = 0.7, cachePrompt: Bool = false) throws -> URLRequest {
     guard ["127.0.0.1", "::1", "[::1]"].contains(endpoint.host ?? ""), endpoint.scheme == "http",
           endpoint.user == nil, endpoint.password == nil, model.isLocal else { throw ScreenRequestError.invalidLocalEndpoint }
     if image != nil && !model.canUseVision { throw ScreenRequestError.textOnlyModel }
@@ -21,7 +21,7 @@ struct LocalMultimodalClient: Sendable {
     else {
       body["max_tokens"] = maximumTokens
       body["temperature"] = temperature
-      body["cache_prompt"] = false
+      body["cache_prompt"] = cachePrompt
       body["stream_options"] = ["include_usage": true]
       body["chat_template_kwargs"] = ["enable_thinking": ThinkCommand.enabled(in: messages)]
       if ThinkCommand.enabled(in: messages) { body["reasoning_budget_tokens"] = ThinkCommand.localThinkingTokens }
@@ -67,11 +67,12 @@ struct LocalMultimodalClient: Sendable {
     return count
   }
 
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: ScreenModel, maximumTokens: Int = 512, temperature: Float = 0.7, timings: (@Sendable ([String: Double]) -> Void)? = nil) -> AsyncThrowingStream<String, Error> {
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: ScreenModel, maximumTokens: Int = 512, temperature: Float = 0.7, cachePrompt: Bool = false, timings: (@Sendable ([String: Double]) -> Void)? = nil) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
-          let request = try makeRequest(messages: messages, image: image, model: model, maximumTokens: maximumTokens, temperature: temperature)
+          let request = try makeRequest(messages: messages, image: image, model: model, maximumTokens: maximumTokens, temperature: temperature,
+                                        cachePrompt: cachePrompt)
           var parser = ServerSentEventParser()
           var lineBuffer = Data()
           var status: Int?

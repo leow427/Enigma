@@ -39,8 +39,8 @@ enum LocalFileRuntime {
     guard promptTokens < contextWindow - maximumTokens - 64 else { throw FileModeError.contextExhausted }
   }
 
-  /// `stream` and `cachePrompt` are for chat tool turns, whose system prompt and tools are a
-  /// stable prefix the server can reuse; File Mode sends neither.
+  /// `cachePrompt` lets the server reuse what it read last: a chat's system prompt and tools, or
+  /// a File Mode task's earlier steps. `stream` is for chat turns only.
   static func payload(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], alias: String,
                       maximumTokens: Int = 1_024, stream: Bool = false, cachePrompt: Bool = false,
                       requiresTool: Bool = false, temperature: Double = 0) throws -> CodexValue {

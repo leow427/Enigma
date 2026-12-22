@@ -531,14 +531,17 @@ their own paths.
   revision or weather card, so a regenerated one puts the old reply back.
   `/compact` and File Mode are exempt. A cancellation nobody asked for counts as
   a failure too (`ReplyEndingError`).
-- While you type in Local or Auto with a flagged local model, `AppShellView`
+- While you type in Local or Auto with a catalogue model, `AppShellView`
   calls `warmNativeTurn` on each draft change. It builds the next turn's
   toolbox and history around an empty prompt and calls
   `LlamaServerVisionEngine.warmTools`: at most every 10 seconds, or at once
   when the typed commands change, since `/think`, `/messages` and `/search`
   change the system prompt or the tools. It waits while a command is half
   typed, and a draft changed during a warm-up is looked at again when it ends.
-  Only the draft's commands are read, never its text.
+  Only the draft's commands are read, never its text. A model that answers
+  without tools is warmed the same way by `LlamaServerVisionEngine.warm`, with
+  the plain turn's own prompt and `.` in place of the draft. Imported models
+  aren't warmed.
 - `warmTools` loads a stopped server and reads the system prompt, tools and
   earlier messages into the prompt cache with a one-token request. A loaded
   server whose cache starts with the same system prompt and tools only
@@ -749,8 +752,8 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
   `tokenize` endpoints, using the same system message and thinking settings as
   generation. If those endpoints aren't available, it falls back to a byte
   estimate (UTF-8 bytes plus 32 per message) until the runtime reloads. Context
-  shifting is off, and so is prompt caching, except on a flagged model's tool
-  turns, which reuse the cached system prompt and tool definitions (see
+  shifting is off. Prompt caching is on, except for a turn with a picture, so
+  the server reads only what's new since the last turn (see
   [Local models](Local-Model-Selection.md#runtimes)).
 
 **Cloud** (`ModelContextPolicy.cloud`, `ContextEstimate` and `CloudContext`): input

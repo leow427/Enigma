@@ -6,6 +6,9 @@ protocol LocalVisionServing: Sendable {
   func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error>
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float) -> AsyncThrowingStream<String, Error>
+  /// Loads `model` and reads `messages` as a plain turn would send them, so that turn starts
+  /// quickly. False when the model failed to load or read them.
+  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool
   func unload() async
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics?
 }
@@ -14,6 +17,7 @@ extension LocalVisionServing {
   func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
     try LlamaServerVisionEngine.prepare(messages: messages, image: image, model: model)
   }
+  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { true }
   func unload() async { }
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { nil }
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float) -> AsyncThrowingStream<String, Error> {
@@ -47,22 +51,35 @@ enum LocalVisionModelValidation {
 actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private var runtime: LocalModelRuntimeSession?
   private var activeID: UUID?
-  /// The tool step whose request is streaming, so stopping it can keep the server.
+  /// The request whose reply is streaming, so stopping it can keep the server.
   private var streamingID: UUID?
   private var tokenizerUnavailable = false
   private var idleTask: Task<Void, Never>?
   private var idleID: UUID?
   private var warmUp: Task<Bool, Never>?
-  /// The system message and tools the prompt cache starts with, once a tool turn or a warm-up
-  /// read them; nil after anything that replaced them, or a new server.
-  private var cachedToolPrefix: ToolPrefix?
+  /// What the prompt cache starts with, once a tool turn or a warm-up read it; nil after
+  /// anything that replaced it, or a new server.
+  private var cachedPrefix: CachedPrefix?
 
-  private struct ToolPrefix: Equatable {
-    let system: AgentInferenceMessage?
-    let tools: [CodexValue]
-    init(_ messages: [AgentInferenceMessage], _ tools: [AgentToolDefinition]) {
-      system = messages.first
-      self.tools = tools.map(\.llama)
+  private enum CachedPrefix: Equatable {
+    /// A tool turn's system message and tools.
+    case tools(system: AgentInferenceMessage?, [CodexValue])
+    /// A plain turn's messages, by what the model reads of them.
+    case plain([[String]], thinking: Bool)
+  }
+
+  /// What a warm-up reads into the prompt cache.
+  private enum WarmUp {
+    case tools([AgentInferenceMessage], [AgentToolDefinition])
+    case plain([ChatMessage])
+
+    var prefix: CachedPrefix {
+      switch self {
+      case .tools(let messages, let tools): .tools(system: messages.first, tools.map(\.llama))
+      case .plain(let messages):
+        .plain(messages.map { [$0.role.rawValue, ConversationContextPrompt.expand($0).content] },
+               thinking: ThinkCommand.enabled(in: messages))
+      }
     }
   }
   private let idleDelay: Duration
@@ -70,14 +87,18 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private let fileMaximumTokens: Int
   private let fileContextOverride: Int?
   private let fileDiagnostics: (@Sendable (CodexValue) async -> Void)?
+  /// The server's timings for each plain turn, for the live cache check.
+  private let plainTimings: (@Sendable ([String: Double]) -> Void)?
   init(idleDelay: Duration = LocalModelIdlePolicy.unloadDelay, fileMaximumTokens: Int = 1_024,
        fileContextOverride: Int? = nil, fileDiagnostics: (@Sendable (CodexValue) async -> Void)? = nil,
+       plainTimings: (@Sendable ([String: Double]) -> Void)? = nil,
        idleSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
     self.idleDelay = idleDelay
     self.idleSleep = idleSleep
     self.fileMaximumTokens = fileMaximumTokens
     self.fileContextOverride = fileContextOverride
     self.fileDiagnostics = fileDiagnostics
+    self.plainTimings = plainTimings
   }
 
   func runtimeProcessIdentifier() -> Int32? {
@@ -91,7 +112,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     idleID = nil
     activeID = nil
     streamingID = nil
-    cachedToolPrefix = nil
+    cachedPrefix = nil
     runtime?.close()
     runtime = nil
   }
@@ -104,6 +125,34 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private func cancel(id: UUID) async {
     guard activeID == id else { return }
     await unload()
+  }
+
+  /// Ends a request whose server is still healthy: the model stays loaded for the next one.
+  private func release(id: UUID) async {
+    guard activeID == id else { return }
+    guard runtime?.process.isRunning == true else { return await unload() }
+    activeID = nil
+    streamingID = nil
+    scheduleIdleUnload(id: id)
+  }
+
+  /// A stopped request keeps a server that is already streaming its reply: closing the request ends
+  /// its generation, and the next turn reuses the loaded model and its prompt cache. One stopped
+  /// while the server loads or checks the budget unloads it.
+  private func stop(id: UUID) async {
+    guard activeID == id else { return }
+    if streamingID == id { await release(id: id) } else { await unload() }
+  }
+
+  /// Ends a request that threw. A stop, a message that is too long and a step cut off by its length
+  /// limit say nothing bad about the server; after anything else a new one starts.
+  private func fail(id: UUID, _ error: Error) async {
+    if Task.isCancelled { return await stop(id: id) }
+    let keepsServer = switch error {
+    case is ChatContextError, FileModeError.incompleteResponse, FileModeError.contextExhausted: true
+    default: false
+    }
+    if keepsServer { await release(id: id) } else { await cancel(id: id) }
   }
 
   static func arguments(model: LocalModel, port: UInt16, key: String, alias: String) throws -> [String] {
@@ -157,7 +206,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     idleTask?.cancel()
     idleID = nil
     activeID = id
-    cachedToolPrefix = nil
+    cachedPrefix = nil
     return try await withTaskCancellationHandler {
       do {
         let session = try await load(model, requestID: id)
@@ -168,7 +217,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         scheduleIdleUnload(id: id)
         return prepared
       } catch {
-        await cancel(id: id)
+        await fail(id: id, error)
         throw error
       }
     } onCancel: { Task { await self.cancel(id: id) } }
@@ -223,7 +272,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     idleTask?.cancel()
     idleID = nil
     activeID = id
-    cachedToolPrefix = nil
+    cachedPrefix = nil
     await withTaskCancellationHandler {
       do {
         try Task.checkCancellation()
@@ -236,22 +285,24 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           capabilities: .textAndVision, visionProjectorPath: model.visionProjectorPath)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
           api: .openAICompatible, transport: URLSessionCloudTransport(session: session.network), apiKey: session.key)
+        streamingID = id
+        // The next turn repeats this one, so only what's new is read. Images are read afresh.
         for try await text in client.stream(messages: prepared.messages, image: image, model: runtimeModel,
-                                            maximumTokens: prepared.budget.outputTokens, temperature: temperature) {
+                                            maximumTokens: prepared.budget.outputTokens, temperature: temperature,
+                                            cachePrompt: image == nil, timings: plainTimings) {
           try Task.checkCancellation()
           guard activeID == id else { throw CancellationError() }
           continuation.yield(text)
         }
         try Task.checkCancellation()
         guard activeID == id else { throw CancellationError() }
-        activeID = nil
-        scheduleIdleUnload(id: id)
+        await release(id: id)
         continuation.finish()
       } catch {
-        await cancel(id: id)
+        await fail(id: id, error)
         continuation.finish(throwing: error)
       }
-    } onCancel: { Task { await self.cancel(id: id) } }
+    } onCancel: { Task { await self.stop(id: id) } }
   }
 
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? {
@@ -261,7 +312,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     idleTask?.cancel()
     idleID = nil
     activeID = id
-    cachedToolPrefix = nil
+    cachedPrefix = nil
     return try await withTaskCancellationHandler {
       do {
         let loadStart = ProcessInfo.processInfo.systemUptime
@@ -326,7 +377,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     idleTask?.cancel()
     idleID = nil
     activeID = id
-    cachedToolPrefix = nil
+    cachedPrefix = nil
     return try await withTaskCancellationHandler {
       do {
         try Task.checkCancellation()
@@ -340,7 +391,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           diagnostic["runtime_settings"] = properties["default_generation_settings"]
         }
         let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
-          maximumTokens: fileMaximumTokens)
+          maximumTokens: fileMaximumTokens, cachePrompt: true)
         // Render and tokenize the exact tool-aware template before inference. This avoids silently
         // truncating a tool result or dropping the user's request when the agent reaches its budget.
         let template = try await toolJSON(path: "apply-template", payload: payload, session: session)
@@ -377,7 +428,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         diagnostic["error"] = .string(error.localizedDescription)
         diagnostic["seconds"] = .number(ProcessInfo.processInfo.systemUptime - started)
         await fileDiagnostics?(.object(diagnostic))
-        await cancel(id: id)
+        await fail(id: id, error)
         throw error
       }
     } onCancel: { Task { await self.cancel(id: id) } }
@@ -411,7 +462,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
                              continuation: AsyncThrowingStream<LocalToolStreamEvent, Error>.Continuation) async {
     let maximumTokens = messages.first?.extendedThinking == true ? max(fileMaximumTokens, 2_048) : fileMaximumTokens
     let required = requiredTool.flatMap { name in tools.contains { $0.name == name } ? name : nil }
-    let prefix = ToolPrefix(messages, tools)
+    let prefix = WarmUp.tools(messages, tools).prefix
     var messages = messages
     if let required, let last = messages.lastIndex(where: { $0.role == "user" }) {
       messages[last].content = (messages[last].content ?? "") + "\n\n" + Self.requiredToolInstruction(required)
@@ -453,7 +504,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         try Task.checkCancellation()
         guard activeID == id else { throw CancellationError() }
         streamingID = id
-        cachedToolPrefix = prefix
+        cachedPrefix = prefix
         var parser = ServerSentEventParser()
         var assembler = LocalToolStreamAssembler()
         var status: Int?
@@ -492,10 +543,10 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         continuation.yield(.message(message))
         continuation.finish()
       } catch {
-        if Task.isCancelled { await stopTools(id: id) } else { await cancel(id: id) }
+        await fail(id: id, error)
         continuation.finish(throwing: normalizedCloudError(error))
       }
-    } onCancel: { Task { await self.stopTools(id: id) } }
+    } onCancel: { Task { await self.stop(id: id) } }
   }
 
   /// Loads `model` and reads `messages` and `tools` into the prompt cache, so the flagged turn
@@ -506,8 +557,18 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   /// load or read it.
   @discardableResult
   func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool {
+    await warm(.tools(messages, tools), model: model)
+  }
+
+  /// `warmTools` for a plain turn: its system prompt and messages, with a stand-in for the draft.
+  @discardableResult
+  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool {
+    await warm(.plain(messages), model: model)
+  }
+
+  private func warm(_ request: WarmUp, model: LocalModel) async -> Bool {
     guard activeID == nil, warmUp == nil else { return true }
-    if let runtime, runtime.model == model, runtime.process.isRunning, cachedToolPrefix == ToolPrefix(messages, tools) {
+    if let runtime, runtime.model == model, runtime.process.isRunning, cachedPrefix == request.prefix {
       if let idleID {
         idleTask?.cancel()
         scheduleIdleUnload(id: idleID)
@@ -518,34 +579,50 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     idleTask?.cancel()
     idleID = nil
     activeID = id
-    let task = Task { await self.warm(id: id, messages: messages, tools: tools, model: model) }
+    let task = Task { await self.read(request, id: id, model: model) }
     warmUp = task
     let ready = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     if warmUp == task { warmUp = nil }
     return ready
   }
 
-  private func warm(id: UUID, messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool {
+  /// One token: the prompt is read into the cache, and the answer is thrown away.
+  private func read(_ request: WarmUp, id: UUID, model: LocalModel) async -> Bool {
     do {
       let session = try await load(model, requestID: id)
-      // One token: the prompt is read into the cache, and the answer is thrown away.
-      let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
-                                                 maximumTokens: 1, cachePrompt: true)
-      try Task.checkCancellation()
-      guard activeID == id else { throw CancellationError() }
-      cachedToolPrefix = nil
-      _ = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session, task: "warm-up")
+      switch request {
+      case .tools(let messages, let tools):
+        let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias,
+                                                   maximumTokens: 1, cachePrompt: true)
+        try beginReading(id: id)
+        _ = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session, task: "warm-up")
+      case .plain(let messages):
+        let prepared = try await prepare(messages: messages, image: nil, model: model, session: session)
+        try beginReading(id: id)
+        let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
+          api: .openAICompatible, transport: URLSessionCloudTransport(session: session.network), apiKey: session.key)
+        let runtimeModel = ScreenModel(id: session.alias, provider: "llama.cpp", isLocal: true,
+          capabilities: .textAndVision, visionProjectorPath: model.visionProjectorPath)
+        for try await _ in client.stream(messages: prepared.messages, image: nil, model: runtimeModel,
+                                         maximumTokens: 1, cachePrompt: true) { }
+        try Task.checkCancellation()
+      }
       guard activeID == id else { return true }
-      cachedToolPrefix = ToolPrefix(messages, tools)
-      activeID = nil
-      scheduleIdleUnload(id: id)
+      cachedPrefix = request.prefix
+      await release(id: id)
       return true
     } catch {
-      // Stopped, or the server was taken or unloaded: that says nothing about the model.
-      let stopped = Task.isCancelled || error is CancellationError || activeID != id
-      await cancel(id: id)
-      return stopped
+      // Stopped, too long, or the server was taken or unloaded: that says nothing about the model.
+      let saysNothing = Task.isCancelled || error is CancellationError || error is ChatContextError || activeID != id
+      await fail(id: id, error)
+      return saysNothing
     }
+  }
+
+  private func beginReading(id: UUID) throws {
+    try Task.checkCancellation()
+    guard activeID == id else { throw CancellationError() }
+    cachedPrefix = nil
   }
 
   /// A request waits for a warm-up rather than restarting the server under it: the warm-up loads
@@ -554,17 +631,6 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private func finishWarmUp() async {
     guard let warmUp else { return }
     _ = await withTaskCancellationHandler { await warmUp.value } onCancel: { warmUp.cancel() }
-  }
-
-  /// A stopped tool step keeps a server that is already streaming: closing the request ends
-  /// its generation, and the next turn reuses the loaded model and its prompt cache. A step
-  /// stopped while the server loads or checks the budget unloads it, as plain turns do.
-  private func stopTools(id: UUID) async {
-    guard activeID == id else { return }
-    guard streamingID == id else { return await unload() }
-    activeID = nil
-    streamingID = nil
-    scheduleIdleUnload(id: id)
   }
 
   private func toolRequest(path: String, payload: CodexValue, session: LocalModelRuntimeSession,
@@ -612,7 +678,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     if let runtime, runtime.model == model, runtime.process.isRunning { return runtime }
     runtime?.close()
     runtime = nil
-    cachedToolPrefix = nil
+    cachedPrefix = nil
     tokenizerUnavailable = false
     if let descriptor = model.catalogDescriptor, descriptor.supportsVision {
       let hardware = LocalHardwareProfile.detect(modelsDirectory: model.fileURL.deletingLastPathComponent())
