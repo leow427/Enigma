@@ -72,7 +72,8 @@ install finishing), a short note over the composer says so; see
 
 Without a local model, Local and Auto ask you to choose one or to use Codex.
 Local File Mode also needs the small `llama-server` runtime: install it from
-**Settings → On this Mac → Files → Local file tools → Install · 11 MB**.
+**Settings → On this Mac → Files → Local file tools → Install · 13 MB**.
+File tools from an earlier version of Enigma keep working until then.
 If a compatible runtime is already on this Mac, for example from an installed
 vision model, Enigma uses it instead. The download contains only the runtime and
 sends none of your files.

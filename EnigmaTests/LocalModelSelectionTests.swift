@@ -599,6 +599,22 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertEqual(recommendations.assessments.first { $0.id == descriptor.id }?.isMeasured, false)
   }
 
+  /// A model that isn't updated keeps its older runtime, and its checks still show.
+  @MainActor
+  func testLatestBenchmarkMatchesTheInstalledRuntime() async throws {
+    let root = try temporaryDirectory()
+    let profile = hardware()
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    await advisor.detectHardware()
+    let old = WiderCatalogue.installed(try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" }))
+    var installed = LocalModel(id: old.id, displayName: old.displayName,
+                               fileURL: root.appending(path: "m.gguf"), catalogDescriptor: old)
+    advisor.record(benchmark(model: old, hardware: profile).metrics, model: installed, prediction: nil)
+    XCTAssertEqual(advisor.latestBenchmark(for: installed)?.llamaBuild, 11_734)
+    installed.catalogDescriptor = WiderCatalogue.installed(old, build: LocalVisionRuntime.build)
+    XCTAssertNil(advisor.latestBenchmark(for: installed), "Its update runs on another runtime")
+  }
+
   @MainActor
   func testManagerRowShowsRuntimeSize() throws {
     let descriptor = catalog.models[0]

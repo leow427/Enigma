@@ -25,9 +25,9 @@ struct LocalFileToolsRow: View {
           .enigmaButtonStyle(.text)
           .accessibilityLabel("Cancel file tools install")
       } else if checked == false {
-        Button("Install · 11 MB") { installation.start() }
+        Button("Install · 13 MB") { installation.start() }
           .enigmaButtonStyle(.secondary)
-          .accessibilityLabel("Install Local File Tools (11 MB)")
+          .accessibilityLabel("Install Local File Tools (13 MB)")
       }
     }
     .task(id: model) { await installation.check(model) }

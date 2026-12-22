@@ -104,7 +104,7 @@ enum BundledLocalModels {
       // Bonsai 2 27B). 28 × 0.972.
       qualityScore: 27.2,
       allowsSensitiveTools: true,
-      summary: "A ternary build of Qwen3.8 27B that brings strong reasoning to Macs with 18 GB or more.",
+      summary: "A ternary build of Qwen3.8 27B that brings the strongest reasoning to Macs with memory to spare.",
       repository: "prism-ml/Ternary-Bonsai-2.5-27B-GGUF", revision: "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
       projectorFile: "Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf", projectorByteCount: 629246976,
       projectorSHA256: "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903", supportsAudio: false,
@@ -119,9 +119,9 @@ enum BundledLocalModels {
 
   static let models: [LocalModelDescriptor] = families.flatMap(\.descriptors)
 
-  /// What an installed package of a family that left the catalogue on 2026-12-22 left with, for
-  /// installs saved before their record said so itself (F27, F35). Only the exact packages Enigma
-  /// offered: an ID is the family's start and its quantization.
+  /// What an installed package that left the catalogue on 2026-12-22 left with, for installs saved
+  /// before their record said so itself (F27, F35). Only the exact packages Enigma offered: an ID
+  /// is the family's start and its quantization. The Bonsai entries are the larger `Q2_0` files.
   static func retired(_ model: LocalModelDescriptor) -> (allowsSensitiveTools: Bool, trainedContextLength: Int)? {
     let start = retiredFamilies.first { model.id == $0.key + model.quantization.lowercased() }
     return start?.value
@@ -132,5 +132,6 @@ enum BundledLocalModels {
     "ministral-3-8b-": (true, 262_144), "qwen3.5-9b-": (true, 262_144), "gemma-4-12b-": (true, 262_144),
     "ministral-3-14b-": (true, 262_144), "gemma-4-26b-a4b-": (true, 262_144), "gemma-4-31b-": (true, 262_144),
     "qwen3.6-35b-a3b-": (true, 262_144), "qwen3.8-27b-": (true, 262_144),
+    "bonsai-2-4b-": (true, 262_144), "bonsai-2-9b-": (true, 262_144), "bonsai-2-27b-": (true, 262_144),
   ]
 }

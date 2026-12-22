@@ -304,5 +304,12 @@ enum WiderCatalogue {
 
   static let families = retired + bonsai2Small + [bonsai2_27B]
   static let models: [LocalModelDescriptor] = families.flatMap(\.descriptors)
+
+  /// A package as an earlier Enigma installed it: on that version's llama.cpp, not today's.
+  static func installed(_ model: LocalModelDescriptor, build: Int = 11_734) -> LocalModelDescriptor {
+    var old = model
+    old.runtimeBuild = build
+    return old
+  }
   static let manifest = LocalModelManifest(version: LocalModelManifest.bundled.version, models: models)
 }

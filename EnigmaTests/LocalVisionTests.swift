@@ -229,8 +229,28 @@ final class LocalVisionTests: XCTestCase {
       model.catalogDescriptor = package
       XCTAssertEqual(Array(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").suffix(6)), lean, package.id)
     }
+    // Installed ones too, unless their runtime is from before the options.
+    let old = try XCTUnwrap(WiderCatalogue.bonsai2Small.first?.descriptors.first)
+    model.catalogDescriptor = WiderCatalogue.installed(old)
+    XCTAssertEqual(Array(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").suffix(6)), lean)
+    model.catalogDescriptor = WiderCatalogue.installed(old, build: 10_797)
+    XCTAssertFalse(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").contains("--spec-type"))
     model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     XCTAssertFalse(try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a").contains("--spec-type"))
+  }
+
+  /// An imported model's file tools go on working after an update of Enigma that wants newer ones.
+  func testOlderFileToolsWorkUntilReplaced() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let imported = LocalModel(id: "import:m", displayName: "Mine", fileURL: directory.appending(path: "m.gguf"))
+    let tools = directory.appending(path: "File Tools"), server = tools.appending(path: "llama-b11734/llama-server")
+    XCTAssertNil(LocalFileRuntime.executable(for: imported, environment: [:], tools: tools))
+    try FileManager.default.createDirectory(at: server.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\n".utf8).write(to: server)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)
+    XCTAssertEqual(LocalFileRuntime.executable(for: imported, environment: [:], tools: tools)?.path, server.path)
+    XCTAssertFalse(LocalFileRuntime.hasOwnRuntime(for: imported, environment: [:]), "Settings still offers Install")
   }
 
   /// Text models reach the server by another list of arguments.

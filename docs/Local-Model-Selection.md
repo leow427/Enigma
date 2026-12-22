@@ -12,7 +12,7 @@ Every picker shows the same three choices for this Mac, in this order:
   needs at most 80% of the [memory budget](#memory-estimate)) and reaches 8 tokens per
   second, even when it misses the speed bar: Bonsai 2.5 27B on Macs with 24 GB or
   more, Bonsai 2 9B on 16 GB Macs (and on larger ones whose memory is too slow for
-  the 27B, like a base M1's), Bonsai 2 4B on 8 GB Macs. An 18 GB Mac gets the 27B or
+  the 27B, like a base M2's or M3's), Bonsai 2 4B on 8 GB Macs. An 18 GB Mac gets the 27B or
   the 9B, depending on how much memory macOS lets the GPU use. If none leaves that
   room, it is the largest that fits.
 - **faster**: a smaller Bonsai that is fast (an estimated 20 tokens per second or
@@ -70,7 +70,7 @@ The page is the one place to choose and manage local models. From the top:
    catalogue version (currently 10).
 
 A model's row says what it is in a sentence, then its size, its speed and how
-well it fits: `8.3 GB · about 26 tokens a second · fits well`. "About" goes once
+well it fits: `6.6 GB · about 22 tokens a second · fits well`. "About" goes once
 the speed has been measured here. A further line appears only when it matters:
 why it can't run, or that it can't change files or send messages.
 
@@ -222,9 +222,9 @@ mostly answer. These are vendor figures:
 
 | Model | Parameters | Download | Memory it needs | Mainly for |
 |---|---|---|---|---|
-| Bonsai 2 4B | 4.66B | 1.3 GB | 3.2 GB | Recommended on 8 GB Macs; Faster at about 100–150 GB/s |
-| Bonsai 2 9B | 9.65B | 2.6 GB | 4.5 GB | Recommended on 16 GB Macs; Faster beside the 27B from about 200 GB/s |
-| Bonsai 2.5 27B | 27.8B | 6.6 GB | 8.8 GB | Recommended on Macs with 24 GB or more |
+| Bonsai 2 4B | 4.66B | 1.3 GB | 3.2 GB | Recommended on 8 GB Macs; Faster beside the 9B, or beside the 27B on slower memory |
+| Bonsai 2 9B | 9.65B | 2.6 GB | 4.5 GB | Recommended on 16 GB Macs; Faster beside the 27B on faster memory |
+| Bonsai 2.5 27B | 27.8B | 6.6 GB | 8.8 GB | Recommended on Macs with 24 GB or more, from about 110 GB/s |
 
 **Bonsai 2.5 27B replaces Bonsai 2 27B**, and the smaller files replace the `Q2_0`
 ones. All three keep their package IDs (`bonsai-2-4b-q2_0` and so on), so Settings
@@ -250,8 +250,8 @@ entry from its repository.
 Each family also says whether it may change files and send messages (F27,
 `allowsSensitiveTools`). All three may. Until 2026-12-22 families of 4B and under
 could not; the owner dropped that rule for Bonsai 2 4B once it measured level with
-the 9B ([How the three models did](#how-the-three-models-did)). Every edit and every
-message still waits on its card.
+the 9B ([How the three models did](#how-the-three-models-did)). Every message
+still waits on its card, protected files ask first, and every other edit can be undone.
 
 Imported GGUFs never may, nor may Qwen3.5 2B and 4B and Gemma 4 E4B, which left the
 catalogue unmeasured; they say **Can't change files or send messages** in Settings.
@@ -466,8 +466,9 @@ minimum Mac memory is its estimate.
 - **Decode** = bandwidth × efficiency ÷ active weight bytes. Active weight bytes
   are the file size × active ÷ total parameters: the whole file for a dense
   model, the active experts for a mixture of experts, and the effective
-  parameters for a Gemma E-model. The starting efficiency is 0.75 for dense
-  models and 0.45 for mixture-of-experts models.
+  parameters for a Gemma E-model. The starting efficiency is 0.5 for ternary
+  models, which is every model in today's catalogue, 0.75 for other dense models
+  and 0.45 for mixture-of-experts models.
 - **Prompt** = 1.3 × bandwidth × 7 ÷ active parameters (billions).
 - **First token** = 256 ÷ prompt speed + 1 ÷ decode speed.
 - **Calibration.** The latest applicable benchmark on this Mac of the same kind
@@ -475,7 +476,8 @@ minimum Mac memory is its estimate.
   efficiency, with no cap;
   a benchmark of the same architecture is preferred. It may only raise the
   prompt factor above 1.3, because the check's short prompt understates prompt
-  speed.
+  speed. Between ternary models it goes by parameters instead of bytes, because
+  their packings hold the same weights in files of different sizes.
   Calibration uses benchmarks recorded on this hardware, in the current power
   mode, within 90 days, on any runtime build, because efficiency belongs to the
   Mac. Benchmarks of packages that left the catalogue still count; imported
@@ -676,8 +678,8 @@ limits responses to 1 MB, verifies the signature, rejects older versions, and
 falls back to the cached or bundled catalogue when offline. A signed catalogue
 cannot add architectures, runtime builds, contexts or Hugging Face accounts
 the app hasn't reviewed. A signed catalogue without `allowsSensitiveTools` still
-verifies, and its models may not change files or send messages. Never bundle the
-private key.
+verifies, and the models it adds may not change files or send messages; a package
+Enigma ships goes by the app's own review. Never bundle the private key.
 
 ### Key files
 
@@ -729,13 +731,14 @@ unloads both engines, just before the atomic install in `LocalModelCatalog`.
   purely limited by memory bandwidth. I-quants cost more to decode, so their
   estimates may be optimistic until that package's own **Check performance**
   runs.
-- Decode speed treats `Q2_0` the same way. Bonsai 2 4B on stock b11734 decoded
-  at about 110 tokens per second on a 24 GB M5 Pro (267 GB/s measured) against
-  an estimate of 165; both are far above the speed bar, but the 27B's estimate
-  may be similarly optimistic until **Check performance** runs. Ternary packages
-  run on their own kernels, so a Bonsai benchmark calibrates only other Bonsai
-  packages, and an ordinary benchmark never calibrates Bonsai.
-
+- The ternary models' starting efficiency comes from one Mac, a 24 GB M5 Pro
+  (267 GB/s measured), where the three ran at 0.41 to 0.54. The estimate there is
+  within 25% of each, too high for the 4B and too low for the other two. Chips that
+  differ more are unknown until **Check performance** runs. Ternary packages run on
+  their own kernels, so a Bonsai benchmark calibrates only other Bonsai packages, and
+  an ordinary benchmark never calibrates Bonsai.
+- An installed model that hasn't been updated keeps its older runtime, and its checks
+  count for that model only while it does.
 - Memory and speed figures are estimates, not measurements, until you run
   **Check performance**. A model inside the budget can still be slow when other
   apps use memory, and an over-budget install may swap or fail to load. Newer

@@ -199,8 +199,18 @@ final class LocalModelEstimateTests: XCTestCase {
     XCTAssertEqual(try estimate("qwen3.5-4b-q8_0", [bonsai]).speed, try estimate("qwen3.5-4b-q8_0").speed)
     XCTAssertEqual(try estimate("qwen3.5-4b-q8_0", [bonsai, twelveQAT]).speed, 51.61, accuracy: 0.01)
     XCTAssertEqual(try estimate("bonsai-2-4b-q2_0", [twelveQAT]).speed, try estimate("bonsai-2-4b-q2_0").speed)
-    XCTAssertEqual(try estimate("bonsai-2-9b-q2_0", [bonsai, twelveQAT]).speed,
-                   110 * 1_212_103_520 / 2_556_640_128, accuracy: 0.01)
+    XCTAssertEqual(try estimate("bonsai-2-9b-q2_0", [bonsai, twelveQAT]).speed, 110 * 4.66 / 9.65, accuracy: 0.01)
+    // The smaller file holds the same weights, so a check of the larger one carries over as it is.
+    let smaller = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == bonsai.modelID })
+    XCTAssertEqual(LocalModelSelector.estimate(smaller, hardware: ownersMac, calibration: [bonsai]).speed, 110, accuracy: 0.01)
+  }
+
+  /// Measured 2026-12-22 on this Mac with ordinary answers: 115, 72 and 23 tokens per second.
+  func testTernaryStartingEstimatesAreNearTheMeasuredSpeeds() throws {
+    for (model, measured) in zip(LocalModelManifest.bundled.models, [115.0, 72, 23]) {
+      let speed = LocalModelSelector.estimate(model, hardware: ownersMac, calibration: []).speed
+      XCTAssertEqual(speed, measured, accuracy: measured * 0.25, model.id)
+    }
   }
 
   func testMeasuredRunCalibratesEveryDenseModelWithoutACap() throws {
@@ -395,6 +405,8 @@ final class LocalContextWindowTests: XCTestCase {
   func testSmallerIsOnlyForTextPackages() throws {
     var model = try package("qwen3.5-2b-q4_k_m")
     XCTAssertNil(LocalContextWindowChoice.size(for: .smaller, model: installed(model), hardware: mac(64)))
+    XCTAssertNil(LocalContextWindowChoice.size(for: .smaller, model: installed(WiderCatalogue.installed(model)), hardware: mac(64)),
+                 "An older runtime's image package takes images too")
     model.projector = nil
     XCTAssertEqual(LocalContextWindowChoice.size(for: .smaller, model: installed(model), hardware: mac(64)), 4_096)
   }

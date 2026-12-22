@@ -25,8 +25,8 @@ struct LocalModel: Codable, Sendable, Equatable, Identifiable {
   }
 }
 
-/// F27: small local models make mistakes with tools, and people tend to approve what they're shown,
-/// so only catalogue families reviewed for it may change files or send messages. Imports never may.
+/// F27: local models make mistakes with tools, and people tend to approve what they're shown, so
+/// only catalogue families measured for it may change files or send messages. Imports never may.
 enum SensitiveTools {
   static let off = "File edits and sending messages are off"
   static let backOn = "File edits and sending messages are back on."

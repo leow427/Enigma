@@ -2245,7 +2245,7 @@ people tend to approve what they're shown.
   | Qwen3.5 2B | no |
   | Qwen3.5 4B | no |
   | Gemma 4 E4B | no |
-  | Bonsai 2 4B | no |
+  | Bonsai 2 4B | no (yes from 2026-12-22: it measured level with the 9B) |
   | Every other catalogue family | yes |
 
   Each family sets the result in the catalogue; it isn't computed at run time

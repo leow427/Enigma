@@ -318,6 +318,9 @@ enum LocalModelSelector {
 
   static let denseEfficiency = 0.75
   static let mixtureEfficiency = 0.45
+  /// Unpacking ternary weights takes time too: the three Bonsai models measured 0.41 to 0.54 on an
+  /// M5 Pro (2026-12-22).
+  static let ternaryEfficiency = 0.5
   static let promptFactor = 1.3
 
   /// GB/s: the measured bandwidth when present (measured in the current power
@@ -345,10 +348,16 @@ enum LocalModelSelector {
   static func estimate(_ model: LocalModelDescriptor, hardware: LocalHardwareProfile,
                        calibration benchmarks: [LocalModelBenchmark]) -> (speed: Double, ttft: Double) {
     let bandwidth = bandwidth(for: hardware)
-    var efficiency = model.isMixtureOfExperts ? mixtureEfficiency : denseEfficiency
+    let isTernary = model.resolvedProfile?.isTernary ?? false
+    var efficiency = model.isMixtureOfExperts ? mixtureEfficiency : isTernary ? ternaryEfficiency : denseEfficiency
     var factor = promptFactor
     if let run = calibration(for: model, from: benchmarks) {
-      efficiency = run.metrics.generationTokensPerSecond * run.calibrationActiveWeightBytes / (bandwidth * 1e9)
+      // Ternary packings hold the same weights in files of different sizes and run about equally
+      // fast, so a run of one stands for a model of its size, not for its bytes.
+      let bytes = isTernary
+        ? run.calibrationActiveParameterBillions / model.resolvedActiveParameterBillions * model.activeWeightBytes
+        : run.calibrationActiveWeightBytes
+      efficiency = run.metrics.generationTokensPerSecond * bytes / (bandwidth * 1e9)
       // A short benchmark prompt understates prompt speed, so a run may only
       // raise the prior; an exact measurement of the package still wins.
       factor = max(promptFactor,

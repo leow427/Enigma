@@ -8,6 +8,17 @@ enum LocalFileRuntimeSetup {
   }
   static var executable: URL { directory.appending(path: LocalVisionRuntime.directoryName + "/llama-server") }
 
+  /// File tools installed by an earlier Enigma, which work until Install replaces them.
+  static func olderExecutables(in directory: URL) -> [String] {
+    builds(in: directory).filter { $0 != LocalVisionRuntime.directoryName }
+      .map { directory.appending(path: $0 + "/llama-server").path }
+  }
+
+  private static func builds(in directory: URL) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+      .filter { $0.wholeMatch(of: /llama-(prism-)?b[0-9]+(-[0-9a-f]+)?/) != nil }
+  }
+
   static func install(in directory: URL = directory, runtime: LocalVisionRuntime = .bundled,
                       session: URLSession = .shared, activity: DownloadActivity = .system,
                       progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws {
@@ -34,8 +45,7 @@ enum LocalFileRuntimeSetup {
     // One with no server in it is left from an install that never finished.
     files.removeItemIfPresent(at: destination)
     try files.moveItem(at: build, to: destination)
-    for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
-    where name != build.lastPathComponent && name.wholeMatch(of: /llama-(prism-)?b[0-9]+(-[0-9a-f]+)?/) != nil {
+    for name in builds(in: directory) where name != build.lastPathComponent {
       files.removeItemIfPresent(at: directory.appending(path: name))
     }
   }
