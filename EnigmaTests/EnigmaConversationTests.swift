@@ -302,6 +302,109 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(ChatMarkdown.rows(table).count, 2, "A header row and one body row")
   }
 
+  /// Each part as "marker|text", with "~" for a marker that's only space.
+  private func parts(_ source: String) -> [String] {
+    ChatMarkdownStyle.parts(ChatMarkdown.blocks(source)).map {
+      switch $0 {
+      case .table(let rows):
+        rows.map { ($0.isHeader ? "# " : "") + $0.cells.map { String($0.characters) }.joined(separator: "/") }.joined(separator: " ")
+      case .block(let block, let marker, let continues):
+        (marker.map { (continues ? "~" : "") + $0 } ?? "") + "|" + ChatMarkdownStyle.displayedCode(block)
+      }
+    }
+  }
+
+  func testAListItemShowsItsMarkerOnce() {
+    XCTAssertEqual(parts("1. Install\n\n   Then restart.\n\n   ```\n   ls\n   ```\n2. Run"),
+                   ["1.|Install", "~1.|Then restart.", "~1.|ls", "2.|Run"])
+    XCTAssertEqual(parts("1. Out\n   - in\n\n     more in\n\n   more out"),
+                   ["1.|Out", "•|in", "~•|more in", "~1.|more out"])
+  }
+
+  func testATaskShowsABox() {
+    XCTAssertEqual(parts("- [ ] Buy **milk**\n- [x] Pay\n\n  by card\n- [X] Call\n- [link](https://example.com)\n- [ ]"),
+                   ["☐|Buy milk", "☑|Pay", "~☑|by card", "☑|Call", "•|link", "•|[ ]"])
+    XCTAssertEqual(parts("[ ] not a list"), ["|[ ] not a list"])
+    XCTAssertEqual(parts("-     [x] code"), ["•|[x] code"], "Code is left as it is")
+  }
+
+  func testATableKeepsItsColumnsAroundEmptyCells() {
+    XCTAssertEqual(parts("| |A|B|\n|-|-|-|\n|r1||v|\n|r2|x||"), ["# /A/B r1//v r2/x/"])
+  }
+
+  @MainActor
+  func testEveryHTMLBlockIsShownOnce() {
+    let first = "<details>\nOne", second = "<div>\nSecond, with much more to say about itself than the first one had\n</div>"
+    func height(_ source: String) -> CGFloat {
+      NSHostingView(rootView: ChatMarkdownView(content: source).frame(width: 200)).fittingSize.height
+    }
+    // Two blocks as tall as each alone, plus the space between them; the first one twice would be shorter.
+    XCTAssertEqual(height(first + "\n\nBetween\n\n" + second),
+                   height(first) + height("Between") + height(second) + 2 * ChatMarkdownStyle.blockSpacing, accuracy: 2)
+  }
+
+  /// What VoiceOver gets from a reply: headings it can jump between, markers read with their
+  /// item, and links it can still reach.
+  @MainActor
+  func testVoiceOverGetsHeadingsMarkersAndLinks() throws {
+    let view = NSHostingView(rootView: ChatMarkdownView(
+      content: "## Steps\n\n### See [this](https://example.com)\n\n1. Open [the page](https://example.com)\n\n   Then wait.\n2. Done\n\n```\nls\n```").frame(width: 400))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.orderFrontRegardless()
+    view.layoutSubtreeIfNeeded()
+    // SwiftUI builds the elements only for an app that VoiceOver has turned accessibility on in.
+    let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    NSApplication.shared.accessibilitySetValue(true, forAttribute: enhanced)
+    defer {
+      NSApplication.shared.accessibilitySetValue(false, forAttribute: enhanced)
+      window.close()
+    }
+    var found: [String] = []
+    func walk(_ element: Any) {
+      // SwiftUI's elements answer these without conforming to NSAccessibilityProtocol.
+      func read(_ name: String) -> Any? {
+        guard let object = element as? NSObject, object.responds(to: Selector((name))) else { return nil }
+        return object.perform(Selector((name)))?.takeUnretainedValue()
+      }
+      let role = read("accessibilityRole") as? String ?? ""
+      let text = read("accessibilityLabel") as? String ?? read("accessibilityValue") as? String ?? ""
+      if !text.isEmpty { found.append("\(role): \(text)") }
+      (read("accessibilityChildren") as? [Any])?.forEach(walk)
+    }
+    let end = Date.now + 5
+    repeat {
+      RunLoop.main.run(until: .now + 0.05)
+      found = []
+      walk(view)
+    } while !found.contains("AXHeading: Steps") && Date.now < end
+    XCTAssertTrue(found.contains("AXHeading: Steps"), "\(found)")
+    XCTAssertTrue(found.contains("AXStaticText: 1. Open the page"), "\(found)")
+    XCTAssertTrue(found.contains("AXHeading: See this"), "\(found)")
+    XCTAssertTrue(found.contains("AXLink: this"), "A heading's link keeps its name: \(found)")
+    XCTAssertEqual(found.count { $0.hasPrefix("AXLink") }, 2, "\(found)")
+    XCTAssertTrue(found.contains("AXStaticText: Then wait."), "\(found)")
+    XCTAssertTrue(found.contains("AXStaticText: 2. Done"), "\(found)")
+    XCTAssertFalse(found.contains("AXStaticText: 1."), "The marker isn't read twice: \(found)")
+  }
+
+  func testTheStepARequestEndedInShowsHowItEnded() {
+    func steps(_ phases: AssistantActivity.Phase...) -> [String] {
+      var activity = AssistantActivity(id: UUID())
+      phases.forEach { activity.apply(.phase($0)) }
+      return AssistantActivityView.steps(activity).map { "\($0.glyph) \($0.phase.rawValue)" }
+    }
+    XCTAssertEqual(steps(.searching), ["✓ analyzing", "◌ searching"])
+    XCTAssertEqual(steps(.searching, .completed), ["✓ analyzing", "✓ searching"])
+    XCTAssertEqual(steps(.searching, .failed), ["✓ analyzing", "✕ searching"])
+    XCTAssertEqual(steps(.searching, .cancelled), ["✓ analyzing", "■ searching"])
+    XCTAssertEqual(steps(.failed), ["✕ analyzing"])
+    // After a tool call a step comes back, and is still listed once, where it first was.
+    XCTAssertEqual(steps(.thinking, .searching, .thinking), ["✓ analyzing", "◌ thinking", "✓ searching"])
+    XCTAssertEqual(steps(.thinking, .searching, .thinking, .failed), ["✓ analyzing", "✕ thinking", "✓ searching"])
+  }
+
   // MARK: The character in the chat
 
   @MainActor

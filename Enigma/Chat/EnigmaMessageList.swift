@@ -411,6 +411,8 @@ struct EnigmaReplyView<Revision: View>: View {
         }
         if !reply.content.isEmpty {
           ChatMarkdownView(content: reply.content)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Enigma's reply")
             .enigmaTestMarker("Reply")
         }
         revision()

@@ -103,6 +103,12 @@ struct ChatMarkdownBlock: Identifiable, Equatable {
     characterCount = text.characters.count
   }
 
+  /// The block without its first `count` characters.
+  func droppingFirst(_ count: Int) -> ChatMarkdownBlock {
+    ChatMarkdownBlock(id: id, text: AttributedString(text[text.index(text.startIndex, offsetByCharacters: count)...]),
+                      components: components)
+  }
+
   mutating func append(_ more: AttributedString) {
     text.append(more)
     characterCount += more.characters.count
@@ -132,9 +138,34 @@ enum ChatMarkdown {
     }
     var blocks: [ChatMarkdownBlock] = []
     var maximumIdentity = identityOffset
+    /// The block whose last run ended in a `<br>`.
+    var brokenBlock: Int?
     for run in parsed.runs {
       var components = run.presentationIntent?.components ?? []
       var text = AttributedString(parsed[run.range])
+      let inline = run.inlinePresentationIntent ?? []
+      // Spaces after a `<br>`, and the source's own line break, which arrives as one, would indent the next line.
+      if let block = brokenBlock, block == components.first?.identity {
+        while text.characters.first == " " { text.characters.removeFirst() }
+        if text.characters.isEmpty { continue }
+      }
+      brokenBlock = nil
+      maximumIdentity = components.reduce(maximumIdentity) { max($0, $1.identity + identityOffset) }
+      if inline.contains(.inlineHTML) || inline.contains(.blockHTML) {
+        var shown = String(text.characters)
+        if inline.contains(.blockHTML) {
+          // A line of only `<br>` between paragraphs: they're already apart.
+          shown = shown.replacingOccurrences(of: #"(?m)^[ \t]*(?:<br\s*/?>[ \t]*)+(?:\n|\z)"#, with: "",
+                                             options: [.regularExpression, .caseInsensitive])
+          if shown.allSatisfy(\.isWhitespace) { continue }
+        }
+        shown = shown.replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
+        if inline.contains(.inlineHTML), shown.hasSuffix("\n") { brokenBlock = components.first?.identity }
+        if shown != String(text.characters) { text = AttributedString(shown, attributes: run.attributes) }
+      } else if run.imageURL != nil, String(text.characters) == "\u{FFFC}" {
+        // An image without alt text. Replies show no images, only their descriptions.
+        text = AttributedString("Image", attributes: run.attributes)
+      }
       if identityOffset != 0, !components.isEmpty {
         for index in components.indices { components[index].identity += identityOffset }
         // The text keeps its intent too, numbered as if parsed with what came before.
@@ -142,9 +173,8 @@ enum ChatMarkdown {
           PresentationIntent(component.kind, identity: component.identity, parent: parent)
         }
       }
-      maximumIdentity = components.reduce(maximumIdentity) { max($0, $1.identity) }
       let id = components.first?.identity ?? 0
-      if run.inlinePresentationIntent?.contains(.code) == true { text.font = .system(size: 13, design: .monospaced) }
+      if inline.contains(.code) { text.font = .system(size: 13, design: .monospaced) }
       if blocks.last?.id == id { blocks[blocks.count - 1].append(text) }
       else { blocks.append(ChatMarkdownBlock(id: id, text: text, components: components)) }
     }
@@ -181,6 +211,34 @@ enum ChatMarkdown {
       else { rows.append([block]) }
     }
     return rows
+  }
+
+  /// Equatable so a finished table isn't drawn again while the reply streams on below it.
+  struct TableRow: Equatable {
+    let isHeader: Bool
+    /// One for each of the table's columns, empty where the Markdown's cell was.
+    let cells: [AttributedString]
+  }
+
+  /// A table group's rows with every cell in its column. The parser emits no
+  /// text for an empty cell, so cells are placed by their column index.
+  static func tableRows(_ group: [ChatMarkdownBlock]) -> [TableRow] {
+    var columnCount = 0
+    for component in group.first?.components ?? [] {
+      if case .table(let columns) = component.kind { columnCount = columns.count }
+    }
+    return rows(group).map { row in
+      var cells = Array(repeating: AttributedString(), count: columnCount)
+      var extra: [AttributedString] = []
+      for cell in row {
+        let column = cell.components.lazy.compactMap { component -> Int? in
+          if case .tableCell(let column) = component.kind { return column }
+          return nil
+        }.first
+        if let column, cells.indices.contains(column) { cells[column] = cell.text } else { extra.append(cell.text) }
+      }
+      return TableRow(isHeader: row.first?.components.contains { $0.kind == .tableHeaderRow } == true, cells: cells + extra)
+    }
   }
 }
 

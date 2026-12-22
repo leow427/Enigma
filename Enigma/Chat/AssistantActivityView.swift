@@ -24,9 +24,19 @@ struct AssistantActivityView: View {
     }
   }
 
-  /// A step's glyph in the open list: the current step is busy, the rest done.
-  static func stepGlyph(_ phase: AssistantActivity.Phase, current: AssistantActivity.Phase) -> String {
-    phase == current && !phase.isTerminal ? "◌" : "✓"
+  /// The open list's rows. How the request ended isn't a step: the status line
+  /// says it, and the step it ended in shows it. The current step is busy and
+  /// the others are done.
+  static func steps(_ activity: AssistantActivity) -> [(phase: AssistantActivity.Phase, glyph: String)] {
+    activity.phases.filter { !$0.isTerminal }.map { phase in
+      guard phase == activity.currentStep else { return (phase, "✓") }
+      return switch activity.phase {
+      case .completed: (phase, "✓")
+      case .failed: (phase, "✕")
+      case .cancelled: (phase, "■")
+      default: (phase, "◌")
+      }
+    }
   }
 
   var body: some View {
@@ -80,9 +90,9 @@ struct AssistantActivityView: View {
 
   private var panel: some View {
     VStack(alignment: .leading, spacing: 6) {
-      ForEach(activity.phases, id: \.self) { phase in
+      ForEach(Self.steps(activity), id: \.phase) { phase, glyph in
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(Self.stepGlyph(phase, current: activity.phase))
+          Text(glyph)
             .foregroundStyle(palette.textTertiary.color)
             .accessibilityHidden(true)
           Text(phase == .readingSources && !activity.sources.isEmpty ? "Selected \(activity.sourceSummary)" : phase.label)

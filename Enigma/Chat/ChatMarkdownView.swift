@@ -90,6 +90,37 @@ enum ChatMarkdownStyle {
     return ordered ? "\(ordinal)." : "•"
   }
 
+  /// One thing a reply shows, in order.
+  enum Part {
+    case table([ChatMarkdown.TableRow])
+    /// `marker` is the list item's, if the block is in one. `continuesItem` is a
+    /// later block of an item an earlier one began: its text lines up with the
+    /// item's, without the marker again.
+    case block(ChatMarkdownBlock, marker: String?, continuesItem: Bool)
+  }
+
+  /// A reply's parts, for both drawing and copying. A task's `[ ]` or `[x]`
+  /// becomes its marker, ☐ or ☑.
+  static func parts(_ blocks: [ChatMarkdownBlock]) -> [Part] {
+    var begun: [Int: String] = [:]
+    return ChatMarkdown.groups(blocks).flatMap { group -> [Part] in
+      if isTable(group) { return [.table(ChatMarkdown.tableRows(group))] }
+      return group.map { block in
+        guard let item = listItem(block)?.identity, let marker = listMarker(block) else {
+          return .block(block, marker: nil, continuesItem: false)
+        }
+        if let marker = begun[item] { return .block(block, marker: marker, continuesItem: true) }
+        let task: String? = switch isCode(block) ? "" : String(block.text.characters.prefix(4)) {
+        case "[ ] ": "☐"
+        case "[x] ", "[X] ": "☑"
+        default: nil
+        }
+        begun[item] = task ?? marker
+        return .block(task == nil ? block : block.droppingFirst(4), marker: task ?? marker, continuesItem: false)
+      }
+    }
+  }
+
   static func listDepth(_ block: ChatMarkdownBlock) -> Int {
     block.components.filter { if case .listItem = $0.kind { return true }; return false }.count
   }
@@ -103,13 +134,14 @@ struct ChatMarkdownView: View {
   @State private var stream = ChatMarkdownStream()
 
   var body: some View {
-    let blocks = stream.blocks(content)
+    let parts = ChatMarkdownStyle.parts(stream.blocks(content))
     VStack(alignment: .leading, spacing: ChatMarkdownStyle.blockSpacing) {
-      ForEach(ChatMarkdown.groups(blocks), id: \.first?.id) { group in
-        if ChatMarkdownStyle.isTable(group) {
-          ChatMarkdownTable(rows: ChatMarkdown.rows(group))
-        } else {
-          ForEach(group) { block in ChatMarkdownBlockView(block: block) }
+      // By position: every HTML block has the ID 0, and a streaming reply only gains parts at the end.
+      ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+        switch part {
+        case .table(let rows): ChatMarkdownTable(rows: rows)
+        case .block(let block, let marker, let continuesItem):
+          ChatMarkdownBlockView(block: block, marker: marker, continuesItem: continuesItem)
         }
       }
     }
@@ -123,6 +155,8 @@ struct ChatMarkdownView: View {
 
 private struct ChatMarkdownBlockView: View {
   let block: ChatMarkdownBlock
+  let marker: String?
+  let continuesItem: Bool
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   /// Keeps a streamed code block's finished lines highlighted between updates.
@@ -137,8 +171,11 @@ private struct ChatMarkdownBlockView: View {
           .fill(EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased).color)
           .frame(width: 2)
       }
-      if let marker = ChatMarkdownStyle.listMarker(block) {
-        Text(marker).foregroundStyle(palette.textSecondary.color)
+      if let marker {
+        let text = Text(marker).foregroundStyle(palette.textSecondary.color)
+        // Hidden, not left out, so a later paragraph lines up with the first. VoiceOver reads the
+        // marker with the item's text, or on its own before code.
+        if continuesItem { text.hidden() } else { text.accessibilityHidden(!ChatMarkdownStyle.isCode(block)) }
       }
       content(quote: quote)
     }
@@ -197,34 +234,56 @@ private struct ChatMarkdownBlockView: View {
     } else if ChatMarkdownStyle.isThematicBreak(block) {
       EnigmaHairline().padding(.vertical, 4)
     } else {
-      Text(ChatMarkdownStyle.styled(block.text, palette: palette))
-        .font(ChatMarkdownStyle.headingLevel(block).map(ChatMarkdownStyle.headingFont) ?? EnigmaTypography.reply)
+      let level = ChatMarkdownStyle.headingLevel(block)
+      let text = Text(ChatMarkdownStyle.styled(block.text, palette: palette))
+        .font(level.map(ChatMarkdownStyle.headingFont) ?? EnigmaTypography.reply)
         .foregroundStyle((quote ? palette.textSecondary : palette.textPrimary).color)
         .frame(maxWidth: .infinity, alignment: .leading)
+      // Selectable text ignores accessibility labels and heading levels, so these are given to
+      // VoiceOver as text of their own. A heading's links lose their names, so each follows it.
+      if let level {
+        text.accessibilityRepresentation {
+          Text(String(spoken.characters)).textSelection(.disabled).accessibilityAddTraits(.isHeader)
+            .accessibilityHeading(AccessibilityHeadingLevel(rawValue: UInt(level)) ?? .unspecified)
+          ForEach(Array(links.enumerated()), id: \.offset) { Link($1.name, destination: $1.url) }
+        }
+      } else if marker != nil, !continuesItem {
+        text.accessibilityRepresentation { Text(spoken) }
+      } else {
+        text
+      }
     }
+  }
+
+  private var links: [(name: String, url: URL)] {
+    block.text.runs[\.link].compactMap { url, range in url.map { (String(block.text[range].characters), $0) } }
+  }
+
+  /// The text after its marker, as VoiceOver reads it.
+  private var spoken: AttributedString {
+    continuesItem ? block.text : AttributedString(marker.map { $0 + " " } ?? "") + block.text
   }
 }
 
 /// A table on an opaque `surface` with a `border` edge and hairlines between
 /// rows. A wide table scrolls sideways rather than squeezing the reply.
 private struct ChatMarkdownTable: View {
-  let rows: [[ChatMarkdownBlock]]
+  let rows: [ChatMarkdown.TableRow]
   @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     ScrollView(.horizontal) {
-      Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
-        ForEach(Array(rows.enumerated()), id: \.element.first?.id) { index, row in
+      Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 7) {
+        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
           if index > 0 {
             EnigmaHairline().gridCellUnsizedAxes(.horizontal)
           }
           GridRow {
-            ForEach(row) { cell in
-              let header = cell.components.contains { $0.kind == .tableHeaderRow }
-              Text(ChatMarkdownStyle.styled(cell.text, palette: palette))
+            ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+              Text(ChatMarkdownStyle.styled(cell, palette: palette))
                 .font(ChatMarkdownStyle.tableFont)
-                .fontWeight(header ? .semibold : .regular)
+                .fontWeight(row.isHeader ? .semibold : .regular)
                 .foregroundStyle(palette.textPrimary.color)
             }
           }

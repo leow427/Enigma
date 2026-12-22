@@ -66,55 +66,31 @@ enum ChatCopy {
   }
 
   static func pieces(_ blocks: [ChatMarkdownBlock]) -> [Piece] {
-    var pieces: [Piece] = []
-    // The list items already begun: a later block of the same item continues it.
-    var started: Set<Int> = []
-    for group in ChatMarkdown.groups(blocks) {
-      if ChatMarkdownStyle.isTable(group) {
-        pieces.append(.table(tableRows(group)))
-        continue
-      }
-      for block in group {
-        if ChatMarkdownStyle.isThematicBreak(block) { continue }
-        let item = ChatMarkdownStyle.listItem(block)?.identity
-        let continuation = item.map { started.contains($0) } ?? false
-        if let item { started.insert(item) }
+    ChatMarkdownStyle.parts(blocks).compactMap { part in
+      switch part {
+      case .table(let rows):
+        return .table(rows.map { $0.cells.map(onOneLine) })
+      case .block(let block, let marker, let continuesItem):
+        if ChatMarkdownStyle.isThematicBreak(block) { return nil }
         if ChatMarkdownStyle.isCode(block) {
-          let marker = ChatMarkdownStyle.listMarker(block)
-          pieces.append(.code(ChatMarkdownStyle.displayedCode(block), depth: item == nil ? 0 : ChatMarkdownStyle.listDepth(block),
-                              markerWidth: marker?.count ?? 0, marker: continuation ? nil : marker))
-        } else if let marker = ChatMarkdownStyle.listMarker(block) {
-          pieces.append(.listItem(block.text, marker: marker, depth: ChatMarkdownStyle.listDepth(block),
-                                  continuation: continuation))
-        } else if let level = ChatMarkdownStyle.headingLevel(block) {
-          pieces.append(.heading(block.text, level: level))
-        } else {
-          pieces.append(.paragraph(block.text, quoted: block.components.contains { $0.kind == .blockQuote }))
+          return .code(ChatMarkdownStyle.displayedCode(block), depth: ChatMarkdownStyle.listDepth(block),
+                       markerWidth: marker?.count ?? 0, marker: continuesItem ? nil : marker)
         }
+        if let marker {
+          return .listItem(block.text, marker: marker, depth: ChatMarkdownStyle.listDepth(block), continuation: continuesItem)
+        }
+        if let level = ChatMarkdownStyle.headingLevel(block) { return .heading(block.text, level: level) }
+        return .paragraph(block.text, quoted: block.components.contains { $0.kind == .blockQuote })
       }
     }
-    return pieces
   }
 
-  /// A table group's rows with every cell in its column. The parser emits no
-  /// text for an empty cell, so cells are placed by their column index.
-  private static func tableRows(_ group: [ChatMarkdownBlock]) -> [[AttributedString]] {
-    var columnCount = 0
-    for component in group.first?.components ?? [] {
-      if case .table(let columns) = component.kind { columnCount = columns.count }
-    }
-    return ChatMarkdown.rows(group).map { row in
-      var cells = Array(repeating: AttributedString(), count: columnCount)
-      var extra: [AttributedString] = []
-      for cell in row {
-        let column = cell.components.lazy.compactMap { component -> Int? in
-          if case .tableCell(let column) = component.kind { return column }
-          return nil
-        }.first
-        if let column, cells.indices.contains(column) { cells[column] = cell.text } else { extra.append(cell.text) }
-      }
-      return cells + extra
-    }
+  /// A table cell's text with its `<br>` line breaks as spaces: a new line
+  /// would start a new row where the table is pasted.
+  private static func onOneLine(_ cell: AttributedString) -> AttributedString {
+    var cell = cell
+    while let newline = cell.range(of: "\n") { cell.replaceSubrange(newline, with: AttributedString(" ")) }
+    return cell
   }
 
   /// The reply as shown, without Markdown marks: paragraphs apart by an empty
