@@ -521,9 +521,11 @@ final class NativeToolRequestTests: XCTestCase {
       long.append(ChatMessage(role: .user, content: "Question \(turn) " + String(repeating: "q", count: 1_000)))
       long.append(ChatMessage(role: .assistant, content: "Answer \(turn) " + String(repeating: "a", count: 1_000)))
     }
-    try sessionStore.save([long])
+    // In its own folder: the first chat saves in the background, which could replace this file.
+    let longStore = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent("Long"))
+    try longStore.save([long])
     let summarizing = NativeScriptedInference(steps: [.text("Fresh notes."), .text("Done.")])
-    let longChat = makeChat(inference: summarizing, sessionStore: sessionStore)
+    let longChat = makeChat(inference: summarizing, sessionStore: longStore)
     longChat.selectSession(id: long.id)
     await longChat.refreshInstalledModel()
     try await send("Hi", to: longChat)
