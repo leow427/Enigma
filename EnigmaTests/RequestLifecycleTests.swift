@@ -1,3 +1,4 @@
+import os
 import Combine
 import Foundation
 import XCTest
@@ -1194,20 +1195,24 @@ final class RequestLifecycleTests: XCTestCase {
   /// A message whose search left never says it stayed, whatever was sent between its two tries.
   func testAMessageSentInBetweenDoesNotVouchForAnEarlierOne() async throws {
     let answer = ControlledStream<String>()
+    let runsOut = OSAllocatedUnfairLock(initialState: false)
     let engine = LifecycleLocalEngine(streams: [answer], prepare: {
-      if $0.messages.last?.content.contains("A") == true { throw LocalInferenceError.bridgeFailure("Out of memory.") }
+      if runsOut.withLock({ $0 }) { throw LocalInferenceError.bridgeFailure("Out of memory.") }
       return try LifecycleLocalEngine.prepareContext($0)
     })
     let viewModel = LocalChatViewModel(engine: engine, webSearch: BrokenSearch(), sessionStore: makeStore())
     viewModel.submit("A", searchEnabled: true)
     await waitUntil("the search to fail") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.failure?.isDraft, true)
+    XCTAssertTrue(viewModel.failure?.sentence.contains("Search") == true, viewModel.failure?.sentence ?? "")
+    XCTAssertNil(viewModel.failure?.place)
     viewModel.submit("between", searchEnabled: false, allowsAutomaticSearch: false)
     await fulfillment(of: [answer.started], timeout: 2)
     answer.continuation.yield("Fine")
     answer.continuation.finish()
     await waitUntil("the reply") { !viewModel.isBusy }
     XCTAssertNil(viewModel.failure)
+    runsOut.withLock { $0 = true }
     viewModel.submit("A", searchEnabled: false, allowsAutomaticSearch: false)
     await waitUntil("the model to fail") { !viewModel.isBusy }
     XCTAssertNotNil(viewModel.failure)
