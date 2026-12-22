@@ -23,12 +23,14 @@ struct MessagesFixture {
     try run("""
       PRAGMA journal_mode = WAL;
       CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT, service TEXT);
-      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, chat_identifier TEXT, display_name TEXT, service_name TEXT, style INTEGER);
+      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT UNIQUE NOT NULL, chat_identifier TEXT, display_name TEXT, service_name TEXT, style INTEGER);
       CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
       CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, handle_id INTEGER,
         date INTEGER, is_from_me INTEGER, cache_has_attachments INTEGER DEFAULT 0,
         associated_message_type INTEGER DEFAULT 0, item_type INTEGER DEFAULT 0, error INTEGER DEFAULT 0, is_sent INTEGER DEFAULT 0);
       CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+      CREATE INDEX message_idx_date ON message(date);
+      CREATE INDEX chat_message_join_idx_message_date_id_chat_id ON chat_message_join(chat_id, message_date, message_id);
       INSERT INTO handle VALUES (1, '\(Self.alice)', 'iMessage'), (2, '\(Self.bob)', 'iMessage'), (3, '\(Self.carol)', 'SMS');
       INSERT INTO chat VALUES (1, '\(Self.aliceChat)', '\(Self.alice)', '', 'iMessage', 45),
         (2, '\(Self.groupChat)', 'chat123', 'Weekend Trip', 'iMessage', 43),
@@ -91,12 +93,16 @@ struct MessagesFixture {
 
 struct FixtureContacts: MessagesContactDirectory {
   var access: MessagesContactsAccess = .granted
+  var isUnreadable = false
   var list = [
     MessagesContact(name: "Alice Smith", phones: ["(555) 123-0001"], emails: []),
     MessagesContact(name: "Bob Jones", phones: [], emails: ["Bob@Example.com"]),
   ]
   func requestAccess() async -> MessagesContactsAccess { access }
-  func contacts() async throws -> [MessagesContact] { list }
+  func contacts() async throws -> [MessagesContact] {
+    if isUnreadable { throw CocoaError(.fileReadUnknown) }
+    return list
+  }
 }
 
 /// Records osascript invocations instead of running them.
@@ -221,6 +227,53 @@ final class MessagesDatabaseTests: XCTestCase {
     XCTAssertEqual(limited.hits, [])
     XCTAssertFalse(limited.searchedAll, "A capped scan must say it did not search everything")
     XCTAssertThrowsError(try database.search("  ", limit: 5))
+    let some = try database.search("i", limit: 1)
+    XCTAssertEqual(some.hits.count, 1)
+    XCTAssertTrue(some.mayHaveMore)
+    XCTAssertFalse(some.searchedAll, "Stopped by its match limit")
+    XCTAssertFalse(limited.mayHaveMore)
+  }
+
+  /// On a long history a sort reads every message before the first row.
+  func testPagesContextAndSearchReadInOrderWithoutSorting() throws {
+    let connection = try SQLiteConnection(readOnly: database.url)
+    defer { connection.close() }
+    XCTAssertTrue(try connection.joinDates())
+    for sql in [MessagesDatabase.pageSQL(joinDates: true), MessagesDatabase.neighborsSQL(after: true, joinDates: true),
+                MessagesDatabase.neighborsSQL(after: false, joinDates: true), MessagesDatabase.searchSQL] {
+      let plan = try connection.query("EXPLAIN QUERY PLAN " + sql, []) { $0.text(3) ?? "" }
+      XCTAssertFalse(plan.isEmpty)
+      XCTAssertFalse(plan.contains { $0.contains("TEMP B-TREE") }, "\(plan)\n\(sql)")
+    }
+  }
+
+  /// Older databases can have rows whose copied date was never filled in.
+  func testMissingJoinDatesKeepTheOrder() throws {
+    func order() throws -> [[String]] {
+      [try database.conversations(limit: 10).map { "\($0.chat.guid) \($0.lastMessage.rowID)" },
+       try database.chats().sorted { ($0.lastActivity ?? .distantPast) > ($1.lastActivity ?? .distantPast) }.map { "\($0.guid) \(String(describing: $0.lastActivity))" },
+       try database.messages(chatGUID: MessagesFixture.groupChat, limit: 10).map { "\($0.rowID)" },
+       try database.messages(chatGUID: MessagesFixture.groupChat, limit: 2, beforeMessageID: 6).map { "\($0.rowID)" },
+       try database.search("tent", limit: 5).hits.flatMap { $0.before + [$0.match] + $0.after }.map { "\($0.rowID)" }]
+    }
+    let before = try order()
+    for missing in ["0", "NULL"] {
+      var db: OpaquePointer?
+      XCTAssertEqual(sqlite3_open(database.url.path, &db), SQLITE_OK)
+      XCTAssertEqual(sqlite3_exec(db, "UPDATE chat_message_join SET message_date = \(missing) WHERE message_id IN (6, 7)", nil, nil, nil), SQLITE_OK)
+      sqlite3_close(db)
+      XCTAssertEqual(try order(), before)
+    }
+  }
+
+  func testStopEndsASearch() async throws {
+    let database = try XCTUnwrap(database)
+    let search = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try database.search("tent", limit: 5)
+    }
+    let result = await search.result
+    XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
   }
 
   func testConnectionsAreReadOnlyAndLeaveTheDatabaseUnchanged() throws {
@@ -946,6 +999,21 @@ final class MessagesToolsTests: XCTestCase {
       arguments: .object([:])))
     XCTAssertEqual(output["contacts_access"].string, "denied")
     XCTAssertEqual(output["conversations"].array?[1]["name"].string, MessagesFixture.alice)
+    let unreadable = try json(await tools(contacts: FixtureContacts(isUnreadable: true)).execute(name: "search_contacts",
+      arguments: .object(["query": .string("Alice")])))
+    XCTAssertEqual(unreadable["contacts_access"].string, "unavailable", "Not the same as nobody of that name")
+  }
+
+  func testACappedSearchSaysThereMayBeMore() async throws {
+    func search(_ limit: Int) async throws -> CodexValue {
+      try json(await tools().execute(name: "search_messages",
+        arguments: .object(["query": .string("bring"), "limit": .number(Double(limit))])))
+    }
+    let capped = try await search(1), all = try await search(20)
+    XCTAssertEqual(capped["more_matches"].bool, true)
+    XCTAssertEqual(capped["searched_all_messages"].bool, false)
+    XCTAssertNil(all["more_matches"].bool)
+    XCTAssertEqual(all["searched_all_messages"].bool, true)
   }
 
   func testConfirmedSendIsReportedFromMessagesHistory() async throws {

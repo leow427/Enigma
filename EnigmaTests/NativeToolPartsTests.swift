@@ -187,7 +187,7 @@ final class NativeToolPartsTests: XCTestCase {
     XCTAssertEqual(description(plain, "get_messages"),
                    "Read messages from one conversation, oldest first within the page. For earlier messages, pass next_before from the previous result as before.")
     XCTAssertEqual(description(plain, "search_messages"),
-                   "Search message text across all conversations, newest first, with two messages of context on each side.")
+                   "Search all conversations' text, newest first, up to limit, with two messages of context on each side.")
   }
 }
 
