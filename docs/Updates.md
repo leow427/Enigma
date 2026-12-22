@@ -217,15 +217,15 @@ it. Choose **Always Allow**.
    The app bundles every file there for its What's new? sheet, which shows
    them with the chat's Markdown renderer, so keep to headings, paragraphs
    and lists. The first line must be `# Enigma <version>`; the script checks.
-2. Run `scripts/update-search-lists.py` and the live search checks
-   (`TEST_RUNNER_ENIGMA_LIVE_SEARCH=1`, see [Testing](Testing.md)), and commit
-   any refreshed lists. See [Web Search](Web-Search.md#maintenance).
+2. Go through the [release checklist](#release-checklist).
 3. Optionally rehearse: `scripts/release.sh --dry-run <version>`.
 4. Run `scripts/release.sh <version>` from a clean `main` that is level with
    `origin/main`.
 
-The script works in `~/Library/Caches/Enigma-Release/` (its DerivedData and
-the archive copy), outside the repository. It stops at the first failure:
+The script builds, commits and tags in a temporary worktree of that commit, so
+the checkout can be used normally meanwhile; at the end it is fast-forwarded
+if it is on `main`. Its DerivedData and copies of the archives stay in
+`~/Library/Caches/Enigma-Release/`. It stops at the first failure:
 
 1. **Preflight.** The version is `X.Y.Z` and newer than the current
    `MARKETING_VERSION`, the release notes exist and start with
@@ -235,13 +235,23 @@ the archive copy), outside the repository. It stops at the first failure:
    `origin/main` after a fetch. The keychain must hold exactly one valid
    Developer ID Application certificate for the project's `DEVELOPMENT_TEAM`,
    and `notarytool` must sign in with the `enigma` profile. It warns, without
-   stopping, when the bundled search lists are more than 60 days old.
+   stopping, when the bundled search lists were last checked for newer versions
+   more than 60 days ago.
+
+   It also looks up the commit's CI run. A failed one stops the release. If
+   there is none (commits that only change documentation don't get one), it
+   starts one. The build goes on meanwhile, and the run must have passed before
+   step 7. `--skip-ci-check` publishes without it, with a warning; it is only
+   for a GitHub outage. A dry run only warns.
 2. **Bump.** `MARKETING_VERSION` becomes `<version>` and
    `CURRENT_PROJECT_VERSION` goes up by one, in both app configurations.
 3. **Build and verify.** It runs `xcodebuild archive` (Release,
    `-allowProvisioningUpdates`) and checks the built version and that the app
    bundles this version's release notes (a dry run copies them into its
-   worktree first, so they needn't be committed yet). The archive is signed
+   worktree first, so they needn't be committed yet). It checks that the
+   debug symbols belong to the app and keeps them on this Mac as
+   `~/Library/Caches/Enigma-Release/Enigma-<version>-dSYMs.zip`: without them,
+   a crash report from that version shows only addresses. The archive is signed
    for development, and its Sparkle helpers are only ad-hoc signed, unlike in
    an Organizer export. So the script re-signs everything with the Developer
    ID certificate, the hardened runtime and a secure timestamp. It follows
@@ -269,9 +279,11 @@ the archive copy), outside the repository. It stops at the first failure:
    20–30 minutes. It stops unless the result is `Accepted`, printing Apple's
    log. Then `stapler staple` attaches the ticket to the
    app, `stapler validate` checks it, and `spctl --assess` must report
-   `source=Notarized Developer ID`.
+   `source=Notarized Developer ID`. If a later step fails, the signed app is
+   kept in `~/Library/Caches/Enigma-Release/pending/<version>/`.
 5. **Package.** `ditto -c -k --sequesterRsrc --keepParent` makes
-   `Enigma-<version>.zip` from the stapled app.
+   `Enigma-<version>.zip` from the stapled app, for updates. A signed
+   `Enigma-<version>.dmg` is made from the same app, for first installs.
 6. **Appcast.** Sparkle's `generate_appcast` signs the zip with the keychain
    key and adds an item to `appcast.xml`. The options are
    `--embed-release-notes --maximum-deltas 0 --maximum-versions 0` and a
@@ -279,40 +291,40 @@ the archive copy), outside the repository. It stops at the first failure:
    `https://github.com/leow427/Enigma/releases/download/v<version>/`. The
    script then checks the new item's `sparkle:version`,
    `sparkle:shortVersionString`, enclosure URL and `sparkle:edSignature`.
-7. **Publish**, in an order that never leaves the live feed pointing at a
-   missing file:
-   1. commit `Release <version>` and tag `v<version>`;
+7. **Publish**, once CI has passed, in an order that never leaves the live
+   feed pointing at a missing file:
+   1. commit `Release <version>` and tag `v<version>` in the worktree;
    2. push the tag;
-   3. `gh release create --prerelease` with the zip and the release notes;
-   4. push `main`. From this point on, the raw feed serves the new item.
+   3. `gh release create --prerelease` with the zip, the DMG and the release
+      notes;
+   4. download the published zip and check that it is byte for byte the one
+      that was signed;
+   5. push `main`, and check that `origin/main` is the release commit. From
+      this point on, the raw feed serves the new item.
 
 Every release is published as a GitHub pre-release while Enigma is in early
 development, so the repository has no "Latest" release. Updates don't depend
 on one: the feed is read from `main` and each enclosure URL names its tag. To
 publish full releases later, drop `--prerelease` from `release.sh`.
 
-Just before step 7, the script checks again that `origin/main` hasn't moved.
-If anything fails before the release commit, it restores `project.pbxproj`
-and `appcast.xml` in the checkout. If a later step fails, it prints how to
-retry or undo:
-- If the tag push fails, nothing is published. Push the tag again, or undo
-  with `git tag -d` and `git reset --hard HEAD~1`.
-- If `gh release create` fails after the tag was pushed, re-run it or delete
-  the tag. `main` and the live feed are still unchanged.
-- If pushing `main` fails after the release exists, the live feed is unchanged
-  and safe. Run `git push origin main` again.
+Just before publishing, the script checks again that `origin/main` hasn't moved.
+A failure before that leaves the repository as it was. If a later step fails,
+the live feed is unchanged, and the script prints the commands that finish or
+undo the release; the tag keeps the release commit. If `main` moved after the
+GitHub release was made, Git refuses the push: delete the GitHub release and
+the tag, pull, and release again.
 
 The previous release used for the signature check is the newest one that isn't
 a draft. Pre-releases count, since every release is one.
 
 `--dry-run` runs steps 1–6 in a temporary detached worktree of `HEAD`. It
-copies the zip, `appcast.xml` and `project.pbxproj` to
+copies the zip, the DMG, the debug symbols, `appcast.xml` and `project.pbxproj` to
 `~/Library/Caches/Enigma-Release/dry-run/<version>/`, prints the appcast diff,
 and removes the worktree. In a dry run, the branch, clean-tree and
 `origin/main` checks only warn, so it can be rehearsed from a feature branch.
 Every other check still fails hard. A dry run does send the build to Apple's
 notary service, which keeps it private, but it commits, tags, pushes and
-publishes nothing. For the manual check below,
+publishes nothing. For the [manual check](#manual-end-to-end-check),
 `ENIGMA_RELEASE_TEST_FEED_URL=<url> scripts/release.sh --dry-run <version>`
 builds an app that checks a test feed instead. A real release refuses this
 variable.
@@ -327,6 +339,19 @@ running `release.sh`; without it the DMG works with Finder's default layout. Not
 open after macOS's usual "downloaded from the Internet" confirmation. Releases
 before the first Developer ID release need **Open Anyway** in System
 Settings → Privacy & Security the first time.
+
+### Release checklist
+
+These need the network, an account or a model, so CI can't run them. Note the
+version each last passed on when you run it.
+
+| Check | How | Last passed on |
+| --- | --- | --- |
+| Search lists | `python3 -I scripts/update-search-lists.py --update-pins`, review the old and new commits it prints, then commit. See [Web Search](Web-Search.md#maintenance) | |
+| Web search | `TEST_RUNNER_ENIGMA_LIVE_SEARCH=1` with `WebSearchLiveTests`; see [Testing](Testing.md) | |
+| ChatGPT and Claude Code | Send one message, and one that searches the web, with each | |
+| Local model | One message and one screenshot, on an installed model | |
+| Sparkle | Compare the version in `Package.resolved` with the [newest release](https://github.com/sparkle-project/Sparkle/releases); Dependabot doesn't watch it. After changing it, change the version in `Enigma/Resources/ThirdPartyNotices.txt` and run the [manual check](#manual-end-to-end-check) | |
 
 ## Resolved during implementation
 
@@ -404,7 +429,7 @@ reported that it worked. The steps:
 ## Developer ID and notarization
 
 Releases up to 0.12.0 were signed "Apple Development" by the free Personal
-Team, so a downloaded copy needed **Open Anyway**. From the next release on,
+Team, so a downloaded copy needed **Open Anyway**. From 0.13.1 on,
 `release.sh` signs with the team's Developer ID Application certificate,
 notarizes and staples (steps 3 and 4 above), so Gatekeeper opens a download
 after its usual confirmation. Debug runs and `scripts/install-app.sh` copies
@@ -433,8 +458,8 @@ The two signatures have different designated requirements. Swapping
 (Apple Development) and a downloaded or Sparkle-installed release (Developer
 ID) makes macOS ask for every permission again, each time. An
 `install-app.sh` copy still checks the feed, so it installs a release whose
-build number is higher. For the same reason, the manual end-to-end check
-below now needs both builds signed the same way: install a Developer ID
+build number is higher. For the same reason, the
+[manual end-to-end check](#manual-end-to-end-check) now needs both builds signed the same way: install a Developer ID
 build first (for example from a dry run's zip), not an `install-app.sh` copy.
 
 Releasing from GitHub Actions is now possible, but it would put the Developer

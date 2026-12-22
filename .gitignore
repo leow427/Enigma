@@ -7,7 +7,9 @@ build/
 *.xcuserstate
 xcuserdata/
 *.xcarchive
+*.xcresult
 *.app
+*.dmg
 
 # Local agent and editor state
 .claude/
@@ -16,6 +18,10 @@ CLAUDE.md
 # Secrets
 .env
 .env.*
+*.p12
+*.cer
+*.pem
+*.key
 
 # Python bytecode
 __pycache__/

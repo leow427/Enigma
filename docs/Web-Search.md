@@ -615,9 +615,13 @@ The files:
 
 ## Maintenance
 
-- **The lists.** `scripts/update-search-lists.py` refreshes the bundled lists
-  and `manifest.json`. Run it before each release; `scripts/release.sh` warns,
-  and carries on, when the lists are more than 60 days old
+- **The lists.** `scripts/update-search-lists.py --update-pins` refreshes the
+  bundled lists and `manifest.json`. Run it before each release. It asks GitHub
+  for each list's newest commit, prints the old and new ones to review, and
+  records them in `scripts/search-list-pins.json` once every list was rebuilt.
+  Without the option it rebuilds from the commits already recorded, so the
+  lists don't get newer. `scripts/release.sh` warns, and carries on, when the
+  last check for newer commits was more than 60 days ago
   (`scripts/check-search-lists-age.py`). Nothing downloads lists at runtime.
 - **The ddgs watch.** `.github/workflows/ddgs-watch.yml` runs every Monday and
   on demand. `scripts/check-ddgs-upstream.py` compares the files recorded in

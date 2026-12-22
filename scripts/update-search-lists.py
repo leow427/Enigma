@@ -4,7 +4,8 @@
 Downloads pinned copies of the public lists, converts them to the app's formats and writes
 them through temporary files and renames. Nothing downloads lists at app runtime.
 
-  python3 -I scripts/update-search-lists.py                       # download and write
+  python3 -I scripts/update-search-lists.py --update-pins         # move to each list's newest commit, then write
+  python3 -I scripts/update-search-lists.py                       # rebuild from the commits already pinned
   python3 -I scripts/update-search-lists.py --sources <folder>    # read saved copies instead
 
 Output files:
@@ -17,6 +18,10 @@ Output files:
 authority.txt, unreadable.txt, enigma-blocked.txt and overrides.tsv are curated by hand: the script
 never rewrites them (it creates enigma-blocked.txt if missing), lists them under the manifest's
 "curated" key and counts them towards the budget.
+
+The pinned commits are in scripts/search-list-pins.json. `--update-pins` asks GitHub for each
+repository's newest commit, prints old -> new for review, and saves the new pins and today's date
+only once every list was rebuilt from them.
 
 If a source fails to download or parse (or shrinks to under half its last entry count), the
 file it feeds keeps its previous contents, the failure is printed and the exit status is 1.
@@ -42,46 +47,56 @@ REPO = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = REPO / "Enigma" / "Resources" / "SearchData"
 USER_AGENT = "Enigma-update-search-lists/1.0 (https://github.com/leow427/Enigma)"
 RAW = "https://raw.githubusercontent.com"
+NEWEST_COMMIT_API = "https://api.github.com/repos/{repo}/commits?per_page=1"
+PINS = Path(__file__).resolve().parent / "search-list-pins.json"
 RSP_API = ("https://en.wikipedia.org/w/api.php?action=parse&page={page}"
            "&prop=wikitext%7Crevid&format=json&formatversion=2")
 RSP_PAGE = "Wikipedia:Reliable_sources/Perennial_sources"
 
 
-def github(name, repo, commit, path, fmt, target, licence):
+def github(name, repo, pins, path, fmt, target, licence):
+    commit = pins[repo]["commit"]
     return {
         "name": name, "format": fmt, "target": target, "licence": licence,
-        "repo": f"https://github.com/{repo}", "commit": commit, "path": path,
+        "repo": f"https://github.com/{repo}", "commit": commit, "committed": pins[repo]["committed"], "path": path,
         "url": f"{RAW}/{repo}/{commit}/{path}", "file": f"{name}.txt",
     }
 
 
-PHISHING_DATABASE = ("Phishing-Database/Phishing.Database", "12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7")
-BLOCK_LIST_PROJECT = ("blocklistproject/Lists", "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6")
-POPCAR2 = ("popcar2/BadWebsiteBlocklist", "8c1cee4370955cd8fbc8a5ce57cbafd113801ab4")
-AGSIMMONS = ("agsimmons/ai-content-blocklist", "91e0b84e9e389fd73df789dbdc1d507367d7f4e0")
-QUENHUS = ("quenhus/uBlock-Origin-dev-filter", "393af27d4d6daaf070035e7cd56d162dac36eef5")
+PHISHING_DATABASE = "Phishing-Database/Phishing.Database"
+BLOCK_LIST_PROJECT = "blocklistproject/Lists"
+POPCAR2 = "popcar2/BadWebsiteBlocklist"
+AGSIMMONS = "agsimmons/ai-content-blocklist"
+QUENHUS = "quenhus/uBlock-Origin-dev-filter"
 
-# Pinned 2026-10-30. To refresh: look up each repository's latest commit, update the SHA, rerun.
-SOURCES = [
-    github("phishing-database-active", *PHISHING_DATABASE, "phishing-domains-ACTIVE.txt",
-           "domains", "unsafe", "MIT"),
-    *[github(f"blocklistproject-{kind}", *BLOCK_LIST_PROJECT, f"{kind}.txt", "hosts", "unsafe", "Unlicense")
-      for kind in ("malware", "phishing", "scam", "fraud")],
-    github("popcar2-badwebsiteblocklist", *POPCAR2, "uBlacklist.txt", "ublacklist", "spam", "CC0-1.0"),
-    github("agsimmons-ai-content-blocklist", *AGSIMMONS, "uBlacklist.txt", "ublacklist", "spam", "CC0-1.0"),
-    *[github(f"quenhus-{kind.replace('_', '-')}", *QUENHUS, f"data/{kind}.txt", "ublacklist", "spam", "Unlicense")
-      for kind in ("github_copycats", "npm_copycats", "seo_spam", "stackoverflow_copycats", "wikipedia_copycats")],
-    {
-        "name": "wikipedia-perennial-sources", "format": "rsp", "target": "reliability",
-        "licence": "CC BY-SA 4.0", "url": RSP_API.format(page=RSP_PAGE),
-        "page": "https://en.wikipedia.org/wiki/Wikipedia:Reliable_sources/Perennial_sources",
-        "file": "perennial-sources.json",
-    },
-    {
-        "name": "public-suffix-list", "format": "psl", "target": "psl", "licence": "MPL-2.0",
-        "url": "https://publicsuffix.org/list/public_suffix_list.dat", "file": "public_suffix_list.dat",
-    },
-]
+
+def make_sources(pins):
+    """Every list, with the GitHub ones at the commits in `pins`."""
+    return [
+        github("phishing-database-active", PHISHING_DATABASE, pins, "phishing-domains-ACTIVE.txt",
+               "domains", "unsafe", "MIT"),
+        *[github(f"blocklistproject-{kind}", BLOCK_LIST_PROJECT, pins, f"{kind}.txt", "hosts", "unsafe", "Unlicense")
+          for kind in ("malware", "phishing", "scam", "fraud")],
+        github("popcar2-badwebsiteblocklist", POPCAR2, pins, "uBlacklist.txt", "ublacklist", "spam", "CC0-1.0"),
+        github("agsimmons-ai-content-blocklist", AGSIMMONS, pins, "uBlacklist.txt", "ublacklist", "spam", "CC0-1.0"),
+        *[github(f"quenhus-{kind.replace('_', '-')}", QUENHUS, pins, f"data/{kind}.txt", "ublacklist", "spam",
+                 "Unlicense")
+          for kind in ("github_copycats", "npm_copycats", "seo_spam", "stackoverflow_copycats",
+                       "wikipedia_copycats")],
+        {
+            "name": "wikipedia-perennial-sources", "format": "rsp", "target": "reliability",
+            "licence": "CC BY-SA 4.0", "url": RSP_API.format(page=RSP_PAGE),
+            "page": "https://en.wikipedia.org/wiki/Wikipedia:Reliable_sources/Perennial_sources",
+            "file": "perennial-sources.json",
+        },
+        {
+            "name": "public-suffix-list", "format": "psl", "target": "psl", "licence": "MPL-2.0",
+            "url": "https://publicsuffix.org/list/public_suffix_list.dat", "file": "public_suffix_list.dat",
+        },
+    ]
+
+
+SOURCES = make_sources(json.loads(PINS.read_text(encoding="utf-8"))["repositories"])
 
 # D49: unsafe.bin is filled in this order until the budget is reached, so the budget drops from
 # the end: malware first, then Phishing.Database, then phishing, then fraud. Scam is never dropped.
@@ -466,7 +481,51 @@ def fit_unsafe(by_source, psl, available_bytes, protected_under=()):
     return kept, dropped
 
 
-def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, headroom=None):
+def newest_pins(pins):
+    """Each repository's newest commit and its date. Any failure stops the whole update."""
+    newest = {}
+    for repo in pins:
+        try:
+            commit = json.loads(fetch(NEWEST_COMMIT_API.format(repo=repo)))[0]
+            sha, committed = commit["sha"], commit["commit"]["committer"]["date"][:10]
+            datetime.date.fromisoformat(committed)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            raise SourceError(f"{repo}: can't read its newest commit ({type(error).__name__})") from None
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise SourceError(f"{repo}: its newest commit isn't a full SHA")
+        newest[repo] = {"commit": sha, "committed": committed}
+    return newest
+
+
+def update_pins(output=DEFAULT_OUTPUT, sources=None, pins_path=None, today=None, **options):
+    """Moves every pin to its repository's newest commit and rebuilds the lists. The pins are saved
+    last, and only when every list was rebuilt, so their `checked` date is never newer than the lists."""
+    pins_path = Path(pins_path or PINS)
+    today = today or datetime.date.today().isoformat()
+    old = json.loads(pins_path.read_text(encoding="utf-8"))["repositories"]
+    try:
+        new = newest_pins(old)
+    except SourceError as error:
+        print(f"error: {error}; nothing was changed")
+        return 1
+    for repo, pin in new.items():
+        if pin["commit"] == old[repo]["commit"]:
+            print(f"{repo}: no newer commit than {pin['commit'][:12]} ({pin['committed']})")
+        else:
+            print(f"{repo}: {old[repo]['commit'][:12]} ({old[repo]['committed']}) -> "
+                  f"{pin['commit'][:12]} ({pin['committed']})")
+            print(f"  https://github.com/{repo}/compare/{old[repo]['commit']}...{pin['commit']}")
+    status = run(output=output, sources=sources, today=today, source_list=make_sources(new), **options)
+    if status == 0:
+        data = json.dumps({"checked": today, "repositories": new}, indent=2) + "\n"
+        write_atomically(pins_path, data.encode("utf-8"))
+    else:
+        print("error: not every list was rebuilt, so the pins keep their old commits; run this again before committing")
+    return status
+
+
+def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, headroom=None, source_list=None):
+    source_list = SOURCES if source_list is None else source_list
     output = Path(output)
     today = today or datetime.date.today().isoformat()
     headroom = HEADROOM_BYTES if headroom is None else headroom
@@ -479,7 +538,7 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
             previous = {}
 
     loaded, failures = {}, {}
-    for source in SOURCES:
+    for source in source_list:
         name = source["name"]
         try:
             parsed, entries, skipped, version, sha256 = load_source(source, sources)
@@ -492,10 +551,12 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
                 "version": version, "fetched": today, "entries": entries, "skipped": skipped,
                 "dropped": 0, "licence": source["licence"], "sha256": sha256,
             }}
+            if "committed" in source:
+                loaded[name]["entry"]["committed"] = source["committed"]
         except (SourceError, OSError, ValueError) as error:
             failures[name] = str(error) or type(error).__name__
 
-    failed_targets = {source["target"] for source in SOURCES if source["name"] in failures}
+    failed_targets = {source["target"] for source in source_list if source["name"] in failures}
     files = {}
 
     psl = None
@@ -507,7 +568,7 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
 
     if "spam" not in failed_targets:
         spam = set()
-        for source in SOURCES:
+        for source in source_list:
             if source["target"] == "spam":
                 spam |= loaded[source["name"]]["parsed"]
         files["spam.bin"] = hash_file_bytes(collapse(spam, psl))
@@ -520,7 +581,7 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
         files["enigma-blocked.txt"] = ENIGMA_BLOCKED_HEADER.encode("utf-8")
 
     entries = []
-    for source in SOURCES:
+    for source in source_list:
         name = source["name"]
         if name in loaded and source["target"] not in failed_targets:
             entries.append(loaded[name]["entry"])
@@ -546,7 +607,7 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
     manifest_estimate = len(manifest_bytes(today, entries, budget, curated)) + 64
 
     if "unsafe" not in failed_targets:
-        by_source = {s["name"]: loaded[s["name"]]["parsed"] for s in SOURCES if s["target"] == "unsafe"}
+        by_source = {s["name"]: loaded[s["name"]]["parsed"] for s in source_list if s["target"] == "unsafe"}
         unsafe, dropped = fit_unsafe(by_source, psl, budget - headroom - fixed - manifest_estimate,
                                      allowed_domains(output))
         if unsafe is None:
@@ -584,7 +645,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="the SearchData folder to write")
     parser.add_argument("--sources", help="read saved copies from this folder instead of downloading")
+    parser.add_argument("--update-pins", action="store_true",
+                        help="first move each GitHub list to its newest commit")
     args = parser.parse_args(argv)
+    if args.update_pins and args.sources:
+        parser.error("--update-pins records today's commits, so it can't read saved copies")
+    if args.update_pins:
+        return update_pins(output=args.output, sources=args.sources)
     return run(output=args.output, sources=args.sources)
 
 

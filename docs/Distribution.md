@@ -36,9 +36,14 @@ The script:
   derived data in `~/Library/Caches/Enigma-Install/DerivedData`;
 - signs with the project's Apple Development team, as a run from Xcode does, so
   permissions and Keychain access carry over between updates;
-- checks the result with `codesign --verify --deep --strict`;
-- quits a running installed copy and waits briefly for it to exit;
-- copies the new app beside the old one and swaps it in with a rename;
+- checks the result with `codesign --verify --deep --strict`, and that it lacks
+  the `get-task-allow` entitlement Xcode gives development builds. With it, any
+  program running as you could attach to Enigma and read its memory. A debugger
+  can't attach to this copy either; use a run from Xcode for that;
+- quits a running installed copy, and stops without installing if it is still
+  running after ten seconds;
+- copies the new app beside the old one and swaps them with renames. If it is
+  interrupted halfway, it puts the old one back;
 - launches it (unless `--no-launch` is given).
 
 Set `ENIGMA_INSTALL_DIR` to install somewhere other than `/Applications`.
