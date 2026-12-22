@@ -157,6 +157,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     shortcutHotKeys?.stop()
     globalHotKeyMonitors.forEach { $0.stop() }
     globalHotKeyMonitors.removeAll()
+    // Without this line, the last launch in the log ended some other way.
+    EnigmaLog.event("Enigma quit")
+    EnigmaLog.shared.flush()
   }
 
   @objc func replayWelcomeSetup() {

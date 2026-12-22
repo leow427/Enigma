@@ -45,7 +45,7 @@ final class NativeToolRequestTests: XCTestCase {
                         braveSearch: (any WebSearchProvider)? = nil,
                         fileCodex: CodexSubscriptionClient = .fileMode,
                         locationProvider: (any LocationProviding)? = nil, sendRunner: RecordingRunner? = nil,
-                        writesTitles: Bool = false,
+                        writesTitles: Bool = false, log: EnigmaLog = .shared,
                         replace: (@MainActor (String) -> Void)? = nil) -> LocalChatViewModel {
     let provider = cloud ?? NativeToolProvider(steps: [])
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider,
@@ -79,7 +79,8 @@ final class NativeToolRequestTests: XCTestCase {
       sessionStore: sessionStore ?? ChatSessionStore(applicationSupportDirectory: root),
       nativeToolsEnabled: nativeToolsEnabled,
       nativeWebSearchProviders: nativeWebSearchProviders,
-      writesTitles: writesTitles)
+      writesTitles: writesTitles,
+      log: log)
   }
 
   private func plan(_ draft: String, chat: LocalChatViewModel) -> NativeToolPlan {
@@ -1557,6 +1558,15 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.last?.searchSources, expected)
     await chat.sessionWriter.waitForPendingWrites()
     XCTAssertEqual(sessionStore.load().first?.messages.last?.searchSources, expected)
+  }
+
+  /// Results count as the search's end, even from a provider that names its sources only after the answer.
+  func testAProvidersOwnSearchIsTimedAtItsResults() async throws {
+    let log = EnigmaLog(directory: root.appending(path: "logs"), writesFile: true)
+    let provider = ScriptedSearchProvider(runs: [[.activity(.sourcesDiscovered(pageSources(1...2))), .token("Found it.")]])
+    let chat = makeChat(cloud: provider, nativeWebSearchProviders: [.anthropic], log: log)
+    try await send("Hi", to: chat, route: Self.cloudRoute)
+    XCTAssertNotNil(log.text().firstMatch(of: #/end=ok .*searched=\d+ firstText=\d+ /#), log.text())
   }
 
   func testFailedStreamStillSavesSources() async throws {
