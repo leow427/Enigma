@@ -69,8 +69,8 @@ final class WorkspaceDocumentTests: XCTestCase {
     XCTAssertEqual(color.redComponent, beforeColor.redComponent, accuracy: 0.01)
     XCTAssertEqual(color.greenComponent, beforeColor.greenComponent, accuracy: 0.01)
     XCTAssertEqual(color.blueComponent, beforeColor.blueComponent, accuracy: 0.01)
-    let snapshot = await workspace.snapshotURL
-    let record = try JSONDecoder().decode(WorkspaceChangeSet.self, from: Data(contentsOf: snapshot))
+    let id = await workspace.changeSet().id
+    let record = try WorkspaceJournalStore(directory: root.appendingPathComponent("Recovery")).load(id)
     XCTAssertEqual(record.changes.first?.before.data, original)
     XCTAssertEqual(record.changes.first?.after.data, saved)
     let reopened = try WorkspaceService(selection: record.selection, accessLevel: .readWrite,
