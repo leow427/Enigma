@@ -248,9 +248,14 @@ When the model names a person rather than a handle, Enigma resolves it to one
 recipient without guessing. Part of a name must begin its words: "Jo Sm" finds
 Joanna Smith, and "Ann" doesn't. Each contact card is its own person, even when two
 cards share a name; two cards with the same name and exactly the same numbers
-and emails count as one. If a name matches more than one person or group, the
-model is told to ask you which one, from at most 20 choices: groups first, then
-people sorted by name. People with different names are listed by name. People who share a name with
+and emails count as one. If a name matches more than one person or group, a card asks
+**Which Alex do you mean?** and lists up to 20 of them, the one you were last in touch
+with first, each with its number or address or the size of a group. Click one, or use
+the arrow keys and Return. Picking sends nothing: the send card comes next. A name is
+asked about once in a request.
+
+With **None of these** (Escape), the model is told to ask you which one in the chat, from
+at most 20 choices: groups first, then people sorted by name. People with different names are listed by name. People who share a name with
 another person or with a matching group are told apart by each card's company
 and its numbers and emails with their labels, led by the one a send would use
 (their latest conversation's handle and chat_id, or else as below), for example
@@ -260,9 +265,16 @@ For one person's card, the conversation with the most recent activity is used,
 on any of their handles. With no conversation yet, a phone number is used
 rather than an email, and when there are several phone numbers the one
 labelled mobile or iPhone. An email is used only for a contact with no phone
-number. If that still leaves more than one equal choice, the model is told to
-ask you which, with phone numbers listed first. The card shows the exact handle
+number. If that still leaves more than one equal choice, a card asks which number or
+address to use, with phone numbers listed first; after **None of these**, the model asks. The card shows the exact handle
 before you approve.
+
+A small card in the reply then says what happened, in Enigma's own words rather than the
+model's: **Sending by iMessage…**, **Sent** with the time, **Handed to Messages.** when the
+history hasn't confirmed it yet, **This may or may not have been sent.**, or **Not sent.**,
+with **Open Messages** where it's worth checking. It also says when you chose not to send, and
+when a repeat was refused. It stays for this session, like a reply's activity, isn't saved, and
+is still updated if you press Stop after Messages has the message.
 
 After a send, Enigma checks the Messages history for up to three seconds and
 reports that the history shows the message as sent, that Messages accepted it, or,
