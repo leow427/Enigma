@@ -183,7 +183,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private func localError(_ error: Error, id: UUID) async -> Error {
     let error = normalizedCloudError(error)
     let isConnection = error is URLError
-      || [.offline, .timedOut, .streamEndedUnexpectedly, .invalidResponse].contains(error as? CloudProviderError)
+      || [.offline, .connectionLost, .timedOut, .streamEndedUnexpectedly, .invalidResponse].contains(error as? CloudProviderError)
     guard isConnection, activeID == id, let process = runtime?.process else { return error }
     if error as? CloudProviderError == .timedOut {
       EnigmaLog.event("The local model's server took too long to answer")

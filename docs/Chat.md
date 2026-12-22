@@ -42,7 +42,8 @@ character, and the conversation is saved to the sidebar's **Recents**.
   aren't saved either. See [Web Search](Web-Search.md#places-and-weather).
 - **Over the composer.** Any notices and cards:
   a trimmed-context notice, attached selection, screenshot, files, a Messages
-  send approval, or errors. A status line joins them only when a route is
+  send approval, or a request that [failed](#when-a-request-fails) before it had a
+  reply. A status line joins them only when a route is
   missing something, has reached a limit or waits for a model: a route that is
   ready says so with the composer's `●` or `○`. With no model ready, in Local or
   Auto, the line offers **Choose a model…**, which opens the sheet that recommends and downloads
@@ -126,7 +127,7 @@ closes an open menu or, with none open, hides the window.
 
 - Your message appears as soon as you send. The draft stays recoverable until the
   request is accepted: if preparation fails, for example because the message is
-  too large for the model, the error appears in the status line and your draft is
+  too large for the model, a card says so and your draft is
   still in the composer. The field shows blank meanwhile; anything you type
   there starts a new draft, with its own recognized commands, and stays once
   the message is accepted. If that
@@ -262,7 +263,8 @@ step and where it runs, such as **Analyzing query…**,
 Claude Code tries a lost connection again. Click it for the steps so far. A
 request that only wrote its reply leaves no line behind. Otherwise the line then
 says what the reply used that nothing else shows (**Checked Messages**, **Looked
-up places**), or **Stopped** or **Request failed**.
+up places**), or **Stopped**. When it failed after doing more than that, it says
+**Request failed** over the [card](#when-a-request-fails) with the reason.
 
 On a model that chooses its own tools, the status line also shows each tool as
 it runs (**Searching…** for a web search, a Messages step for a read), and the
@@ -288,6 +290,35 @@ when it's long. Only excerpts that fit in the model's context are listed; a
 listed source means its excerpt was sent, not that the full page was read.
 
 ![A reply with its sources open](design/ui-revamp/screenshots/f11/reply-sources-paper.png)
+
+### When a request fails
+
+A card under the reply, or over the composer if there is no reply yet, says in one
+sentence what failed, whether your message left this Mac, and what you can do. The
+line under the sentence has the route's mark, `●` or `○`, and between them how far
+the message got: not at all, there but the reply broke off, or turned away. It says
+only what Enigma knows. "Your message didn't leave this Mac." is for a first try with
+no connection; after a retry, a search or another step that may have used the network, and
+for Codex and Claude Code, which don't report it, the line is left out.
+
+The answers depend on what failed:
+
+- **Try again** (**⌘R**) sends the same message on the same route. If you have typed
+  something else since, it isn't offered, and the message that failed waits under
+  **Restore draft**, with its screenshot, however many messages you send meanwhile. **Answer on this
+  Mac** answers this one with your local model and leaves the mode as it was (trying
+  that again stays on this Mac too); it's
+  offered when the message was for the cloud and a local model can take it.
+- **Open Settings** or **Choose a model…** where something is missing or wrong, such as
+  a refused API key. A message that is too long gets no button: shorten it and send it.
+- **New chat** or **Continue with Local** where a chat with text from your messages
+  can't go to the cloud.
+
+A limit, a missing sign-in and a rule aren't faults, so there the character asks rather
+than sags. An edit or a queued message that failed waits in its own place, so its card
+doesn't offer to send again. The card of an earlier reply says that asking again removes
+the messages after it. The card goes when you send again or open another chat. Only the latest
+failure is shown, and it isn't saved.
 
 ### Permission cards
 
@@ -370,10 +401,11 @@ model gets it. See [Messages](Messages.md#permission-cards).
 - **Restore draft.** **New chat**, the ghost button and a captured selection start
   with an empty composer. Unsent text and a screenshot are set aside, and
   **Restore draft** over the composer puts them back; anything typed since is set
-  aside in their place. One draft is held at a time, so a newer one replaces it,
-  except that words left in a selection chat never replace a draft already set
-  aside. It is held in memory only, until the next message is sent outside a
-  selection chat, or Enigma quits.
+  aside in their place. A new chat's draft replaces the one the last new chat set
+  aside, except that words left in a selection chat never do. It is held until the
+  next message is sent outside a selection chat. A message that failed (see
+  [below](#when-a-request-fails)) is held beside it until you restore it. All of
+  them are in memory only, and go when Enigma quits.
 - **Temporary chats.** A chat started from selected text in the compact panel is
   temporary: it's marked **temporary · not saved** and nothing of it is written
   to disk, except what **Undo** needs if a task in it changes your files, which is
@@ -983,8 +1015,10 @@ only.
   Send now, cancel and clear, and which drafts can be queued.
 - `EnigmaTests/EnigmaConversationTests.swift`: transcript rows, the character's
   slot, meta lines, list layout and scrolling (including the second and third
-  message staying in view, with Reduce Motion on and off), sent images and
-  activity.
+  message staying in view, with Reduce Motion on and off), sent images,
+  activity, and a failure's card and its answers.
+- `EnigmaTests/ReplyFailureTests.swift`: what each failure's card says, and that it
+  says where the message is only when that's known.
 - `EnigmaTests/ScreenViewTests.swift`: the scroll observer while streaming and
   while reading, typing after Stop with a blocked save, and the composer draft
   and screenshot in `ChatReturnState`.

@@ -159,7 +159,10 @@ final class CodexListedModels: @unchecked Sendable {
 enum CloudProviderError: LocalizedError, Equatable, Sendable {
   case missingAPIKey(CloudProviderID)
   case unsupportedModel(CloudProviderID, modelID: String)
+  /// Nothing was reached, so nothing left this Mac.
   case offline
+  /// The connection broke once a request was on its way, so it may have arrived.
+  case connectionLost
   /// The provider was reached but said nothing for too long.
   case timedOut
   /// The account has no credit left, or reached a spending limit: waiting or retrying won't help.
@@ -172,6 +175,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
   case requestFailed(statusCode: Int, message: String?)
   case streamEndedUnexpectedly
   case providerMessage(String)
+  /// The model used up its reply before writing any of it.
+  case replyLimit(CloudProviderID)
   /// The provider's own web search can't be used with this model or account (F30).
   case webSearchUnavailable(CloudProviderID)
 
@@ -183,6 +188,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
       "\(modelID) cannot be used for text chat with \(provider.displayName) in Enigma. Choose a compatible model in Settings → Cloud."
     case .offline:
       "The cloud provider could not be reached. Check your internet connection."
+    case .connectionLost:
+      "The connection to the cloud provider was lost. Try again."
     case .timedOut:
       "The provider took too long to answer. Try again."
     case .outOfCredit(let provider):
@@ -211,6 +218,8 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
       "The reply ended before it was complete."
     case .providerMessage(let message):
       message
+    case .replyLimit(let provider):
+      "\(provider.displayName) reached its reply limit before answering."
     case .webSearchUnavailable:
       "Web search isn't available for this model."
     }
@@ -254,9 +263,10 @@ func normalizedCloudError(_ error: Error) -> Error {
   switch urlError.code {
   case .cancelled:
     return CancellationError()
-  case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
-       .cannotFindHost, .dnsLookupFailed:
+  case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
     return CloudProviderError.offline
+  case .networkConnectionLost:
+    return CloudProviderError.connectionLost
   case .timedOut:
     return CloudProviderError.timedOut
   default:
@@ -264,10 +274,16 @@ func normalizedCloudError(_ error: Error) -> Error {
   }
 }
 
+/// `error` from a try that follows one the provider may have received: it can no longer prove that
+/// nothing left this Mac.
+func laterCloudError(_ error: Error) -> Error {
+  normalizedCloudError(error) as? CloudProviderError == .offline ? CloudProviderError.connectionLost : error
+}
+
 /// Whether a request failed for lack of a network. ChatGPT's and Claude's command-line tools report
 /// a lost connection only as their own exit or silence, so with those it's this Mac's state that tells.
 func isOfflineFailure(_ error: Error, isOffline: @autoclosure () -> Bool) -> Bool {
-  if normalizedCloudError(error) as? CloudProviderError == .offline { return true }
+  if [.offline, .connectionLost].contains(normalizedCloudError(error) as? CloudProviderError) { return true }
   let mayBeConnection = switch error {
   case CodexError.disconnected, CodexError.timedOut, CodexError.server: true
   case ClaudeCodeError.exited, ClaudeCodeError.timedOut, ClaudeCodeError.inputClosed, ClaudeCodeError.server: true

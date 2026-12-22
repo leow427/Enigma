@@ -35,7 +35,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     XCTAssertEqual(status(.idle, model: nil),
                    ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel))
-    XCTAssertEqual(status(.failed("The model stopped.")), ChatRouteStatus(kind: .problem, text: "The model stopped."))
+    XCTAssertNil(status(.failed("The model stopped.")), "Its card says it")
     func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, modelOperation: operation, localModelName: "Qwen3 8B"))
     }
@@ -74,7 +74,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertNil(ChatRouteStatus.make(context), "Cloud stays usable while a model downloads")
     context.modelOperation = nil
     context.state = .failed("Rate limited.")
-    XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .problem)
+    XCTAssertNil(ChatRouteStatus.make(context), "Its card says it")
   }
 
   func testAutoStatusAndRunningRequests() {
@@ -108,6 +108,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(reply(.streaming, .idle, .cancelled), "Reply stopped")
     for phase in [nil, .failed, .generating] as [AssistantActivity.Phase?] { XCTAssertNil(reply(.streaming, .idle, phase)) }
     XCTAssertEqual(reply(.preparing, .failed("No connection.")), "No connection.")
+    XCTAssertEqual(SpokenStatus.reply(from: .preparing, to: .failed("x"), phase: .failed, failure: ReplyFailure(CloudProviderError.rateLimited(.openAI))),
+                   "OpenAI is limiting requests. OpenAI turned your message away. Try again shortly.")
     for quiet in [(State.idle, State.preparing), (.preparing, .streaming), (.failed("x"), .idle), (.failed("x"), .failed("x"))] {
       XCTAssertNil(reply(quiet.0, quiet.1))
     }
@@ -189,7 +191,10 @@ final class EnigmaMainWindowTests: XCTestCase {
     context.state = .failed("No model is ready.")
     XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%", "The download is what a question waits for")
     context.hasAutoCloud = true
-    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "No model is ready.", "The cloud's own error stays readable")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%", "A failure has its own card")
+    context.modelOperation = nil
+    XCTAssertNil(ChatRouteStatus.make(context))
+    context.modelOperation = download
     context.state = .streaming
     XCTAssertNil(ChatRouteStatus.make(context), "A reply during a download shows the reply")
 
@@ -2629,7 +2634,8 @@ extension EnigmaMainWindowTests {
                                                            fileURL: URL(fileURLWithPath: "/tmp/enigma-main-fixture.gguf")),
          sessions: [ChatSession] = [], messagesAccess: (@Sendable () throws -> Void)? = nil,
          nativeToolsEnabled: Bool = false, toolInference: (any LocalToolInference)? = nil,
-         searchKey: String? = nil, capture: any ScreenCapturing = ScreenCaptureService()) async throws {
+         searchKey: String? = nil, cloudProviders: CloudProviderRegistry = .live,
+         capture: any ScreenCapturing = ScreenCaptureService()) async throws {
       screen = ScreenComposerCoordinator(captureService: capture)
       let name = "EnigmaMainWindowTests-\(UUID())"
       defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -2664,7 +2670,7 @@ extension EnigmaMainWindowTests {
         files: files, appleMessages: MessagesCoordinator(defaults: defaults),
         toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
         messagesAccess: messagesAccess, fileInference: toolInference, visionEngine: engine,
-        searchSettings: searchKey == nil ? nil : search, sessionStore: store, nativeToolsEnabled: nativeToolsEnabled)
+        cloudProviders: cloudProviders, searchSettings: searchKey == nil ? nil : search, sessionStore: store, nativeToolsEnabled: nativeToolsEnabled)
       self.chat = chat
       await chat.refreshInstalledModel()
       cloud = CloudSettingsModel(credentialStore: credentials,
@@ -2807,6 +2813,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   private var window = 4_096
   private var preparationGates: [UUID: CheckedContinuation<Void, Never>] = [:]
   private var holdsPreparation = false
+  private var preparationFailure: (any Error)?
 
   init(model: LocalModel?) { self.model = model }
 
@@ -2821,6 +2828,11 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   var withholdsModel: Bool {
     get { lock.withLock { withholds } }
     set { lock.withLock { withholds = newValue } }
+  }
+  /// Preparation ends with this, so a question fails before it's accepted.
+  var preparationError: (any Error)? {
+    get { lock.withLock { preparationFailure } }
+    set { lock.withLock { preparationFailure = newValue } }
   }
   /// Preparation waits until `releasePreparation()`, so a sent message stays pending.
   func holdPreparation() { lock.withLock { holdsPreparation = true } }
@@ -2851,6 +2863,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
       lock.withLock { preparationGates.removeValue(forKey: id) }?.resume()
     }
     try Task.checkCancellation()
+    if let preparationError { throw preparationError }
     return try ChatContextPreparer.prepare(
       request.messages, budget: ContextBudget(contextWindow: contextWindow, outputTokens: request.maximumTokenCount, overheadTokens: 256),
       countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count + 32 } })

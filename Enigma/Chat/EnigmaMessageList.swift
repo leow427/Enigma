@@ -39,6 +39,12 @@ struct EnigmaMessageList<Revision: View>: View {
   /// An edit whose reply never started, which reopens that message's editor, and how to take it.
   var returnedEdit: LocalChatViewModel.ReturnedEdit? = nil
   var takeReturnedEdit: (UUID) -> Void = { _ in }
+  /// Why the last request failed, for the card in its reply, where the character stands on it, and
+  /// whether it can be answered now.
+  var failure: ReplyFailure? = nil
+  var failureSlot: EnigmaCharacterSlotID? = nil
+  var canAnswerFailure = false
+  var answerFailure: (ReplyFailure.Answer) -> Void = { _ in }
   /// What that card shows, so its row is drawn again when it changes.
   var revisionState: (ChatMessage) -> SelectionRevisionState? = { _ in nil }
   /// The /edit revision card under a reply, if it has one.
@@ -109,13 +115,18 @@ struct EnigmaMessageList<Revision: View>: View {
       let binding = activityExpansion(reply.activity?.id ?? reply.id)
       key.isActivityExpanded = binding.wrappedValue
       key.revision = reply.message.flatMap(revisionState)
+      if let failure, failure.replyID == reply.message?.id, !reply.isInProgress {
+        key.failure = failure
+        key.failureSlot = failureSlot
+        key.canAnswerFailure = canAnswerFailure
+      }
       key.runsIn = reply.isInProgress ? runsIn : nil
       key.keyboardCopies = copied.flatMap { $0.messageID == reply.message?.id ? $0.count : nil } ?? 0
       expansion = binding
     case .summaryMarker: break
     }
     return EnigmaMessageRow(key: key, expandedActivity: expansion, regenerate: regenerate, edit: edit,
-                            takeReturnedEdit: takeReturnedEdit, revision: revision)
+                            takeReturnedEdit: takeReturnedEdit, answerFailure: answerFailure, revision: revision)
       .equatable()
       .transition(transition(for: row))
   }
@@ -143,6 +154,9 @@ struct EnigmaMessageRowKey: Equatable, Sendable {
   var runsIn: ChatMode?
   var keyboardCopies = 0
   var revision: SelectionRevisionState?
+  var failure: ReplyFailure?
+  var failureSlot: EnigmaCharacterSlotID?
+  var canAnswerFailure = false
 }
 
 /// What the /edit card under a reply shows.
@@ -164,6 +178,7 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
   let regenerate: ((UUID) -> Void)?
   let edit: ((UUID, String) -> Void)?
   let takeReturnedEdit: (UUID) -> Void
+  let answerFailure: (ReplyFailure.Answer) -> Void
   let revision: (ChatMessage) -> Revision
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
@@ -182,7 +197,11 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
     case .reply(let reply):
       EnigmaReplyView(reply: reply, expandedActivity: expandedActivity,
                       regenerate: regenerate, canRegenerate: key.canRegenerate,
-                      runsIn: key.runsIn, keyboardCopies: key.keyboardCopies) {
+                      runsIn: key.runsIn, keyboardCopies: key.keyboardCopies,
+                      failure: key.failure.map { failure in
+                        EnigmaFailureCard(failure: failure, slot: key.failureSlot, isEnabled: key.canAnswerFailure,
+                                          answer: answerFailure)
+                      }) {
         if let message = reply.message { revision(message) }
       }
     }
@@ -462,6 +481,8 @@ struct EnigmaReplyView<Revision: View>: View {
   var canRegenerate = false
   var runsIn: ChatMode?
   var keyboardCopies = 0
+  /// The card for a reply that failed, in place of its status line.
+  var failure: EnigmaFailureCard?
   @ViewBuilder var revision: () -> Revision
   @Environment(\.enigmaPalette) private var palette
   /// Whether the pointer is over the reply, which brightens its copy and regenerate buttons.
@@ -470,7 +491,7 @@ struct EnigmaReplyView<Revision: View>: View {
 
   init(reply: ConversationTranscript.Reply, expandedActivity: Binding<Bool>? = nil,
        regenerate: ((UUID) -> Void)? = nil, canRegenerate: Bool = false,
-       runsIn: ChatMode? = nil, keyboardCopies: Int = 0,
+       runsIn: ChatMode? = nil, keyboardCopies: Int = 0, failure: EnigmaFailureCard? = nil,
        @ViewBuilder revision: @escaping () -> Revision) {
     self.reply = reply
     self.expandedActivity = expandedActivity
@@ -478,6 +499,7 @@ struct EnigmaReplyView<Revision: View>: View {
     self.canRegenerate = canRegenerate
     self.runsIn = runsIn
     self.keyboardCopies = keyboardCopies
+    self.failure = failure
     self.revision = revision
   }
 
@@ -507,11 +529,13 @@ struct EnigmaReplyView<Revision: View>: View {
           MapCardView(pins: pins)
         }
         // Under the text, where the meta line goes once the reply is done, so nothing above it moves.
-        if let activity = reply.activity, activity.showsStatus {
+        // A failure's card says how it ended; the line stays only for the steps and sources it opens.
+        if let activity = reply.activity, activity.showsStatus, failure == nil || activity.ranMoreThanTheModel {
           AssistantActivityView(activity: activity, runsIn: runsIn, expanded: expandedActivity)
         } else if reply.showsThinking {
           EnigmaThinkingLine()
         }
+        failure
         if !reply.isInProgress, let message = reply.message {
           HStack(spacing: 8) {
             // Right under the reply, at the start of its meta line (owner, 2026-11-04): a row of its
@@ -705,25 +729,52 @@ private struct EnigmaThinkingLine: View {
 
 // MARK: Notes over the composer
 
-/// A short notice over the composer, like a trimmed-context note or
-/// "Automatic replacement was not sent", right-aligned under the route's
-/// status. Route details are monospace; sentences use the system font.
+/// A short notice over the composer, like a trimmed-context note or "Automatic replacement was not
+/// sent". Its mark says what kind it is. Only live work is monospace.
 struct EnigmaChatNote: View {
+  enum Mark {
+    case done, info, attention, problem
+
+    var glyph: String {
+      switch self {
+      case .done: "●"
+      case .info: "›"
+      case .attention, .problem: "!"
+      }
+    }
+
+    func color(in palette: EnigmaPalette) -> EnigmaColor {
+      switch self {
+      case .done: palette.success
+      case .info: palette.textSecondary
+      case .attention: palette.attention
+      case .problem: palette.error
+      }
+    }
+  }
+
   let text: String
-  var monospaced = false
+  let mark: Mark
+  let isLive: Bool
   @Environment(\.enigmaPalette) private var palette
 
-  init(_ text: String, monospaced: Bool = false) {
+  init(_ text: String, mark: Mark = .info, isLive: Bool = false) {
     self.text = text
-    self.monospaced = monospaced
+    self.mark = mark
+    self.isLive = isLive
   }
 
   var body: some View {
-    Text(text)
-      .font(monospaced ? EnigmaTypography.mono(11) : EnigmaTypography.ui(12))
-      .foregroundStyle(palette.textSecondary.color)
-      .multilineTextAlignment(.trailing)
-      .fixedSize(horizontal: false, vertical: true)
+    HStack(alignment: .firstTextBaseline, spacing: 7) {
+      Text(isLive ? EnigmaStatusLine.Status.busy.glyph : mark.glyph)
+        .font(EnigmaTypography.mono(12, weight: .bold))
+        .foregroundStyle((isLive ? palette.textSecondary : mark.color(in: palette)).color)
+        .accessibilityHidden(true)
+      Text(text)
+        .font(isLive ? EnigmaTypography.mono(11.5) : EnigmaTypography.ui(12.5))
+        .foregroundStyle(palette.textSecondary.color)
+        .fixedSize(horizontal: false, vertical: true)
+    }
   }
 }
 
