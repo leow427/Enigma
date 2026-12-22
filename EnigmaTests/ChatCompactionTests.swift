@@ -160,22 +160,42 @@ final class ChatCompactionTests: XCTestCase {
     XCTAssertEqual(result.tier, .summarized)
   }
 
-  func testATurnTooBigToSummarizeEndsTheChunksThere() async throws {
-    // Turn 3 alone is too big for a summary request: the turns after it are summarized, and it and
-    // the turns before it are left out.
+  func testATurnTooBigToSummarizeIsCutShort() async throws {
+    // Turn 3 alone is too big for a summary request: it takes one to itself, with the middle of
+    // each message left out. The turns after it take the other.
     let turns = chat(3, bytes: 300) + [turn(3, bytes: 2_600)] + (4..<6).map { turn($0, bytes: 300) }
     let calls = Calls()
     let result = try await compactor.compact(Array(turns.joined()) + [current], existing: nil, prepare: preparer(window: 5_100),
                                              summarize: summarizer(calls))
-    XCTAssertEqual(Array(calls.inputs.joined()), Array(turns[4...].joined()))
+    XCTAssertEqual(calls.inputs.count, 2)
+    let short = try XCTUnwrap(calls.inputs.first)
+    XCTAssertEqual(short.map(\.id), turns[3].map(\.id))
+    for (message, whole) in zip(short, turns[3]) {
+      let parts = message.content.components(separatedBy: ChatCompactor.clipMark)
+      XCTAssertEqual(parts.count, 2)
+      XCTAssertTrue(whole.content.hasPrefix(parts[0]) && whole.content.hasSuffix(parts[1]))
+      XCTAssertGreaterThan(message.content.count, 1_000, "As much as fits, to within half")
+    }
+    XCTAssertEqual(calls.inputs.last, Array(turns[4...].joined()))
     XCTAssertEqual(result.newSummary?.throughMessageID, turns[5][1].id)
     XCTAssertEqual(result.tier, .summarized)
+    XCTAssertFalse(result.messages.contains { $0.content.contains(ChatCompactor.clipMark) }, "Only the summary request is cut")
 
-    // The newest turn too big: nothing to summarize, so the request drops turns as before.
-    let newest = Array(chat(2, bytes: 300).joined()) + turn(2, bytes: 2_600) + [current]
-    let dropped = try await compactor.compact(newest, existing: nil, prepare: preparer(window: 5_100), summarize: summarizer(Calls()))
-    XCTAssertEqual(dropped.tier, .dropped)
-    XCTAssertNil(dropped.newSummary)
+    // The newest turn too big: the chat is still summarized.
+    let older = chat(2, bytes: 300), big = turn(2, bytes: 2_600)
+    let newest = try await compactor.compact(Array(older.joined()) + big + [current], existing: nil, prepare: preparer(window: 5_100),
+                                             summarize: summarizer(Calls()))
+    XCTAssertEqual(newest.tier, .summarized)
+    XCTAssertEqual(newest.newSummary?.throughMessageID, big[1].id)
+  }
+
+  func testATurnThatNeverFitsASummaryIsLeftOut() async throws {
+    let calls = Calls()
+    let messages = turn(0, bytes: 2_600) + [current]
+    // A route too small for the instruction and even the shortest cut.
+    let result = try await compactor.compact(messages, existing: nil, prepare: preparer(window: 900), summarize: summarizer(calls))
+    XCTAssertEqual(result.tier, .dropped)
+    XCTAssertTrue(calls.inputs.isEmpty)
   }
 
   func testUnusableSummaryFallsBackToDropping() async throws {
@@ -714,6 +734,17 @@ final class BackgroundCompactionTests: XCTestCase {
     XCTAssertEqual(engine.summaryRequests, 0)
   }
 
+  /// The next send carries this reply too, so it counts.
+  func testALongReplyStartsCompactionBeforeNinetyPercent() async throws {
+    let engine = GatedEngine(reply: String(repeating: "r", count: 600))
+    let chat = try await chat(engine, bytes: 460)
+    try await reply(chat)
+    XCTAssertLessThan(try XCTUnwrap(chat.contextUsage?.fraction), 0.9)
+    XCTAssertTrue(chat.isCompacting)
+    await engine.summaryGate.open()
+    try await waitUntil { !chat.isCompacting }
+  }
+
   func testNoCompactionAfterStopOrError() async throws {
     let failing = GatedEngine(replyFails: true)
     let failed = try await chat(failing)
@@ -1000,7 +1031,10 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
   var summaryRequests: Int { requests.filter(Self.summarizes).count }
   var replies: Int { requests.count - summaryRequests }
 
-  init(summaryFails: Bool = false, replyFails: Bool = false, replyWaits: Bool = false) {
+  private let reply: String
+
+  init(reply: String = "Reply.", summaryFails: Bool = false, replyFails: Bool = false, replyWaits: Bool = false) {
+    self.reply = reply
     (self.summaryFails, self.replyFails, self.replyWaits) = (summaryFails, replyFails, replyWaits)
   }
 
@@ -1020,12 +1054,12 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
     lock.withLock { recorded.append(request) }
     let summarizes = Self.summarizes(request)
     let (gate, fails, waits) = summarizes ? (summaryGate, summaryFails, true) : (replyGate, replyFails, replyWaits)
-    return AsyncThrowingStream { continuation in
+    return AsyncThrowingStream { [reply] continuation in
       let task = Task {
         if waits { await gate.wait() }
         if Task.isCancelled { return continuation.finish(throwing: CancellationError()) }
         if fails { return continuation.finish(throwing: LocalInferenceError.bridgeFailure("failed")) }
-        continuation.yield(summarizes ? Self.summary : "Reply.")
+        continuation.yield(summarizes ? Self.summary : reply)
         continuation.finish()
       }
       continuation.onTermination = { _ in task.cancel() }

@@ -1409,6 +1409,111 @@ extension MessagesToolsTests {
     }
   }
 
+  // MARK: Fitting the room left
+
+  /// Tools with room for a result of `tokens`, less the 16 kept for the loops' wrappers.
+  private func tools(room tokens: Int, gate: RecordingMessagesGate? = nil) -> MessagesTools {
+    var tools = tools()
+    let budget = ToolStepBudget()
+    budget.measure(ContextBudget(contextWindow: tokens * 2 + 1_024, outputTokens: 1_024, overheadTokens: 0), usedTokens: 0)
+    tools.stepBudget = budget
+    tools.gate = gate
+    return tools
+  }
+
+  private func fill(_ count: Int, bytes: Int) { MessagesFixture.fillAliceChat(count, bytes: bytes, at: database.url) }
+
+  func testMessagesThatDoNotFitArePagedFromTheNewest() async throws {
+    fill(30, bytes: 600)
+    let result = await tools(room: 2_000).execute(name: "get_messages", arguments: .object(["chat_id": .string(MessagesFixture.aliceChat)]))
+    XCTAssertLessThanOrEqual(ContextEstimate.tokens(result.text), 2_000)
+    let output = try json(result)
+    let messages = try XCTUnwrap(output["messages"].array)
+    XCTAssertGreaterThan(messages.count, 3)
+    XCTAssertLessThan(messages.count, 30)
+    XCTAssertTrue(messages.last?["text"].string?.hasPrefix("plan 29 ") == true, "The newest are kept")
+    XCTAssertEqual(output["truncated"], .bool(true))
+    // The next page takes up where this one stopped.
+    let before = try XCTUnwrap(output["next_before"].integer)
+    let next = try json(await tools(room: 2_000).execute(name: "get_messages", arguments: .object([
+      "chat_id": .string(MessagesFixture.aliceChat), "before": .number(Double(before))])))
+    XCTAssertTrue(next["messages"].array?.last?["text"].string?.hasPrefix("plan \(29 - messages.count) ") == true)
+  }
+
+  func testOneMessageTooLongForTheRoomComesCutShort() async throws {
+    fill(1, bytes: 1_900)
+    let output = try json(await tools(room: 400).execute(name: "get_messages", arguments: .object(["chat_id": .string(MessagesFixture.aliceChat)])))
+    XCTAssertEqual(output["messages"].array?.count, 1)
+    XCTAssertTrue(output["messages"].array?.first?["text"].string?.hasPrefix("plan 0 ") == true)
+    XCTAssertEqual(output["truncated"], .bool(true))
+  }
+
+  func testSearchKeepsMatchesBeforeTheirSurroundings() async throws {
+    fill(12, bytes: 300)
+    let search = CodexValue.object(["query": .string("plan"), "limit": .number(5)])
+    let whole = try json(await tools(room: 20_000).execute(name: "search_messages", arguments: search))
+    XCTAssertNil(whole["truncated"].bool)
+    XCTAssertTrue(whole["results"].array?.contains { $0["context_before"].array?.isEmpty == false } == true)
+    let result = await tools(room: 1_200).execute(name: "search_messages", arguments: search)
+    XCTAssertLessThanOrEqual(ContextEstimate.tokens(result.text), 1_200)
+    let fitted = try json(result)
+    XCTAssertEqual(fitted["results"].array?.count, 5, "Every match")
+    XCTAssertTrue(fitted["results"].array?.allSatisfy { $0["context_before"].array?.isEmpty == true } == true)
+    XCTAssertEqual(fitted["truncated"], .bool(true))
+  }
+
+  func testAConversationListThatDoesNotFitDropsTheLast() async throws {
+    let whole = try json(await tools(room: 20_000).execute(name: "list_conversations", arguments: .object([:])))
+    XCTAssertNil(whole["truncated"].bool)
+    let result = await tools(room: 260).execute(name: "list_conversations", arguments: .object([:]))
+    XCTAssertLessThanOrEqual(ContextEstimate.tokens(result.text), 260)
+    let fitted = try json(result)
+    let kept = try XCTUnwrap(fitted["conversations"].array)
+    XCTAssertEqual(kept, Array(try XCTUnwrap(whole["conversations"].array).prefix(kept.count)))
+    XCTAssertLessThan(kept.count, 3)
+    XCTAssertEqual(fitted["truncated"], .bool(true))
+  }
+
+  /// A large group's participants alone are longer than the smallest room: an allowed read still
+  /// returns the newest message.
+  func testALargeGroupLeavesRoomForItsMessages() async throws {
+    let date = AppleMessageDate.nanoseconds(MessagesFixture.start.addingTimeInterval(2_000))
+    MessagesFixture.execute("INSERT INTO chat (ROWID, guid, chat_identifier, style) VALUES (900, 'any;+;big', 'big', 43);"
+      + (0..<40).map { "INSERT INTO handle (ROWID, id) VALUES (\(900 + $0), '+1555999\(1_000 + $0)');"
+        + "INSERT INTO chat_handle_join VALUES (900, \(900 + $0));" }.joined()
+      + "INSERT INTO message (ROWID, guid, text, handle_id, date, is_from_me) VALUES (900, 'g900', '集合\(String(repeating: "場所", count: 150))', 900, \(date), 0);"
+      + "INSERT INTO chat_message_join VALUES (900, 900, \(date));", at: database.url)
+    let smallest = ToolStepBudget.smallestResult
+    let calls: [(String, [String: CodexValue])] = [("get_messages", ["chat_id": .string("any;+;big")]),
+      ("search_messages", ["query": .string("集合")]), ("list_conversations", [:])]
+    for (name, arguments) in calls {
+      let gate = RecordingMessagesGate(allowedChats: ["any;+;big"])
+      let result = await tools(room: smallest, gate: gate).execute(name: name, arguments: .object(arguments))
+      XCTAssertTrue(result.success, "\(name): \(result.text)")
+      XCTAssertLessThanOrEqual(ContextEstimate.tokens(result.text), smallest, name)
+      let output = try json(result), marks = await gate.messageTextMarks
+      XCTAssertEqual(output["truncated"], .bool(true), name)
+      XCTAssertEqual(marks, name == "list_conversations" ? 0 : 1, name)
+      if name != "list_conversations" { XCTAssertTrue(result.text.contains("集合"), result.text) }
+    }
+  }
+
+  func testNoRoomAnswersWithoutAskingOrMarkingTheChat() async {
+    let gate = RecordingMessagesGate()
+    let tools = tools(room: ToolStepBudget.smallestResult - 1, gate: gate)
+    for (name, arguments) in [("get_messages", ["chat_id": CodexValue.string(MessagesFixture.aliceChat)]),
+                              ("search_messages", ["query": .string("Luna")]), ("list_conversations", [:]),
+                              ("search_contacts", ["query": .string("Alice")])] {
+      let result = await tools.execute(name: name, arguments: .object(arguments))
+      XCTAssertFalse(result.success, name)
+      XCTAssertFalse(result.terminal, name)
+      XCTAssertEqual(result.text, MessagesTools.noRoom, name)
+    }
+    let asked = await gate.reads.count + gate.searches.count, marks = await gate.messageTextMarks
+    XCTAssertEqual(asked, 0, "Nobody is asked about a read that can't be returned")
+    XCTAssertEqual(marks, 0)
+  }
+
   private func gated(_ gate: RecordingMessagesGate) -> MessagesTools {
     var tools = tools()
     tools.gate = gate
@@ -1556,5 +1661,19 @@ extension MessagesToolsTests {
     _ = try json(await self.read(MessagesFixture.aliceChat, with: gated(read)))
     let readMarks = await read.messageTextMarks
     XCTAssertEqual(readMarks, 1)
+  }
+}
+
+extension MessagesFixture {
+  /// Adds `count` messages of `bytes` to Alice's chat, after the fixture's, with IDs from 100.
+  static func fillAliceChat(_ count: Int, bytes: Int, at url: URL) {
+    for index in 0..<count {
+      let date = AppleMessageDate.nanoseconds(start.addingTimeInterval(1_000 + Double(index)))
+      execute("""
+        INSERT INTO message (ROWID, guid, text, handle_id, date, is_from_me)
+          VALUES (\(100 + index), 'g\(100 + index)', 'plan \(index) \(String(repeating: "x", count: bytes))', 1, \(date), 0);
+        INSERT INTO chat_message_join VALUES (1, \(100 + index), \(date));
+        """, at: url)
+    }
   }
 }

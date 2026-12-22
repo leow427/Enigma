@@ -145,6 +145,7 @@ extension EnigmaLog {
     case .noModelInstalled: "noModelInstalled"
     case .invalidModelFile: "invalidModelFile"
     case .unknownInstalledModel: "unknownInstalledModel"
+    case .unreadableLibrary: "unreadableLibrary"
     case .bridgeFailure: "localModelFailure"
     }
   }

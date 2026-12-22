@@ -412,9 +412,8 @@ final class LocalVisionTests: XCTestCase {
     do { _ = try await failed.download(descriptor, runtime: package.runtime) { _ in }; XCTFail("Expected rollback") }
     catch { }
     XCTAssertEqual(store.installedModel(), installed)
-    let kept = [package.descriptor.model, package.descriptor.projector].map(Self.partial)
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(),
-                   Set(before + kept).sorted(), "Whole files stay for another try")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(), before,
+                   "The installed files were copied, so there is nothing to keep for another try")
     let upgraded = try await catalog.download(descriptor, runtime: package.runtime) { _ in }
     XCTAssertEqual(store.installedModel(), upgraded)
     XCTAssertNotEqual(upgraded.fileURL, installed.fileURL)
@@ -574,11 +573,11 @@ final class LocalVisionTests: XCTestCase {
     // Damaged, so it starts over, which must not let go of the lock.
     let name = directory.appending(path: Self.partial(artifact))
     try Data(repeating: 0, count: Int(artifact.expectedByteCount)).write(to: name)
-    let first = PartialDownload(artifact, in: directory, staging: staging)
+    let first = PartialDownload(artifact, in: directory, staging: staging, destination: staging.appending(path: "model.gguf"))
     try await first.download(part: "model", session: session, policy: .immediate) { _ in }
     XCTAssertEqual(try Data(contentsOf: name), VisionDownloadProtocol.data(for: artifact.url))
     XCTAssertNil(FileLock(name, creating: true), "Still the first one's")
-    let second = PartialDownload(artifact, in: directory, staging: staging)
+    let second = PartialDownload(artifact, in: directory, staging: staging, destination: staging.appending(path: "model.gguf"))
     try await second.download(part: "model", session: session, policy: .immediate) { _ in }
     second.finish(keeps: false)
     XCTAssertTrue(FileManager.default.fileExists(atPath: name.path), "Only the first one's owner removes it")
@@ -623,12 +622,93 @@ final class LocalVisionTests: XCTestCase {
     let session = downloadSession()
     defer { session.invalidateAndCancel() }
     var hardware = Self.fixtureMac
-    hardware.availableDiskBytes = descriptor.downloadByteCount * 2 - kept + 2 * LocalHardwareProfile.gib
+    hardware.availableDiskBytes = descriptor.downloadByteCount - kept + 2 * LocalHardwareProfile.gib
     XCTAssertEqual(LocalModelSelector.assess(descriptor, hardware: hardware).fit, .disk)
     let catalog = LocalModelCatalog(installationStore: store, session: session, detectHardware: { [hardware] _ in hardware },
       availableDisk: { _ in 100 * LocalHardwareProfile.gib }, transferPolicy: .immediate)
     let installed = try await catalog.download(descriptor, runtime: package.runtime) { _ in }
     XCTAssertEqual(installed.id, descriptor.id)
+  }
+
+  /// Only the runtime changed, so only the runtime is downloaded, unless the installed copy is damaged.
+  func testAnUpdateDownloadsOnlyWhatChanged() async throws {
+    for damaged in [false, true] {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let package = try downloadFixture(in: directory)
+      let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
+      let descriptor = try catalogDescriptor(package.descriptor)
+      let session = downloadSession()
+      defer { session.invalidateAndCancel() }
+      let catalog = LocalModelCatalog(installationStore: store, session: session, detectHardware: { _ in Self.fixtureMac },
+        availableDisk: { _ in 100 * LocalHardwareProfile.gib }, transferPolicy: .immediate)
+      let first = try await catalog.download(descriptor, runtime: package.runtime) { _ in }
+      let artifacts = [package.descriptor.model, package.descriptor.projector]
+      XCTAssertEqual(store.bytesOnHand(for: [descriptor])[descriptor.id], artifacts.reduce(0) { $0 + $1.expectedByteCount })
+      if damaged { try Data(repeating: 9, count: Int(package.descriptor.model.expectedByteCount)).write(to: first.fileURL) }
+      for artifact in artifacts { VisionDownloadProtocol.fail(artifact.url, with: nil) }
+
+      let totals = Mutex<Set<Int64>>([])
+      let updated = try await catalog.download(descriptor, runtime: package.runtime) { update in
+        if update.phase == .downloading { totals.withLock { _ = $0.insert(update.expectedByteCount) } }
+      }
+      XCTAssertEqual(artifacts.map { VisionDownloadProtocol.requestCount(for: $0.url) }, [damaged ? 1 : 0, 0])
+      let fetched = package.runtime.archive.expectedByteCount + (damaged ? package.descriptor.model.expectedByteCount : 0)
+      XCTAssertEqual(totals.withLock { $0 }, [fetched], "The progress counts only what is downloaded")
+      XCTAssertEqual(store.installedModels(), [updated])
+      XCTAssertEqual(try Data(contentsOf: updated.fileURL), VisionDownloadProtocol.data(for: package.descriptor.model.url))
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).count, 4,
+                     "One model, projector, runtime and list")
+    }
+  }
+
+  /// File tools are unpacked away from the folder in use, so a failed install leaves the old build.
+  func testFileToolsArePutInPlaceOnlyWhenWhole() async throws {
+    for runnable in [false, true] {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let package = try downloadFixture(in: directory, runnable: runnable)
+      let session = downloadSession()
+      defer { session.invalidateAndCancel() }
+      let root = directory.appending(path: "support"), tools = root.appending(path: "File Tools")
+      let older = tools.appending(path: "llama-b1/llama-server")
+      try FileManager.default.createDirectory(at: older.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("older".utf8).write(to: older)
+      do {
+        try await LocalFileRuntimeSetup.install(in: tools, runtime: package.runtime, session: session) { _ in }
+        XCTAssertTrue(runnable)
+      } catch { XCTAssertFalse(runnable, "\(error)") }
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tools.path),
+                     [runnable ? LocalVisionRuntime.directoryName : "llama-b1"])
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["File Tools"], "No staging is left")
+    }
+  }
+
+  func testNothingIsDownloadedIntoAnUnreadableLibrary() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LocalModelInstallationStore(modelsDirectory: directory)
+    try Data("{".utf8).write(to: directory.appending(path: "installed-model.json"))
+    let engine = LlamaCPPModelEngine(installationStore: store)
+    let chat = await LocalChatViewModel(engine: engine,
+      sessionStore: ChatSessionStore(applicationSupportDirectory: directory.appending(path: "sessions")))
+    await chat.refreshInstalledModel()
+    let shown = await chat.modelFailure
+    XCTAssertEqual(shown, LocalInferenceError.unreadableLibrary.localizedDescription, "Not just an empty list")
+    let model = LocalModelManifest.bundled.models[0]
+    await chat.downloadModel(model)
+    while await chat.isManagingModels { try await Task.sleep(for: .milliseconds(5)) }
+    let failure = await chat.modelFailure, offers = await chat.needsNewModelList
+    XCTAssertEqual(failure, "Couldn't install \(model.displayName): \(LocalInferenceError.unreadableLibrary.localizedDescription)")
+    XCTAssertTrue(offers)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".") }, [])
+    await chat.startNewModelList()
+    for _ in 0..<200 where !FileManager.default.fileExists(atPath: directory.appending(path: "installed-model.unreadable.json").path) {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let after = await chat.modelFailure
+    XCTAssertNil(after)
+    XCTAssertNoThrow(try store.checkLibrary())
   }
 
   func testARuntimeThatIgnoresBeingStoppedIsKilled() async throws {

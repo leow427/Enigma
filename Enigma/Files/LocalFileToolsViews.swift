@@ -4,17 +4,12 @@ import SwiftUI
 /// `LocalFileToolsInstallation`.
 struct LocalFileToolsRow: View {
   let model: LocalModel?
-  @StateObject private var installation: LocalFileToolsInstallation
-
-  init(model: LocalModel?, installation: LocalFileToolsInstallation? = nil) {
-    self.model = model
-    _installation = StateObject(wrappedValue: installation ?? LocalFileToolsInstallation())
-  }
+  @ObservedObject var installation: LocalFileToolsInstallation = .shared
 
   var body: some View {
-    let ready = installation.isReady(for: model)
+    let checked = installation.isReady(for: model), ready = checked == true
     EnigmaRow("Local file tools",
-              subtitle: ready ? LocalFileToolsInstallation.readyText : LocalFileToolsInstallation.installText) {
+              subtitle: checked != false ? LocalFileToolsInstallation.readyText : LocalFileToolsInstallation.installText) {
       VStack(alignment: .leading, spacing: 6) {
         if !ready && installation.isInstalling {
           EnigmaProgressBar(fraction: installation.progress, width: nil, label: "File tools download progress")
@@ -29,13 +24,13 @@ struct LocalFileToolsRow: View {
         Button("Cancel") { installation.cancel() }
           .enigmaButtonStyle(.text)
           .accessibilityLabel("Cancel file tools install")
-      } else {
+      } else if checked == false {
         Button("Install · 11 MB") { installation.start() }
           .enigmaButtonStyle(.secondary)
           .accessibilityLabel("Install Local File Tools (11 MB)")
       }
     }
-    .onDisappear { installation.cancel() }
+    .task(id: model) { await installation.check(model) }
   }
 }
 

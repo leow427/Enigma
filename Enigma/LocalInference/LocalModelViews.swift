@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 
 // Local model views shared by setup and Settings: a choice row, the install
@@ -38,12 +39,50 @@ struct LocalModelChoiceRow: View {
       }
       .padding(.top, 3)
     } trailing: {
-      Text(assessment.model.downloadByteCount, format: .byteCount(style: .file))
+      Text(assessment.downloadByteCount, format: .byteCount(style: .file))
         .font(EnigmaTypography.mono(11.5))
         .foregroundStyle(palette.textSecondary.color)
     }
     .accessibilityLabel(Self.accessibilityLabel(for: assessment, role: role))
-    .accessibilityHint("\(ByteCountFormatter.string(fromByteCount: assessment.model.downloadByteCount, countStyle: .file)) download")
+    .accessibilityHint("\(ByteCountFormatter.string(fromByteCount: assessment.downloadByteCount, countStyle: .file)) download")
+  }
+}
+
+/// Asks before gigabytes are downloaded over a phone's hotspot or in Low Data Mode.
+enum MeteredDownloadPrompt {
+  /// Whether macOS says this connection costs money or should carry less.
+  static func isMetered() async -> Bool {
+    for await path in NWPathMonitor() { return path.isExpensive || path.isConstrained }
+    return false
+  }
+
+  static func title(_ name: String) -> String {
+    "Download \(name) on this connection?"
+  }
+
+  static func message(bytes: Int64) -> String {
+    "The download is \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)). This Mac is using a hotspot or Low Data Mode, so it may cost you money or use up your data."
+  }
+
+  /// A runtime update is about 12 MB, not worth a question.
+  static let smallestAsked: Int64 = 100_000_000
+
+  @MainActor static func allows(_ name: String, bytes: Int64) async -> Bool {
+    guard bytes >= smallestAsked, await isMetered(), !Task.isCancelled else { return true }
+    // From the run loop, not this task, so a reply goes on while the question waits.
+    return await withCheckedContinuation { continuation in
+      RunLoop.main.perform(inModes: [.common]) {
+        MainActor.assumeIsolated {
+          let alert = NSAlert()
+          alert.messageText = title(name)
+          alert.informativeText = message(bytes: bytes)
+          alert.addButton(withTitle: "Download")
+          alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+          NSApp.activate()
+          continuation.resume(returning: alert.runModal() == .alertFirstButtonReturn)
+        }
+      }
+    }
   }
 }
 
@@ -84,8 +123,12 @@ struct LocalModelOperationView: View {
       case nil:
         if let failure = chat.modelFailure {
           EnigmaStatusLine(.problem, failure)
-        } else if case .failed(let message) = chat.state {
-          EnigmaStatusLine(.problem, message)
+          if chat.needsNewModelList {
+            Button("Start a new list") { chat.startNewModelList() }
+              .enigmaButtonStyle(.secondary)
+              .disabled(!chat.canChangeModels)
+              .enigmaTestMarker("Start a new list")
+          }
         } else if let notice = chat.benchmarkNotice { note(notice) }
       }
       if let benchmark = advisor.latestBenchmark(for: chat.installedModel), chat.modelOperation == nil {
@@ -165,7 +208,8 @@ struct LocalModelOnboardingView: View {
             }
             EnigmaHairline()
           }
-          if recommendations.roles.isEmpty {
+          if let note = recommendations.needsDiskNote { EnigmaNote(note).padding(.top, 10) }
+          if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
             VStack(alignment: .leading, spacing: 4) {
               EnigmaStatusLine(.problem, "No suitable model found")
               Text("No supported text-and-image model fits this Mac’s memory or disk budget. Review Settings → On this Mac for the specific limits. Cloud is also available.")
@@ -204,7 +248,7 @@ struct LocalModelOnboardingView: View {
             }
           } label: {
             HStack(spacing: 10) {
-              Text(installed ? "Use Model" : "\(existing == nil ? "Download" : "Update") · \(ByteCountFormatter.string(fromByteCount: selected.model.downloadByteCount, countStyle: .file))")
+              Text(installed ? "Use Model" : "\(existing == nil ? "Download" : "Update") · \(ByteCountFormatter.string(fromByteCount: selected.downloadByteCount, countStyle: .file))")
               if installed { EnigmaKeycap("↵") }
             }
           }

@@ -240,12 +240,15 @@ struct CodexSubscriptionClient: ChatProvider {
               await CodexFileMode.handle(method: method, params: params, tools: fileTools)
             }
           } else if let toolbox {
+            let calls = CodexToolMode.Calls()
             try await transport.setFileHandler(threadID: id) { method, params in
-              if method == "item/tool/call", let name = params["tool"].string {
-                continuation.yield(.activity(.phase(toolbox.phase(for: name))))
+              let response = await calls.run {
+                if method == "item/tool/call", let name = params["tool"].string {
+                  continuation.yield(.activity(.phase(toolbox.phase(for: name))))
+                }
+                defer { continuation.yield(.activity(.phase(.thinking))) }
+                return await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
               }
-              defer { continuation.yield(.activity(.phase(.thinking))) }
-              let response = await CodexToolMode.handle(method: method, params: params, toolbox: toolbox, stop: toolStop)
               // A permission stop ends the notification loop below, which throws its error and
               // interrupts the turn, so the model doesn't continue.
               if toolStop.isStopped { await notifications.cancel() }

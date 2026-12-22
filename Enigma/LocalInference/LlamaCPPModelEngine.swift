@@ -18,6 +18,9 @@ actor LlamaCPPModelEngine: LocalModelEngine {
     self.contextSize = contextSize
   }
 
+  func checkLibrary() async throws { try installationStore.checkLibrary() }
+  func startNewLibrary() async throws { try installationStore.startNewLibrary() }
+
   func install(_ model: LocalModel) async throws {
     releaseEngine()
     _ = try installationStore.install(model)

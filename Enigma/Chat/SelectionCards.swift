@@ -52,8 +52,8 @@ struct SelectionRevisionCard: View {
           .enigmaTestMarker(editing ? "Done editing" : "Edit revised text")
         Button("Replace text") { editing = false; replace() }
           .enigmaButtonStyle(.compactPrimary)
-          .disabled(disabled || revision.text.isEmpty || revision.status == .sent || revision.status == .applying)
           .enigmaTestMarker("Replace text")
+          .disabled(disabled || revision.text.isEmpty || revision.status == .sent || revision.status == .applying)
         if revision.status == .applying { EnigmaStatusLine(.busy, "Replacing…") }
       }
     }

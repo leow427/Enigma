@@ -468,9 +468,10 @@ final class EnigmaCompactPanelTests: XCTestCase {
 
     // Once the selection's app is remembered, Replace text pastes the revision.
     fixture.selectionContext.remember(ConversationContext(sourceName: "Test editor", text: "send report now"), from: .current)
-    try await waitForUI("Replace text clear of the composer", in: host.view) {
-      testControlIsUncovered("Replace text", in: host.view)
+    try await waitForUI("Replace text on", in: host.view) {
+      (host.marker("Replace text") as? TestControlMarker.Marker)?.isEnabled == true
     }
+    try await waitForControlToSettle("Replace text", in: host.view)
     try await clickTestControl("Replace text", in: host.view)
     try await waitForUI("the paste", in: host.view) { fixture.pastes.texts == [revision] }
     XCTAssertEqual(fixture.pastes.automatic, [false], "Pasted by hand, so the window comes back after it")

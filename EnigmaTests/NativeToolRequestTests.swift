@@ -662,6 +662,20 @@ final class NativeToolRequestTests: XCTestCase {
 
   // MARK: Gates
 
+  func testMessagesReadsFitTheRoomLeft() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    MessagesFixture.fillAliceChat(60, bytes: 1_800, at: database.url)
+    let inference = NativeScriptedInference(steps: [
+      .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)","limit":60}"#), .text("Alice says hi.")])
+    let chat = makeChat(inference: inference, messagesDatabase: database)
+    await chat.refreshInstalledModel()
+    try await send("What did Alice say?", to: chat, answers: [.conversation])
+    let requests = await inference.requests
+    let result = try XCTUnwrap(requests.last?.messages.last { $0.role == "tool" }?.content)
+    XCTAssertTrue(result.contains(#""truncated":true"#), String(result.prefix(200)))
+    XCTAssertLessThan(ContextEstimate.tokens(result), 4_096)
+  }
+
   func testWebSearchAfterEarlierMessagesTurnAsks() async throws {
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
     let search = NativeSearchProvider(results: Self.searchResults)
@@ -2081,6 +2095,28 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.last?.content, "hello\n\nNote: informal.")
   }
 
+  func testAFileTurnWithCodexSaysItLeftOutEarlierMessages() async throws {
+    let project = root.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let long = String(repeating: "word ", count: 40_000)
+    let old = ChatSession(title: "Long", messages: (0..<8).flatMap { _ in
+      [ChatMessage(role: .user, content: long), ChatMessage(role: .assistant, content: long)]
+    })
+    let sessionStore = ChatSessionStore(applicationSupportDirectory: root)
+    try sessionStore.save([old])
+    let files = FileModeCoordinator(picker: NativeTestPicker(urls: [project]), journalDirectory: root.appendingPathComponent("Recovery"))
+    let chat = makeChat(sessionStore: sessionStore, files: files, fileCodex: CodexSubscriptionClient(transport: SilentCodexTransport()))
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: old.id)
+    await files.activate(from: .menu)
+    var notices: [String] = []
+    let token = chat.$contextNotice.compactMap(\.self).sink { notices.append($0) }
+    chat.submitFiles("What's in here?", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-5.6-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    token.cancel()
+    XCTAssertTrue(notices.contains { $0.contains("earlier messages were omitted") }, "\(notices)")
+  }
+
   /// V2-15: a File Mode turn that wrote nothing and changed nothing has no answer to show.
   func testAFileTurnWithNeitherTextNorChangesFails() async throws {
     let project = root.appendingPathComponent("Project")
@@ -2575,13 +2611,15 @@ final class NativeToolRequestTests: XCTestCase {
       [ChatMessage(role: .user, content: long), ChatMessage(role: .assistant, content: long)]
     })
     try sessionStore.save([old])
-    let inference = NativeScriptedInference(steps: [.text("Short answer.")])
+    // The first request asks for a summary, which comes back empty.
+    let inference = NativeScriptedInference(steps: [.text(""), .text("Short answer.")])
     let chat = makeChat(inference: inference, sessionStore: sessionStore)
     await chat.refreshInstalledModel()
     chat.selectSession(id: old.id)
     try await send("Latest question", to: chat)
     let requests = await inference.requests
-    let sent = try XCTUnwrap(requests.first?.messages)
+    XCTAssertTrue(requests.first?.messages.last?.content?.hasPrefix(ChatCompactor.instruction) == true)
+    let sent = try XCTUnwrap(requests.last?.messages)
     XCTAssertLessThan(sent.count, 14, "Older turns were dropped to fit")
     XCTAssertEqual(sent.last?.content, "Latest question")
     XCTAssertEqual(chat.messages.last?.content, "Short answer.")
