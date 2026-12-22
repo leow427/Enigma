@@ -1094,6 +1094,11 @@ final class LocalChatViewModel: ObservableObject {
     }
     // Earlier turns stay unexpanded, so compaction can keep their attached context apart (F35).
     let history = requestMessages + [requestMessage]
+    // Greedy, as the tool choice was evaluated, except for another answer to the same question.
+    let asksAgain = pendingResend.map { resend in
+      resend.edit.map { edit in resend.saved.messages.first { $0.id == edit.messageID }?.content == edit.text } ?? true
+    } ?? false
+    let temperature = asksAgain ? 0.7 : 0
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : route.modelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
     let responseID = UUID()
@@ -1141,7 +1146,7 @@ final class LocalChatViewModel: ObservableObject {
             summary: { chat.toolRuntimeSummary($0, model: model) }).prepared
           chat.show(prepared)
           // A local request is under way at the model's first text or tool call.
-          try await LocalToolAgent(inference: fileInference).runStreaming(messages: prepared.messages, model: model,
+          try await LocalToolAgent(inference: fileInference, temperature: temperature).runStreaming(messages: prepared.messages, model: model,
             toolbox: toolbox, onActivity: { event in
               await accept()
               await owner?.receiveActivity(event, requestID: active.id)
@@ -1825,7 +1830,8 @@ final class LocalChatViewModel: ObservableObject {
     let history = requestMessages + [current]
     let pixels = decision.sendsImage ? attachment?.originalImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
     if decision.sendsImage && pixels == nil { state = .failed(ScreenCaptureError.invalidImage.localizedDescription); return }
-    let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: model.id, userMessage: userMessage)
+    let localName = model.isLocal && installedModel?.id == model.id ? installedModel?.displayName : nil
+    let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: localName ?? model.id, userMessage: userMessage)
     state = .preparing
     contextNotice = nil
     screenRouteDecision = attachment == nil ? nil : decision
@@ -1903,7 +1909,7 @@ final class LocalChatViewModel: ObservableObject {
               guard owner.activeRequest?.id == active.id else { return }
               if searchResults == nil {
                 if let attachment, searchQuery == nil {
-                  owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: target.id)
+                  owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
                   owner.state = .refiningSearch
                   owner.receiveActivity(.phase(.refiningSearch), requestID: active.id)
                   let queryRequest = [ChatMessage(role: .user, content:
@@ -1951,7 +1957,7 @@ final class LocalChatViewModel: ObservableObject {
               localModel: localModel, activeID: active.id, cloudUploadAllowed: cloudUploadAllowed,
               temperature: searchEnabled ? 0.2 : 0.7)
             owner.show(prepared)
-            owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: target.id)
+            owner.activeRequest = ActiveRequest(id: active.id, route: route, modelDisplayName: localModel?.displayName ?? target.id)
             for try await fragment in output {
               try Task.checkCancellation()
               guard owner.activeRequest?.id == active.id else { return }

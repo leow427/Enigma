@@ -984,7 +984,8 @@ extension ClaudeCodeSubscriptionTests {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while kill(pid, 0) == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
     XCTAssertNotEqual(kill(pid, 0), 0, "Claude Code kept running after the restart")
-    let written = try String(contentsOf: inputLog, encoding: .utf8)
+    // The restart can stop the script before it opens the log, and then nothing was written either.
+    let written = (try? String(contentsOf: inputLog, encoding: .utf8)) ?? ""
     XCTAssertFalse(written.contains("req-call"), "The held-back call is never answered")
     XCTAssertFalse(written.contains("The request was restarted."))
     XCTAssertFalse(written.contains("control_response"))

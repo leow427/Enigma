@@ -1,4 +1,5 @@
 import Combine
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -367,7 +368,8 @@ final class NativeToolRequestTests: XCTestCase {
 
   /// F3: native turns say what they were, and regenerating a reply that didn't search offers no search.
   func testNativeTurnKindsAndARegenerateAddsNoSearch() async throws {
-    let inference = NativeScriptedInference(steps: [.text("Hello."), .text("Hello again."), .text("Edited."), .text("Nobody.")])
+    let inference = NativeScriptedInference(steps: [.text("Hello."), .text("Hello again."), .text("Edited."), .text("Again."),
+                                                     .text("Nobody.")])
     let chat = makeChat(inference: inference)
     await chat.refreshInstalledModel()
     try await send("Hi", to: chat)
@@ -390,8 +392,16 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.map(\.content), ["Hi there", "Edited."])
     requests = await inference.requests
     XCTAssertTrue(requests[2].tools.contains("web_search"), "An edit keeps automatic search")
+    // Sent again as it was, it asks for another answer.
+    chat.resend(fromUserMessage: try XCTUnwrap(chat.messages.first?.id), text: "Hi there", send: { prompt, _ in
+      chat.submitNative(prompt, route: Self.localRoute, plan: self.plan(prompt, chat: chat))
+    })
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.messages.map(\.content), ["Hi there", "Again."])
     try await send("/messages who texted me?", to: chat)
     XCTAssertEqual(chat.messages.dropLast().last?.turnKind, .messages)
+    XCTAssertEqual(inference.temperatures.withLock { $0 }, [0, 0.7, 0, 0.7, 0],
+                   "Greedy would repeat the reply being regenerated; an edit is a new question")
 
     let selected = makeChat(inference: NativeScriptedInference(steps: [.text("Noted."), .text("Sure.")]))
     await selected.refreshInstalledModel()
@@ -402,7 +412,7 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertNil(later.contexts, "The selection went with the first message")
     XCTAssertEqual(later.turnKind, .selection, "A turn with the selection's tools isn't a plain chat turn")
     requests = await inference.requests
-    XCTAssertEqual(requests.count, 4)
+    XCTAssertEqual(requests.count, 5)
   }
 
   func testFlaggedCloudTurnUsesToolStream() async throws {
@@ -2469,6 +2479,7 @@ actor NativeScriptedInference: LocalToolInference {
   private var steps: [Step]
   private(set) var requests: [Request] = []
   private(set) var requiredTools: [String?] = []
+  nonisolated let temperatures = Mutex<[Double]>([])
   private(set) var completeCalls = 0
   private(set) var unloads = 0
   private(set) var warms: [Request] = []
@@ -2500,6 +2511,12 @@ actor NativeScriptedInference: LocalToolInference {
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
     completeCalls += 1
     return try next(messages: messages, tools: tools, requiredTool: nil)
+  }
+
+  nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
+                               requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    temperatures.withLock { $0.append(temperature) }
+    return streamTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool)
   }
 
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,

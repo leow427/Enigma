@@ -77,6 +77,8 @@ extension AgentToolResult {
 struct LocalToolAgent: Sendable {
   let inference: any LocalToolInference
   var maximumSteps = 12
+  /// For `runStreaming`. Zero is greedy: the same question always gets the same answer.
+  var temperature = 0.0
 
   static let localInstructions = """
   Make exactly ONE tool call per response, then wait for its result. When you have enough information, answer without calling a tool.
@@ -214,7 +216,8 @@ extension LocalToolAgent {
       let text = CloudToolLoop.StepText(afterEarlierText: emittedText)
       var finished: AgentInferenceMessage?
       for try await event in inference.streamTools(messages: history, tools: offersTools ? toolbox.definitions : [], model: model,
-                                                   requiredTool: step == 0 ? toolbox.offeredRequiredTool : nil) {
+                                                   requiredTool: step == 0 ? toolbox.offeredRequiredTool : nil,
+                                                   temperature: temperature) {
         switch event {
         case .text(let delta):
           let started = text.started
