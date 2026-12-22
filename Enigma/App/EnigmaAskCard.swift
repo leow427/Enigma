@@ -278,7 +278,7 @@ private struct EnigmaAskBox: View {
   @State private var isCut = false
   @Environment(\.enigmaPalette) private var palette
 
-  private static let height: CGFloat = 128
+  nonisolated private static let height: CGFloat = 128
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
