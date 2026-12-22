@@ -137,8 +137,9 @@ so "what were we just talking about?" is answered from the chat, not your
 Messages. Typing `/messages` still works: the model is told you
 asked for Messages, and in Auto the request stays on the local model, as above.
 
-Listing chats and looking up contacts are free: names, participants and times,
-never message text. A chat's last-message preview appears in the list only
+Listing chats and looking up contacts don't ask: names, participants and times,
+never message text. The names and numbers they return do count for the lookup
+cards below. A chat's last-message preview appears in the list only
 once that chat is allowed for where the reply goes. Message text is read only
 after you answer a card.
 
@@ -148,18 +149,19 @@ The reply pauses on a card in the chat, in the style of the send card:
 
 | Before | Card | Remembered |
 | --- | --- | --- |
-| Reading a chat (`get_messages`) | **Allow reading your chat with ‹name›?** | Per chat and destination |
+| Reading a chat (`get_messages`) | **Allow reading your chat with ‹name›?** *With Alice, Bob, Carol, Dan, Eve and 3 others.* (anyone in a group can change its name) | Per chat and destination |
 | Searching all chats (`search_messages`) | **Search all your messages for “‹query›”?** | Per destination |
-| A web search, places lookup or weather check once message text is in the chat | **Search the web for “‹query›”?** *This chat includes text from your messages. It will be sent to search sites.* (Brave, while a Brave key is saved); **Find ‹what› near you?** or **Find ‹what› in ‹area›?** (Apple Maps); **Check the weather for ‹place›?** or **Check the weather for your area?** (Open-Meteo) | Once per kind (web search, places, weather), for every destination |
-| ChatGPT's or Claude Code's own web search once message text is in the chat, or on a typed `/messages` turn | **Let ‹provider› search the web in this chat?** *This chat includes text from your messages. ‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma can't check each one.* | Per provider |
+| A web search, places lookup or weather check once message text, or names or numbers from Messages or Contacts, are in the chat | **Search the web for “‹query›”?** *This chat includes text from your messages. It will be sent to search sites.* (Brave, while a Brave key is saved); **Find ‹what› near you?** or **Find ‹what› in ‹area›?** (Apple Maps); **Check the weather for ‹place›?** or **Check the weather for your area?** (Open-Meteo) | Once per kind (web search, places, weather), for every destination |
+| ChatGPT's or Claude Code's own web search once message text, or names or numbers, are in the chat, or on a typed `/messages` turn | **Let ‹provider› search the web in this chat?** *This chat includes text from your messages. ‹provider›'s web search runs its own queries on ‹company›'s servers, and Enigma can't check each one.* | Per provider |
 
 For the first two, the detail line names where the text goes: **It stays on
 this Mac.** on a local route, or **It will be sent to OpenAI** (the OpenAI API
 and ChatGPT via Codex), **Anthropic** (the Anthropic API and Claude Code) or
 **Google** (Gemini). The answers are:
 
-- **Don't allow** (Escape): the tool tells the model "The user declined." and it
-  carries on without the data. Stop or a new chat while a card is open counts
+- **Don't allow** (Escape): the tool tells the model you declined, and it carries
+  on without the data. The same question isn't asked again in that reply; your
+  next message can ask it again. Stop or a new chat while a card is open counts
   as Don't allow; other chats can't be opened while a card waits.
 - **For this conversation:** kept in memory for this chat, never saved. It
   lasts until you delete the chat or quit Enigma, including when you go back
@@ -168,9 +170,23 @@ and ChatGPT via Codex), **Anthropic** (the Anthropic API and Claude Code) or
   and listed under **Settings → Approvals**, one row
   per grant with a **Remove** button.
 
+A line on the card says what **For this conversation** and **Always** cover. A
+card answers only its own question, and for the first half second it takes only
+**Don't allow** (or **Don't Send**), so a double-click can't allow the next one.
+
 A card shows a query on one line, with hidden characters shown as `�`, and the
 web search sends exactly what the card showed. Only your click answers a card:
 nothing a model, a web page, a message or a file says can grant access.
+
+#### Names and numbers in a chat
+
+Once a listing, a contact lookup, a sent message or a "which Sam?" answer has put names or
+numbers in a chat, Enigma marks it, saves the mark, and asks before each kind of
+web search, places lookup or weather check, as it does after message text. The
+card says *This chat includes names or numbers of people you know.* The web search
+ChatGPT and Claude run on their own servers asks too, from the next message on: a
+listing partway through a reply doesn't restart it. Nothing else changes, and the
+chat can still go to any model.
 
 #### Message text in a chat
 

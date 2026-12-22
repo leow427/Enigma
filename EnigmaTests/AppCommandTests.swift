@@ -289,6 +289,14 @@ final class AppCommandTests: XCTestCase {
     NotificationCenter.default.post(name: .newChatRequested, object: nil)
     await fulfillment(of: [staysAfterReturn], timeout: 0.3)
     XCTAssertEqual(tour.stop, .newChat)
+    // A Return the send card opened too recently to count leaves the step waiting for the next one.
+    tour.go(.messages)
+    while let kind = tour.currentStep?.kind, kind != .approve { tour.stepFinished() }
+    try await Task.sleep(for: .milliseconds(300))
+    guard case .approveSend = tour.advance() else { return XCTFail("Return at the approval step approves the card") }
+    XCTAssertEqual(tour.beat, .playing)
+    tour.approvalIgnored()
+    XCTAssertEqual(tour.beat, .ready)
   }
 
   /// At the permissions stop the window shrinks to its card at the screen's

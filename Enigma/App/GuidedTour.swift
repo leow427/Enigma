@@ -193,6 +193,11 @@ final class GuidedTour: ObservableObject {
     }
   }
 
+  /// Return came too soon after the send card opened to count, so the step waits for another.
+  func approvalIgnored() {
+    if beat == .playing, currentStep?.kind == .approve { beat = .ready }
+  }
+
   /// The step played out: the next one starts, or the stop is done.
   func stepFinished() {
     guard let stop, beat != .finished else { return }

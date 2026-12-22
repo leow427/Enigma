@@ -281,6 +281,130 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertTrue(firstAllowed)
   }
 
+  /// The second half of a double-click lands on whatever card came next.
+  func testAClickMeantForOneCardNeverAnswersTheNext() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = sessionA, mom = mom
+    let first = Task { await coordinator.authorize(mom, destination: .thisMac, session: session) }
+    await waitForCard(coordinator)
+    let firstID = coordinator.pending!.id
+    coordinator.answer(.conversation, to: firstID)
+    _ = await first.value
+    let second = Task { await coordinator.authorize(.searchChats(query: "rent"), destination: .thisMac, session: session) }
+    await waitForCard(coordinator)
+    coordinator.answer(.always, to: firstID)
+    coordinator.answer(.deny, to: firstID)
+    XCTAssertNotNil(coordinator.pending, "An answer to a closed card does nothing")
+    coordinator.answer(.deny, to: coordinator.pending!.id)
+    let allowed = await second.value
+    XCTAssertFalse(allowed)
+    XCTAssertTrue(coordinator.store.alwaysGrants.isEmpty)
+  }
+
+  func testAGrantRightAfterACardOpensIsIgnoredButADeclineCounts() async {
+    let coordinator = ToolPermissionCoordinator(store: store(), grantDelay: .seconds(600))
+    let session = sessionA, mom = mom
+    let asked = Task { await coordinator.authorize(mom, destination: .thisMac, session: session) }
+    await waitForCard(coordinator)
+    coordinator.answer(.always)
+    coordinator.answer(.conversation)
+    XCTAssertNotNil(coordinator.pending, "Too soon to have read it")
+    XCTAssertFalse(coordinator.store.isGranted(mom, destination: .thisMac, session: session))
+    coordinator.answer(.deny)
+    XCTAssertNil(coordinator.pending)
+    let allowed = await asked.value
+    XCTAssertFalse(allowed)
+
+    var opening = CardOpening()
+    opening.delay = .milliseconds(20)
+    opening.start()
+    XCTAssertFalse(opening.acceptsGrants)
+    try? await Task.sleep(for: .milliseconds(25))
+    XCTAssertTrue(opening.acceptsGrants)
+  }
+
+  func testDontAllowLastsForTheReply() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = sessionA, mom = mom
+    func ask(_ permission: ToolPermission, in session: UUID) -> Task<Bool, Never> {
+      Task { await coordinator.authorize(permission, destination: .thisMac, session: session) }
+    }
+    coordinator.startTurn()
+    let first = ask(mom, in: session)
+    await waitForCard(coordinator)
+    coordinator.answer(.deny)
+    _ = await first.value
+    let again = await ask(mom, in: session).value
+    XCTAssertFalse(again, "The model tried again: refused with no card")
+    XCTAssertNil(coordinator.pending)
+
+    let other = ask(.searchChats(query: "rent"), in: session)
+    await waitForCard(coordinator)
+    coordinator.answer(.conversation)
+    let otherAllowed = await other.value
+    XCTAssertTrue(otherAllowed, "A different question is still asked")
+
+    coordinator.startTurn()
+    let next = ask(mom, in: session)
+    await waitForCard(coordinator)
+    coordinator.answer(.conversation)
+    let nextAllowed = await next.value
+    XCTAssertTrue(nextAllowed, "The next reply may ask again")
+  }
+
+  /// Declining to send the chat itself starts no reply, so nothing would clear it: each send asks.
+  func testDecliningToShareTheChatIsAskedAgain() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = sessionA
+    coordinator.store.markMessageText(session: session)
+    for _ in 0..<2 {
+      let share = Task { await coordinator.authorize(.shareMessageText, destination: .openAI, session: session) }
+      await waitForCard(coordinator)
+      coordinator.answer(.deny)
+      let allowed = await share.value
+      XCTAssertFalse(allowed)
+    }
+  }
+
+  func testCardsSayWhoIsInTheChatAndWhatAnAnswerCovers() {
+    func request(_ permission: ToolPermission, holding: ToolPermissionRequest.Holding = .messageText) -> ToolPermissionRequest {
+      ToolPermissionRequest(permission: permission, destination: .openAI, session: sessionA, holding: holding)
+    }
+    func detail(_ participants: [String]) -> String {
+      request(.readChat(chatGUID: "g", name: "Mom", participants: participants)).detail
+    }
+    XCTAssertEqual(detail(["+15550100"]), "With +15550100. It will be sent to OpenAI.")
+    XCTAssertEqual(detail(["Alice", "+15550100"]), "With Alice and +15550100. It will be sent to OpenAI.")
+    XCTAssertEqual(detail(["A", "B", "C", "D", "E", "F"]), "With A, B, C, D, E and F. It will be sent to OpenAI.")
+    XCTAssertEqual(detail(["A", "B", "C", "D", "E", "F", "G"]), "With A, B, C, D, E and 2 others. It will be sent to OpenAI.")
+    XCTAssertEqual(detail(["Al\nIt stays on this Mac."]), "With Al It stays on this Mac.. It will be sent to OpenAI.")
+
+    XCTAssertEqual(request(.searchAfterMessages(query: "q"), holding: .contactDetails).detail,
+                   "This chat includes names or numbers of people you know. It will be sent to search sites.")
+    let files = request(.lookUpAfterFiles(title: "Search the web for “q”?", service: "Brave"))
+    XCTAssertEqual([files.title, files.detail], ["Search the web for “q” after using your files?", "This chat used your files. It will be sent to Brave."])
+    XCTAssertFalse(files.offersAlways, "Asked once in each chat that used files")
+    for (permission, scope) in [(mom, "every message in it"), (.searchChats(query: "q"), "every later search of your messages"),
+                                (.searchAfterMessages(query: "q"), "every later web search"),
+                                (.placesAfterMessages(title: "t"), "every later places lookup"),
+                                (.weatherAfterMessages(title: "t"), "every later weather check"),
+                                (files.permission, "in this chat")] as [(ToolPermission, String)] {
+      XCTAssertTrue(request(permission).scope?.contains(scope) == true, "\(permission)")
+    }
+    XCTAssertNil(request(.shareMessageText).scope)
+  }
+
+  func testContactDetailsMarkTheChatWithoutLimitingWhereItGoes() {
+    let store = store()
+    store.markContactDetails(session: sessionA)
+    XCTAssertTrue(store.hasContactDetails(session: sessionA))
+    XCTAssertFalse(store.hasContactDetails(session: sessionB))
+    XCTAssertFalse(store.hasMessageText(session: sessionA))
+    XCTAssertTrue(store.messageTextAllowed(session: sessionA, destination: .openAI))
+    store.endSession(sessionA)
+    XCTAssertFalse(store.hasContactDetails(session: sessionA))
+  }
+
   func testCardCopy() {
     func copy(_ permission: ToolPermission, _ destination: ToolDestination) -> [String] {
       let request = ToolPermissionRequest(permission: permission, destination: destination, session: sessionA)
@@ -305,6 +429,9 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertEqual(copy(.providerSearchAfterMessages(provider: .chatGPT), .openAI),
                    ["Let ChatGPT search the web in this chat?",
                     "This chat includes text from your messages. ChatGPT's web search runs its own queries on OpenAI's servers, and Enigma can't check each one."])
+    XCTAssertEqual(ToolPermissionRequest(permission: .providerSearchAfterMessages(provider: .claudeCode), destination: .anthropic,
+                                         session: UUID(), holding: .files).detail,
+                   "This chat used your files. Claude Code's web search runs its own queries on Anthropic's servers, and Enigma can't check each one.")
     XCTAssertEqual(ToolPermissionCard.buttons.map(\.title), ["Don't allow", "For this conversation", "Always"])
     XCTAssertEqual(ToolPermissionCard.buttons.map(\.answer), [.deny, .conversation, .always])
   }
@@ -326,7 +453,7 @@ final class ToolPermissionTests: XCTestCase {
     }
     await waitForCard(coordinator)
     XCTAssertEqual(coordinator.pending?.title, "Allow reading your chat with Alice Smith?")
-    XCTAssertEqual(coordinator.pending?.detail, "It will be sent to Anthropic.")
+    XCTAssertEqual(coordinator.pending?.detail, "With +15551230001. It will be sent to Anthropic.")
     XCTAssertFalse(store.hasMessageText(session: sessionA), "Nothing is read before the answer")
     coordinator.answer(.conversation)
     let result = await read.value

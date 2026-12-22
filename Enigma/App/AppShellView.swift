@@ -171,10 +171,12 @@ struct AppShellView: View {
         }
       }
       if let approval = messages.pendingSend {
-        MessagesSendApprovalCard(approval: approval) { messages.answer($0) }
+        MessagesSendApprovalCard(approval: approval) { messages.answer($0, to: approval.id) }
+          .id(approval.id)
       }
       if let request = toolPermissions.pending {
-        ToolPermissionCard(request: request) { toolPermissions.answer($0) }
+        ToolPermissionCard(request: request) { toolPermissions.answer($0, to: request.id) }
+          .id(request.id)
       }
       if let issue = messages.issue {
         MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
@@ -558,7 +560,7 @@ struct AppShellView: View {
       localChat.cancelTourReply()
       if stop != nil { shell.isComposerFocused = true }
       // Leaving the tour's text unapproved doesn't send it.
-      if messages.pendingSend != nil { messages.answer(false) }
+      if messages.pendingSend != nil { messages.decline() }
     }
     // A command's own shortcut starts it in the composer, as its example does.
     .onReceive(NotificationCenter.default.publisher(for: .commandShortcutPressed)) { notification in
@@ -1042,7 +1044,7 @@ struct AppShellView: View {
       }
       Task { await localChat.applySelectionRevision(messageID: id) }
     case .approveSend:
-      messages.answer(true)
+      if let approval = messages.pendingSend, !messages.answer(true, to: approval.id) { GuidedTour.shared.approvalIgnored() }
     }
   }
 
