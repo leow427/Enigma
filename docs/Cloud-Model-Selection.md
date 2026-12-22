@@ -158,16 +158,17 @@ already running keeps its model.
 - **Preferred model**: the provider's listed models. A model ID you typed that
   isn't listed appears as **Manual · *id***. Before a list loads, the row
   explains how to refresh or enter an ID.
-- **Manual model ID**: type any model ID. The status line below it says whether
+- **Manual model ID**: type any model ID, then press Return or leave the field.
+  An empty field goes back to the default. The status line below it says whether
   it is compatible (see below).
-- **Thinking capacity** (ChatGPT only, default **High**) or **Effort** (Claude
-  only, default **Model Default**). `/think` raises these for one request; see
+- **Thinking capacity** (ChatGPT only; the levels the model offers) or **Effort**
+  (Claude only), both **Model Default** until you choose. `/think` raises these for one request; see
   [Slash-Commands.md](Slash-Commands.md).
 - **Model list**: **Refresh Models** fetches the provider's list again.
 
 Under **API keys**, each of **OpenAI API**, **Anthropic API** and **Gemini API**
-has a secure field, **Save to Keychain** (or Return), **Remove** and **Test
-connection**. A stored key reads **API key stored in Keychain**. A successful
+has a secure field, **Save to Keychain** (or Return), **Remove** (which asks
+first) and **Test connection**. A stored key reads **API key stored in Keychain**. A successful
 test reads **API reachable · Compatible chat models: *N*** with the note
 **Model-list check only. Sending and billing were not tested.** OpenAI API usage
 is billed separately; a ChatGPT plan doesn't include it.

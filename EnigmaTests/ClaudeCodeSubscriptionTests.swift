@@ -438,6 +438,8 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     await settings.discoverModels(forceRefresh: true)
     XCTAssertEqual(settings.models.map(\.id), ["sonnet", "opus", "fable", "haiku"])
     XCTAssertEqual(settings.selectedModelCompatibility, .compatible)
+    XCTAssertEqual(settings.modelName("opus"), "Opus (latest)")
+    XCTAssertEqual(settings.modelName("unlisted"), "unlisted")
 
     settings.claudeCodeEffort = .max
     XCTAssertEqual(preferences.preferredClaudeCodeEffort(), .max)
@@ -547,6 +549,34 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     XCTAssertEqual(settings.claudeCodeAccount?.email, "person@example.com")
     XCTAssertEqual(settings.preferredProvider, .claudeCode)
     XCTAssertEqual(settings.models.map(\.id), ["sonnet", "opus", "fable", "haiku"])
+  }
+
+  @MainActor
+  func testSigningInWithConsoleBillingSaysSoInsteadOfWaiting() async throws {
+    let root = try temporaryDirectory()
+    let marker = root.appending(path: "signed-in")
+    let claudeCode = try client(root: root, script: """
+      #!/bin/sh
+      if [ -e '\(marker.path)' ]; then
+        /usr/bin/printf '%s\\n' '{"loggedIn":true,"authMethod":"api_key"}'
+      else
+        /usr/bin/printf '%s\\n' '{"loggedIn":false}'
+        : > '\(marker.path)'
+      fi
+      """)
+    let credentials = ClaudeCodeTestCredentials()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
+                                 cacheDirectory: root.appending(path: "cache"), claudeCode: claudeCode),
+      preferences: CloudPreferencesStore(defaults: try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeBilling-\(UUID())"))),
+      codexAvailable: { false }, claudeCode: claudeCode, claudeCodeSignInPollInterval: .milliseconds(20))
+    settings.signInToClaudeCode { _ in true }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while settings.isWaitingForClaudeCodeSignIn, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(settings.isWaitingForClaudeCodeSignIn)
+    XCTAssertEqual(settings.claudeCodeError, ClaudeCodeError.notSubscription.localizedDescription)
+    XCTAssertFalse(settings.hasCloudAccess(for: .claudeCode))
   }
 
   @MainActor
@@ -676,6 +706,89 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     XCTAssertEqual(defaults.dictionaryRepresentation().keys.filter { $0.contains("claudeCodePath") }.count, 1)
     XCTAssertEqual(ClaudeCodeRuntime.executableURL(environment: [:], home: root.appending(path: "home").path,
                                                    loginShellPath: nil, chosenPath: program.path), program)
+  }
+
+  @MainActor
+  func testChoosingAFileThatIsNotClaudeCodeKeepsTheLastChoice() async throws {
+    let root = try temporaryDirectory()
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeChoose-\(UUID())"))
+    let preferences = CloudPreferencesStore(defaults: defaults)
+    let suite = SendableDefaults(defaults)
+    let claudeCode = ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: {
+      CloudPreferencesStore(defaults: suite.value).chosenClaudeCodePath().map { URL(fileURLWithPath: $0) }
+    }))
+    let credentials = ClaudeCodeTestCredentials()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
+                                 cacheDirectory: root.appending(path: "cache"), claudeCode: claudeCode),
+      preferences: preferences, codexAvailable: { false }, claudeCode: claudeCode)
+    func program(_ name: String, printing output: String) throws -> URL {
+      let url = root.appending(path: name)
+      try Data("#!/bin/sh\n/usr/bin/printf '%s\\n' '\(output)'\n".utf8).write(to: url)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+      return url
+    }
+    var accepted = await settings.chooseClaudeCode(at: try program("wrong", printing: "hello"))
+    XCTAssertFalse(accepted)
+    XCTAssertNil(preferences.chosenClaudeCodePath())
+    XCTAssertFalse(settings.isClaudeCodeAvailable, "Install and Choose come back")
+    let right = try program("right", printing: #"{"loggedIn":true,"authMethod":"claude.ai","email":"person@example.com"}"#)
+    accepted = await settings.chooseClaudeCode(at: right)
+    XCTAssertTrue(accepted)
+    accepted = await settings.chooseClaudeCode(at: try program("other", printing: "hello"))
+    XCTAssertFalse(accepted)
+    XCTAssertEqual(preferences.chosenClaudeCodePath(), right.path)
+    XCTAssertTrue(settings.claudeCodeError?.contains("other didn't answer") == true)
+    XCTAssertTrue(settings.hasCloudAccess(for: .claudeCode))
+    // Signed in with Console billing: still Claude Code, and definitely not a plan.
+    accepted = await settings.chooseClaudeCode(at: try program("billing", printing: #"{"loggedIn":true,"authMethod":"api_key"}"#))
+    XCTAssertTrue(accepted)
+    XCTAssertFalse(settings.hasCloudAccess(for: .claudeCode))
+  }
+
+  func testPromptFilesLeftByACrashGoAtLaunchAndTheRestAtQuit() throws {
+    let runtime = ClaudeCodeRuntime(directory: try temporaryDirectory())
+    let folder = runtime.directory.appending(path: "prompts")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let launch = Date()
+    for (name, age) in [("left.txt", -60.0), ("running.txt", 60)] {
+      let file = folder.appending(path: name)
+      try Data("prompt".utf8).write(to: file)
+      try FileManager.default.setAttributes([.modificationDate: launch.addingTimeInterval(age)], ofItemAtPath: file.path)
+    }
+    runtime.removePromptFiles(before: launch)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["running.txt"])
+    runtime.removePromptFiles()
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+  }
+
+  /// Other accounts on the Mac can read a process's arguments.
+  func testTheSystemPromptIsInAPrivateFileThatGoesWithTheProcess() async throws {
+    let root = try temporaryDirectory()
+    let seen = root.appending(path: "seen")
+    let claudeCode = try client(root: root, script: """
+      #!/bin/sh
+      echo "$@" > '\(seen.path)'
+      while [ $# -gt 0 ]; do
+        if [ "$1" = "--system-prompt-file" ]; then /usr/bin/stat -f %Lp "$2" >> '\(seen.path)'; /bin/cat "$2" >> '\(seen.path)'; fi
+        shift
+      done
+      /usr/bin/printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Hi"}'
+      """)
+    _ = try await events(claudeCode.stream(request()))
+    let text = try String(contentsOf: seen, encoding: .utf8)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    XCTAssertTrue(lines[0].contains("--system-prompt-file "))
+    XCTAssertFalse(lines[0].contains(String(ClaudeCodeRuntime.systemPrompt.prefix(30))))
+    XCTAssertEqual(lines[1], "600")
+    XCTAssertTrue(text.contains(ClaudeCodeRuntime.systemPrompt))
+    let prompts = claudeCode.runtime.directory.appending(path: "prompts").path
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while try !FileManager.default.contentsOfDirectory(atPath: prompts).isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: prompts), [])
   }
 
   @MainActor
@@ -1200,4 +1313,9 @@ private final class RestartingToolbox: AgentToolbox, @unchecked Sendable {
     lock.withLock { count += 1 }
     return AgentToolResult(text: "The request was restarted.", success: false, terminal: true, stop: .restart)
   }
+}
+
+private final class SendableDefaults: @unchecked Sendable {
+  let value: UserDefaults
+  init(_ value: UserDefaults) { self.value = value }
 }

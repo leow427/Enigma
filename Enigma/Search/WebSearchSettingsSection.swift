@@ -64,10 +64,9 @@ struct WebSearchSettingsSection: View {
             .enigmaButtonStyle(.secondary)
             .disabled(!WebSearchSettings.canSaveAPIKey(apiKey))
             .enigmaTestMarker("Save Brave key")
-          Button("Remove key") { error = settings.removeAPIKey(clearing: &apiKey) }
-            .enigmaButtonStyle(.text)
-            .disabled(!settings.hasAPIKey)
-            .enigmaTestMarker("Remove Brave key")
+          RemoveKeyButton("Remove key", key: "Brave key", isDisabled: !settings.hasAPIKey) {
+            error = settings.removeAPIKey(clearing: &apiKey)
+          }
         }
         if let error { EnigmaStatusLine(.problem, error) }
       }

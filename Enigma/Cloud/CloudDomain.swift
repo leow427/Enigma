@@ -1,34 +1,41 @@
 import Foundation
 
-enum CodexThinkingCapacity: String, CaseIterable, Identifiable, Sendable {
-  case none
-  case minimal
-  case low
-  case medium
-  case high
-  case xhigh
-  case max
-  case ultra
+/// A thinking level. Codex reports each model's own, so one Enigma doesn't know is kept as it is.
+struct CodexThinkingCapacity: RawRepresentable, Hashable, Codable, Identifiable, Sendable {
+  let rawValue: String
 
-  var forExtendedThinking: Self {
-    switch self {
-    case .none, .minimal, .low, .medium, .high: .xhigh
-    case .xhigh, .max, .ultra: self
-    }
+  static let none = Self(rawValue: "none")
+  static let minimal = Self(rawValue: "minimal")
+  static let low = Self(rawValue: "low")
+  static let medium = Self(rawValue: "medium")
+  static let high = Self(rawValue: "high")
+  static let xhigh = Self(rawValue: "xhigh")
+  static let max = Self(rawValue: "max")
+  static let ultra = Self(rawValue: "ultra")
+  /// The known levels, least first.
+  static let allCases: [Self] = [.none, .minimal, .low, .medium, .high, .xhigh, .max, .ultra]
+
+  private var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+
+  var forExtendedThinking: Self { rank < Self.xhigh.rank ? .xhigh : self }
+
+  /// The level to send for `model`, or nil for the model's own default. A saved level the model doesn't
+  /// offer isn't sent. `/think` asks for at least Extra High, or the most the model offers.
+  static func level(saved: Self?, isThinking: Bool, model: CloudModel?) -> Self? {
+    let offered = model?.thinkingLevels
+    let chosen = saved.flatMap { offered?.contains($0) == false ? nil : $0 }
+    guard isThinking else { return chosen }
+    let wanted = (chosen ?? model?.defaultThinkingLevel ?? .high).forExtendedThinking
+    guard let offered, !offered.contains(wanted) else { return wanted }
+    return offered.max { $0.rank < $1.rank }
   }
 
   var id: Self { self }
 
   var displayName: String {
     switch self {
-    case .none: "None"
-    case .minimal: "Minimal"
-    case .low: "Low"
-    case .medium: "Medium"
-    case .high: "High"
     case .xhigh: "Extra High"
-    case .max: "Max"
-    case .ultra: "Ultra"
+    default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
     }
   }
 }
@@ -91,17 +98,25 @@ struct CloudModel: Codable, Equatable, Identifiable, Sendable {
   var inputModalities: [String]? = nil
   /// Whether the provider marks this as its default model. Only Codex reports this.
   var isDefault = false
+  /// The thinking levels the model offers, and its own. Only Codex reports these.
+  var thinkingLevels: [CodexThinkingCapacity]? = nil
+  var defaultThinkingLevel: CodexThinkingCapacity? = nil
 
   init(id: String, displayName: String, provider: CloudProviderID,
-       inputModalities: [String]? = nil, isDefault: Bool = false) {
+       inputModalities: [String]? = nil, isDefault: Bool = false,
+       thinkingLevels: [CodexThinkingCapacity]? = nil, defaultThinkingLevel: CodexThinkingCapacity? = nil) {
     self.id = id
     self.displayName = displayName
     self.provider = provider
     self.inputModalities = inputModalities
     self.isDefault = isDefault
+    self.thinkingLevels = thinkingLevels
+    self.defaultThinkingLevel = defaultThinkingLevel
   }
 
-  private enum CodingKeys: String, CodingKey { case id, displayName, provider, inputModalities, isDefault }
+  private enum CodingKeys: String, CodingKey {
+    case id, displayName, provider, inputModalities, isDefault, thinkingLevels, defaultThinkingLevel
+  }
 
   /// Caches written before these fields existed decode as unknown modalities and not default.
   init(from decoder: Decoder) throws {
@@ -111,6 +126,8 @@ struct CloudModel: Codable, Equatable, Identifiable, Sendable {
     provider = try container.decode(CloudProviderID.self, forKey: .provider)
     inputModalities = try container.decodeIfPresent([String].self, forKey: .inputModalities)
     isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+    thinkingLevels = try container.decodeIfPresent([CodexThinkingCapacity].self, forKey: .thinkingLevels)
+    defaultThinkingLevel = try container.decodeIfPresent(CodexThinkingCapacity.self, forKey: .defaultThinkingLevel)
   }
 }
 

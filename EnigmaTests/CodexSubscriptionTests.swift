@@ -572,7 +572,7 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(preferences.preferredModel(for: .chatGPT), "gpt-5.6-luna")
     XCTAssertEqual(preferences.preferredModel(for: .openAI), "")
     XCTAssertEqual(preferences.preferredModel(for: .anthropic), "")
-    XCTAssertEqual(preferences.preferredCodexThinkingCapacity(), .high)
+    XCTAssertNil(preferences.preferredCodexThinkingCapacity(), "The model's own")
 
     preferences.setPreferredModel(" \n", for: .chatGPT)
     XCTAssertEqual(CloudPreferencesStore(defaults: defaults).preferredModel(for: .chatGPT), "gpt-5.6-luna")
@@ -621,6 +621,70 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(turn.params["effort"].string, "ultra")
   }
 
+  func testWithoutAChoiceTheModelUsesItsOwnThinking() async throws {
+    let transport = MockCodexTransport(turnNotifications: [completion("completed")])
+    _ = try await collect(CodexSubscriptionClient(transport: transport).stream(request(modelID: "gpt-5.6-luna")))
+    let requests = await transport.recordedRequests
+    let turn = try XCTUnwrap(requests.first { $0.method == "turn/start" })
+    XCTAssertEqual(turn.params["effort"], .null)
+  }
+
+  @MainActor
+  func testThinkingLevelsComeFromTheModelList() async throws {
+    func efforts(_ levels: [String]) -> CodexValue { .array(levels.map { .object(["reasoningEffort": .string($0), "description": .string("")]) }) }
+    let client = CodexSubscriptionClient(transport: MockCodexTransport(modelEntries: [.object([
+      "id": .string("m"), "model": .string("m"), "displayName": .string("M"), "hidden": .bool(false),
+      "supportedReasoningEfforts": efforts(["low", "medium", "brisk"]), "defaultReasoningEffort": .string("low"),
+    ])]))
+    let models = try await client.models()
+    let model = try XCTUnwrap(models.first)
+    XCTAssertEqual(model.thinkingLevels?.map(\.rawValue), ["low", "medium", "brisk"])
+    XCTAssertEqual(try JSONDecoder().decode(CloudModel.self, from: JSONEncoder().encode(model)), model, "The cached list keeps them")
+    XCTAssertEqual(AdvancedCloudSettings.thinkingOptions(for: model).map(\.title), ["Model Default (Low)", "Low", "Medium", "Brisk"])
+    XCTAssertEqual(AdvancedCloudSettings.thinkingOptions(for: nil).count, 9, "Before a list, every known level")
+
+    func level(_ saved: CodexThinkingCapacity?, thinks: Bool = false, _ model: CloudModel?) -> CodexThinkingCapacity? {
+      CodexThinkingCapacity.level(saved: saved, isThinking: thinks, model: model)
+    }
+    XCTAssertNil(level(.high, model), "High is saved, but the model doesn't offer it")
+    XCTAssertEqual(level(.medium, model), .medium)
+    XCTAssertEqual(level(.high, nil), .high, "Not listed, so not known")
+    XCTAssertEqual(level(nil, thinks: true, model), .medium, "/think: the most it offers")
+    XCTAssertEqual(level(nil, thinks: true, nil), .xhigh)
+    XCTAssertEqual(level(.ultra, thinks: true, nil), .ultra)
+  }
+
+  @MainActor
+  func testAFailedAccountCheckKeepsTheSignIn() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "CodexKept.\(UUID().uuidString)"))
+    let prepared = expectation(description: "Tools prepared once")
+    func model(_ transport: any CodexRPCTransport) -> CloudSettingsModel {
+      let client = CodexSubscriptionClient(transport: transport, prepareTools: { prepared.fulfill() })
+      return CloudSettingsModel(
+        credentialStore: CodexTestCredentials(),
+        catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+        preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true })
+    }
+    let first = model(MockCodexTransport())
+    async let one = first.refreshChatGPTAccount()
+    async let two = first.refreshChatGPTAccount()
+    _ = await (one, two)
+    await first.refreshChatGPTAccount()
+    await fulfillment(of: [prepared], timeout: 2)
+    // The next launch, offline.
+    let offline = model(FailingCodexTransport())
+    XCTAssertTrue(offline.hasCloudAccess(for: .chatGPT))
+    await offline.refreshChatGPTAccount()
+    XCTAssertTrue(offline.hasCloudAccess(for: .chatGPT))
+    XCTAssertNotNil(offline.accountError)
+    let signedOut = model(MockCodexTransport(account: .null))
+    await signedOut.refreshChatGPTAccount()
+    XCTAssertFalse(signedOut.hasCloudAccess(for: .chatGPT))
+    XCTAssertFalse(model(FailingCodexTransport()).hasCloudAccess(for: .chatGPT))
+  }
+
   func testSubscriptionStreamIsEphemeralAndPreservesConversationContext() async throws {
     let cleanup = expectation(description: "Thread unloaded")
     let transport = MockCodexTransport(turnNotifications: [
@@ -638,7 +702,7 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(thread.params["approvalPolicy"].string, "never")
     XCTAssertEqual(thread.params["modelProvider"].string, "openai")
     let turn = try XCTUnwrap(requests.first { $0.method == "turn/start" })
-    XCTAssertEqual(turn.params["effort"].string, "high")
+    XCTAssertNil(turn.params["effort"].string, "Nothing saved, so the model's own level")
     let text = try XCTUnwrap(turn.params["input"].array?.first?["text"].string)
     XCTAssertTrue(text.contains("Previous answer"))
     XCTAssertTrue(text.contains("Latest question"))
