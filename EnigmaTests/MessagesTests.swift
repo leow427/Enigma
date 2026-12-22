@@ -814,6 +814,121 @@ final class MessagesToolsTests: XCTestCase {
     XCTAssertEqual(runner.invocations.count, 3)
   }
 
+  /// Answers the "Which one do you mean?" card, and keeps what it was asked.
+  private actor Chooser {
+    private(set) var asked: [MessagesRecipientChoice] = []
+    let pick: @Sendable (MessagesRecipientChoice) -> Int?
+    init(_ pick: @escaping @Sendable (MessagesRecipientChoice) -> Int?) { self.pick = pick }
+    func choose(_ choice: MessagesRecipientChoice) -> Int? { asked.append(choice); return pick(choice) }
+  }
+
+  private actor ReceiptRecorder {
+    private(set) var outcomes: [MessagesReceipt.Outcome?] = []
+    func record(_ receipt: MessagesReceipt?) { outcomes.append(receipt?.outcome) }
+  }
+
+  func testAnAmbiguousNameIsChosenOnceAndNoneOfTheseGoesBackToTheModel() async throws {
+    var contacts = FixtureContacts()
+    // Bob has a number that Alice Smith's chat shows was in touch; Alice Jones never was.
+    contacts.list.append(MessagesContact(name: "Alice Jones", phones: ["+15550009001"], emails: []))
+    contacts.list.append(MessagesContact(name: "Rene Phones", phones: ["+15550003001", "+15550003002"], emails: [],
+                                         labels: ["+15550003002": "work"]))
+    let seen = ApprovalRecorder()
+    let chooser = Chooser { choice in choice.options.first { $0.name == "Alice Jones" || $0.name == "+15550003002" }?.id }
+    var tools = tools(contacts: contacts) { await seen.record($0); return true }
+    tools.chooseRecipient = { await chooser.choose($0) }
+    for (name, text) in [("Alice", "Hi"), ("Alice", "Again"), ("Rene Phones", "Hi")] {
+      _ = try json(await tools.execute(name: "send_message", arguments: .object(["recipient": .string(name), "text": .string(text)])))
+    }
+    let approvals = await seen.approvals
+    XCTAssertEqual(approvals.map(\.target), [.iMessage("+15550009001"), .iMessage("+15550009001"), .iMessage("+15550003002")])
+    let asked = await chooser.asked
+    XCTAssertEqual(asked.map(\.question), ["Which Alice do you mean?", "Which number should I use for Rene Phones?"],
+                   "A name is asked about once in a request")
+    XCTAssertEqual(asked[0].options.map(\.name), ["Alice Smith", "Alice Jones"], "The one in touch comes first")
+    XCTAssertEqual(asked[0].options.map(\.detail), [MessagesFixture.alice, "+15550009001"])
+    XCTAssertNotNil(asked[0].options[0].lastContact)
+    XCTAssertNil(asked[0].options[1].lastContact)
+    XCTAssertEqual(asked[1].options.map(\.detail), ["", "work"])
+
+    let none = Chooser { _ in nil }
+    tools.ledger = MessagesSendLedger()
+    tools.chooseRecipient = { await none.choose($0) }
+    for _ in 0..<2 {
+      let refused = await tools.execute(name: "send_message", arguments: .object(["recipient": .string("Alice"), "text": .string("Hi")]))
+      XCTAssertFalse(refused.success)
+      XCTAssertTrue(refused.text.contains("Ask the user which one"), refused.text)
+    }
+    let refusedCards = await none.asked.count
+    XCTAssertEqual(refusedCards, 1, "None of these is an answer too")
+    let sent = await seen.approvals.count
+    XCTAssertEqual(sent, 3)
+  }
+
+  /// The card's words are the same for names it doesn't repeat, so an answer belongs to the name.
+  func testAnAnswerForOneNameIsNeverUsedForAnother() async throws {
+    var contacts = FixtureContacts()
+    contacts.list = ["Alex Kim", "Alan Kim", "Anna Kim"].enumerated().map {
+      MessagesContact(name: $1, phones: ["+1555000400\($0)"], emails: [])
+    } + [1, 2].map { MessagesContact(name: "Rene Phones", phones: ["+1555000500\($0)", "+1555000600\($0)"], emails: []) }
+    let seen = ApprovalRecorder()
+    let chooser = Chooser { choice in
+      (choice.options.first { ["Alex Kim", "Alan Kim"].contains($0.name) && choice.options.count == ($0.name == "Alex Kim" ? 3 : 2) }
+        ?? choice.options.first)?.id
+    }
+    var tools = tools(contacts: contacts) { await seen.record($0); return true }
+    tools.chooseRecipient = { await chooser.choose($0) }
+    for name in ["Kim, A", "Kim, Al"] {
+      _ = await tools.execute(name: "send_message", arguments: .object(["recipient": .string(name), "text": .string("Hi")]))
+    }
+    let asked = await chooser.asked
+    XCTAssertEqual(asked.map(\.question), ["Which one do you mean?", "Which one do you mean?"])
+    XCTAssertEqual(asked.map(\.options.count), [3, 2])
+    let names = await seen.approvals.compactMap(\.recipients.first?.name)
+    XCTAssertEqual(names, ["Alex Kim", "Alan Kim"])
+  }
+
+  func testTheChoiceListsTwentyAndRepeatsOnlyAPlainName() async throws {
+    var contacts = FixtureContacts()
+    contacts.list = (0..<25).map { MessagesContact(name: "Sam \($0)", phones: ["+1555000\(1000 + $0)"], emails: []) }
+    let chooser = Chooser { _ in 99 }
+    var tools = tools(contacts: contacts)
+    tools.chooseRecipient = { await chooser.choose($0) }
+    let result = await tools.execute(name: "send_message", arguments: .object(["recipient": .string("Sam"), "text": .string("Hi")]))
+    XCTAssertFalse(result.success, "An option that wasn't listed isn't an answer")
+    let choice = await chooser.asked.first
+    XCTAssertEqual(choice?.options.count, 20)
+    XCTAssertEqual(choice?.more, 5)
+    XCTAssertEqual(MessagesTools.question(about: "Mary-Jane O’Neil"), "Which Mary-Jane O’Neil do you mean?")
+    for text in ["Sam? Press Return. Which", "Sam\nLee", "❤️", String(repeating: "Sam ", count: 20)] {
+      XCTAssertEqual(MessagesTools.question(about: text), "Which one do you mean?")
+    }
+  }
+
+  func testEachSendReportsWhatBecameOfIt() async throws {
+    let arguments = CodexValue.object(["recipient": .string("Alice Smith"), "text": .string("Hi")])
+    func outcomes(sender: MessagesSender? = nil, approve: Bool = true, times: Int = 1) async -> [MessagesReceipt.Outcome?] {
+      let recorder = ReceiptRecorder()
+      var tools = tools(sender: sender) { _ in approve }
+      tools.onReceipt = { await recorder.record($1) }
+      for _ in 0..<times { _ = await tools.execute(name: "send_message", arguments: arguments) }
+      return await recorder.outcomes
+    }
+    func failing(_ error: MessagesError) -> MessagesSender { MessagesSender { _, _, _ in throw error } }
+    let handed = await outcomes(times: 2)
+    XCTAssertEqual(handed, [.sending, .handedOver, .duplicate])
+    let declined = await outcomes(approve: false)
+    XCTAssertEqual(declined, [.declined])
+    let uncertain = await outcomes(sender: failing(.sendUncertain))
+    XCTAssertEqual(uncertain, [.sending, .uncertain])
+    let failed = await outcomes(sender: failing(.sendFailed("x")))
+    XCTAssertEqual(failed, [.sending, .failed(isUnreachable: false)])
+    let unreachable = await outcomes(sender: failing(.unreachable("x")))
+    XCTAssertEqual(unreachable, [.sending, .failed(isUnreachable: true)])
+    let privacy = await outcomes(sender: failing(.automationDenied))
+    XCTAssertEqual(privacy, [.sending, nil], "Its own card says what to do")
+  }
+
   func testNewConversationPrefersPhoneThenMobileThenEmail() async throws {
     var contacts = FixtureContacts()
     contacts.list += [
@@ -1309,6 +1424,51 @@ final class MessagesCoordinatorTests: XCTestCase {
     slow.answer(false)
     let sentNext = await next.value
     XCTAssertFalse(sentNext)
+  }
+
+  private func choice() -> MessagesRecipientChoice {
+    MessagesRecipientChoice(question: "Which Alex do you mean?", options: [
+      .init(id: 0, name: "Alex Kim", detail: "+1", lastContact: nil), .init(id: 1, name: "Alex Moreno", detail: "+2", lastContact: nil)])
+  }
+
+  func testAPickCountsOnlyForItsOwnCardAndNotAtOnce() async {
+    let defaults = UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!
+    let coordinator = MessagesCoordinator(defaults: defaults)
+    let pending = Task { await coordinator.choose(choice()) }
+    while coordinator.pendingChoice == nil { await Task.yield() }
+    XCTAssertFalse(coordinator.pick(1, for: UUID()))
+    XCTAssertFalse(coordinator.pick(nil, for: UUID()))
+    XCTAssertTrue(coordinator.pick(1, for: coordinator.pendingChoice!.id))
+    let picked = await pending.value
+    XCTAssertEqual(picked, 1)
+    XCTAssertNil(coordinator.pendingChoice)
+    XCTAssertNil(coordinator.pendingSend, "Picking sends nothing")
+
+    let slow = MessagesCoordinator(defaults: defaults, grantDelay: .seconds(600))
+    let next = Task { await slow.choose(choice()) }
+    while slow.pendingChoice == nil { await Task.yield() }
+    XCTAssertFalse(slow.pick(0, for: slow.pendingChoice!.id), "Too soon to have read it")
+    XCTAssertTrue(slow.pick(nil, for: slow.pendingChoice!.id), "None of these always counts")
+    let none = await next.value
+    XCTAssertNil(none)
+  }
+
+  func testStopAndNewChatsCloseTheChoice() async {
+    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let stopped = Task { await coordinator.choose(choice()) }
+    while coordinator.pendingChoice == nil { await Task.yield() }
+    // The next request's card opens before the cancellation lands.
+    let next = Task { await coordinator.choose(choice()) }
+    coordinator.decline()
+    stopped.cancel()
+    let first = await stopped.value
+    XCTAssertNil(first)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertNotNil(coordinator.pendingChoice, "The next request's card stays")
+    next.cancel()
+    let second = await next.value
+    XCTAssertNil(second)
+    XCTAssertNil(coordinator.pendingChoice)
   }
 
   func testApprovalResolvesOnlyFromTheUsersAnswer() async {

@@ -55,6 +55,7 @@ final class NativeToolPartsTests: XCTestCase {
     let tool = WebSearchTool(search: { query, _ in queries.append(query); return Self.results },
                              mayQuery: { asked.append($0); return true }, onSources: { _ in })
     _ = await tool.execute(name: "web_search", arguments: .object(["query": .string("  Alice\nhome\u{200B}address ")]))
+    XCTAssertEqual(ToolPermissionRequest.oneLine("Mom ❤️ 👨‍👩‍👧"), "Mom ❤️ 👨‍👩‍👧")
     let shown = ToolPermissionRequest.oneLine("  Alice\nhome\u{200B}address ")
     XCTAssertEqual(asked.values, [shown])
     XCTAssertEqual(queries.values, [shown])
