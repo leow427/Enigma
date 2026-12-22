@@ -45,11 +45,18 @@ A request goes to the model you chose in ⌘K or **› Advanced**. If that model
   and keeps the next model selected for later requests. ⌘K marks the spent model
   **out until *time***.
 - **is busy** (a per-minute limit, Google's 503 "overloaded", or no answer
-  within 12 seconds), Enigma retries on the next model for this
+  within 12 seconds, or 90 with `/think`, which says nothing until it has
+  finished thinking), Enigma retries on the next model for this
   request only and says **Answered with *next*: *model* is busy right now.**
+- **is no longer offered by Google** (a 404), Enigma does the same and says
+  **Answered with *next*: *model* isn't available.**
 
 A reply's label names the model that actually answered. A retry happens only
 before anything has streamed or any tool has run, so a tool never runs twice.
+
+When every model is busy, the reply ends with **The free models are busy right
+now. Try again in a moment.** "Free limits reached" is said only when every one
+has reached its daily limit.
 
 When every free model is out, Cloud requests to Free models answer on this Mac
 with **Free models are out until *time*. Answered on this Mac.** Free models
@@ -82,8 +89,11 @@ model.
   order through the Gemini client (and later the Apple one).
 - `FreeModelCatalog` (`Enigma/Cloud/FreeModels.swift`) holds the ranking.
   `FreeModelUsage` remembers which models are spent and until when, from
-  Google's `QuotaFailure` (`PerDay` quota) and `RetryInfo.retryDelay`; with no
-  reset time it waits an hour.
+  Google's `QuotaFailure` (`PerDay` quota). Daily limits reset at midnight Pacific
+  time, as Google documents; `RetryInfo.retryDelay` isn't read, because a daily
+  limit has been seen with "1s". A model with no reset time waits an hour.
+- Gemini 3 models think at `low` and 3.5 Flash-Lite at `minimal`, Google's
+  default for it (owner, 2026-12-21); `/think` asks for `high`.
 - A daily-limit switch in Cloud mode posts `freeModelSwitched`;
   `CloudSettingsModel` moves the preferred model.
 - The Settings and welcome row is `FreeModelsConnectionControls`
@@ -93,7 +103,7 @@ model.
 
 - Gemini 3.8 Flash's free tier allows few requests a day (20 when checked on
   2026-10-31) and is often overloaded; a chat with tools uses one request per
-  round trip. The 12-second wait covers only the start of a reply.
+  round trip. The 12-second wait (90 with `/think`) covers only the start of a reply.
 
 - Only checked against fixtures written from Google's documentation; a live
   check with a real free key is still to do.

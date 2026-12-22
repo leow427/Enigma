@@ -82,7 +82,7 @@ keys use Enigma's `web_search`, which runs on this Mac (see
 [Web search](Web-Search.md#cloud-models-own-search)); see
 [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools). The
 flag goes by family: every `claude-*` model on the Anthropic API except the
-retired Claude 2 and Instant, Gemini 2.5 and 3 text models and their `-latest`
+retired Claude 2 and Instant, Gemini 2.5, 3, 4 and Helium text models and their `-latest`
 aliases, and on the OpenAI API, Codex and Claude Code the reviewed and listed
 models (`CloudModelCapabilities.supportsNativeTools`). Other model IDs, such as
 Gemma on the Gemini API or an unreviewed OpenAI ID, keep the chips and rules.
@@ -187,16 +187,16 @@ the preferred model is compatible or unverified.
 ### Images
 
 Cloud models receive screenshots only when you allow it (see
-[Screen-Skill.md](Screen-Skill.md)) and only if the model takes images. For the
-API providers that means the reviewed image list:
+[Screen-Skill.md](Screen-Skill.md)) and only if the model takes images
+(`CloudModelCapabilities.takesImages`). For the API providers:
 
-- OpenAI: `gpt-5.4-mini`, `gpt-5-mini`, `gpt-4.1-mini`, `gpt-4.1`,
-  `gpt-4o-mini`, `gpt-4o` and their listed snapshots.
-- Anthropic: `claude-sonnet-4-6`, `claude-opus-4-6`, `claude-haiku-4-5`,
-  `claude-sonnet-4-5`, `claude-sonnet-4-20250514`, `claude-opus-4-20250514`,
-  `claude-3-7-sonnet-20250219`, `claude-3-5-haiku-20241022` and listed
-  snapshots.
-- Gemini: `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`.
+- OpenAI: the reviewed IDs [below](#sources-review-date-and-fallback-ordering),
+  which all do. A name never grants image support, so an unlisted ID gets none.
+- Anthropic and Gemini: by family, like tool calling (owner, 2026-12-21), so a
+  new model works the day it ships. That's every Claude model since Claude 3,
+  and Gemini 2.5, 3, 4 and Helium text models. A future text-only model in those families
+  would answer a screenshot with the provider's error.
+- Free models: the Gemini ones Enigma offers; Apple's is text-only for now.
 
 For the subscription routes:
 
@@ -211,8 +211,6 @@ For the subscription routes:
   screenshot runs `claude -p --input-format stream-json` and writes one user
   message to standard input: an Anthropic base64 `image` block, then the text.
   Text-only requests still send plain text.
-
-A model's name never grants image support.
 
 ## Privacy
 
@@ -246,7 +244,7 @@ A model's name never grants image support.
 |---|---|---|
 | Providers, models, errors | `CloudProviderID`, `CloudModel`, `CloudProviderError` | `Enigma/Cloud/CloudDomain.swift` |
 | Compatibility and limits | `CloudModelCapabilities`, `CloudModelCompatibility` | `Enigma/Cloud/CloudModelCapabilities.swift` |
-| Image support | `CloudModelCapabilities.visionModelIDs`, `CloudModel.supportsVision` | `Enigma/Screen/ScreenRoutingPolicy.swift` |
+| Image support | `CloudModelCapabilities.takesImages`, `CloudModel.supportsVision` | `Enigma/Cloud/CloudModelCapabilities.swift`, `Enigma/Screen/ScreenRoutingPolicy.swift` |
 | Model lists and cache | `CloudModelCatalog`, `CodexListedModels` | `Enigma/Cloud/CloudModelCatalog.swift`, `Enigma/Cloud/CloudDomain.swift` |
 | Daily refresh | `DailySchedule`, `SubscriptionModelRefresh`, `CodexRuntime.maintainDaily` | `Enigma/Cloud/SubscriptionModelRefresh.swift`, `Enigma/Cloud/CodexRuntimeInstaller.swift`, `Enigma/App/ApplicationDelegate.swift` |
 | Preferences and connection state | `CloudSettingsModel`, `CloudPreferencesStore` | `Enigma/Cloud/CloudSettingsModel.swift` |
@@ -322,9 +320,9 @@ model's, is raised to it. Older messages are trimmed to fit; see [Chat.md](Chat.
 | ChatGPT via Codex | Published context and maximum output; 3,840 reserved. A Codex-listed model without a reviewed entry: 262,144 context; 32,000 output; 3,840 reserved | 262,144 context; 16,384 reply; 3,840 reserved |
 | Claude via Claude Code | 262,144 context; 32,000 output; 1,280 reserved | 262,144 context; 8,192 reply; 1,280 reserved |
 
-Anthropic models on the image list publish a 200,000-token context, used as
-262,144; Gemini models on the image list use 1,048,576. Other listed models from
-those providers use the unknown-model budget.
+Reviewed Anthropic models from 4.6 on publish a 1,000,000-token context, and
+Haiku 4.5 and Opus 4.5 200,000, used as 262,144; reviewed Gemini models publish
+1,048,576. Other listed models from those providers use the unknown-model budget.
 
 ### Sources, review date and fallback ordering
 
@@ -340,16 +338,21 @@ account access.
 | Order | OpenAI API IDs | Context | Maximum output | Also on Codex | Source |
 |---:|---|---:|---:|---|---|
 | 1 | `gpt-5.6-luna` | 1,050,000 | 128,000 | Yes | [Luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna) |
-| 2 | `gpt-5.4-mini`, `gpt-5.4-mini-2026-03-17` | 400,000 | 128,000 | No | [GPT-5.4 Mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
-| 3 | `gpt-5-mini` | 400,000 | 128,000 | No | [GPT-5 Mini](https://developers.openai.com/api/docs/models/gpt-5-mini) |
+| 2 | `gpt-6-luna` | 1,050,000 | 128,000 | No | [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) |
+| 3 | `gpt-5.4-mini`, `gpt-5.4-mini-2026-03-17` | 400,000 | 128,000 | No | [GPT-5.4 Mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
 | 4 | `gpt-4.1-mini`, `gpt-4.1-mini-2025-04-14` | 1,047,576 | 32,768 | No | [GPT-4.1 Mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) |
 | 5 | `gpt-4o-mini`, `gpt-4o-mini-2024-07-18` | 128,000 | 16,384 | No | [GPT-4o Mini](https://developers.openai.com/api/docs/models/gpt-4o-mini) |
 | 6 | `gpt-5.6-terra` | 1,050,000 | 128,000 | Yes | [Terra](https://developers.openai.com/api/docs/models/gpt-5.6-terra) |
-| 7 | `gpt-5.6-sol`, `gpt-5.6` | 1,050,000 | 128,000 | `gpt-5.6-sol` only | [Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) |
-| 8 | `gpt-4.1`, `gpt-4.1-2025-04-14` | 1,047,576 | 32,768 | No | [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1) |
-| 9 | `gpt-4o`, `gpt-4o-2024-11-20`, `gpt-4o-2024-08-06` | 128,000 | 16,384 | No | [GPT-4o](https://developers.openai.com/api/docs/models/gpt-4o) |
+| 7 | `gpt-6.2-sol` | 1,050,000 | 128,000 | No | [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) |
+| 8 | `gpt-5.6-sol`, `gpt-5.6` | 1,050,000 | 128,000 | `gpt-5.6-sol` only | [Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) |
+| 9 | `gpt-6.3-astra` | 1,050,000 | 128,000 | No | [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) |
+| 10 | `gpt-4.1`, `gpt-4.1-2025-04-14` | 1,047,576 | 32,768 | No | [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1) |
+| 11 | `gpt-4o`, `gpt-4o-2024-11-20`, `gpt-4o-2024-08-06` | 128,000 | 16,384 | No | [GPT-4o](https://developers.openai.com/api/docs/models/gpt-4o) |
 
-Sources reviewed on 2026-09-04. The unsupported families are identified from
+Sources reviewed on 2026-09-04, and the GPT-6 rows on 2026-12-22. OpenAI shut
+down `gpt-5-mini` on 2026-12-11 and ends the `gpt-4.1` and `gpt-4o` rows on
+[2027-01-14](https://developers.openai.com/api/docs/deprecations). Those four
+don't reason, so `/think` sends them no reasoning setting. The unsupported families are identified from
 the [OpenAI model catalog](https://developers.openai.com/api/docs/models/all) by
 exact name or a hyphenated prefix; that check only ever rules models out. Other
 aliases, older snapshots, new models and fine-tuned IDs stay usable as

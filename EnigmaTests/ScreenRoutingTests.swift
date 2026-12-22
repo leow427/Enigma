@@ -100,6 +100,28 @@ final class ScreenRoutingTests: XCTestCase {
     XCTAssertFalse(CloudModel(id: "gpt-future-vision", displayName: "test", provider: .openAI).supportsVision)
   }
 
+  /// The models Enigma picks by default, and every reviewed one, take screenshots.
+  func testCurrentCloudModelsTakeImages() {
+    func takes(_ provider: CloudProviderID, _ id: String) -> Bool {
+      CloudModel(id: id, displayName: id, provider: provider).supportsVision
+    }
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
+      for id in CloudModelCapabilities.reviewedModelIDs(for: provider) { XCTAssertTrue(takes(provider, id), id) }
+    }
+    for id in ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"] {
+      XCTAssertTrue(takes(.openAI, id), id)
+    }
+    // Claude and Gemini go by family (owner, 2026-12-21), so a model works the day it ships.
+    for id in ["claude-opus-5-6", "claude-sonnet-7", "claude-haiku-5-5"] { XCTAssertTrue(takes(.anthropic, id), id) }
+    for id in ["gemini-3.9-flash", "gemini-3.1-pro-preview", "gemini-flash-latest"] { XCTAssertTrue(takes(.gemini, id), id) }
+    for id in ["claude-2.1", "claude-instant-1.2", "gpt-5.6-luna"] { XCTAssertFalse(takes(.anthropic, id), id) }
+    for id in ["gemma-3-27b-it", "gemini-2.5-flash-preview-tts", "gemini-embedding-001"] { XCTAssertFalse(takes(.gemini, id), id) }
+    // The Free pool runs only its own models, and Apple's is text-only until checked.
+    XCTAssertTrue(takes(.free, "gemini-3.6-flash"))
+    XCTAssertFalse(takes(.free, "gemini-3.9-flash"))
+    XCTAssertFalse(takes(.free, FreeModelCatalog.applePCC))
+  }
+
   func testSubscriptionModelsTakeScreenshotsOnlyWhenAllowedAndImageCapable() throws {
     CodexListedModels.shared.replace(with: [
       CloudModel(id: "gpt-6-sol", displayName: "GPT-6 Sol", provider: .chatGPT, inputModalities: ["text", "image"]),

@@ -12,9 +12,20 @@ final class FreeModelsTests: XCTestCase {
 
   // MARK: - Task 1: usage errors
 
-  func testPerDayQuotaIsExhaustedWithResetTime() {
-    XCTAssertEqual(cloudHTTPError(provider: .gemini, statusCode: 429, data: Data(perDay.utf8), now: now),
-                   .quotaExhausted(.gemini, resetsAt: now.addingTimeInterval(3600)))
+  /// Google resets daily limits at midnight Pacific time, whatever `retryDelay` says.
+  func testPerDayQuotaIsExhaustedUntilMidnightPacific() throws {
+    let format = ISO8601DateFormatter()
+    for (now, reset) in [("2026-12-22T20:15:00Z", "2026-12-23T08:00:00Z"), // PST
+                         ("2026-12-22T07:59:59Z", "2026-12-22T08:00:00Z"),
+                         ("2026-12-22T08:00:00Z", "2026-12-23T08:00:00Z"),
+                         ("2026-07-01T20:15:00Z", "2026-07-02T07:00:00Z"), // PDT
+                         ("2026-03-08T12:00:00Z", "2026-03-09T07:00:00Z"), // the clocks go forward that day
+                         ("2026-11-01T07:30:00Z", "2026-11-02T08:00:00Z")] { // and back
+      for body in [perDay, perDay.replacingOccurrences(of: "3600s", with: "1s")] {
+        XCTAssertEqual(cloudHTTPError(provider: .gemini, statusCode: 429, data: Data(body.utf8), now: try XCTUnwrap(format.date(from: now))),
+                       .quotaExhausted(.gemini, resetsAt: try XCTUnwrap(format.date(from: reset))), now)
+      }
+    }
   }
 
   func testPerMinuteQuotaStaysRateLimited() {
@@ -97,6 +108,35 @@ final class FreeModelsTests: XCTestCase {
     XCTAssertTrue(settings.hasCloudAccess(for: .free))
     try settings.removeAPIKey(for: .gemini)
     XCTAssertFalse(settings.hasCloudAccess(for: .free))
+    // Another key has its own daily limits.
+    FreeModelUsage.shared.markExhausted("gemini-3.8-flash", until: .distantFuture)
+    XCTAssertTrue(FreeModelUsage.shared.isExhausted("gemini-3.8-flash", now: now))
+    try settings.saveAPIKey("another-key", for: .gemini)
+    XCTAssertFalse(FreeModelUsage.shared.isExhausted("gemini-3.8-flash", now: now))
+  }
+
+  /// Google says nothing while it thinks, and URLSession gives up after 60 seconds by default.
+  func testGeminiMayThinkPastTheUsualTimeout() async throws {
+    let transport = ScreenTestTransport()
+    let client = CloudProviderRegistry(credentialStore: ScreenTestCredentialStore(keys: [.gemini: "fixture"]), transport: transport)
+      .provider(for: .gemini)
+    let request = ChatRequest(sessionID: UUID(), messages: [ThinkCommand.message("/think solve")],
+      route: Route(mode: .cloud, providerID: CloudProviderID.gemini.rawValue, modelID: "gemini-3.8-flash", usesNetwork: true))
+    do { for try await _ in client.stream(request) {} } catch {}
+    do { for try await _ in try XCTUnwrap(client as? any ToolCallingChatProvider).stream(request, toolbox: SampleToolbox()) {} } catch {}
+    XCTAssertEqual(transport.streamRequests.count, 2)
+    for sent in transport.streamRequests { XCTAssertGreaterThan(sent.timeoutInterval, FreeModelPool.live(gemini: client,
+      credentialStore: ScreenTestCredentialStore(keys: [:])).thinkingDeadline / .seconds(1)) }
+  }
+
+  /// The deadline and the cancelled reply race: the pool must always go on to the next model.
+  func testASilentModelNeverEndsAsAnEmptyReply() async throws {
+    for _ in 0..<300 {
+      let fake = ScriptedFreeProvider(["gemini-3.8-flash": .silent])
+      let all = try await events(pool(fake, usage: FreeModelUsage(), firstEventDeadline: .microseconds(200)).stream(request("gemini-3.8-flash")))
+      XCTAssertFalse(all.isEmpty)
+      guard !all.isEmpty else { return }
+    }
   }
 
   // MARK: - Task 4: fallback in the pool
@@ -105,11 +145,11 @@ final class FreeModelsTests: XCTestCase {
 
   private func pool(_ fake: ScriptedFreeProvider, usage: FreeModelUsage, models: [String]? = nil,
                     allowsGeminiInAuto: Bool = false, switches: SwitchLog = SwitchLog(),
-                    firstEventDeadline: Duration = .seconds(30)) -> FreeModelPool {
+                    firstEventDeadline: Duration = .seconds(30), thinkingDeadline: Duration = .seconds(30)) -> FreeModelPool {
     let models = models ?? ranked
     return FreeModelPool(gemini: fake, apple: fake, usage: usage, models: { models },
                          allowsGeminiInAuto: { allowsGeminiInAuto }, onSwitch: { switches.append($0) }, now: { [now] in now },
-                         firstEventDeadline: firstEventDeadline)
+                         firstEventDeadline: firstEventDeadline, thinkingDeadline: thinkingDeadline)
   }
 
   // Google's free tier answers an overloaded model with 503, or not at all (live, 2026-10-31).
@@ -139,8 +179,63 @@ final class FreeModelsTests: XCTestCase {
     XCTAssertEqual(fake.calls, ["gemini:gemini-3.8-flash"])
   }
 
-  private func request(_ model: String, mode: ChatMode = .cloud) -> ChatRequest {
-    ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: "hi")],
+  /// With /think, Gemini says nothing until it has finished thinking.
+  func testThinkingGetsALongerDeadline() async throws {
+    let script = ["gemini-3.8-flash": ScriptedFreeProvider.Script.pauseThenToken(.milliseconds(300), "Thought through")]
+    let thinking = ScriptedFreeProvider(script)
+    let all = try await events(pool(thinking, usage: FreeModelUsage(), firstEventDeadline: .milliseconds(50))
+      .stream(request("gemini-3.8-flash", prompt: "/think hard question")))
+    XCTAssertEqual(all, [.token("Thought through"), .completed])
+    let plain = ScriptedFreeProvider(script)
+    _ = try await events(pool(plain, usage: FreeModelUsage(), firstEventDeadline: .milliseconds(50)).stream(request("gemini-3.8-flash")))
+    XCTAssertTrue(plain.calls.contains("free:apple-pcc"))
+    let live = FreeModelPool(gemini: plain, apple: nil, models: { [] }, allowsGeminiInAuto: { false }, onSwitch: { _ in })
+    XCTAssertEqual(live.firstEventDeadline, .seconds(12))
+    XCTAssertEqual(live.thinkingDeadline, .seconds(90))
+  }
+
+  func testEveryModelBusyIsNotALimitReached() async throws {
+    let overloaded = ScriptedFreeProvider.Script.fail(CloudProviderError.requestFailed(statusCode: 503, message: "overloaded"))
+    let fake = ScriptedFreeProvider(["gemini-3.8-flash": overloaded, "apple-pcc": overloaded, "gemini-2.5-flash": overloaded])
+    let usage = FreeModelUsage()
+    // One of them being out for the day doesn't make the others so.
+    for isOneOut in [false, true] {
+      if isOneOut { usage.markExhausted("apple-pcc", until: now.addingTimeInterval(300)) }
+      do {
+        _ = try await events(pool(fake, usage: usage).stream(request("gemini-3.8-flash")))
+        XCTFail("Every free model is busy")
+      } catch {
+        XCTAssertEqual((error as? CloudProviderError)?.errorDescription, "The free models are busy right now. Try again in a moment.")
+      }
+    }
+  }
+
+  func testAModelGoogleNoLongerHasIsPassedOver() async throws {
+    let gone = CloudProviderError.requestFailed(statusCode: 404, message: "models/gemini-3.8-flash is not found")
+    let switches = SwitchLog()
+    let one = ScriptedFreeProvider(["gemini-3.8-flash": .fail(gone)])
+    let all = try await events(pool(one, usage: FreeModelUsage(), switches: switches).stream(request("gemini-3.8-flash")))
+    XCTAssertEqual(all.first, .activity(.notice("Answered with Apple's cloud model: Gemini 3.8 Flash isn't available.")))
+    XCTAssertTrue(all.contains(.token("from apple-pcc")))
+    XCTAssertEqual(switches.items, [])
+
+    let none = ScriptedFreeProvider(["gemini-3.8-flash": .fail(gone)])
+    do {
+      _ = try await events(pool(none, usage: FreeModelUsage(), models: ["gemini-3.8-flash"]).stream(request("gemini-3.8-flash")))
+      XCTFail("Nothing answered")
+    } catch { XCTAssertEqual(error as? CloudProviderError, gone) }
+
+    // Every model Google still has is out for the day.
+    let usage = FreeModelUsage(), reset = now.addingTimeInterval(300)
+    for id in ["apple-pcc", "gemini-2.5-flash"] { usage.markExhausted(id, until: reset) }
+    do {
+      _ = try await events(pool(one, usage: usage).stream(request("gemini-3.8-flash")))
+      XCTFail("Nothing answered")
+    } catch { XCTAssertEqual(error as? CloudProviderError, .quotaExhausted(.free, resetsAt: reset)) }
+  }
+
+  private func request(_ model: String, mode: ChatMode = .cloud, prompt: String = "hi") -> ChatRequest {
+    ChatRequest(sessionID: UUID(), messages: [ThinkCommand.message(prompt)],
                 route: Route(mode: mode, providerID: CloudProviderID.free.rawValue, modelID: model, usesNetwork: true))
   }
 
@@ -240,6 +335,8 @@ final class FreeModelsTests: XCTestCase {
 
   /// Gemini 3 models think at medium by default, which held a free "hi" for 40 s; only /think asks for more.
   func testGemini3ThinksLowUnlessAskedToThink() {
+    XCTAssertEqual(GeminiContentClient.thinkingConfig(model: "gemini-3.6-flash", thinks: false) as NSDictionary?, ["thinkingLevel": "low"])
+    XCTAssertEqual(GeminiContentClient.thinkingConfig(model: "gemini-3.5-flash-lite", thinks: false) as NSDictionary?, ["thinkingLevel": "minimal"])
     XCTAssertEqual(GeminiContentClient.thinkingConfig(model: "gemini-3.8-flash", thinks: false) as NSDictionary?, ["thinkingLevel": "low"])
     XCTAssertEqual(GeminiContentClient.thinkingConfig(model: "gemini-3.5-flash-lite", thinks: true) as NSDictionary?, ["thinkingLevel": "high"])
     XCTAssertNil(GeminiContentClient.thinkingConfig(model: "gemini-2.5-flash", thinks: false))
@@ -490,7 +587,7 @@ final class SwitchLog: @unchecked Sendable {
 /// Answers every free model with one token naming it, unless scripted otherwise. Records each call
 /// as "<route provider>:<model>".
 final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
-  enum Script { case fail(Error), tokenThenFail(String, Error), activityThenFail(Error), silent, tokenThenPause(String, Duration) }
+  enum Script { case fail(Error), tokenThenFail(String, Error), activityThenFail(Error), silent, tokenThenPause(String, Duration), pauseThenToken(Duration, String) }
   private let lock = NSLock()
   private let scripts: [String: Script]
   private var stored: [String] = []
@@ -512,6 +609,12 @@ final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchec
       case .tokenThenPause(let text, let pause)?:
         continuation.yield(.token(text))
         Task { try? await Task.sleep(for: pause); continuation.yield(.completed); continuation.finish() }
+      case .pauseThenToken(let pause, let text)?:
+        let task = Task {
+          try await Task.sleep(for: pause)
+          continuation.yield(.token(text)); continuation.yield(.completed); continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
       case nil: continuation.yield(.token("from \(model)")); continuation.yield(.completed); continuation.finish()
       }
     }
