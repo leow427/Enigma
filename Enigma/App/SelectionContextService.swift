@@ -240,7 +240,7 @@ final class SelectionContextService: ObservableObject {
     case .selectedText?, .rangeText?, nil:
       if let element = outcome.element, let range, range.length > 0 { capturedBounds = bounds(element: element, range: range) }
     }
-    let context = ConversationContext(sourceName: app.localizedName ?? "Application", text: text)
+    let context = ConversationContext(sourceName: app.localizedName ?? ConversationContext.unnamedSource, text: text)
     remember(context, from: app, isReadable: !usedCopy)
 
     return .attached(context)

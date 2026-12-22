@@ -1293,13 +1293,24 @@ struct AppShellView: View {
 
   private func revisionState(_ message: ChatMessage) -> SelectionRevisionState? {
     guard let revision = localChat.selectionRevisions[message.id], !revision.automatic else { return nil }
-    return SelectionRevisionState(revision: revision, isDisabled: localChat.isBusy || !selectionContext.canReplace)
+    let context = localChat.attachedContexts.first { $0.id == revision.contextID }
+    return SelectionRevisionState(revision: revision, isDisabled: localChat.isBusy,
+                                  canReplace: context != nil && selectionContext.canReplace,
+                                  appName: context?.appName, original: context?.text,
+                                  takesKey: replacesFromKeyboard(message))
+  }
+
+  /// ⌘↩ replaces the text of the card at the end of the chat, while nothing is typed or asked.
+  private func replacesFromKeyboard(_ message: ChatMessage) -> Bool {
+    localChat.presentationMessages.last?.id == message.id && localChat.messageQueue.isEmpty && openAsk == nil
+      && draft.allSatisfy(\.isWhitespace) && !guidedTour.isActive && !welcomeSetup.isPresented
   }
 
   /// The /edit revision card under a reply, when it has one to review.
   @ViewBuilder private func revisionCard(_ message: ChatMessage) -> some View {
     if let state = revisionState(message) {
-      SelectionRevisionCard(revision: state.revision, disabled: state.isDisabled,
+      SelectionRevisionCard(revision: state.revision, disabled: state.isDisabled, appName: state.appName,
+        original: state.original, canReplace: state.canReplace, takesKey: state.takesKey,
         update: { localChat.updateSelectionRevision(messageID: message.id, text: $0) },
         replace: { Task { await localChat.applySelectionRevision(messageID: message.id) } })
     }

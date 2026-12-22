@@ -179,6 +179,12 @@ glyph is Stop, on the solid Send button.
   filled, and none on Return. Allowing answers wake after half a second. A card that
   deletes a file or changes a settings file has no character and a plain semibold question: it looks different on
   purpose. Requests that come from macOS, notices and failures aren't asked this way.
+- **The edit card.** The revised text is the card: no title and no icon, as the
+  character is beside the reply. New words have a `userBubble` fill, unless more
+  than half are new. Under the text, `●` says which app it goes back into. Edit,
+  Copy and Show original are text buttons, and Replace text `⌘↩` at the right is
+  filled, because the person asked for the edit. While editing, the text has a
+  1.5 pt `accent` edge. A replaced card keeps only Copy and Show original.
 - **Compact panel.** An optional `› selected "…"` line, the input row with
   the character on the left, and a monospace hint row whose every hint is a
   real shortcut. Sending the first question moves the chat into the window,

@@ -17,6 +17,10 @@ struct ConversationContext: Equatable, Sendable, Identifiable {
     self.text = text
   }
 
+  /// The app the text came from, or nil when it gave no name.
+  var appName: String? { sourceName == Self.unnamedSource ? nil : sourceName }
+  static let unnamedSource = "Application"
+
   var title: String { "\(kind == .selectedText ? "Selected text" : "Context") · \(sourceName)" }
   var preview: String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(180)) }
 }

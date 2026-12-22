@@ -149,6 +149,11 @@ struct EnigmaMessageRowKey: Equatable, Sendable {
 struct SelectionRevisionState: Equatable, Sendable {
   let revision: SelectionRevision
   let isDisabled: Bool
+  var canReplace = true
+  var appName: String?
+  var original: String?
+  /// Whether ⌘↩ replaces the text.
+  var takesKey = false
 }
 
 /// One row of the chat, drawn again only when its key changes, so typing in the composer or a reply

@@ -3080,8 +3080,10 @@ final class LocalChatViewModel: ObservableObject {
     guard selectionRevisions[messageID]?.contextID == revision.contextID else { return }
     selectionRevisions[messageID]?.status = sent ? .sent : .failed
     if !sent && revision.automatic {
-      // Its text would otherwise be hidden, and the request have to run again.
+      // Its text would otherwise be hidden, and the request have to run again. The notice says why it
+      // waits, often because the person moved on, so the card is a fresh one and not a failure.
       selectionRevisions[messageID]?.automatic = false
+      selectionRevisions[messageID]?.status = .ready
       contextNotice = "Automatic replacement was not sent. The revised text is in the card."
     }
   }

@@ -1225,16 +1225,72 @@ final class EnigmaConversationTests: XCTestCase {
     try await waitForUI("replacing leaves editing", in: card.view) { card.shows("Edit revised text") }
     XCTAssertTrue(updates.isEmpty)
 
-    // A sent or disabled card can't replace again.
-    for (revision, disabled) in [(SelectionRevision(id: UUID(), contextID: UUID(), text: "Hi", automatic: false,
-                                                    status: .sent), false), (ready, true)] {
+    // A sent card has nothing left to replace, and a disabled one waits.
+    var sent = ready
+    sent.status = .sent
+    let done = CardHost(SelectionRevisionCard(revision: sent, disabled: false, update: { _ in }, replace: {}), test: self)
+    try await waitForUI("the replaced card", in: done.view) { done.shows("Copy revised text") }
+    XCTAssertFalse(done.shows("Replace text") || done.shows("Edit revised text"))
+    for (disabled, canReplace) in [(true, true), (false, false)] {
       var count = 0
-      let blocked = CardHost(SelectionRevisionCard(revision: revision, disabled: disabled, update: { _ in },
-                                                         replace: { count += 1 }), test: self)
+      let blocked = CardHost(SelectionRevisionCard(revision: ready, disabled: disabled, canReplace: canReplace, takesKey: true,
+                                                   update: { _ in }, replace: { count += 1 }), test: self)
       try await clickTestControl("Replace text", in: blocked.view)
+      try blocked.pressCommandReturn()
       await Task.yield()
       XCTAssertEqual(count, 0)
     }
+  }
+
+  @MainActor
+  func testRevisionCardCopiesAndComparesWithTheOriginal() async throws {
+    let board = NSPasteboard(name: .init(UUID().uuidString))
+    defer { board.releaseGlobally() }
+    let revision = SelectionRevision(id: UUID(), contextID: UUID(), text: "Please send the report today.", automatic: false)
+    let card = CardHost(SelectionRevisionCard(revision: revision, disabled: false, appName: "Mail", original: "send the report now",
+                                              update: { _ in }, replace: {}).environment(\.enigmaPasteboard, board), test: self)
+    try await clickTestControl("Copy revised text", in: card.view)
+    XCTAssertEqual(board.string(forType: .string), "Please send the report today.")
+    try await waitForUI("the word Copied", in: card.view) { card.shows("Copied revised text") }
+    try await waitForUI("Copy again", in: card.view) { card.shows("Copy revised text") }
+    XCTAssertTrue(card.shows("Proposed text"))
+    try await clickTestControl("Show original", in: card.view)
+    try await waitForUI("the original", in: card.view) { card.shows("Original text") && card.shows("Show edit") }
+    try await clickTestControl("Edit revised text", in: card.view)
+    try await waitForUI("the edit, not the original", in: card.view) { card.shows("Done editing") && !card.shows("Show edit") }
+  }
+
+  /// ⌘↩ replaces from the end of the chat, and only while nothing is typed.
+  @MainActor
+  func testCommandReturnReplacesOnlyFromAnEmptyDraft() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    let context = ConversationContext(sourceName: "Mail", text: "send report now")
+    fixture.selectionContext.remember(context, from: .current)
+    fixture.chat.startTemporaryChat(context: context)
+    fixture.chat.submit("/edit Make it formal")
+    try await waitForUI("the reply's stream", in: host.view) { fixture.engine.requestCount == 1 }
+    fixture.engine.send(SelectionRevisionResponse.opening
+      + "{\"operation\":\"replace_selection\",\"text\":\"Please send the report today.\"}" + SelectionRevisionResponse.closing)
+    fixture.engine.finish()
+    func canReplace() -> Bool { (host.marker("Replace text") as? TestControlMarker.Marker)?.isEnabled == true }
+    try await waitForUI("the revision card", in: host.view) { fixture.chat.activeRequest == nil && canReplace() }
+    fixture.screen.draft = "shorter"
+    try await waitForUI("the draft", in: host.view) { composerEditor(in: host.view)?.string == "shorter" }
+    try await Task.sleep(for: .milliseconds(100))
+    try pressCommandReturn(in: host.window)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(fixture.pastes.texts, [], "Something is typed")
+    fixture.screen.clearDraft()
+    try await waitForUI("the empty field", in: host.view) { composerEditor(in: host.view)?.string == "" }
+    try await Task.sleep(for: .milliseconds(100))
+    try pressCommandReturn(in: host.window)
+    try await waitForUI("the paste", in: host.view) { fixture.pastes.texts == ["Please send the report today."] }
+    try await waitForUI("the replaced card", in: host.view) { !host.shows("Replace text") }
+    try pressCommandReturn(in: host.window)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(fixture.pastes.texts.count, 1, "Once")
   }
 
   @MainActor
@@ -1724,7 +1780,8 @@ final class EnigmaConversationTests: XCTestCase {
       text: "We're moving launch to the 24th so the migration guide ships with it.", automatic: false)
     try EnigmaSnapshot.save("cards-selection-and-messages", size: CGSize(width: 600, height: 640)) {
       VStack(alignment: .leading, spacing: 12) {
-        SelectionRevisionCard(revision: revision, disabled: false, update: { _ in }, replace: {})
+        SelectionRevisionCard(revision: revision, disabled: false, appName: "Mail",
+          original: "We're moving launch to the 24th so the guide ships too.", takesKey: true, update: { _ in }, replace: {})
         SelectionContextCard(context: ConversationContext(sourceName: "Mail",
           text: "Sorry for the delay! We need to push the launch, hopefully not too far.")) {}
         AccessibilityNeededCard(appName: "Enigma") {}
@@ -1907,6 +1964,14 @@ final class EnigmaConversationTests: XCTestCase {
   }
 }
 
+@MainActor
+private func pressCommandReturn(in window: NSWindow) throws {
+  let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+  _ = window.performKeyEquivalent(with: event)
+}
+
 /// One card in a key window, with the test markers and the Paper palette.
 @MainActor
 private final class CardHost {
@@ -1935,6 +2000,8 @@ private final class CardHost {
       window.contentView = nil
     }
   }
+
+  func pressCommandReturn() throws { try EnigmaTests.pressCommandReturn(in: window) }
 
   func shows(_ name: String) -> Bool { EnigmaMainWindowTests.Host.marker(name, in: view) != nil }
 }

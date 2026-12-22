@@ -112,9 +112,8 @@ mixture-of-experts models, and the cloud models; see
 selection adds two tools, and the model decides:
 
 - `propose_edit(text)` when you ask for any change: "make this more formal",
-  "fix the grammar", "shorten it". The revision appears in the same **Revised
-  text** card as an **/edit** reply's, and replacing the selection still takes
-  your click on **Replace text**.
+  "fix the grammar", "shorten it". The revision appears in the same card as an
+  **/edit** reply's, and replacing the selection still takes **Replace text**.
 - `propose_translation(text, language)` when you ask for a translation. The
   translation is added to the reply as text as soon as the model gives it, never
   a card, and anything more the model writes follows it.
@@ -136,10 +135,16 @@ the earlier turn it went with, so the model still knows what the chat was about.
 ### Editing with /edit
 
 `/edit make this more formal` asks for one revised version. The reply briefly
-describes the change, then shows a **Revised text** card:
+describes the change, then shows the revised text in a card, with a line saying
+which app it goes back into:
 
 - **Edit** turns the card into an editable draft; **Done** returns to the preview.
-- **Replace text** pastes the draft into the source app.
+- **Copy** copies the text as it is in the card.
+- **Show original** shows your own text; **Show edit** returns. Words that are new
+  have a light mark behind them, unless more than half are.
+- **Replace text** pastes the draft into the source app. **⌘↩** does the same when
+  the card is the last thing in the chat and nothing is typed; the button then
+  shows the keys.
 
 **/edit** works on any turn and always sends the selection, plus the latest draft
 if there is one, so follow-ups like `/edit shorter` refine the last version,
@@ -166,10 +171,11 @@ read-only. Asking "translate this" in plain words gets the same defaults.
 **Replace text** pastes into whatever is currently selected (or at the insertion
 point) in the app the text came from, so moving the selection there first is
 fine. The panel steps aside, Enigma activates that app, sends one **⌘V** to it,
-then restores your clipboard and comes back. The card then shows
-**Replacement sent** and a notice names the app.
+then restores your clipboard and comes back. The card then says
+**Replaced in** and the app's name. If the paste couldn't be sent, it says
+**Not replaced.** and offers **Try again**.
 
-"Sent" means the paste was dispatched; Enigma can't confirm the other app accepted
+"Replaced" means the paste was dispatched; Enigma can't confirm the other app accepted
 it. A sent replacement is never retried. To replace again, select the text and
 invoke Enigma again.
 
