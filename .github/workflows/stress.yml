@@ -16,6 +16,10 @@ on:
       only-testing:
         description: Optional test filter, for example EnigmaTests/ScreenViewTests (empty runs everything)
         default: ""
+      headless:
+        description: Only the tests that never show a window, in random order (the EnigmaHeadless plan)
+        type: boolean
+        default: false
       thread-sanitizer:
         description: Report data races (slow; give a test filter without UI tests, which time out)
         type: boolean
@@ -39,6 +43,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       RUNS: ${{ inputs.runs || '6' }}
       ONLY_TESTING: ${{ inputs.only-testing || '' }}
+      TEST_PLAN: ${{ inputs.headless && 'EnigmaHeadless' || 'Enigma' }}
       THREAD_SANITIZER: ${{ inputs.thread-sanitizer && 'YES' || 'NO' }}
     steps:
       - name: Check out repository
@@ -50,6 +55,7 @@ jobs:
           xcodebuild build-for-testing
           -project Enigma.xcodeproj
           -scheme Enigma
+          -testPlan "$TEST_PLAN"
           -destination 'platform=macOS'
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           -enableThreadSanitizer "$THREAD_SANITIZER"
@@ -69,7 +75,7 @@ jobs:
             start=$(date +%s)
             # Same settings as ci.yml, so a hang fails one test with a spindump.
             xcodebuild test-without-building \
-              -project Enigma.xcodeproj -scheme Enigma -destination 'platform=macOS' \
+              -project Enigma.xcodeproj -scheme Enigma -testPlan "$TEST_PLAN" -destination 'platform=macOS' \
               -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$bundle" \
               -enableThreadSanitizer "$THREAD_SANITIZER" \
               -test-timeouts-enabled YES \

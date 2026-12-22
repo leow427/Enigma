@@ -210,6 +210,7 @@ func clickTestControl(_ name: String, in view: NSView, below distance: CGFloat? 
 @MainActor @objc(TestFocusObserver)
 final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
   private var developerApp: NSRunningApplication?
+  private var windowGuard: WindowGuard?
 
   override init() {
     super.init()
@@ -217,7 +218,10 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     XCTestObservationCenter.shared.addTestObserver(self)
   }
 
-  func testCaseWillStart(_ testCase: XCTestCase) { rememberDeveloperApp() }
+  func testCaseWillStart(_ testCase: XCTestCase) {
+    rememberDeveloperApp()
+    if WindowGuard.isOn { windowGuard = WindowGuard(testCase) }
+  }
 
   func testCaseDidFinish(_ testCase: XCTestCase) {
     guard ApplicationDelegate.runsTestsInBackground, NSApp.isActive, let developerApp, !developerApp.isTerminated else { return }
@@ -229,6 +233,35 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     guard let frontmost = NSWorkspace.shared.frontmostApplication,
           frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
     developerApp = frontmost
+  }
+}
+
+/// Fails a test that shows a window in the EnigmaHeadless plan, whose runs must leave the
+/// developer's screen and typing alone. Such a test belongs in that plan's `skippedTests`.
+@MainActor
+private final class WindowGuard {
+  static let isOn = ProcessInfo.processInfo.environment["ENIGMA_HEADLESS_TESTS"] == "1"
+  /// The menu bar's item, and anything an earlier test already failed for.
+  private let earlier = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+  private var shown: String?
+  private var observers: [any NSObjectProtocol] = []
+
+  init(_ testCase: XCTestCase) {
+    observers = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification].map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.look() }
+      }
+    }
+    testCase.addTeardownBlock { @MainActor [self] in
+      look()
+      observers.forEach(NotificationCenter.default.removeObserver)
+      if let shown { XCTFail("Showed a window (\(shown)). Add this test to skippedTests in EnigmaHeadless.xctestplan.") }
+    }
+  }
+
+  private func look() {
+    guard shown == nil else { return }
+    shown = NSApp.windows.first { $0.isVisible && !earlier.contains(ObjectIdentifier($0)) }.map { "\(type(of: $0))" }
   }
 }
 

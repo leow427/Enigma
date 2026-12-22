@@ -20,7 +20,8 @@ unregister_verification_apps() {
 }
 
 usage() {
-  echo "Usage: $0 build|test|analyze [additional xcodebuild arguments]" >&2
+  echo "Usage: $0 build|test|analyze [--headless] [additional xcodebuild arguments]" >&2
+  echo "  test --headless: only the tests that never show a window" >&2
   exit 64
 }
 
@@ -33,6 +34,12 @@ case "$verification_action" in
   build|test|analyze) ;;
   *) usage ;;
 esac
+
+if [ "${1:-}" = --headless ]; then
+  [ "$verification_action" = test ] || usage
+  shift
+  set -- -testPlan EnigmaHeadless "$@"
+fi
 
 # App-hosted tests can register their unsigned host even when ordinary product
 # registration is disabled. Remove stale registrations before and after every

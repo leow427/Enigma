@@ -46,6 +46,23 @@ scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenViewTests \
   -test-iterations 10 -test-repetition-relaunch-enabled YES
 ```
 
+### Tests without windows
+
+Most tests need no window. To run only those, which leaves the screen and your
+typing alone:
+
+```sh
+scripts/verify-xcode.sh test --headless
+```
+
+It uses the `EnigmaHeadless` test plan, which is the whole suite less the classes
+and tests in its `skippedTests`, in random order. A new test is in it by default.
+In that plan `WindowGuard` (in `EnigmaTests/AppUITestSupport.swift`) fails a test that
+shows a window and says to add it to `skippedTests`; a view that is only laid out or
+drawn to an image is fine. The plan is for quick local runs: the full `Enigma` plan,
+which CI runs, is still the check before a merge. The **headless** choice in the
+Stress tests workflow runs it on GitHub.
+
 ### Isolated test host
 
 The test host has the installed app's bundle ID, so by default it could share the
