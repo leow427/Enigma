@@ -263,11 +263,11 @@ propose an edit; an unflagged one, such as an imported GGUF, keeps the chips and
 rules. See [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools).
 
 The server stops after a minute without a request, and its cache goes with it. So
-while you type in Local or Auto, Enigma loads the model and reads the tool
-descriptions in the background, and keeps it loaded while you're typing. The draft
-itself isn't read. A question sent before that finishes waits for the rest. In
-Auto, the model can load for a question that then goes to the cloud; it unloads a
-minute later, as after any turn.
+while you type in Local or Auto, Enigma loads the model in the background, reads the
+chat so far and any tool descriptions, and keeps it loaded while you're typing. The
+draft itself isn't read, and imported models aren't warmed. A question sent before
+that finishes waits for the rest. In Auto, the model can load for a question that then
+goes to the cloud; it unloads a minute later, as after any turn.
 
 ### How the three models did
 
@@ -596,8 +596,10 @@ header keys it reads itself: version 2 for the 4B, version 1 for the 9B and
 27B); their `qwen3vl_merger` projectors are causal, like Qwen's. The 4B and 27B
 have been run on it with text and screenshot questions; the 27B decoded at about
 25 tokens per second on a 24 GB M5 Pro, inside 9.69 GiB.
-Switching models, cancelling, a failed request, quitting, and deleting all stop
-it.
+Switching models, a request that breaks off, quitting, and deleting all stop
+it, and so does Stop while the model loads or the message is measured. Stop
+while a reply streams keeps it loaded, as do a message that is too long and a
+step cut off by its length limit, so the next turn starts warm.
 
 The three Bonsai packages also get `--cache-type-k q8_0 --cache-type-v q8_0
 --spec-type ngram-simple` (`LlamaServerVisionEngine.leanArguments`). The first two keep
@@ -628,13 +630,13 @@ without the 8-bit cache, but long chats lose their start sooner, so the size sta
 Automatic. The memory estimate still counts a 16-bit cache, which leaves the saving as
 room for other apps instead of moving a Mac up to a larger model.
 
-A flagged model's turns use the same server with tools added. They send
-`cache_prompt: true`, and keep the system prompt and tool definitions (about a
-thousand tokens) identical from turn to turn, so the server reuses them after
-the first turn instead of reading them again; plain turns, screenshots and File
-Mode keep the cache off. Stopping a flagged turn while it streams keeps the
-server loaded, so the next turn starts warm; a stop while the model loads, or a
-request that breaks off, stops it as above. A flagged turn trims older messages
+Every turn sends `cache_prompt: true`, so the server reads only what's new since
+the last one: a plain turn's chat so far, or a File Mode step's earlier steps. A
+turn with a picture and the benchmark read everything afresh.
+
+A flagged model's turns use the same server with tools added. They keep the
+system prompt and tool definitions (about a thousand tokens) identical from turn
+to turn, so the server reuses them after the first turn. A flagged turn trims older messages
 to fit the context as plain turns do, reserving room for the tools and 1,024
 answer tokens (2,048 with `/think`).
 
@@ -646,8 +648,9 @@ with its runtime says so and keeps its files.
 
 A local model unloads 60 seconds after its last reply finishes, fails or is
 stopped (`LocalModelIdlePolicy`), even with the chat open. A new request cancels
-the pending unload, and the next idle period starts when that work ends. File
-Mode unloads as soon as its task is done. Installed files and chats are kept;
+the pending unload, and the next idle period starts when that work ends. An
+imported model's File Mode server unloads as soon as its task is done, as chat
+runs that model in the embedded engine. Installed files and chats are kept;
 the first reply after an unload takes longer while the model loads.
 
 The runtimes are pinned:

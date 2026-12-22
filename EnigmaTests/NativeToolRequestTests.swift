@@ -47,6 +47,7 @@ final class NativeToolRequestTests: XCTestCase {
                         fileCodex: CodexSubscriptionClient = .fileMode,
                         locationProvider: (any LocationProviding)? = nil, sendRunner: RecordingRunner? = nil,
                         writesTitles: Bool = false, log: EnigmaLog = .shared,
+                        vision: any LocalVisionServing = LlamaServerVisionEngine(),
                         replace: (@MainActor (String) -> Void)? = nil) -> LocalChatViewModel {
     let provider = cloud ?? NativeToolProvider(steps: [])
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider,
@@ -72,6 +73,7 @@ final class NativeToolRequestTests: XCTestCase {
       localToolRuntime: { _ in true },
       fileInference: inference,
       fileCodex: fileCodex,
+      visionEngine: vision,
       cloudProviders: registry,
       webSearch: search ?? NativeSearchProvider(results: Self.searchResults),
       braveSearch: braveSearch,
@@ -293,6 +295,43 @@ final class NativeToolRequestTests: XCTestCase {
     try await send("Hi", to: chat)
     XCTAssertTrue(chat.warmNativeTurn(draft: "/messages Hi", mode: .local, hasScreenshot: false),
                   "Sending tries the model again")
+  }
+
+  /// A model that answers without tools is warmed too, with its chat but not the draft.
+  func testTypingWarmsAModelWithoutTools() async throws {
+    var model = Self.unflaggedModel
+    model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                         serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    let vision = WarmingVision()
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Hi"), ChatMessage(role: .assistant, content: "Hello.")])
+    try store.save([saved])
+    let chat = makeChat(model: model, sessionStore: store, vision: vision)
+    await chat.refreshInstalledModel()
+    chat.selectSession(id: saved.id)
+    XCTAssertFalse(chat.warmNativeTurn(draft: "Secret plan", mode: .cloud, hasScreenshot: false))
+    XCTAssertFalse(chat.warmNativeTurn(draft: "Secret plan", mode: .local, hasScreenshot: true))
+    XCTAssertTrue(chat.warmNativeTurn(draft: "/think Secret plan", mode: .auto, hasScreenshot: false))
+    try await waitUntil { !chat.isWarmingUp }
+    let warms = await vision.warms
+    XCTAssertEqual(warms.map { $0.map(\.content) }, [["Hi", "Hello.", "."]])
+    XCTAssertTrue(ThinkCommand.enabled(in: warms[0]), "Read as the turn will send it")
+    XCTAssertFalse(chat.warmNativeTurn(draft: "/think Secret plans", mode: .auto, hasScreenshot: false), "At most every few seconds")
+  }
+
+  func testAFailedWarmUpStopsWarmingAModelWithoutToolsUntilTheNextSend() async throws {
+    var model = Self.unflaggedModel
+    model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                         serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    let chat = makeChat(model: model, vision: WarmingVision(succeeds: false))
+    await chat.refreshInstalledModel()
+    XCTAssertTrue(chat.warmNativeTurn(draft: "Hi", mode: .local, hasScreenshot: false))
+    try await waitUntil { !chat.isWarmingUp }
+    // Another command set, so the few seconds between warm-ups don't apply.
+    XCTAssertFalse(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false))
+    chat.submit("Hi", allowsAutomaticSearch: false)
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertTrue(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false), "Sending tries the model again")
   }
 
   func testNoWarmUpWhereTheTurnWouldNotRunLocalTools() async throws {
@@ -3127,5 +3166,16 @@ private actor SilentCodexTransport: CodexRPCTransport {
     let (stream, continuation) = AsyncThrowingStream<CodexNotification, Error>.makeStream()
     observers.append(continuation)
     return CodexNotificationSubscription(stream: stream) { continuation.finish() }
+  }
+}
+
+/// Records what each warm-up reads.
+private actor WarmingVision: LocalVisionServing {
+  private(set) var warms: [[ChatMessage]] = []
+  private let succeeds: Bool
+  init(succeeds: Bool = true) { self.succeeds = succeeds }
+  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { warms.append(messages); return succeeds }
+  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { $0.yield("Hello."); $0.finish() }
   }
 }

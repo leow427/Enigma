@@ -95,7 +95,7 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(completions.count, 3)
     let (whole, streamed, forced) = (completions[0], completions[1], completions[2])
     XCTAssertEqual(whole["stream"], .bool(false))
-    XCTAssertEqual(whole["cache_prompt"], .bool(false))
+    XCTAssertEqual(whole["cache_prompt"], .bool(true), "Each File Mode step repeats the one before")
     XCTAssertEqual(streamed["stream"], .bool(true))
     XCTAssertEqual(streamed["cache_prompt"], .bool(true))
     XCTAssertEqual(streamed["tool_choice"], .string("auto"))
@@ -105,8 +105,8 @@ final class LocalToolStreamingTests: XCTestCase {
       for key in keys { object[key] = nil }
       return object
     }
-    XCTAssertEqual(without(streamed, ["stream", "cache_prompt"]), without(whole, ["stream", "cache_prompt"]),
-                   "Apart from streaming and the cache, a streamed step sends what completeTools sends")
+    XCTAssertEqual(without(streamed, ["stream"]), without(whole, ["stream"]),
+                   "Apart from streaming, a streamed step sends what completeTools sends")
 
     // A forced tool also gets an instruction (Qwen ignores `required`), on the last user
     // message of that request only, so the system prompt and tools stay a cacheable prefix.
@@ -229,6 +229,83 @@ final class LocalToolStreamingTests: XCTestCase {
     try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
   }
 
+  // MARK: Keeping a healthy server
+
+  /// Stop, then ask again: the model is still loaded, and unloads a minute later as after any turn.
+  func testAStoppedPlainStreamKeepsTheServer() async throws {
+    let model = try stubModel(serving: "text")
+    let deadline = ControlledLocalIdleSleep()
+    let runtime = LlamaServerVisionEngine(idleSleep: { try await deadline.sleep($0) })
+    addTeardownBlock { await runtime.unload(); await deadline.close() }
+    try Data("hold".utf8).write(to: directory.appending(path: "mode"))
+    let held = Task {
+      try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model),
+                                            maximumBytes: 100)
+    }
+    try await waitFor { FileManager.default.fileExists(atPath: self.directory.appending(path: "request-started").path) }
+    let pid = await runtime.runtimeProcessIdentifier()
+    XCTAssertNotNil(pid)
+    held.cancel()
+    do { _ = try await held.value; XCTFail("Expected cancellation") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+    try await waitFor { FileManager.default.fileExists(atPath: self.directory.appending(path: "disconnected").path) }
+    await fulfillment(of: [deadline.armed[0]], timeout: 2)
+    let kept = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(kept, pid)
+    await deadline.expire(0)
+    try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
+  }
+
+  /// A message that is too long and a step cut off by its length limit say nothing bad about the server.
+  func testATooLongMessageAndACutOffStepKeepTheServer() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let short = [ChatMessage(role: .user, content: "Hello")]
+    _ = try await runtime.prepare(messages: short, image: nil, model: model)
+    let pid = await runtime.runtimeProcessIdentifier()
+    XCTAssertNotNil(pid)
+    let long = String(repeating: "word ", count: 40_000)
+    do {
+      _ = try await runtime.prepare(messages: [ChatMessage(role: .user, content: long)], image: nil, model: model)
+      XCTFail("Expected it not to fit")
+    } catch { XCTAssertTrue(error is ChatContextError, "\(error)") }
+    do {
+      _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: long)], image: nil, model: model),
+                                                maximumBytes: 100)
+      XCTFail("Expected it not to fit")
+    } catch { XCTAssertTrue(error is ChatContextError, "\(error)") }
+    do {
+      _ = try await Self.collect(runtime.streamTools(messages: messages(long), tools: [weather], model: model, requiredTool: nil))
+      XCTFail("Expected it not to fit")
+    } catch { XCTAssertTrue(error is ChatContextError, "\(error)") }
+    do {
+      _ = try await runtime.completeTools(messages: messages(long), tools: [weather], model: model)
+      XCTFail("Expected it not to fit")
+    } catch { XCTAssertEqual(error as? FileModeError, .contextExhausted) }
+    try Data("length".utf8).write(to: directory.appending(path: "mode"))
+    do {
+      _ = try await runtime.completeTools(messages: messages(), tools: [weather], model: model)
+      XCTFail("Expected the step to be cut off")
+    } catch { XCTAssertEqual(error as? FileModeError, .incompleteResponse) }
+    let kept = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(kept, pid)
+  }
+
+  /// A plain turn reads only what's new; a picture is read afresh, and a benchmark starts cold.
+  func testPlainTurnsUseThePromptCacheExceptWithAPicture() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
+    for picture in [nil, image] {
+      _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")], image: picture,
+                                                               model: model), maximumBytes: 100)
+    }
+    _ = try? await runtime.benchmark(model: model)
+    let completions = try requestLog().filter { $0["path"].string == "/v1/chat/completions" }.map { $0["body"] }
+    XCTAssertEqual(completions.map { $0["cache_prompt"] }, [.bool(true), .bool(false), .bool(false)])
+  }
+
   func testStoppedToolStreamSchedulesIdleUnload() async throws {
     let model = try stubModel(serving: "text")
     let deadline = ControlledLocalIdleSleep()
@@ -334,6 +411,37 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(warm["tools"], turn["tools"])
     XCTAssertEqual(warm["chat_template_kwargs"], turn["chat_template_kwargs"])
     XCTAssertEqual(warm["messages"].array?.first, turn["messages"].array?.first, "The same system prompt, so the cache holds it")
+  }
+
+  /// A model that answers without tools is warmed with the plain turn's own prompt.
+  func testAPlainWarmUpReadsWhatThePlainTurnSends() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let history = [ChatMessage(role: .user, content: "Hi"), ChatMessage(role: .assistant, content: "Hello.")]
+    func typed(_ text: String) -> [ChatMessage] { history + [ChatMessage(role: .user, content: text)] }
+    for _ in 0..<2 {
+      let ready = await runtime.warm(messages: typed("."), model: model)
+      XCTAssertTrue(ready)
+    }
+    let warmed = await runtime.runtimeProcessIdentifier()
+    XCTAssertNotNil(warmed)
+    _ = try await ScreenSearchContext.collect(runtime.stream(messages: typed("How are you?"), image: nil, model: model), maximumBytes: 100)
+    let pid = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(pid, warmed, "The turn uses the warmed server")
+
+    let completions = try requestLog().filter { $0["path"].string == "/v1/chat/completions" }.map { $0["body"] }
+    XCTAssertEqual(completions.count, 2, "Warming the same prompt twice reads it once")
+    let (warm, turn) = (completions[0], completions[1])
+    XCTAssertEqual(warm["max_tokens"], .number(1))
+    XCTAssertEqual(warm["cache_prompt"], .bool(true))
+    XCTAssertEqual(warm["chat_template_kwargs"], turn["chat_template_kwargs"])
+    XCTAssertEqual(warm["messages"].array?.dropLast(), turn["messages"].array?.dropLast(), "The same prompt up to the draft")
+
+    let tooLong = await runtime.warm(messages: typed(String(repeating: "word ", count: 40_000)), model: model)
+    XCTAssertTrue(tooLong, "A chat that doesn't fit says nothing about the model")
+    let kept = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(kept, pid)
   }
 
   func testWarmUpOnALoadedServerOnlyKeepsItLoaded() async throws {
@@ -649,10 +757,10 @@ final class LocalToolStreamingTests: XCTestCase {
                     (root / 'warm-started').write_text('ready')
                     while not (root / 'release').exists(): time.sleep(0.02)
                 self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
-                self.wfile.write(json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': 'whole'}}]}).encode())
+                self.wfile.write(json.dumps({'choices': [{'finish_reason': 'length' if mode() == 'length' else 'stop', 'message': {'role': 'assistant', 'content': 'whole'}}]}).encode())
                 return
             self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-            if 'tools' not in body:
+            if 'tools' not in body and mode() != 'hold':
                 self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
                 return
             if mode() == 'hold':

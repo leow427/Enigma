@@ -564,6 +564,8 @@ final class ClaudeCodeToolModeTests: XCTestCase {
 }
 
 private actor ScriptedToolInference: LocalToolInference {
+  private(set) var unloads = 0
+  func unload() async { unloads += 1 }
   private(set) var requests: [[AgentInferenceMessage]] = []
   private(set) var requiredTools: [String?] = []
   private(set) var offeredTools: [[String]] = []
@@ -851,6 +853,26 @@ final class MessagesRequestTests: XCTestCase {
     XCTAssertEqual(first.last?.content?.contains("Who texted me last?"), true)
     XCTAssertNotNil(chat.contextNotice)
     await chat.sessionWriter.waitForPendingWrites()
+  }
+
+  /// Chat's own server stays for the next turn; an imported model's goes, as chat runs that model elsewhere.
+  func testAMessagesTaskUnloadsOnlyAServerChatDoesNotUse() async throws {
+    let imported = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"))
+    var catalogue = imported
+    catalogue.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                             serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    for (model, unloads) in [(catalogue, 0), (imported, 1)] {
+      let inference = ScriptedToolInference()
+      let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { _ in RecordingToolbox() },
+        messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: inference,
+        sessionStore: .init(applicationSupportDirectory: root))
+      await chat.refreshInstalledModel()
+      chat.submitMessages("Who texted me last?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+      await waitForTheRequestToFinish(chat)
+      let counted = await inference.unloads
+      XCTAssertEqual(counted, unloads)
+      await chat.sessionWriter.waitForPendingWrites()
+    }
   }
 
   func testAutomationDenialEndsTheLocalLoopWithoutRetrying() async throws {

@@ -137,6 +137,45 @@ final class F35LiveTests: XCTestCase {
   private static let question = "Remind me in one sentence: who am I travelling with, what is our budget, and what am I allergic to?"
 
   /// Compacts `plannedChat()` with the route's own preparation and model, then asks `question`.
+  /// Every installed catalogue model's server reuses what it has read: a second plain turn the
+  /// first, and a turn after a warm-up what the warm-up read. Hybrid models can only go back to a
+  /// checkpoint, so sending `cache_prompt` alone doesn't show this.
+  func testEachInstalledModelReusesWhatItHasRead() async throws {
+    let models = LocalModelInstallationStore(contextWindow: { _ in 8_192 }).installedModels().filter { $0.catalogDescriptor != nil }
+    XCTAssertFalse(models.isEmpty, "No catalogue model is installed")
+    let story = String(repeating: "The ferry leaves the north pier at nine and comes back before the tide turns. ", count: 60)
+    let first = ChatMessage(role: .user, content: story + "When does the ferry leave? Answer in one sentence.")
+    for model in models {
+      let timings = Timings()
+      let engine = LlamaServerVisionEngine(plainTimings: { timings.add($0) })
+      func ask(_ messages: [ChatMessage]) async throws -> String {
+        let reply = NativeToolsEval.Reply()
+        try await NativeToolsEval.withTimeout(.seconds(300)) {
+          for try await text in engine.stream(messages: messages, image: nil, model: model) { reply.append(text) }
+        }
+        return reply.text
+      }
+      do {
+        let chat = [first, ChatMessage(role: .assistant, content: try await ask([first])),
+                    ChatMessage(role: .user, content: "And when does it come back?")]
+        _ = try await ask(chat)
+        let followUp = timings.last
+        await engine.unload()
+        let warmed = await engine.warm(messages: chat.dropLast() + [ChatMessage(role: .user, content: ".")], model: model)
+        XCTAssertTrue(warmed, model.id)
+        _ = try await ask(chat)
+        let afterWarmUp = timings.last
+        print("LIVE V5-2 model=\(model.id) followUp reused/read=\(followUp["cache_n"] ?? -1)/\(followUp["prompt_n"] ?? -1)",
+              "afterWarmUp=\(afterWarmUp["cache_n"] ?? -1)/\(afterWarmUp["prompt_n"] ?? -1)")
+        XCTAssertGreaterThan(followUp["cache_n"] ?? 0, 0, "\(model.id) reads the whole chat again")
+        XCTAssertGreaterThan(afterWarmUp["cache_n"] ?? 0, 0, "\(model.id) makes nothing of its warm-up")
+      } catch {
+        XCTFail("\(model.id): \(error.localizedDescription)")
+      }
+      await engine.unload()
+    }
+  }
+
   /// Prints sizes, counts, recall flags and timings only.
   private static func compactAndAsk(label: String, force: Bool,
                                     prepare: @escaping ([ChatMessage]) async throws -> PreparedConversation,
@@ -172,4 +211,11 @@ final class F35LiveTests: XCTestCase {
 private actor Counter {
   private(set) var calls: [(room: Int, asked: Int)] = []
   func add(room: Int, asked: Int) { calls.append((room, asked)) }
+}
+
+private final class Timings: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: [String: Double] = [:]
+  var last: [String: Double] { lock.withLock { value } }
+  func add(_ timings: [String: Double]) { lock.withLock { value = timings } }
 }
