@@ -1377,7 +1377,8 @@ final class NativeToolRequestTests: XCTestCase {
   func testChatHoldingMessageTextAsksBeforeProviderSearch() async throws {
     for (hasSearchKey, answer) in [(true, ToolPermissionAnswer.conversation), (true, .deny), (false, .conversation),
                                    (false, .deny)] {
-      let sessionStore = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent("\(hasSearchKey)"))
+      // Its own folder: the chat before saves in the background, perhaps after this one's is written.
+      let sessionStore = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent("\(hasSearchKey)-\(answer)"))
       var saved = ChatSession(title: "Alice")
       saved.append(ChatMessage(role: .user, content: "What did Alice say?"))
       saved.append(ChatMessage(role: .assistant, content: "She said hi."))
