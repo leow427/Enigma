@@ -41,6 +41,93 @@ final class AppUpdaterTests: XCTestCase {
     XCTAssertEqual(fake.checkCount, 0)
   }
 
+  func testARestartThatWouldLoseWorkAsksFirst() {
+    let updater = AppUpdater(backend: FakeUpdaterBackend())
+    var installs = 0, asked = 0, answer = false
+    updater.confirmsRestart = { asked += 1; return answer }
+    updater.backendUpdateReady(version: "0.10.1") { installs += 1 }
+    XCTAssertEqual(updater.pendingUpdate?.buttonTitle, "Restart to update")
+    updater.performPendingUpdate()
+    XCTAssertEqual(installs, 0)
+    XCTAssertEqual(updater.pendingUpdate?.stage, .readyToInstall, "Later keeps the update")
+    answer = true
+    updater.performPendingUpdate()
+    XCTAssertEqual([installs, asked], [1, 2])
+
+    updater.backendUpdateAvailable(version: "0.10.2")
+    XCTAssertEqual(updater.pendingUpdate?.buttonTitle, "Update available")
+    updater.performPendingUpdate()
+    XCTAssertEqual(asked, 2, "Sparkle's own window comes first")
+  }
+
+  func testOnlyWorkThatWouldBeLostIsNamed() {
+    XCTAssertNil(UnfinishedWork().warning)
+    XCTAssertTrue(UnfinishedWork().confirmsRestart(), "Nothing to ask about")
+    XCTAssertEqual(UnfinishedWork(isReplying: true, hasUnsentMessage: true).warning,
+      "The reply being written will stop. The message you haven't sent will be cleared. The update also installs when you quit Enigma.")
+    let chat = LocalChatViewModel(engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
+      sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
+    let screen = ScreenComposerCoordinator()
+    XCTAssertEqual(ChatReturnState.unfinishedWork(chat: chat, screen: screen), UnfinishedWork())
+    screen.draft = "Half a question"
+    chat.startGhostChat()
+    XCTAssertEqual(ChatReturnState.unfinishedWork(chat: chat, screen: screen), UnfinishedWork(hasUnsentMessage: true),
+                   "An empty temporary chat loses nothing")
+    screen.clearDraft(holding: true)
+    XCTAssertEqual(ChatReturnState.unfinishedWork(chat: chat, screen: screen), UnfinishedWork(hasUnsentMessage: true),
+                   "A message set aside is only in memory")
+  }
+
+  func testAReplyATemporaryChatAndAQueuedMessageAreAskedAbout() async throws {
+    let engine = PausingEngine()
+    let chat = LocalChatViewModel(engine: engine,
+      sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
+    await chat.refreshInstalledModel()
+    func work() -> UnfinishedWork { ChatReturnState.unfinishedWork(chat: chat, screen: nil) }
+    chat.startGhostChat()
+    chat.submit("Hello")
+    XCTAssertTrue(work().isReplying)
+    XCTAssertEqual(chat.chatSwitchBlock, "Stop the reply to switch chats")
+    XCTAssertTrue(chat.queueMessage("And then?"))
+    XCTAssertTrue(work().hasUnsentMessage)
+    await engine.finish()
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while chat.isBusy || chat.messages.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(work().isTemporaryChat)
+    XCTAssertFalse(work().isReplying)
+  }
+
+  /// Restarting loses a download or an install, and not a performance check.
+  func testAModelBeingInstalledIsAskedAboutAndACheckIsNot() async throws {
+    let chat = LocalChatViewModel(engine: PausingEngine(),
+      sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
+    await chat.refreshInstalledModel()
+    func work() -> UnfinishedWork { ChatReturnState.unfinishedWork(chat: chat, screen: nil) }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    chat.runModelBenchmark()
+    XCTAssertTrue(chat.isManagingModels)
+    XCTAssertEqual(work(), UnfinishedWork())
+    XCTAssertEqual(chat.chatSwitchBlock, "You can switch chats once the model is ready")
+    while chat.isManagingModels, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    chat.downloadModel(try XCTUnwrap(LocalModelManifest.bundled.models.first), checkPerformance: false)
+    XCTAssertEqual(work(), UnfinishedWork(isInstallingModel: true))
+    chat.cancelInstallation()
+    while chat.isManagingModels, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+  }
+
+  /// The tour's restart opened the old app again while the update was being installed.
+  func testTheToursRestartLeavesADownloadedUpdateToSparkle() {
+    let updater = AppUpdater(backend: FakeUpdaterBackend())
+    var installs = 0, reopens = 0
+    updater.confirmsRestart = { XCTFail("Already agreed to"); return false }
+    updater.backendUpdateAvailable(version: "0.10.1")
+    TourRelaunch.restart(updater: updater) { reopens += 1 }
+    XCTAssertEqual([installs, reopens], [0, 1])
+    updater.backendUpdateReady(version: "0.10.1") { installs += 1 }
+    TourRelaunch.restart(updater: updater) { reopens += 1 }
+    XCTAssertEqual([installs, reopens], [1, 1])
+  }
+
   func testAvailableUpdateHandsBackToSparkle() {
     let fake = FakeUpdaterBackend()
     let updater = AppUpdater(backend: fake)
@@ -227,4 +314,30 @@ final class AppUpdaterTests: XCTestCase {
     controller.menuNeedsUpdate(menu)
     XCTAssertTrue(try item("pendingUpdate", in: menu).isHidden)
   }
+}
+
+/// Replies once `finish()` is called.
+private actor PausingEngine: LocalModelEngine {
+  private let model = LocalModel(id: "pausing", displayName: "Pausing", fileURL: URL(fileURLWithPath: "/tmp/pausing.gguf"))
+  private var isFinished = false
+  func finish() { isFinished = true }
+  func install(_ model: LocalModel) async throws {}
+  func installedModel() async -> LocalModel? { model }
+  func installedModels() async -> [LocalModel] { [model] }
+  func selectModel(id: String) async throws {}
+  func download(_ model: LocalModelDescriptor,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    throw LocalInferenceError.noModelInstalled
+  }
+  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task {
+        while await !self.isFinished, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        continuation.yield("Hi.")
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+  func unload() async {}
 }

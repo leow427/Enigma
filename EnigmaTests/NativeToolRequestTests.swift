@@ -36,7 +36,7 @@ final class NativeToolRequestTests: XCTestCase {
 
   // MARK: Helpers
 
-  private func makeChat(model: LocalModel = flaggedModel, inference: NativeScriptedInference = NativeScriptedInference(),
+  private func makeChat(model: LocalModel = flaggedModel, otherModels: [LocalModel] = [], inference: NativeScriptedInference = NativeScriptedInference(),
                         cloud: (any ChatProvider & ToolCallingChatProvider)? = nil, search: NativeSearchProvider? = nil,
                         messagesDatabase: MessagesDatabase? = nil, store: ToolGrantStore? = nil,
                         sessionStore: ChatSessionStore? = nil, files: FileModeCoordinator? = nil,
@@ -56,7 +56,7 @@ final class NativeToolRequestTests: XCTestCase {
     settings.automaticallySearch = automaticSearch
     let database = messagesDatabase
     return LocalChatViewModel(
-      engine: NativeTestEngine(model: model),
+      engine: NativeTestEngine(model: model, others: otherModels),
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
       replaceSelection: { text, _, _ in replace?(text); return true },
       files: files,
@@ -272,6 +272,22 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(warms.count, 2)
     XCTAssertNotEqual(warms.first?.messages.first?.extendedThinking, true)
     XCTAssertEqual(warms.last?.messages.first?.extendedThinking, true, "The second reads /think's prefix")
+  }
+
+  func testAnotherModelIsWarmedAtOnce() async throws {
+    let inference = NativeScriptedInference()
+    let model = Self.flaggedModel
+    let other = LocalModel(id: "gemma-2", displayName: "Gemma 2", fileURL: model.fileURL,
+                           catalogDescriptor: model.catalogDescriptor, visionConfiguration: model.visionConfiguration)
+    let chat = makeChat(otherModels: [other], inference: inference)
+    await chat.refreshInstalledModel()
+    XCTAssertTrue(chat.warmNativeTurn(draft: "Hi", mode: .local, hasScreenshot: false))
+    try await waitUntil { !chat.isWarmingUp }
+    XCTAssertFalse(chat.warmNativeTurn(draft: "Hi t", mode: .local, hasScreenshot: false), "The same model waits")
+    chat.selectModel(id: other.id)
+    try await waitUntil { chat.installedModel?.id == other.id && !chat.isBusy }
+    XCTAssertTrue(chat.warmNativeTurn(draft: "Hi th", mode: .local, hasScreenshot: false))
+    try await waitForWarms(inference, count: 2)
   }
 
   func testAFailedWarmUpStopsWarmingThatModelUntilTheNextSend() async throws {
@@ -2856,12 +2872,13 @@ final class NativeToolRequestTests: XCTestCase {
 
 /// A flagged or unflagged local model that never loads; plain turns answer "Normal chat".
 actor NativeTestEngine: LocalModelEngine {
-  let model: LocalModel
-  init(model: LocalModel) { self.model = model }
+  private(set) var model: LocalModel
+  private let models: [LocalModel]
+  init(model: LocalModel, others: [LocalModel] = []) { (self.model, models) = (model, [model] + others) }
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
+  func installedModels() async -> [LocalModel] { models }
+  func selectModel(id: String) async throws { model = models.first { $0.id == id } ?? model }
   func deleteModel(id: String) async throws {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel { self.model }
   func download(_ model: LocalModelDescriptor, beforeCommit: @escaping @Sendable () async throws -> Void,

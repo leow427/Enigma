@@ -73,6 +73,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     SystemSettingsWindowOrder.shared.start()
     // A copy outside Applications cannot update; offer to move it before anything starts.
     if MoveToApplicationsPrompt.runIfNeeded() { return }
+    if SingleCopy.yieldsToRunningCopy() { return }
     AppUpdater.shared.start()
     // In the background, alongside startup: tidy or upgrade the built-in Codex
     // (new Codex processes prefer the pinned folder, and cleanup only runs once it
@@ -107,6 +108,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     let panelController = SpotlightPanelController(welcomeSetup: .shared)
     let menuBarController = MenuBarController(panelController: panelController, updater: .shared)
     menuBarController.install()
+    AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork.confirmsRestart() }
 
     // Each global action fires from whichever kind of shortcut
     // Settings → Shortcuts gave it. With "Same as summon", the summon
@@ -139,8 +141,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     panelController.show()
   }
 
-  /// Opening Enigma again from Finder, Spotlight or Launchpad: with no Dock icon, and a menu bar icon
-  /// a notch can hide, it's the way back. No panel yet means launch is still asking about Applications.
+  /// Opening Enigma again from Finder, Spotlight or Launchpad, or by a second copy: with no Dock icon,
+  /// and a menu bar icon a notch can hide, it's the way back. No panel yet means launch is still asking
+  /// about Applications.
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     panelController?.show()
     return false

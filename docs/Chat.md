@@ -328,7 +328,12 @@ model gets it. See [Messages](Messages.md#permission-cards).
   the first-message title stays. Temporary chats aren't titled, unless one
   moves to the window as an ordinary chat.
 - Enigma keeps the **10 most recently active chats**. Older chats are dropped
-  for good. A chat with no messages is never saved or counted.
+  for good. A chat with no messages is never saved or counted. With ten in
+  Recents, a line under them says so.
+- **Delete Chat…** in a chat's right-click menu deletes it, after asking.
+  Deleting the open chat opens a new one; typed text and a screenshot stay in the
+  composer, and attached files, attached selected text and queued messages go.
+  Copies File Mode kept for recovery stay (see [File Mode](File-Mode.md)).
 - **New chats.** Launch and **New chat** both open the empty chat page with no
   chat selected in Recents. A chat with no messages, as when you've only
   attached files, exists in memory only: it isn't written, listed in Recents
@@ -680,7 +685,8 @@ cleans the output (a `<think>` block, quotes, a "Title:" label and trailing
 punctuation removed; 1–8 words, at most 48 characters, or nothing), and
 `applyGeneratedTitle` replaces only the first-question title. `beginGeneration`
 cancels a title still running, and a local send's `waitBeforeEngine` waits for
-it to let go of the engine; a model switch cancels it too, and idle unload
+it to let go of the engine; switching, importing, installing, deleting or checking
+a model cancels it too, and idle unload
 waits for it. A temporary chat's first exchange is remembered, in memory, and
 titled only if `openTemporaryChatInWindow` makes it an ordinary chat. The
 title call follows the chat's Messages-text rule (`messageTextMayGo`) and is
@@ -909,8 +915,9 @@ only.
   read are left out, and the unreadable file is kept beside it as
   `chats-unreadable.json`, replacing any earlier copy, until the first launch
   more than 7 days later.
-- Only the 10 most recently active chats are kept. Chats can't be renamed,
-  deleted individually, or searched.
+- Only the 10 most recently active chats are kept. Chats can't be renamed or
+  searched. Deleting a chat doesn't touch `chats-unreadable.json`, the copy kept
+  for up to 7 days after a damaged file.
 - Queued messages can't be edited, can't carry attachments or captures, and
   aren't available in the compact panel. A held queue stays held after a
   message sent directly from the field succeeds; choose **Send now** to resume
