@@ -71,7 +71,8 @@ struct EnigmaCompactPanel<Selection: View, Composer: View, Attachment: View, Det
     let room = rooms(menuRoom: menuRoom)
     return VStack(spacing: 0) {
       Color.clear.frame(height: room.above)
-      selection()
+      // The stack reports no height when there's no line.
+      VStack(spacing: 0) { selection() }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { selectionHeight = $0 }
       composer()
         .onGeometryChange(for: CGRect.self) { proxy in

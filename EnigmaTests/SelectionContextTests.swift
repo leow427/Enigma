@@ -1231,6 +1231,29 @@ final class SelectionContextTests: XCTestCase {
     }
   }
 
+  /// Without a new selection, "Same as summon" opens a new question in the panel, as ⌥⌃ alone does.
+  func testSummonFallsBackToANewQuestionWithNothingToComeBackTo() async throws {
+    let empty = ChatReturnState()
+    for (chat, opens) in [(empty, true), (ChatReturnState(hasSelection: true), false), (ChatReturnState(holdsDraft: true), false),
+                          (ChatReturnState(isBusy: true), false), (ChatReturnState(lastUsedAt: .now), false)] {
+      let controller = SpotlightPanelController(contentView: NSTextField(string: ""), reduceMotion: { true }, chatState: { chat },
+                                                opensPanel: { true }, captureSelection: { _ in .nothing("Nothing found") })
+      defer { controller.hide() }
+      controller.summonOrSelect()
+      for _ in 0..<20 { await Task.yield() }
+      XCTAssertTrue(controller.isVisible, "\(chat)")
+      XCTAssertEqual(controller.isQuestionPanel, opens, "\(chat)")
+    }
+  }
+
+  func testANewQuestionsPanelStaysOnASmallScreen() {
+    let size = NSSize(width: 720, height: 92)
+    XCTAssertEqual(SelectionPanelPlacement.questionFrame(size: size, visible: NSRect(x: 100, y: 50, width: 1000, height: 1000)),
+                   NSRect(x: 240, y: 738, width: 720, height: 92))
+    XCTAssertEqual(SelectionPanelPlacement.questionFrame(size: size, visible: NSRect(x: 0, y: 0, width: 600, height: 100)),
+                   NSRect(x: 0, y: 0, width: 600, height: 92))
+  }
+
   /// Only the summon shortcut returns to the open chat; the selection one always starts another.
   func testOnlySummoningAsksForTheOpenChatsSelection() async {
     let asked = Mutex<[Bool]>([])

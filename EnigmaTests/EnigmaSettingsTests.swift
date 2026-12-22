@@ -369,6 +369,11 @@ final class EnigmaSettingsTests: XCTestCase {
     try host.press("Show sidebar switch")
     try await waitForUI("the sidebar switch", in: host.view) { fixture.start.showsSidebar }
 
+    XCTAssertEqual(fixture.start.summonOpens, .panel, "A new question opens in the panel unless this says otherwise")
+    try host.press("Open Enigma as: Window")
+    try await waitForUI("the window chosen", in: host.view) { fixture.start.summonOpens == .window }
+    XCTAssertEqual(StartPreferences(defaults: fixture.defaults).summonOpens, .window)
+
     try host.press("Prefer Start Mode")
     try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Cloud") }
     try host.press("Menu item Cloud")

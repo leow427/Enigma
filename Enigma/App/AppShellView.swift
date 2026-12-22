@@ -389,7 +389,7 @@ struct AppShellView: View {
       // question lands, unless "Keep selection chats private" is on.
       shell.openSelectionChatInWindow(showsSidebar: startPreferences.showsSidebar)
       // The tour's chats stay temporary, never in Recents.
-      if !guidedTour.isActive { localChat.openTemporaryChatInWindow() }
+      if !guidedTour.isActive, localChat.isSelectionChat { localChat.openTemporaryChatInWindow() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .selectionPanelPlaced)) { notification in
       guard let roomBelow = notification.object as? CGFloat else { return }
@@ -408,6 +408,10 @@ struct AppShellView: View {
       setDraftAside()
       shell.beginSelectionComposer(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.startTemporaryChat(context: notification.object as? ConversationContext)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .questionPanelRequested)) { notification in
+      guard !welcomeSetup.isPresented else { return }
+      beginQuestion(leavingChat: notification.object as? Bool ?? false)
     }
     .onReceive(NotificationCenter.default.publisher(for: .selectionNotCaptured)) { notification in
       guard !welcomeSetup.isPresented, let notice = notification.object as? String else { return }
@@ -601,8 +605,8 @@ struct AppShellView: View {
     }
     // The sender holds this view, which holds the chat: let go with the view.
     .onDisappear { localChat.queuedMessageSender = nil }
-    .onChange(of: localChat.selectedSessionID) { _, _ in
-      if shell.sessionChanged(isTemporaryChat: localChat.isTemporaryChat) {
+    .onChange(of: localChat.selectedSessionID) { old, new in
+      if shell.sessionChanged(isTemporaryChat: localChat.isTemporaryChat, isFirst: old == nil || new == nil) {
         NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
       }
       // A screenshot stays with the draft, as its text does; a capture's error doesn't.
@@ -862,6 +866,16 @@ struct AppShellView: View {
     screen.clearDraft(holding: !guidedTour.isActive && !(localChat.isSelectionChat && screen.heldDraft != nil))
   }
 
+  /// The summon shortcut's panel. Leaving a chat, it starts a new one as ⌘N does. A new chat already
+  /// open keeps the mode chosen for it, and stays temporary if the ghost button made it so.
+  private func beginQuestion(leavingChat: Bool) {
+    let isGhostChat = localChat.isTemporaryChat && !localChat.isSelectionChat
+    if leavingChat { setDraftAside() }
+    shell.beginSelectionComposer(mode: leavingChat ? startPreferences.mode : shell.selectedMode,
+                                 showsSidebar: startPreferences.showsSidebar, asksNewQuestion: true)
+    if leavingChat || !isGhostChat { localChat.newChat() }
+  }
+
   /// F10: the ghost button starts a temporary chat, reset as ⌘N resets a new chat; in one, it
   /// leaves it for an ordinary new chat.
   private func toggleTemporaryChat() {
@@ -976,16 +990,19 @@ struct AppShellView: View {
       notice: SensitiveTools.isNotice(localChat.contextNotice) || SelectionCaptureNotice.keptChat(localChat.contextNotice)
         ? localChat.contextNotice : nil,
       selection: {
-        EnigmaCompactSelectionLine(
-          contexts: localChat.attachedContexts,
-          isBusy: localChat.isBusy || selectionContext.isWorking,
-          statusNeedsAttention: CompactPanelCharacter.statusNeedsAttention(
-            notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive),
-          isStatusPresented: shell.isSelectionDetailsPresented,
-          toggleStatus: { shell.isSelectionDetailsPresented.toggle() },
-          remove: { localChat.removeContext(id: $0) },
-          openInWindow: { NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil) },
-          opensPrivately: selectionEditing.keepsChatsPrivate)
+        // A new question has no selection to speak of.
+        if !shell.isQuestionPanel {
+          EnigmaCompactSelectionLine(
+            contexts: localChat.attachedContexts,
+            isBusy: localChat.isBusy || selectionContext.isWorking,
+            statusNeedsAttention: CompactPanelCharacter.statusNeedsAttention(
+              notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive),
+            isStatusPresented: shell.isSelectionDetailsPresented,
+            toggleStatus: { shell.isSelectionDetailsPresented.toggle() },
+            remove: { localChat.removeContext(id: $0) },
+            openInWindow: { NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil) },
+            opensPrivately: selectionEditing.keepsChatsPrivate)
+        }
       },
       composer: { compactComposer },
       attachment: {
@@ -1066,7 +1083,7 @@ struct AppShellView: View {
     CompactPanelCharacter.hasSelectionProblem(
       isPanel: shell.isSelectionComposer,
       hasSelection: !localChat.attachedContexts.isEmpty, notice: selectionContext.notice,
-      isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive, isTemporaryChat: localChat.isTemporaryChat)
+      isAccessibilityGranted: selectionAccess.isGranted || guidedTour.isActive, isTemporaryChat: localChat.isSelectionChat)
   }
 
   /// The last request failed, or Auto can't take the next one. A route that's

@@ -13,6 +13,17 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
 - **⌥⌃** (press Option and Control together, then release them, on their own) in any app. The same
   shortcut hides it again. It needs the **Accessibility** permission to work
   while another app is active. You can change it in **Settings → Shortcuts**.
+  - For a new question it opens the **small panel**: 720 points wide, centered on the
+    display the pointer is on, its top edge 22% down the screen, always at the same
+    spot. **Return** sends, and the chat moves to the full window for the answer.
+    **⌘O** opens the full window without sending.
+  - The chat is an ordinary one, saved like any other, unless ghost mode was on.
+  - With something to come back to, it opens the **full window** instead: a chat you
+    hid less than five minutes ago, a draft (typed, or set aside for **Restore
+    draft**), queued messages, attached files, a selection, or a running reply.
+  - Something typed in the panel stays there when you hide it, and the shortcut brings
+    it back.
+  - **Settings → General → Open with ⌥⌃ → Window** always opens the full window.
 - The menu bar item, which shows the Enigma character as a monochrome icon. Its
   menu has **Open**, **New Chat**, **Privacy Hide** (hides the window),
   **Check for Updates…**, **Settings**, and **Quit**. When an update is
@@ -176,7 +187,8 @@ Rarely needed settings are under a page's **› Advanced**.
 
 - **General:** **Look → Appearance** (System by default, Light, or Dark; see
   [design/UI-Style.md](design/UI-Style.md)); **New chats → Start mode** (Auto,
-  Local, or Cloud) and **Show sidebar**, used at launch, for each new chat, and
+  Local, or Cloud), **Open with ⌥⌃** (**Panel** or **Window** for a new question;
+  see [Opening Enigma](#opening-enigma)) and **Show sidebar**, used at launch, for each new chat, and
   for each selection chat; **Commands → Recognize commands from your wording**
   (off by default; see
   [Slash-Commands.md](Slash-Commands.md#recognized-commands)); **Welcome →
