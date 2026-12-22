@@ -160,6 +160,12 @@ struct AppShellView: View {
       if !selectionAccess.isGranted && localChat.isSelectionChat && !guidedTour.isActive {
         AccessibilityNeededCard(appName: SelectionAccessibilityAccess.appName) { selectionAccess.requestAccess() }
       }
+      // Above the selection, so its button is in view: the panel's details scroll.
+      if let error = screen.error {
+        ScreenErrorCard(error: error, permission: screen.permissionProblem) {
+          MacPermissionRows.openScreenSettings()
+        }
+      }
       // Only the panel has the card; the window shows the selection as a bubble once sent (B22).
       ForEach(shell.isSelectionComposer ? localChat.attachedContexts : []) { context in
         SelectionContextCard(context: context, isBusy: localChat.isBusy || selectionContext.isWorking) {
@@ -175,11 +181,6 @@ struct AppShellView: View {
       if screen.attachment?.routingDecision == .needsCloudPermission || screen.attachment?.routingDecision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage) {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
                              openSettings: openScreenPage)
-      }
-      if let error = screen.error {
-        ScreenErrorCard(error: error, permission: screen.permissionProblem) {
-          MacPermissionRows.openScreenSettings()
-        }
       }
       askCards
       if let issue = messages.issue {
