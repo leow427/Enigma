@@ -32,7 +32,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     XCTAssertEqual(status(.idle), ChatRouteStatus(kind: .ready, text: "Qwen3 8B is ready · on this Mac"))
     XCTAssertEqual(status(.idle, model: nil),
-                   ChatRouteStatus(kind: .missing, text: "A local GGUF model is required.", action: .chooseModel))
+                   ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel))
     func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus {
       ChatRouteStatus.make(.init(mode: .local, state: state, modelOperation: operation, localModelName: "Qwen3 8B"))
     }
@@ -85,7 +85,8 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   func testAutoStatusAndRunningRequests() {
     var context = ChatRouteStatus.Context(mode: .auto)
-    XCTAssertEqual(ChatRouteStatus.make(context).kind, .missing)
+    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .missing,
+      text: "Choose a local model or connect Cloud to use Auto.", action: .chooseModel))
     context.localModelName = "Qwen3 8B"
     XCTAssertEqual(ChatRouteStatus.make(context).text, "Cloud isn’t connected; Auto stays local · Qwen3 8B")
     context.hasAutoCloud = true
@@ -96,6 +97,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .ready, text: "Auto · Local · Qwen3 8B"))
     context.autoDecision = AutoRouter.localFallback(localModel: nil)
     XCTAssertEqual(ChatRouteStatus.make(context).kind, .problem)
+    XCTAssertEqual(ChatRouteStatus.make(context).action, .chooseModel, "Nothing could answer, so it offers a model")
     context.request = .init(phase: "Preparing…", name: "Local · Qwen3 8B")
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .busy, text: "Preparing… · Local · Qwen3 8B"),
                    "A running request is described first, as before")
@@ -177,6 +179,28 @@ final class EnigmaMainWindowTests: XCTestCase {
   func testAFailureHasRoomForItsWholeExplanation() {
     XCTAssertEqual(ChatRouteStatus(kind: .problem, text: "Long").lineLimit, 6)
     XCTAssertEqual(ChatRouteStatus(kind: .ready, text: "Short").lineLimit, 2)
+  }
+
+  /// The first model is usually still downloading when the first question is typed, in Auto.
+  func testAutoShowsAModelOnItsWayAndWhyItFailed() {
+    var context = ChatRouteStatus.Context(mode: .auto)
+    let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
+    context.modelOperation = download
+    XCTAssertEqual(ChatRouteStatus.make(context).text, "Downloading 42%")
+    context.state = .failed("No model is ready.")
+    XCTAssertEqual(ChatRouteStatus.make(context).text, "Downloading 42%", "The download is what a question waits for")
+    context.hasAutoCloud = true
+    XCTAssertEqual(ChatRouteStatus.make(context).text, "No model is ready.", "The cloud's own error stays readable")
+    context.state = .streaming
+    XCTAssertNotEqual(ChatRouteStatus.make(context).text, "Downloading 42%", "A reply during a download shows the reply")
+
+    context = ChatRouteStatus.Context(mode: .auto)
+    context.modelFailure = "The download stopped."
+    XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .problem, text: "The download stopped.", action: .chooseModel))
+    context.hasAutoCloud = true
+    XCTAssertEqual(ChatRouteStatus.make(context).kind, .ready, "The cloud can answer")
+    context.mode = .local
+    XCTAssertEqual(ChatRouteStatus.make(context).action, .chooseModel)
   }
 
   func testRouteIndicatorShowsWhereTheNextRequestRuns() {
@@ -1764,26 +1788,92 @@ final class EnigmaMainWindowTests: XCTestCase {
   }
 
   @MainActor
-  func testChoosingAGGUFFromTheMainPageOpensTheImporterAction() async throws {
+  func testChoosingAModelFromTheMainPageOpensTheModelSheet() async throws {
     let fixture = try await Fixture(test: self, model: nil)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await clickTestControl("Routing mode: Local", in: host.view)
     try await waitForUI("the missing-model status and its action", in: host.view) {
-      host.shows("A local GGUF model is required.") && host.shows("Choose a GGUF model…")
+      host.shows("Choose a model to chat on this Mac.") && host.shows("Choose a model…")
     }
     XCTAssertEqual(fixture.character.state, .error, "No local model: the route can't run")
 
-    try await clickTestControl("Choose a GGUF model…", in: host.view)
-    func importer() -> NSSavePanel? {
-      (host.window.attachedSheet as? NSSavePanel)
-        ?? NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible }
+    try await clickTestControl("Choose a model…", in: host.view)
+    try await waitForUI("the model sheet, which recommends one", in: host.view) {
+      fixture.advisor.isOnboardingPresented && host.window.attachedSheet != nil
     }
-    try await waitForUI("the GGUF importer", in: host.view) { importer() != nil }
-    let panel = try XCTUnwrap(importer())
-    XCTAssertTrue(panel is NSOpenPanel, "Choosing a model opens the file importer")
-    panel.cancel(nil)
-    try await waitForUI("the importer to close", in: host.view) { importer() == nil }
-    XCTAssertNil(fixture.chat.installedModel, "Cancelling installs nothing")
+    XCTAssertFalse(host.window.attachedSheet is NSSavePanel, "Not a file picker: a new person has no model file")
+    fixture.advisor.dismissOnboarding()
+    try await waitForUI("the sheet to close", in: host.view) { host.window.attachedSheet == nil }
+    XCTAssertNil(fixture.chat.installedModel, "Closing installs nothing")
+  }
+
+  @MainActor
+  func testAReplyEndingLeavesTheFieldBeingTypedInFocused() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "Hello there"
+    try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "Hello there" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("a running request", in: host.view) { fixture.chat.activeRequest != nil && host.shows("Stop response") }
+    let editor = try XCTUnwrap(composerEditor(in: host.view))
+    host.window.makeFirstResponder(editor)
+    editor.insertText("Next question", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    try await waitForUI("the next draft", in: host.view) { fixture.screen.draft == "Next question" }
+    editor.submit?()
+    try await waitForUI("it queued", in: host.view) { !fixture.chat.messageQueue.isEmpty }
+    let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 80, height: 20))
+    host.view.addSubview(other)
+    try await waitForUI("the composer to let go", in: host.view) {
+      host.window.makeFirstResponder(other)
+      return host.window.firstResponder === other
+    }
+    // The binding follows the field on the next turn.
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(host.window.firstResponder === other)
+    await fixture.chat.stopStreaming()?.value
+    try await waitForUI("the reply ended", in: host.view) { !fixture.chat.isBusy && !host.shows("Stop response") }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertTrue(host.window.firstResponder === other, "Typing goes on in the field that had it")
+    // Another window in front changes nothing: the chat's window keeps its own focus.
+    host.window.resignKey()
+    fixture.chat.sendQueuedMessageNow(id: try XCTUnwrap(fixture.chat.messageQueue.messages.first?.id))
+    try await waitForUI("the queued message running", in: host.view) { fixture.engine.requestCount == 2 && fixture.chat.isBusy }
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertTrue(host.window.firstResponder === other, "nor does the queued message starting")
+  }
+
+  @MainActor
+  func testTheUploadsOffCardOpensTheScreenSettings() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    await fixture.screen.attach(imageData: try ScreenCaptureTests.png())
+    fixture.screen.updateDecision(.needsCloudPermission)
+    let opened = expectation(forNotification: .settingsRequested, object: nil) {
+      ($0.object as? SettingsView.SettingsDestination) == .screen
+    }
+    try await clickTestControl("Open Screen Settings", in: host.view)
+    await fulfillment(of: [opened], timeout: 3)
+  }
+
+  @MainActor
+  func testSendingOnlyACommandAsksForTheQuestion() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
+    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    fixture.screen.draft = "/think "
+    try await waitForUI("Send enabled", in: host.view) { composerEditor(in: host.view)?.string == "/think " }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("what's missing", in: host.view) {
+      fixture.chat.appleMessages.issue?.message == ComposerSubmission.needsPromptMessage
+    }
+    XCTAssertEqual(fixture.screen.draft, "/think ", "The draft stays")
+    XCTAssertEqual(fixture.engine.requestCount, 0)
+    fixture.screen.draft = "/think Why is the sky blue?"
+    try await waitForUI("the question", in: host.view) { composerEditor(in: host.view)?.string == "/think Why is the sky blue?" }
+    try await clickTestControl("Send message", in: host.view)
+    try await waitForUI("the request", in: host.view) { fixture.engine.requestCount == 1 }
+    XCTAssertNil(fixture.chat.appleMessages.issue, "The hint goes with the send it asked for")
   }
 
   @MainActor

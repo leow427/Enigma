@@ -95,6 +95,11 @@ before anything is sent:
 - `/messages` can't be combined with `/screen`, `/snapshot`, `/search` or an
   attached screenshot, so message contents never become a web search query.
 
+Commands with nothing after them, such as `/search` or `/messages` alone, send
+nothing: Enigma shows "Type your question after the command." and keeps the
+draft. (`/screen`, `/snapshot`, `/edit`, `/translate` and `/compact` work on
+their own.)
+
 ## Models that choose their own tools
 
 Some models call tools well enough to decide for themselves: local models of

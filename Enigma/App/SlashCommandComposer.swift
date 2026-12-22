@@ -41,7 +41,7 @@ struct SlashCommandComposer: View {
       CommandTextEditor(text: $text, isFocused: $isFocused, isEnabled: isEnabled,
                         completion: completion, availableCommands: availableCommands,
                         fontSize: fontSize, colors: colors, submit: submit,
-                        attach: drops?.attach, dropTarget: drops?.targetChanged)
+                        attach: drops?.attach, canAttach: drops?.canAttach, dropTarget: drops?.targetChanged)
         .frame(height: completion.height)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,6 +263,8 @@ final class SlashCommandTextView: NSTextView {
   var focusChanged: ((Bool) -> Void)?
   /// Text an input method is still composing, which AppKit doesn't report as a change.
   var compositionChanged: ((String) -> Void)?
+  /// Whether `attach` would take anything now: a drag it would refuse isn't offered a drop.
+  var canAttach: (@MainActor @Sendable () -> Bool)?
   /// Files and images dropped or pasted on the field (F4). Returns whether
   /// they were attached. Nil keeps AppKit's plain-text behavior.
   var attach: (@MainActor @Sendable (ComposerPasteboard.Item) -> Bool)? {
@@ -292,12 +294,14 @@ final class SlashCommandTextView: NSTextView {
 
   override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
     guard attach != nil, ComposerPasteboard.hasItem(sender.draggingPasteboard) else { return super.draggingEntered(sender) }
+    guard canAttach?() != false else { return [] }
     dropTargetChanged?(true)
     return .copy
   }
 
   override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
     guard attach != nil, ComposerPasteboard.hasItem(sender.draggingPasteboard) else { return super.draggingUpdated(sender) }
+    guard canAttach?() != false else { return [] }
     return .copy
   }
 
@@ -459,6 +463,7 @@ private struct CommandTextEditor: NSViewRepresentable {
   var colors: Colors
   var submit: () -> Void
   var attach: (@MainActor @Sendable (ComposerPasteboard.Item) -> Bool)?
+  var canAttach: (@MainActor @Sendable () -> Bool)?
   var dropTarget: (@MainActor @Sendable (Bool) -> Void)?
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -503,6 +508,7 @@ private struct CommandTextEditor: NSViewRepresentable {
     editor.submit = submit
     // The tour's read-only demo field takes no drops or pastes either.
     if context.environment.enigmaTourDemo { editor.attach = nil } else { editor.attach = attach }
+    editor.canAttach = canAttach
     editor.dropTargetChanged = dropTarget
     if completion.availableCommands != availableCommands {
       completion.availableCommands = availableCommands
@@ -576,6 +582,27 @@ private struct CommandTextEditor: NSViewRepresentable {
   }
 }
 
+/// Whether typing goes somewhere other than the message field.
+@MainActor
+enum ComposerFocus {
+  /// True while another text field beside the message field in `window` has focus. Anything else that
+  /// takes no typing, as after clicking the page or Send, counts as free for the field to take.
+  /// False for a window without a message field, such as Settings.
+  static func isElsewhere(in window: NSWindow?) -> Bool {
+    guard let window, let responder = window.firstResponder, responder is NSText,
+          !(responder is SlashCommandTextView) else { return false }
+    return window.contentView.map(containsMessageField) ?? false
+  }
+
+  /// Asks the window with the message field, key or not: the field would take that window's focus
+  /// while the person is in Settings or another app, and their next keys once they came back.
+  static var isElsewhere: Bool { NSApp.windows.contains { $0.isVisible && isElsewhere(in: $0) } }
+
+  private static func containsMessageField(_ view: NSView) -> Bool {
+    view is SlashCommandTextView || view.subviews.contains(where: containsMessageField)
+  }
+}
+
 /// What a drop or paste on the composer carries (F4).
 enum ComposerPasteboard {
   enum Item: Equatable, Sendable {
@@ -637,6 +664,8 @@ enum ComposerDrop: Equatable {
 struct ComposerDrops: Equatable, Sendable {
   /// Attaches files or an image dropped or pasted on the composer.
   let attach: @MainActor @Sendable (ComposerPasteboard.Item) -> Bool
+  /// Whether `attach` would take anything now: not during a reply.
+  let canAttach: @MainActor @Sendable () -> Bool
   /// A drag with files or an image entered or left the message field.
   let targetChanged: @MainActor @Sendable (Bool) -> Void
   static func == (_: Self, _: Self) -> Bool { true }

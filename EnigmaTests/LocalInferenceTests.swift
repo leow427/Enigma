@@ -1113,7 +1113,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
                                             localModelName: "Old"))
     XCTAssertEqual(status, ChatRouteStatus(kind: .busy, text: "Installing local model…"))
     let failure = ChatRouteStatus.make(.init(mode: .local, modelFailure: "The download couldn't be verified.", localModelName: "Old"))
-    XCTAssertEqual(failure, ChatRouteStatus(kind: .problem, text: "The download couldn't be verified."))
+    XCTAssertEqual(failure, ChatRouteStatus(kind: .problem, text: "The download couldn't be verified.", action: .chooseModel))
   }
 
   private func until(_ condition: @escaping @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
