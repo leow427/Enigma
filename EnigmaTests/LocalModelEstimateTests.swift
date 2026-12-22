@@ -147,7 +147,7 @@ final class LocalModelEstimateTests: XCTestCase {
   }
 
   private func package(_ id: String) throws -> LocalModelDescriptor {
-    try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id }, id)
+    try XCTUnwrap(WiderCatalogue.models.first { $0.id == id }, id)
   }
 
   private func record(id: String, architecture: String, bytes: Int64, parameters: Double, speed: Double,
@@ -309,7 +309,7 @@ final class LocalContextWindowTests: XCTestCase {
   }
 
   private func package(_ id: String) throws -> LocalModelDescriptor {
-    try XCTUnwrap(BundledLocalModels.models.first { $0.id == id }, id)
+    try XCTUnwrap(WiderCatalogue.models.first { $0.id == id }, id)
   }
 
   private func installed(_ descriptor: LocalModelDescriptor) -> LocalModel {
@@ -329,7 +329,7 @@ final class LocalContextWindowTests: XCTestCase {
     XCTAssertEqual(LocalContextWindowChoice.automatic(for: large, hardware: mac(36)), 8_192)
     XCTAssertEqual(LocalContextWindowChoice.automatic(for: large, hardware: mac(64)), 32_768)
     // A larger window never makes a model uncomfortable.
-    for descriptor in BundledLocalModels.models {
+    for descriptor in WiderCatalogue.models {
       for gib: Int64 in [8, 16, 24, 36, 64] {
         let hardware = mac(gib)
         let size = LocalContextWindowChoice.automatic(for: descriptor, hardware: hardware)
@@ -360,7 +360,7 @@ final class LocalContextWindowTests: XCTestCase {
   }
 
   func testAutomaticNeverBelow8KForCatalogueModels() throws {
-    for descriptor in BundledLocalModels.models {
+    for descriptor in WiderCatalogue.models {
       XCTAssertGreaterThanOrEqual(LocalContextWindowChoice.automatic(for: descriptor, hardware: mac(8)), 8_192, descriptor.id)
     }
     // Over the comfortable line even at 8K, it stays at 8K.

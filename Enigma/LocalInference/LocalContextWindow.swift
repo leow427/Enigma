@@ -66,7 +66,7 @@ enum LocalContextWindowChoice {
     descriptor.trainedContextLength
       ?? BundledLocalModels.models.first { $0.id == descriptor.id && $0.checksumSHA256 == descriptor.checksumSHA256 }?
         .trainedContextLength
-      ?? 8_192
+      ?? BundledLocalModels.retired(descriptor)?.trainedContextLength ?? 8_192
   }
 
   /// The memory estimate at `size`, from the package's profile; nil without one.

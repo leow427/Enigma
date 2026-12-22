@@ -153,7 +153,7 @@ final class LocalVisionTests: XCTestCase {
                                              accepted: "", hardware: hardware)
       })
     var input = try fixture(in: directory)
-    input.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "qwen3.5-2b-q4_k_m" })
+    input.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "qwen3.5-2b-q4_k_m" })
     let installed = try store.install(input)
     XCTAssertEqual(installed.contextWindow, 32_768, "Automatic on a 64 GB Mac")
     XCTAssertEqual(store.installedModel(), installed)
@@ -172,11 +172,11 @@ final class LocalVisionTests: XCTestCase {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     var model = try fixture(in: directory)
-    model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     var args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--ubatch-size")) + 1], "1024")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "1024")
-    model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "qwen3.5-4b-q5_k_m" })
+    model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "qwen3.5-4b-q5_k_m" })
     args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "4096")
     XCTAssertFalse(args.contains("--ubatch-size"))
@@ -188,7 +188,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var model = try fixture(in: directory)
     // Gemma 4 12B installed by 0.10.x with llama.cpp b10797, which has no image-batch cap.
-    let current = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == "gemma-4-12b-q5_k_m" })
+    let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
     json["runtimeBuild"] = 10797
     json["minimumLlamaBuild"] = 10797
@@ -256,7 +256,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testBundledVisionPackagesPinMatchingPairsAndOfficialRuntime() throws {
-    XCTAssertEqual(LocalVisionModelDescriptor.bundled.count, 48)
+    XCTAssertEqual(LocalVisionModelDescriptor.bundled.count, 3)
     for model in LocalVisionModelDescriptor.bundled {
       try model.validate()
       XCTAssertEqual(Array(model.model.url.pathComponents.prefix(5)), Array(model.projector.url.pathComponents.prefix(5)))
@@ -301,7 +301,7 @@ final class LocalVisionTests: XCTestCase {
     let library = directory.appending(path: "library")
     let store = LocalModelInstallationStore(modelsDirectory: library)
     let source = try fixture(in: directory)
-    let descriptor = try XCTUnwrap(LocalVisionModelDescriptor.bundled.first { $0.id == "qwen3.5-4b-q5_k_m" })
+    let descriptor = try XCTUnwrap(WiderCatalogue.models.compactMap(\.visionDescriptor).first { $0.id == "qwen3.5-4b-q5_k_m" })
     let legacy = LocalModel(id: descriptor.id, displayName: "SmolVLM 2.2B", fileURL: source.fileURL,
       visionConfiguration: source.visionConfiguration)
     let original = try store.install(legacy)

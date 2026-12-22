@@ -39,9 +39,11 @@ enum SensitiveTools {
 extension LocalModel {
   var allowsSensitiveTools: Bool {
     guard let descriptor = catalogDescriptor else { return false }
-    // An install saved before F27 has no value; its family's current catalogue entry decides.
+    // An install saved before F27 has no value; its family's catalogue entry decides, or for one
+    // that left the catalogue, the review it left with.
     return descriptor.allowsSensitiveTools
-      ?? BundledLocalModels.models.first { $0.id == descriptor.id }?.allowsSensitiveTools ?? false
+      ?? BundledLocalModels.models.first { $0.id == descriptor.id }?.allowsSensitiveTools
+      ?? BundledLocalModels.retired(descriptor)?.allowsSensitiveTools ?? false
   }
 }
 

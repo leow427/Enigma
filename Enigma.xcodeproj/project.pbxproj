@@ -200,6 +200,7 @@
 		7558BA92C2D5C3CE65628DD2 /* Enigma/Files/LocalFileRuntimeSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52189CDD3B416D1EA547D5A /* Enigma/Files/LocalFileRuntimeSetup.swift */; };
 		7DA95EF27FA01D16D79D8564 /* EnigmaTests/ScreenTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FFFAEF314B962C515678BC9 /* EnigmaTests/ScreenTestSupport.swift */; };
 		B70000000000000000000002 /* AppUITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000001 /* AppUITestSupport.swift */; };
+		B7D000000000000000000A02 /* WiderCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D000000000000000000A01 /* WiderCatalogue.swift */; };
 		82A42145C9B572B1BAFD7D74 /* EnigmaTests/LocalVisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83494E8BB06B4D31BD549663 /* EnigmaTests/LocalVisionTests.swift */; };
 		83D50AC929DE904DAFAD9A60 /* Enigma/Screen/ScreenRoutingPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 719D8CBD719A760BFDB4DF71 /* Enigma/Screen/ScreenRoutingPolicy.swift */; };
 		85E2E0F86DCBFAAE24CCDACC /* Enigma/Chat/MultimodalContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 703B0466136101680BB0167F /* Enigma/Chat/MultimodalContent.swift */; };
@@ -513,6 +514,7 @@
 		6737F803E809057721E621C7 /* EnigmaTests/FileAgentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/FileAgentTests.swift"; sourceTree = SOURCE_ROOT; };
 		6FFFAEF314B962C515678BC9 /* EnigmaTests/ScreenTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/ScreenTestSupport.swift"; sourceTree = SOURCE_ROOT; };
 		B70000000000000000000001 /* AppUITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/AppUITestSupport.swift"; sourceTree = SOURCE_ROOT; };
+		B7D000000000000000000A01 /* WiderCatalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/WiderCatalogue.swift"; sourceTree = SOURCE_ROOT; };
 		703B0466136101680BB0167F /* Enigma/Chat/MultimodalContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Chat/MultimodalContent.swift"; sourceTree = SOURCE_ROOT; };
 		719D8CBD719A760BFDB4DF71 /* Enigma/Screen/ScreenRoutingPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Screen/ScreenRoutingPolicy.swift"; sourceTree = SOURCE_ROOT; };
 		7CED3473E2C0640A46466B8F /* Enigma/Files/WorkspaceAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/WorkspaceAccess.swift"; sourceTree = SOURCE_ROOT; };
@@ -860,6 +862,7 @@
 				5B5EF3ECB645A8E5BE4CCF4D /* Enigma/LocalInference/LlamaServerVisionEngine.swift */,
 				6FFFAEF314B962C515678BC9 /* EnigmaTests/ScreenTestSupport.swift */,
 				B70000000000000000000001 /* AppUITestSupport.swift */,
+				B7D000000000000000000A01 /* WiderCatalogue.swift */,
 				C542D9E2DAF3988DEF908F68 /* EnigmaTests/ScreenProviderTests.swift */,
 				E27CB37860D9B990072ECD9D /* Enigma/LocalInference/LocalMultimodalClient.swift */,
 				31C7C96CC8B68E10665AB266 /* Enigma/Cloud/GeminiContentClient.swift */,
@@ -1409,6 +1412,7 @@
 				82A42145C9B572B1BAFD7D74 /* EnigmaTests/LocalVisionTests.swift in Sources */,
 				7DA95EF27FA01D16D79D8564 /* EnigmaTests/ScreenTestSupport.swift in Sources */,
 				B70000000000000000000002 /* AppUITestSupport.swift in Sources */,
+				B7D000000000000000000A02 /* WiderCatalogue.swift in Sources */,
 				2F715B4E2EEB2D2248A01C88 /* EnigmaTests/ScreenProviderTests.swift in Sources */,
 				0A2F49485CA3846EE1AC4B0E /* EnigmaTests/ScreenRoutingTests.swift in Sources */,
 				8D4A4990E8B9E4E923600F9E /* EnigmaTests/ScreenOCRTests.swift in Sources */,

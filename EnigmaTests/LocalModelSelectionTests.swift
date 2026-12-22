@@ -7,7 +7,8 @@ import XCTest
 
 final class LocalModelSelectionTests: XCTestCase {
   private let gib = LocalHardwareProfile.gib
-  private var catalog: LocalModelManifest { .bundled }
+  /// Fourteen families, so every rule has something to choose between.
+  private var catalog: LocalModelManifest { WiderCatalogue.manifest }
 
   // MARK: Roles
 
@@ -587,7 +588,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let profile = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
     await advisor.detectHardware()
-    let descriptor = catalog.models[0]
+    let descriptor = LocalModelManifest.bundled.models[0]
     var installed = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
                                fileURL: root.appending(path: "m.gguf"), catalogDescriptor: descriptor)
     advisor.record(benchmark(model: descriptor, hardware: profile).metrics, model: installed, prediction: nil)
@@ -663,7 +664,7 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertEqual(cached, updated)
     try Data("corrupt".utf8).write(to: root.appending(path: "signed-model-catalog.json"))
     let fallback = await updater.catalog(now: now)
-    XCTAssertEqual(fallback, catalog)
+    XCTAssertEqual(fallback, .bundled)
     XCTAssertTrue(LocalCatalogUpdater.isDue(lastCheck: nil, now: now))
     XCTAssertFalse(LocalCatalogUpdater.isDue(lastCheck: now, now: now.addingTimeInterval(29 * 86_400)))
     XCTAssertTrue(LocalCatalogUpdater.isDue(lastCheck: now, now: now.addingTimeInterval(30 * 86_400)))
@@ -797,7 +798,7 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertTrue(chat.isBusy, "The performance check needs the engine to itself")
     XCTAssertEqual(chat.installedModel?.id, candidate.id)
     chat.submit("Must not start while benchmarking")
-    chat.downloadModel(catalog.models[0])
+    chat.downloadModel(LocalModelManifest.bundled.models[0])
     XCTAssertTrue(chat.messages.isEmpty)
     let downloads = await engine.downloadCount
     XCTAssertEqual(downloads, 1)
@@ -842,7 +843,7 @@ final class LocalModelSelectionTests: XCTestCase {
         sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       let finished = expectation(description: "Benchmark error acknowledged")
       let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
-      chat.downloadModel(catalog.models[0])
+      chat.downloadModel(LocalModelManifest.bundled.models[0])
       await fulfillment(of: [started], timeout: 3)
       if cancel { chat.cancelInstallation() }
       await engine.finish(nil)
@@ -863,7 +864,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let current = mac
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in current })
     do {
-      _ = try await advisor.confirmDownload(catalog.models[0], installedModels: [])
+      _ = try await advisor.confirmDownload(LocalModelManifest.bundled.models[0], installedModels: [])
       XCTFail("Must reject a model when disk space is no longer available")
     } catch {
       XCTAssertTrue(error.localizedDescription.contains("resources"))

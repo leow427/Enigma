@@ -11,10 +11,10 @@ final class NativeToolsTests: XCTestCase {
   ]
 
   func testStartingLocalFlags() {
-    let profiles = Set(BundledLocalModels.families.map(\.profile))
+    let profiles = Set(WiderCatalogue.families.map(\.profile))
     XCTAssertEqual(profiles, Self.flaggedFamilies.union(Self.unflaggedFamilies),
                    "A catalogue family was added or removed; give it a starting flag")
-    for family in BundledLocalModels.families {
+    for family in WiderCatalogue.families {
       let expected = Self.flaggedFamilies.contains(family.profile)
       XCTAssertEqual(family.profile.nativeTools, expected, family.name)
       XCTAssertEqual(family.descriptors.first?.supportsNativeTools, expected, family.name)
@@ -25,17 +25,17 @@ final class NativeToolsTests: XCTestCase {
   }
 
   func testEveryQuantizationSharesItsFamilysFlag() {
-    for family in BundledLocalModels.families {
+    for family in WiderCatalogue.families {
       let flags = Set(family.descriptors.map(\.supportsNativeTools))
       XCTAssertEqual(flags, [family.profile.nativeTools], family.name)
       XCTAssertEqual(family.descriptors.count, family.packages.count, family.name)
     }
-    let catalogue = Set(BundledLocalModels.models.filter(\.supportsNativeTools).map(\.displayName))
+    let catalogue = Set(WiderCatalogue.models.filter(\.supportsNativeTools).map(\.displayName))
     XCTAssertEqual(catalogue.count, Self.flaggedFamilies.count)
   }
 
   func testUnknownProfileIsNotCapable() {
-    let flagged = BundledLocalModels.models.first { $0.inferenceProfile == .qwen35_9B }!
+    let flagged = WiderCatalogue.models.first { $0.inferenceProfile == .qwen35_9B }!
     var descriptor = flagged
     descriptor.inferenceProfile = nil
     // 9.65B matches no legacy Qwen size, so nothing resolves.
@@ -92,8 +92,8 @@ final class NativeToolsTests: XCTestCase {
   }
 
   func testRouteCapability() {
-    let flagged = model(BundledLocalModels.models.first { $0.inferenceProfile == .gemma4_12B }!)
-    let unflagged = model(BundledLocalModels.models.first { $0.inferenceProfile == .qwen35_2B }!)
+    let flagged = model(WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B }!)
+    let unflagged = model(WiderCatalogue.models.first { $0.inferenceProfile == .qwen35_2B }!)
     let imported = LocalModel(id: "custom", displayName: "Custom", fileURL: URL(fileURLWithPath: "/tmp/custom.gguf"))
     let local = Route(mode: .local, providerID: "llama.cpp", modelID: "m", usesNetwork: false)
 

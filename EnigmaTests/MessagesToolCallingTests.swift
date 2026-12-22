@@ -760,7 +760,7 @@ final class MessagesRequestTests: XCTestCase {
   /// A send's receipt stays with its reply, also when Stop comes after Messages was asked.
   func testAReplyShowsWhatBecameOfItsSendEvenAfterStop() async throws {
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
-    let reviewed = try XCTUnwrap(BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+    let reviewed = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
     let model = LocalModel(id: reviewed.id, displayName: reviewed.displayName, fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
                            catalogDescriptor: reviewed)
     for stops in [false, true] {
@@ -816,7 +816,7 @@ final class MessagesRequestTests: XCTestCase {
     XCTAssertEqual(small.contextNotice, SensitiveTools.offNotice("Test local model"), "Still showing after the reply")
     await small.sessionWriter.waitForPendingWrites()
 
-    let reviewed = try XCTUnwrap(BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+    let reviewed = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
     let largeInference = ScriptedToolInference()
     let large = await chat(LocalModel(id: reviewed.id, displayName: reviewed.displayName, fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
                                       catalogDescriptor: reviewed), largeInference)

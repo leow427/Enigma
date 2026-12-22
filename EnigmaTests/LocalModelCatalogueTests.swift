@@ -3,7 +3,8 @@ import XCTest
 
 final class LocalModelCatalogueTests: XCTestCase {
   private let gib = LocalHardwareProfile.gib
-  private var models: [LocalModelDescriptor] { BundledLocalModels.models }
+  /// The catalogue as it was before 2026-12-22, for the rules and for what people have installed.
+  private var models: [LocalModelDescriptor] { WiderCatalogue.models }
 
   private func mac(memoryGiB: Int, publishedBandwidth: Double) -> LocalHardwareProfile {
     let memory = Int64(memoryGiB) * gib
@@ -33,17 +34,96 @@ final class LocalModelCatalogueTests: XCTestCase {
       predictedTokensPerSecond: speed, predictedTimeToFirstToken: 0.8)
   }
 
-  func testCatalogueHasFourteenFamiliesAndFortyEightPackages() throws {
-    XCTAssertEqual(BundledLocalModels.families.map(\.name),
+  /// Three models, one package each (owner, 2026-12-22).
+  func testCatalogueIsTheThreeBonsaiModels() throws {
+    XCTAssertEqual(BundledLocalModels.families.map(\.name), ["Bonsai 2 4B", "Bonsai 2 9B", "Bonsai 2.5 27B"])
+    XCTAssertEqual(LocalModelManifest.bundled.version, 10)
+    try LocalModelManifest.bundled.validate()
+    let expected: [(String, String, String, Int64, String, Double, LocalMultimodalProfile)] = [
+      ("bonsai-2-4b-q2_0", "prism-ml/Ternary-Bonsai-2-4B-gguf/resolve/8d6557168168f91ea6697a4a49ed2ef622b53adb", "Ternary-Bonsai-2-4B",
+       1_212_103_520, "64a5183b44921bdb5ac4a6f5f92007821d6ebe5c66997d3c147fd214ab9433d4", 11.9, .bonsai2_4B),
+      ("bonsai-2-9b-q2_0", "prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/5b2abb02362efbed46bbe204014b02837778b2c2", "Ternary-Bonsai-2-9B",
+       2_556_640_128, "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d", 12.5, .bonsai2_9B),
+      ("bonsai-2-27b-q2_0", "prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf", "Ternary-Bonsai-2.5-27B",
+       7_673_194_848, "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa", 27.2, .bonsai2_27B),
+    ]
+    let bundled = LocalModelManifest.bundled.models
+    XCTAssertEqual(bundled.map(\.id), expected.map(\.0))
+    for (model, (id, place, file, bytes, checksum, quality, profile)) in zip(bundled, expected) {
+      XCTAssertEqual(model.downloadURL.absoluteString, "https://huggingface.co/\(place)/\(file)-Q2_0.gguf", id)
+      XCTAssertEqual(model.projector?.url.absoluteString, "https://huggingface.co/\(place)/\(file)-mmproj-Q8_0.gguf", id)
+      XCTAssertEqual(model.expectedByteCount, bytes, id)
+      XCTAssertEqual(model.checksumSHA256, checksum, id)
+      XCTAssertEqual(model.rankedQualityScore, quality, id)
+      XCTAssertEqual(model.inferenceProfile, profile, id)
+      XCTAssertEqual(model.trainedContextLength, 262_144, id)
+      XCTAssertTrue(model.supportsVision, id)
+      XCTAssertTrue(LocalModelCompatibility.supports(model), id)
+      XCTAssertTrue(model.summary.hasSuffix("."), id)
+    }
+  }
+
+  /// Bonsai 2.5 27B keeps the ID of the model it replaces, so Settings offers it as that one's update.
+  @MainActor
+  func testBonsai2_27BUpdatesToTheNewerModel() throws {
+    let old = try XCTUnwrap(WiderCatalogue.bonsai2_27B.descriptors.first)
+    let new = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == old.id })
+    XCTAssertEqual(new.displayName, "Bonsai 2.5 27B")
+    XCTAssertEqual(new.projector?.checksumSHA256, old.projector?.checksumSHA256, "Only the weights are downloaded")
+    let file = URL(fileURLWithPath: "/tmp/enigma-bonsai-fixture.gguf")
+    let installed = LocalModel(id: old.id, displayName: old.displayName, fileURL: file, catalogDescriptor: old,
+      visionConfiguration: LocalVisionConfiguration(projectorURL: file, serverExecutableURL: URL(fileURLWithPath: "/bin/echo"),
+        contextWindow: old.recommendedContextSize, packageRevision: old.packageRevision))
+    XCTAssertTrue(new.requiresUpdate(installed))
+    let assessment = LocalModelSelector.assess(new, hardware: ownersMac, installed: true)
+    XCTAssertEqual(LocalModelSettingsLogic.managerAction(for: assessment, installed: [installed], activeID: old.id,
+                                                         isBusy: false).action, .update)
+  }
+
+  func testPicksForEveryMemorySize() {
+    let expected: [(Int, Double, String?, String?)] = [
+      (8, 68, "Bonsai 2 4B", nil), (8, 100, "Bonsai 2 4B", nil),
+      (16, 120, "Bonsai 2 9B", "Bonsai 2 4B"),
+      (24, 68, "Bonsai 2 9B", nil), (24, 100, "Bonsai 2.5 27B", "Bonsai 2 4B"), (24, 307, "Bonsai 2.5 27B", "Bonsai 2 9B"),
+      (36, 150, "Bonsai 2.5 27B", "Bonsai 2 4B"), (64, 460, "Bonsai 2.5 27B", "Bonsai 2 9B"),
+      (128, 614, "Bonsai 2.5 27B", nil),
+    ]
+    for (memory, bandwidth, recommended, faster) in expected {
+      let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac(memoryGiB: memory, publishedBandwidth: bandwidth))
+      let label = "\(memory) GB at \(bandwidth) GB/s"
+      XCTAssertEqual(recs.recommended?.model.displayName, recommended, label)
+      XCTAssertEqual(recs.faster?.model.displayName, faster, label)
+      XCTAssertNil(recs.smarter, label)
+      XCTAssertEqual(recs.allFamilies.count, 3, label)
+    }
+  }
+
+  /// Installs of the families that left, saved before the record held these facts, keep them. Anything
+  /// else that isn't in the catalogue stays blocked.
+  func testRetiredInstallsKeepTheirToolsAndWindow() throws {
+    let file = URL(fileURLWithPath: "/tmp/m.gguf")
+    for family in WiderCatalogue.retired {
+      for model in family.descriptors {
+        var old = model
+        old.allowsSensitiveTools = nil
+        old.trainedContextLength = nil
+        XCTAssertEqual(LocalModel(id: old.id, displayName: "", fileURL: file, catalogDescriptor: old).allowsSensitiveTools,
+                       family.allowsSensitiveTools, model.id)
+        XCTAssertEqual(LocalContextWindowChoice.trainedMaximum(old), family.trainedContextLength, model.id)
+        XCTAssertFalse(LocalModelManifest.bundled.models.contains { $0.id == model.id }, model.id)
+      }
+    }
+  }
+
+  func testTheWiderCatalogueIsTheOneBefore() throws {
+    XCTAssertEqual(WiderCatalogue.families.map(\.name),
                    ["Qwen3.5 2B", "Qwen3.5 4B", "Gemma 4 E4B", "Ministral 3 8B", "Qwen3.5 9B", "Gemma 4 12B",
                     "Ministral 3 14B", "Gemma 4 26B-A4B", "Gemma 4 31B", "Qwen3.6 35B-A3B", "Qwen3.8 27B",
                     "Bonsai 2 4B", "Bonsai 2 9B", "Bonsai 2 27B"])
     XCTAssertEqual(models.count, 48)
-    try LocalModelManifest.bundled.validate()
+    try WiderCatalogue.manifest.validate()
     XCTAssertEqual(Set(models.map(\.id)).count, 48)
     XCTAssertEqual(Set(models.map(\.checksumSHA256)).count, 48)
-    XCTAssertEqual(LocalModelManifest.bundled.version, 9)
-    XCTAssertEqual(LocalVisionModelDescriptor.bundled.count, 48)
   }
 
   /// F35 CP2: read from each package's GGUF `<arch>.context_length` (scripts/gguf-header.py).
@@ -58,9 +138,9 @@ final class LocalModelCatalogueTests: XCTestCase {
 
   /// F27: only the 4B-and-under families may not change files or send messages (owner, 2026-11-06).
   func testSensitiveToolsAreOffOnlyForFourBAndUnder() throws {
-    XCTAssertEqual(Set(BundledLocalModels.families.filter { !$0.allowsSensitiveTools }.map(\.name)),
+    XCTAssertEqual(Set(WiderCatalogue.families.filter { !$0.allowsSensitiveTools }.map(\.name)),
       ["Qwen3.5 2B", "Qwen3.5 4B", "Gemma 4 E4B", "Bonsai 2 4B"])
-    XCTAssertEqual(BundledLocalModels.families.count, 14)
+    XCTAssertEqual(WiderCatalogue.families.count, 14)
     XCTAssertTrue(models.allSatisfy { $0.allowsSensitiveTools != nil })
   }
 
@@ -171,8 +251,8 @@ final class LocalModelCatalogueTests: XCTestCase {
     let stems = ["qwen3.5-2b-", "qwen3.5-4b-", "gemma-4-e4b-", "ministral-3-8b-", "qwen3.5-9b-", "gemma-4-12b-",
                  "ministral-3-14b-", "gemma-4-26b-a4b-", "gemma-4-31b-", "qwen3.6-35b-a3b-", "qwen3.8-27b-",
                  "bonsai-2-4b-", "bonsai-2-9b-", "bonsai-2-27b-"]
-    XCTAssertEqual(stems.count, BundledLocalModels.families.count)
-    for (family, stem) in zip(BundledLocalModels.families, stems) {
+    XCTAssertEqual(stems.count, WiderCatalogue.families.count)
+    for (family, stem) in zip(WiderCatalogue.families, stems) {
       let descriptors = family.descriptors
       let first = try XCTUnwrap(descriptors.first)
       for model in descriptors {
@@ -194,7 +274,7 @@ final class LocalModelCatalogueTests: XCTestCase {
 
   func testLargerModelsOfALineRankHigher() throws {
     func quality(_ name: String) throws -> Double {
-      try XCTUnwrap(BundledLocalModels.families.first { $0.name == name }).qualityScore
+      try XCTUnwrap(WiderCatalogue.families.first { $0.name == name }).qualityScore
     }
     XCTAssertLessThan(try quality("Qwen3.5 2B"), try quality("Qwen3.5 4B"))
     XCTAssertLessThan(try quality("Qwen3.5 4B"), try quality("Qwen3.5 9B"))
@@ -317,7 +397,7 @@ final class LocalModelCatalogueTests: XCTestCase {
     }
   }
 
-  func testExpectedPicksOnSyntheticMacs() {
+  func testExpectedPicksFromTheWiderCatalogue() {
     let expected: [(Int, Double, String?, String?, String?)] = [
       // The best usable Bonsai is Recommended even when it misses the speed bar:
       // Bonsai 2 4B reaches 36.6 tok/s here, but its first token takes 2.24 s.
@@ -341,7 +421,7 @@ final class LocalModelCatalogueTests: XCTestCase {
       (128, 614, "bonsai-2-27b-q2_0", nil, "qwen3.8-27b-q5_k_m"),
     ]
     for (memory, bandwidth, recommended, faster, smarter) in expected {
-      let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac(memoryGiB: memory, publishedBandwidth: bandwidth))
+      let recs = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: mac(memoryGiB: memory, publishedBandwidth: bandwidth))
       let label = "\(memory) GB at \(bandwidth) GB/s"
       XCTAssertEqual(recs.recommended?.id, recommended, label)
       XCTAssertEqual(recs.faster?.id, faster, label)
@@ -349,8 +429,8 @@ final class LocalModelCatalogueTests: XCTestCase {
     }
   }
 
-  func testOwnersMacRecommendsBonsai2_27B() throws {
-    let recs = LocalModelSelector.select(manifest: .bundled, hardware: ownersMac)
+  func testOwnersMacRecommendsBonsai2_27BOverTheWiderCatalogue() throws {
+    let recs = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac)
     // Bonsai 2 27B fits at 9.69 GiB and decodes at 26.3 tok/s; its first token
     // takes 2.97 s, but the best usable Bonsai is Recommended anyway.
     let recommended = try XCTUnwrap(recs.recommended)
@@ -388,7 +468,7 @@ final class LocalModelCatalogueTests: XCTestCase {
     ]
     // Ordinary runs never calibrate ternary packages, so Bonsai 2 27B keeps its
     // starting estimate and stays Recommended.
-    let calibrated = LocalModelSelector.select(manifest: .bundled, hardware: ownersMac, measurements: runs)
+    let calibrated = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac, measurements: runs)
     let calibratedRecommended = try XCTUnwrap(calibrated.recommended)
     XCTAssertEqual(calibratedRecommended.id, "bonsai-2-27b-q2_0")
     XCTAssertEqual(calibratedRecommended.tokensPerSecond, 26.26, accuracy: 0.01)
@@ -407,7 +487,7 @@ final class LocalModelCatalogueTests: XCTestCase {
         promptTokensPerSecond: 160, peakMemoryBytes: 9_000_000_000, promptTokenCount: 140,
         generatedTokenCount: 64, modelLoadSeconds: 4),
       predictedTokensPerSecond: 26.26, predictedTimeToFirstToken: 2.97)
-    let promoted = LocalModelSelector.select(manifest: .bundled, hardware: ownersMac, measurements: runs + [measured])
+    let promoted = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac, measurements: runs + [measured])
     XCTAssertEqual(promoted.recommended?.id, "bonsai-2-27b-q2_0")
     XCTAssertTrue(promoted.recommended?.isMeasured ?? false)
     XCTAssertTrue(promoted.recommended?.isFast ?? false)
@@ -419,7 +499,7 @@ final class LocalModelCatalogueTests: XCTestCase {
     // would cut the prompt factor to about 0.33 and push Gemma 4 12B over 2 s.
     let e4b = ownersRun(id: "gemma-4-e4b-it-qat-q4_0-gguf", bytes: 5_154_941_280, parameters: 7.5,
                         speed: 67.19727627040184, prompt: 136.2804710085045, age: 60)
-    let recs = LocalModelSelector.select(manifest: .bundled, hardware: ownersMac, measurements: [e4b])
+    let recs = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: ownersMac, measurements: [e4b])
     let twelve = try XCTUnwrap(recs.assessments.first { $0.id == "gemma-4-12b-q5_k_m" })
     XCTAssertTrue(twelve.isFast)
     XCTAssertLessThanOrEqual(twelve.timeToFirstToken, 2)
@@ -439,7 +519,7 @@ final class LocalModelCatalogueTests: XCTestCase {
         promptTokensPerSecond: 300, peakMemoryBytes: 4_000_000_000, promptTokenCount: 140,
         generatedTokenCount: 64, modelLoadSeconds: 2),
       predictedTokensPerSecond: 39, predictedTimeToFirstToken: 1.2)
-    let recs = LocalModelSelector.select(manifest: .bundled, hardware: mac, measurements: [run])
+    let recs = LocalModelSelector.select(manifest: WiderCatalogue.manifest, hardware: mac, measurements: [run])
     let recommended = try XCTUnwrap(recs.recommended)
     XCTAssertEqual(recommended.id, "bonsai-2-9b-q2_0")
     XCTAssertTrue(recommended.isMeasured)

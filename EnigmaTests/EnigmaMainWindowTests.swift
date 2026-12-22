@@ -262,7 +262,7 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testSensitiveToolsAreClaimedOnlyWhereKnownAndAnnouncedOnlyOnAChange() throws {
     let file = URL(fileURLWithPath: "/tmp/m.gguf")
-    let large = try XCTUnwrap(BundledLocalModels.models.first { $0.familyID == "Gemma 4 12B" })
+    let large = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
     let allowed = LocalModel(id: large.id, displayName: large.displayName, fileURL: file, catalogDescriptor: large)
     let blocked = LocalModel(id: "import", displayName: "Import", fileURL: file)
     XCTAssertEqual(SensitiveTools.allowed(mode: .local, model: allowed), true)
