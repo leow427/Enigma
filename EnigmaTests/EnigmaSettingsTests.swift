@@ -325,6 +325,49 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertNil(Destination.firstMatch("zzz"))
   }
 
+  @MainActor
+  func testSettingsSearchFindsRowsByTheirTitles() {
+    typealias Destination = SettingsView.SettingsDestination
+    XCTAssertEqual(Destination.general.matchingRows("sideb").map(\.title), ["Show sidebar"])
+    XCTAssertEqual(Destination.search.matchingRows("blocked").map(\.inAdvanced), [true])
+    XCTAssertEqual(Destination.cloud.matchingRows("api").count, 3)
+    XCTAssertTrue(Destination.shortcuts.matchingRows("e").count <= 3, "Three at most")
+    XCTAssertTrue(Destination.general.matchingRows("  ").isEmpty)
+    XCTAssertTrue(Destination.allCases.allSatisfy { $0.matchingRows("zzz").isEmpty })
+  }
+
+  /// Every row the search offers is on its page under that title, or choosing it would land nowhere.
+  @MainActor
+  func testEveryRowTheSearchOffersIsOnItsPage() async throws {
+    let fixture = try await Fixture(test: self)
+    for page in SettingsView.SettingsDestination.allCases where !page.rows.isEmpty {
+      let host = Host(fixture.settings(page, size: Self.tall, opensAdvanced: true).enigmaTheme(.paper), size: Self.tall, test: self)
+      for row in page.rows {
+        try await waitForUI("\(row.title) on \(page.title)", in: host.view) { host.shows(row.title) }
+      }
+    }
+  }
+
+  @MainActor
+  func testChoosingAFoundRowOpensItsPageAndAdvancedAndLightsIt() async throws {
+    let fixture = try await Fixture(test: self)
+    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
+    _ = try await type("blocked", intoFieldAt: 0, of: host)
+    try await waitForUI("the row under its page", in: host.view) { host.shows("Found Blocked sites") }
+    try await clickTestControl("Found Blocked sites", in: host.view)
+    try await waitForUI("the row, inside Advanced", in: host.view) {
+      host.shows("Settings page Search and maps") && host.shows("Blocked sites") && host.shows("Landed on Blocked sites")
+    }
+    try await waitForUI("its light gone", in: host.view) { !host.shows("Landed on Blocked sites") }
+  }
+
+  @MainActor
+  func testTheSettingsWindowOpensAtTheHeightItWasLeftAt() {
+    XCTAssertEqual(SettingsWindowController.height(saved: 0, smallest: 700, screen: 1000), 700)
+    XCTAssertEqual(SettingsWindowController.height(saved: 900, smallest: 700, screen: 1000), 900)
+    XCTAssertEqual(SettingsWindowController.height(saved: 1400, smallest: 700, screen: 1000), 1000, "Never taller than the screen")
+  }
+
   /// Messages elsewhere in the app name the pages as they are now.
   @MainActor
   func testAppMessagesUseTheNewPageNames() {
@@ -931,8 +974,10 @@ final class EnigmaSettingsTests: XCTestCase {
   func testCloudPageShowsTheAnthropicAPIKeyRouteWhenClaudeCodeIsMissing() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the Terminal steps disclosure", in: host.view) { host.shows("Terminal steps") }
-    XCTAssertTrue(host.shows("Anthropic API key note"))
+    try await waitForUI("one button and its help", in: host.view) { host.shows("Having trouble?") }
+    XCTAssertFalse(host.shows("Anthropic API key note"), "Out of the way until it's needed")
+    await fixture.cloud.checkClaudeCodeSignIn()
+    try await waitForUI("the help, opened by the failed check", in: host.view) { host.shows("Anthropic API key note") }
   }
 
   @MainActor

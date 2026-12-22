@@ -306,6 +306,11 @@ final class ComposerIntentResolveTests: XCTestCase {
     // Retargeted (CP8): /maps and /search are always offered, with no key (spec §8).
     XCTAssertTrue(SlashCommand.available().contains(.maps))
     XCTAssertTrue(SlashCommand.available().contains(.search))
+    XCTAssertEqual(SlashCommand.available(hasSelection: true).prefix(2), [.edit, .translate], "What a selection is for")
+    XCTAssertEqual(SlashCommand.available().last, .edit, "Nothing to edit")
+    XCTAssertFalse(SlashCommand.available(hasChat: false).contains(.compact))
+    for draft in ["/", " /scr", "/SEARC"] { XCTAssertTrue(SlashCommand.isUnfinished(draft), draft) }
+    for draft in ["", "/search", "/compact", "/ and more", "/unknown", "a / b"] { XCTAssertFalse(SlashCommand.isUnfinished(draft), draft) }
     XCTAssertTrue(SlashCommandExample.order.contains(.maps))
   }
 }

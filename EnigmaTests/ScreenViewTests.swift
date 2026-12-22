@@ -166,6 +166,31 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertEqual(scroll.contentView.bounds.minY, 1000, accuracy: 1)
   }
 
+  /// Well above the end, a button goes back there, and the list follows again.
+  func testGoingBackToTheEndFollowsAgain() async throws {
+    let document = ConversationTestDocument(flipped: true)
+    document.frame = NSRect(x: 0, y: 0, width: 400, height: 1600)
+    let observer = ConversationScrollObserver.ObserverView()
+    let end = ChatEnd()
+    observer.end = end
+    observer.frame = document.bounds
+    document.addSubview(observer)
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    scroll.documentView = document
+    let window = NSWindow(contentRect: scroll.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = scroll
+    defer { window.contentView = nil }
+    observer.scrollToBottomIfFollowing()
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: 700))
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+    try await waitForScreenshotState { end.isAway }
+    XCTAssertFalse(observer.followsLatest)
+    observer.returnToTheEnd()
+    try await waitForScreenshotState { !end.isAway && abs(scroll.contentView.bounds.maxY - document.bounds.maxY) < 2 }
+    XCTAssertTrue(observer.followsLatest)
+  }
+
   func testStreamRevisionFollowsEvenWithoutObserverFrameChanges() async throws {
     let document = ConversationTestDocument(flipped: true)
     document.frame = NSRect(x: 0, y: 0, width: 400, height: 1600)

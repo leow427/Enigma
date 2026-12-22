@@ -55,8 +55,9 @@ struct WelcomeTypewriter: View {
         Text("/").font(EnigmaTypography.mono(15))
         Text("● local").font(EnigmaTypography.mono(12)).foregroundStyle(palette.statusLocal.color)
         Spacer()
-        Circle().fill(palette.accent.color).frame(width: 26, height: 26)
-          .overlay(Image(systemName: "arrow.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.onAccent.color))
+        // The composer's own Send button.
+        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.accent.color).frame(width: 30, height: 30)
+          .overlay(Image(systemName: "arrow.up").font(EnigmaTypography.symbol(15)).foregroundStyle(palette.onAccent.color))
       }
       .foregroundStyle(palette.textSecondary.color)
     }

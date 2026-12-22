@@ -17,18 +17,18 @@ route falls back to the other.
    it succeeds, the new `claude auth login --claudeai` in the same window, so
    one click covers install and sign-in. The row reads **installing** with
    **Cancel**; Enigma checks every two seconds for up to 15 minutes and, once
-   signed in, selects Claude and loads its models. The **Terminal steps**
-   disclosure (hidden while Enigma waits) shows the command with **Copy** and
+   signed in, selects Claude and loads its models. **Having trouble?** under the
+   row, which opens by itself after a failed check, has (except while Enigma waits) the command with **Copy** and
    three steps for doing it yourself: open Terminal, paste the command and
    press Return, then come back and choose **Check again**, then **Sign in**. If Claude Code is installed somewhere
    Enigma doesn't look, **Choose Claude Code…** picks the `claude` file; Enigma
    saves that path and uses it while it is still an executable file.
 
    Anthropic's officially supported way to use Claude in third-party apps is an
-   Anthropic API key (**API keys** on the same Settings page); the Claude row
+   Anthropic API key (**API keys** on the same Settings page); **Having trouble?**
    in Settings says so. Welcome setup leaves that note out for room.
 
-   **Check sign-in status** (**Check again** while Claude Code is missing)
+   There too, **Check sign-in status** (**Check again** while Claude Code is missing)
    shows **Checking…** while it runs and then always reports the result under
    the row: signed in as an account, not signed in (choose **Sign in**), Claude
    Code not found on this Mac with the folders Enigma looked in (choose

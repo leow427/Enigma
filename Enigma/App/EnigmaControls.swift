@@ -693,10 +693,10 @@ struct EnigmaSelectionDot: View {
     Circle()
       .fill(palette.accentText.color)
       .frame(width: 6, height: 6)
-      .scaleEffect(isSelected || reduceMotion ? 1 : 0.3)
+      .scaleEffect(isSelected || reduceMotion ? 1 : 0.6)
       .opacity(isSelected ? 1 : 0)
       // Settles without a bounce: only switches and the character bounce.
-      .animation(reduceMotion ? nil : EnigmaMotion.rowEnter.animation, value: isSelected)
+      .animation(reduceMotion ? nil : EnigmaMotion.selectionDot.animation, value: isSelected)
       .accessibilityHidden(true)
   }
 }
@@ -719,6 +719,7 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
   @ViewBuilder var trailing: () -> Trailing
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.enigmaSettingsStyle) private var strong
+  @Environment(\.settingsLanding) private var landing
   @FocusState private var isFocused: Bool
 
   init(_ title: String, badge: String? = nil, subtitle: String? = nil, info: String? = nil, selection: Bool? = nil,
@@ -751,6 +752,7 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
         content
       }
     }
+    .background { if let landing, landing.title == title { SettingsLandingFill(landing: landing) } }
     .overlay(alignment: .top) { if !strong { EnigmaHairline() } }
     .settingsCardMark(.row, at: .top, if: strong)
     .enigmaTestMarker(title)
@@ -2026,10 +2028,14 @@ struct EnigmaDisclosure<Content: View>: View {
   @State private var isExpanded: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(_ title: String, isExpanded: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+  /// Opens itself when this turns true, as when something inside went wrong.
+  var opensWhen = false
+
+  init(_ title: String, isExpanded: Bool = false, opensWhen: Bool = false, @ViewBuilder content: @escaping () -> Content) {
     self.title = title
     self.content = content
-    _isExpanded = State(initialValue: isExpanded)
+    self.opensWhen = opensWhen
+    _isExpanded = State(initialValue: isExpanded || opensWhen)
   }
 
   var body: some View {
@@ -2053,6 +2059,7 @@ struct EnigmaDisclosure<Content: View>: View {
         content().transition(.opacity)
       }
     }
+    .onChange(of: opensWhen) { _, opens in if opens { isExpanded = true } }
   }
 }
 

@@ -122,6 +122,7 @@ struct EnigmaCompactPanel<Selection: View, Composer: View, Attachment: View, Det
 struct EnigmaCompactSelectionLine: View {
   let contexts: [ConversationContext]
   var isBusy = false
+  /// The details hold something, so the button that opens them shows.
   var statusNeedsAttention = false
   var isStatusPresented = false
   var toggleStatus: () -> Void = {}
@@ -131,7 +132,12 @@ struct EnigmaCompactSelectionLine: View {
   var openInWindow: (() -> Void)? = nil
   /// Opening in the window keeps the chat private instead of saving it.
   var opensPrivately = false
+  /// The selection opened to read more of it, in place.
+  @State private var openedID: UUID?
   @Environment(\.enigmaPalette) private var palette
+
+  /// How much of an opened selection shows.
+  static let openedLines = 6
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
@@ -163,24 +169,32 @@ struct EnigmaCompactSelectionLine: View {
   }
 
   private func line(_ context: ConversationContext?, showsStatus: Bool, isFirst: Bool) -> some View {
-    HStack(alignment: .center, spacing: 8) {
+    let isOpened = context != nil && context?.id == openedID
+    return HStack(alignment: isOpened ? .top : .center, spacing: 8) {
       Text("›")
         .foregroundStyle(palette.textTertiary.color)
         .accessibilityHidden(true)
       if let context {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text("selected")
-            .fontWeight(.medium)
-            .foregroundStyle(palette.accentText.color)
-          Text("“\(context.preview)”")
-            .foregroundStyle(palette.textSecondary.color)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Button { openedID = isOpened ? nil : context.id } label: {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("selected")
+              .fontWeight(.medium)
+              .foregroundStyle(palette.accentText.color)
+            Text("“\(isOpened ? String(context.text.prefix(1_000)) : context.preview)”")
+              .foregroundStyle(palette.textSecondary.color)
+              .lineLimit(isOpened ? Self.openedLines : 1)
+              .truncationMode(.tail)
+              .multilineTextAlignment(.leading)
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .contentShape(Rectangle())
         }
-        .help(context.title)
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(.plain)
+        .help("\(context.title) · Click to \(isOpened ? "close" : "read more")")
         .accessibilityLabel("\(context.title): \(context.preview)")
+        .accessibilityValue(isOpened ? "Expanded" : "Collapsed")
+        .enigmaTestMarker("Selected text")
         .enigmaTestMarker("Selected text")
       } else {
         Text("no text selected")
@@ -189,17 +203,17 @@ struct EnigmaCompactSelectionLine: View {
           .accessibilityLabel("No text selected")
           .enigmaTestMarker("No text selected")
       }
-      if showsStatus {
+      if showsStatus && (statusNeedsAttention || isStatusPresented) {
         Button(action: toggleStatus) {
-          Image(systemName: statusNeedsAttention ? "exclamationmark.circle" : "info.circle")
+          Image(systemName: "exclamationmark.circle")
             .font(EnigmaTypography.smallIconButtonSymbol)
         }
         .enigmaIconButtonStyle(isActive: isStatusPresented, size: CGSize(width: 24, height: 22))
-        .accessibilityLabel("Selection context and status")
+        .accessibilityLabel("Needs your attention")
         .accessibilityValue(isStatusPresented ? "Shown" : "Hidden")
-        .help(context?.title ?? "Selection context and status")
+        .help(isStatusPresented ? "Hide what needs your attention" : "Show what needs your attention")
         .enigmaTestMarker("Selection details")
-        .enigmaTestMarker(statusNeedsAttention ? "Selection details needs attention" : "Selection details calm")
+        .enigmaTestMarker("Selection details needs attention")
       }
       if let context {
         Button { remove(context.id) } label: {

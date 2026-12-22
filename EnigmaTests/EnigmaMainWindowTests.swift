@@ -532,9 +532,9 @@ final class EnigmaMainWindowTests: XCTestCase {
   func testCommandExamplesFollowTheAvailableCommands() {
     // Retargeted (CP8): search needs no key, so /search's example is always shown.
     let available = SlashCommandExample.examples(available: SlashCommand.available())
-    XCTAssertEqual(available.map(\.command), [.screen, .search, .edit, .translate])
+    XCTAssertEqual(available.map(\.command), [.screen, .search, .translate])
     let withoutSearch = SlashCommandExample.examples(available: SlashCommand.allCases.filter { $0 != .search && $0 != .maps })
-    XCTAssertEqual(withoutSearch.map(\.command), [.screen, .edit, .translate, .think])
+    XCTAssertEqual(withoutSearch.map(\.command), [.screen, .translate, .think])
     XCTAssertEqual(SlashCommandExample.examples(available: SlashCommand.allCases, limit: 10).count,
                    SlashCommand.allCases.count, "Every command has an example line")
     XCTAssertEqual(SlashCommandExample.example(for: .translate).argument, "\"Bạn khỏe không?\"")
@@ -589,7 +589,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(Shortcut("", "⌘ twice").compactKeys, "⌘ twice")
     XCTAssertEqual(Shortcut("", "Tab / Return").compactKeys, "Tab / Return")
     XCTAssertEqual(Shortcut("", "⌘ .").compactKeys, "⌘.")
-    XCTAssertTrue(KeyboardShortcutsHelp.commandsNote().contains("remain highlighted"))
+    XCTAssertTrue(KeyboardShortcutsHelp.commandsNote().contains("anywhere in the message"))
     XCTAssertTrue(KeyboardShortcutsHelp.showOrHideNote.contains("release"))
     XCTAssertTrue(KeyboardShortcutsHelp.field.contains(Shortcut("Insert a new line", "⇧ Return")))
   }
@@ -597,14 +597,13 @@ final class EnigmaMainWindowTests: XCTestCase {
   /// Help and Settings name the selection chat and web search as the
   /// Settings pages do ("Selection", "Web search"), not by old names.
   func testHelpAndSettingsUseTheCurrentPageNames() {
-    let texts = [KeyboardShortcutsHelp.selectionBackup.title, KeyboardShortcutsHelp.selectionNote,
-                 KeyboardShortcutsHelp.searchNote, GeneralSettingsPage.newChatsNote]
+    let texts = [KeyboardShortcutsHelp.selectionBackup.title, KeyboardShortcutsHelp.searchNote,
+                 GeneralSettingsPage.newChatsNote]
     for text in texts {
       XCTAssertFalse(text.contains("Selection Context"), text)
       XCTAssertFalse(text.contains("Web Search settings"), text)
     }
-    XCTAssertEqual(KeyboardShortcutsHelp.selectionBackup.title, "Selection chat backup")
-    XCTAssertTrue(KeyboardShortcutsHelp.selectionNote.contains("web search settings"))
+    XCTAssertEqual(KeyboardShortcutsHelp.selectionBackup.title, "Backup for selected text", "As Settings → Shortcuts names it")
     XCTAssertTrue(GeneralSettingsPage.newChatsNote.contains("selection chat"))
   }
 

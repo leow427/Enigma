@@ -36,7 +36,10 @@ from the wording of your message and shows them as chips before you send. See
 
 Type `/` at the start of the message or after a space, or click the **/** button
 in the composer, to open the list of commands. The list filters as you type,
-ignoring case, and shows each command in monospace next to its description.
+ignoring case, and shows each command in monospace next to its description. With
+selected text attached, `/edit` and `/translate` come first; without any, `/edit`
+comes last. `/compact` is listed once the chat has messages. A command the list
+leaves out still works when typed.
 
 - **↑** and **↓** choose a command.
 - **Tab** or **Return** completes it. Clicking a command does the same.
@@ -55,7 +58,7 @@ too close to the bottom of the screen.
 
 ![The command list in the compact selection panel](design/ui-revamp/screenshots/phase-8/panel-commands-paper.png)
 
-An empty chat also shows up to four example lines under the composer, such as
+An empty chat also shows up to three example lines under the composer, such as
 `/translate "Bạn khỏe không?" → "How are you?"`. Clicking one puts the command
 into the message field. The welcome tour lists the available commands, and
 **Help** lists the screen, search and thinking commands.

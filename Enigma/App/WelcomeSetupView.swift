@@ -388,10 +388,10 @@ struct WelcomeSetupView: View {
   private var connections: some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaSectionHeader("Cloud plans")
-      ClaudeCodeConnectionControls(settings: cloud, showsAPIKeyNote: false)
-        .welcomePerch("cloud.claude", character: character)
       ChatGPTConnectionControls(settings: cloud)
         .welcomePerch("cloud.chatgpt", character: character)
+      ClaudeCodeConnectionControls(settings: cloud, showsAPIKeyNote: false)
+        .welcomePerch("cloud.claude", character: character)
       FreeModelsConnectionControls(settings: cloud)
       note("Auto keeps things on this Mac and asks the cloud only when it helps. Search needs no setup at all.")
         .padding(.top, 14)

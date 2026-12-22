@@ -109,7 +109,8 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
             }
           }
           .disabled(switchBlock != nil && !row.isSelected)
-          .help(row.isSelected ? "" : switchBlock ?? "")
+          .accessibilityValue(row.used ?? "")
+          .help(row.isSelected ? row.tip : switchBlock ?? row.tip)
         }
         // Before the next chat pushes the oldest one out.
         if rows.count >= ChatHistoryList.visibleCount {

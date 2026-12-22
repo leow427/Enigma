@@ -38,7 +38,12 @@ struct ChatGPTConnectionControls: View {
       }
       EnigmaConnectionDetails {
         if let account = settings.chatGPTAccount {
-          EnigmaConnectionNote(account.email ?? "Signed in with ChatGPT")
+          HStack(spacing: 6) {
+            EnigmaConnectionNote(account.email ?? "Signed in with ChatGPT")
+            Button("Sign out") { Task { await settings.signOutOfChatGPT() } }
+              .enigmaButtonStyle(.text)
+              .accessibilityLabel("Sign out of ChatGPT")
+          }
         } else if isInstalling {
           EnigmaConnectionNote("Installing Codex… Sign-in continues in your browser when it finishes.")
         } else if settings.isDownloadingCodex {
@@ -49,25 +54,21 @@ struct ChatGPTConnectionControls: View {
         } else if !settings.isCodexAvailable {
           EnigmaConnectionNote(Self.downloadNote)
         }
-        HStack(spacing: 2) {
-          Button(settings.isCheckingChatGPT ? "Checking…" : "Check sign-in status") {
-            Task { await settings.checkChatGPTSignIn() }
-          }
-          .enigmaButtonStyle(.text)
-          .disabled(settings.isSigningIn || settings.isCheckingChatGPT)
-          if isConnected {
-            Button("Sign out") {
-              Task { await settings.signOutOfChatGPT() }
+        EnigmaDisclosure(EnigmaConnectionDetails<EmptyView>.troubleTitle,
+                         opensWhen: settings.chatGPTCheck?.isProblem == true || settings.accountError != nil) {
+          VStack(alignment: .leading, spacing: 6) {
+            Button(settings.isCheckingChatGPT ? "Checking…" : "Check sign-in status") {
+              Task { await settings.checkChatGPTSignIn() }
             }
             .enigmaButtonStyle(.text)
-            .accessibilityLabel("Sign out of ChatGPT")
+            .disabled(settings.isSigningIn || settings.isCheckingChatGPT)
+            .padding(.leading, -8)
+            if let check = settings.chatGPTCheck {
+              SignInCheckResult(check, product: "Codex", signInHint: "Choose Sign in to connect your ChatGPT plan.")
+            } else if let accountError = settings.accountError {
+              EnigmaStatusLine(.problem, accountError)
+            }
           }
-        }
-        .padding(.leading, -8)
-        if let check = settings.chatGPTCheck {
-          SignInCheckResult(check, product: "Codex", signInHint: "Choose Sign in to connect your ChatGPT plan.")
-        } else if let accountError = settings.accountError {
-          EnigmaStatusLine(.problem, accountError)
         }
       }
     }
@@ -267,36 +268,10 @@ struct ClaudeCodeConnectionControls: View {
         }
         if isMissing && !settings.isWaitingForClaudeCodeSignIn {
           EnigmaConnectionNote("Install Claude Code runs Anthropic's installer in Terminal, then signs in.")
-          if showsAPIKeyNote { EnigmaConnectionNote(Self.apiKeyNote).enigmaTestMarker("Anthropic API key note") }
-          EnigmaDisclosure("Terminal steps") {
-            VStack(alignment: .leading, spacing: 6) {
-              ForEach(Self.installSteps, id: \.self) { EnigmaConnectionNote($0) }
-              InstallCommandLine(command: ClaudeCodeRuntime.installCommand)
-            }
-          }
         }
-        HStack(spacing: 2) {
-          Button(settings.isCheckingClaudeCode ? "Checking…" : isMissing ? "Check again" : "Check sign-in status") {
-            Task { await settings.checkClaudeCodeSignIn() }
-          }
-          .enigmaButtonStyle(.text)
-          .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
-          .accessibilityLabel(isMissing ? "Check again for Claude Code" : "Check sign-in status")
-          if isMissing || settings.hasChosenClaudeCode || settings.claudeCodeError != nil {
-            Button("Choose Claude Code…", action: chooseClaudeCode)
-              .enigmaButtonStyle(.text)
-              .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
-              .accessibilityLabel("Choose the Claude Code program")
-          }
-        }
-        .padding(.leading, -8)
-        if let check = settings.claudeCodeCheck {
-          SignInCheckResult(check, product: "Claude Code",
-                            signInHint: "Choose Sign in to connect your Claude plan.",
-                            lookedIn: settings.claudeCodeLookedIn,
-                            installHint: "Choose Install Claude Code, or Choose Claude Code… if it is installed somewhere else.")
-        } else if let error = settings.claudeCodeError {
-          EnigmaStatusLine(.problem, error)
+        EnigmaDisclosure(EnigmaConnectionDetails<EmptyView>.troubleTitle,
+                         opensWhen: settings.claudeCodeCheck?.isProblem == true || settings.claudeCodeError != nil) {
+          help(isMissing: isMissing)
         }
       }
     }
@@ -304,6 +279,41 @@ struct ClaudeCodeConnectionControls: View {
     .onChange(of: settings.claudeCodeCheck) { _, check in
       if let check {
         SignInCheckResult.announce(check, product: "Claude Code", lookedIn: settings.claudeCodeLookedIn)
+      }
+    }
+  }
+
+  /// What to try when the row's button wasn't enough.
+  private func help(isMissing: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if isMissing && !settings.isWaitingForClaudeCodeSignIn {
+        EnigmaConnectionNote("To install it yourself:")
+        ForEach(Self.installSteps, id: \.self) { EnigmaConnectionNote($0) }
+        InstallCommandLine(command: ClaudeCodeRuntime.installCommand)
+        if showsAPIKeyNote { EnigmaConnectionNote(Self.apiKeyNote).enigmaTestMarker("Anthropic API key note") }
+      }
+      HStack(spacing: 2) {
+        Button(settings.isCheckingClaudeCode ? "Checking…" : isMissing ? "Check again" : "Check sign-in status") {
+          Task { await settings.checkClaudeCodeSignIn() }
+        }
+        .enigmaButtonStyle(.text)
+        .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
+        .accessibilityLabel(isMissing ? "Check again for Claude Code" : "Check sign-in status")
+        if isMissing || settings.hasChosenClaudeCode || settings.claudeCodeError != nil {
+          Button("Choose Claude Code…", action: chooseClaudeCode)
+            .enigmaButtonStyle(.text)
+            .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
+            .accessibilityLabel("Choose the Claude Code program")
+        }
+      }
+      .padding(.leading, -8)
+      if let check = settings.claudeCodeCheck {
+        SignInCheckResult(check, product: "Claude Code",
+                          signInHint: "Choose Sign in to connect your Claude plan.",
+                          lookedIn: settings.claudeCodeLookedIn,
+                          installHint: "Choose Install Claude Code, or Choose Claude Code… if it is installed somewhere else.")
+      } else if let error = settings.claudeCodeError {
+        EnigmaStatusLine(.problem, error)
       }
     }
   }
@@ -384,6 +394,16 @@ struct InstallCommandLine: View {
   }
 }
 
+extension CloudSettingsModel.SignInCheck {
+  /// Not "not signed in": the row's own button is the next step then.
+  var isProblem: Bool {
+    switch self {
+    case .failed, .notInstalled: true
+    case .signedIn, .notSignedIn, .notSignedInNeedsCodexDownload: false
+    }
+  }
+}
+
 /// What "Check sign-in status" found, with the next step.
 struct SignInCheckResult: View {
   let check: CloudSettingsModel.SignInCheck
@@ -434,6 +454,8 @@ struct SignInCheckResult: View {
 
 /// The notes and actions under a connection's row.
 struct EnigmaConnectionDetails<Content: View>: View {
+  /// Everything but the row's one button, until it's needed.
+  static var troubleTitle: String { "Having trouble?" }
   @ViewBuilder var content: () -> Content
 
   var body: some View {

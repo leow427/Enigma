@@ -254,15 +254,17 @@ it can be interrupted. The values are in `EnigmaMotion`.
 | Screen changes: welcome out, empty state to chat | `screenChange` | 0.5 | 1.0 |
 | Window changing size: the compact panel growing into the window, the welcome and the tour | `panelToWindow` | 0.34 | 1.0 |
 | Menus opening from their trigger | `menu` | 0.22 | 1.0 |
-| Settings page change | `pageChange` | 0.3 | 1.0 |
-| Composer moving to the bottom | `composerDock` | 0.5 | 0.86 |
-| New rows and messages arriving | `rowEnter` | 0.42 | 0.9 |
+| Sidebar opening and closing | `sidebar` | 0.26 | 1.0 |
+| Selection moving between choices | `selectionDot` | 0.2 | 1.0 |
+| Composer moving to the bottom | `composerDock` | 0.36 | 0.9 |
+| New rows and messages arriving | `rowEnter` | 0.32 | 0.95 |
 | Switch knob | `switchKnob` | 0.32 | 0.62 |
 | Character following its slot | `characterFollow` | 0.5 | 0.8 |
 | Character squash and stretch | `characterSquash` | 0.34 | 0.32 |
 
 Enigma's window itself opens and hides at once, with no animation. Screen
-changes, menus, and page changes never overshoot. Things that travel
+changes and menus never overshoot, and Settings pages change at once. Fades under
+0.2 s are plain ease-out. Things that travel
 into place settle with a barely visible overshoot. A real bounce is only for
 physical moments: a switch flipping, or the character landing, being thrown,
 or being poked.

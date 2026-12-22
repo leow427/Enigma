@@ -1472,14 +1472,13 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertEqual(field.stringValue, "Keep this draft")
   }
 
-  /// A sent automatic paste leaves Enigma hidden, the way Escape hides it, so
-  /// the person stays in their app looking at the edited text; summoning
-  /// Enigma again shows the same window. A manual paste, or an automatic one
-  /// that failed, brings the window back.
+  /// A sent paste leaves Enigma hidden, the way Escape hides it, so the person
+  /// stays in their app looking at the edited text; summoning Enigma again
+  /// shows the same window. One that failed brings the window back.
   func testAutomaticReplacementLeavesTheWindowHiddenUnlessItFails() throws {
     XCTAssertTrue(SelectionReplacementEnd(automatic: true, sent: true).keepsWindowHidden)
     XCTAssertFalse(SelectionReplacementEnd(automatic: true, sent: false).keepsWindowHidden)
-    XCTAssertFalse(SelectionReplacementEnd(automatic: false, sent: true).keepsWindowHidden)
+    XCTAssertTrue(SelectionReplacementEnd(automatic: false, sent: true).keepsWindowHidden)
     XCTAssertFalse(SelectionReplacementEnd(automatic: false, sent: false).keepsWindowHidden)
 
     let field = NSTextField(string: "Keep this draft")
@@ -1514,7 +1513,7 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertTrue(window.isVisible, "What the person just summoned isn't hidden")
     XCTAssertEqual(hidden, 1)
 
-    for end in [SelectionReplacementEnd(automatic: false, sent: true), SelectionReplacementEnd(automatic: true, sent: false)] {
+    for end in [SelectionReplacementEnd(automatic: false, sent: false), SelectionReplacementEnd(automatic: true, sent: false)] {
       NotificationCenter.default.post(name: .selectionReplacementBegan, object: nil)
       XCTAssertFalse(window.isVisible)
       NotificationCenter.default.post(name: .selectionReplacementEnded, object: end)

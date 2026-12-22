@@ -35,6 +35,8 @@ extension Notification.Name {
   /// The summon shortcut opened the compact panel for a new question; the object is whether that
   /// leaves the open chat for a new one.
   static let questionPanelRequested = Notification.Name("enigma.questionPanelRequested")
+  /// ⌘↓ with nothing typed: go back to the end of the chat.
+  static let chatEndRequested = Notification.Name("enigma.chatEndRequested")
   static let sidebarToggleRequested = Notification.Name("aiSpotlight.sidebarToggleRequested")
   static let fileModeRequested = Notification.Name("aiSpotlight.fileModeRequested")
   static let settingsRequested = Notification.Name("aiSpotlight.settingsRequested")

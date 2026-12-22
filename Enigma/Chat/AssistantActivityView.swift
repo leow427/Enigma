@@ -247,9 +247,10 @@ struct ReplySourceList: View {
     .enigmaTestMarker("Activity sources")
   }
 
-  private func sourceDetail(_ source: WebSearchSource) -> String {
-    guard let selected = activity.selectedSourceIDs else { return "Collected excerpt" }
-    return selected.contains(source.id) ? "Included in context" : "Collected excerpt"
+  /// Said only of a source the answer was written without.
+  private func sourceDetail(_ source: WebSearchSource) -> String? {
+    guard let selected = activity.selectedSourceIDs, !selected.contains(source.id) else { return nil }
+    return "not used in the answer"
   }
 }
 
@@ -267,18 +268,18 @@ private struct EnigmaVerticalHairline: View {
   }
 }
 
-/// A web source as a plain row that opens the page: its title, then the site
-/// and whether it was used, then the address, in monospace.
 extension EnvironmentValues {
   /// "Never use this site" for source rows (spec §8); nil offers no action.
   @Entry var sourceBlocking: SourceBlocking? = nil
 }
 
+/// A web source as a plain row that opens the page: its title, then the site in monospace. The
+/// address is its tooltip.
 private struct ActivitySourceRow: View {
-  static let height: CGFloat = 62
+  static let height: CGFloat = 44
 
   let source: WebSearchSource
-  let detail: String
+  let detail: String?
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.sourceBlocking) private var blocking
   @FocusState private var isFocused: Bool
@@ -306,10 +307,10 @@ private struct ActivitySourceRow: View {
 
   private var link: some View {
     let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-    let line = blockedDomain == nil ? source.siteName + " · " + detail : source.siteName + " · blocked"
+    let line = [source.siteName, blockedDomain == nil ? detail : "blocked"].compactMap { $0 }.joined(separator: " · ")
     return Link(destination: source.url) {
-      HStack(alignment: .top, spacing: 8) {
-        SourceBadgeView(source: source, size: 18).padding(.top, 1)
+      HStack(alignment: .center, spacing: 8) {
+        SourceBadgeView(source: source, size: 18)
         VStack(alignment: .leading, spacing: 2) {
           Text(source.title.isEmpty ? source.siteName : source.title)
             .font(EnigmaTypography.ui(12.5, weight: .medium))
@@ -319,11 +320,6 @@ private struct ActivitySourceRow: View {
             .font(EnigmaTypography.mono(10.5))
             .foregroundStyle(palette.textSecondary.color)
             .lineLimit(1)
-          Text(source.url.absoluteString)
-            .font(EnigmaTypography.mono(10.5))
-            .foregroundStyle(palette.textTertiary.color)
-            .lineLimit(1)
-            .truncationMode(.middle)
         }
         Spacer(minLength: 0)
         Text("↗")
