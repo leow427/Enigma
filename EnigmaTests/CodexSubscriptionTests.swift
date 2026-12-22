@@ -177,6 +177,47 @@ final class CodexSubscriptionTests: XCTestCase {
     await notifications.cancel()
   }
 
+  /// A long file task used to end mid-edit at its 257th call: finished calls counted too.
+  func testAppServerAnswersMoreThan256CallsInATurnAndRunsAReplayOnce() async throws {
+    let root = try temporaryDirectory()
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    // Each answer starts the next call; the last one repeats the first call's ID.
+    let executable = try makeExecutable(in: root, script: """
+      #!/bin/sh
+      n=0
+      call() { echo '{"id":"srv-'$n'","method":"item/tool/call","params":{"threadId":"t1","turnId":"u1","callId":"'$1'","tool":"x","arguments":{}}}'; }
+      while IFS= read -r line; do
+        case "$line" in
+          *'"srv-'*) n=$((n + 1))
+            if [ $n -lt 300 ]; then call c$n; elif [ $n -eq 300 ]; then call c0; else echo '{"method":"fixture/done","params":{}}'; fi ;;
+          *'"method":"initialize"'*) id=${line#*'"id":'}; id=${id%%[!0-9]*}; echo '{"id":'$id',"result":{}}' ;;
+          *'"method":"go"'*) id=${line#*'"id":'}; id=${id%%[!0-9]*}; echo '{"id":'$id',"result":{}}'; call c0 ;;
+        esac
+      done
+      """)
+    let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
+      executable: { executable }, requestTimeout: .seconds(5))
+    addTeardownBlock { await server.disconnect() }
+    let notifications = try await initializeTestServer(server)
+    let done = expectation(description: "Every call answered")
+    let observer = Task {
+      for try await notification in notifications.stream where notification.method == "fixture/done" { done.fulfill() }
+    }
+    defer { observer.cancel() }
+    let calls = AnsweredCalls()
+    // Through the protocol, as the clients call it.
+    let transport: any CodexRPCTransport = server
+    try await transport.setFileHandler(threadID: "t1") { _, params in
+      await calls.add(params["callId"].string ?? "")
+      return .object(["success": .bool(true)])
+    }
+    _ = try await server.request("go", params: .object([:]))
+    await fulfillment(of: [done], timeout: 20)
+    let ids = await calls.ids
+    XCTAssertEqual(ids, (0..<300).map { "c\($0)" }, "The replayed call ran once")
+    await notifications.cancel()
+  }
+
   /// A call still running when its thread's handler is removed (Stop, or a provider-search restart
   /// in F30) is never answered; a call that finishes while the handler is set is.
   func testAppServerDropsTheAnswerOfACallWhoseHandlerWasRemoved() async throws {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The sheet and alerts file mode needs: the change review, Codex consent, and
-/// the delete confirmation.
+/// the confirmations.
 struct FileModeDialogs: ViewModifier {
   @ObservedObject var files: FileModeCoordinator
   @Binding var isCloudConsentPresented: Bool
@@ -10,8 +10,11 @@ struct FileModeDialogs: ViewModifier {
   let reviewAppearance: EnigmaAppearance
   let useCodex: () -> Void
 
-  private var deletionPresented: Binding<Bool> {
-    Binding(get: { files.deletionPath != nil }, set: { if !$0 { files.answerDeletion(false) } })
+  private var deletionPath: String? { if case .delete(let path) = files.confirmation { path } else { nil } }
+  private var settingsPath: String? { if case .changeSettings(let path) = files.confirmation { path } else { nil } }
+
+  private func isPresented(_ path: String?) -> Binding<Bool> {
+    Binding(get: { path != nil }, set: { if !$0 { files.answerConfirmation(false) } })
   }
 
   func body(content: Content) -> some View {
@@ -26,11 +29,17 @@ struct FileModeDialogs: ViewModifier {
       } message: {
         Text("Codex can edit the attached files. Relevant file contents may be sent to the cloud when you send your next request. Your current local task will not be sent automatically.")
       }
-      .alert("Delete this file?", isPresented: deletionPresented) {
-        Button("Delete", role: .destructive) { files.answerDeletion(true) }
-        Button("Keep File", role: .cancel) { files.answerDeletion(false) }
+      .alert("Delete this file?", isPresented: isPresented(deletionPath)) {
+        Button("Delete", role: .destructive) { files.answerConfirmation(true) }
+        Button("Keep File", role: .cancel) { files.answerConfirmation(false) }
       } message: {
-        Text("\(files.deletionPath ?? "") will be deleted from your attached workspace. You can restore it with Undo.")
+        Text("\(deletionPath ?? "") will be deleted from your attached workspace. You can restore it with Undo.")
+      }
+      .alert("Change this settings file?", isPresented: isPresented(settingsPath)) {
+        Button("Change") { files.answerConfirmation(true) }
+        Button("Don’t Change", role: .cancel) { files.answerConfirmation(false) }
+      } message: {
+        Text("\(settingsPath ?? "") can make this Mac run commands or decide who gets in. Allow it only if you asked for this change. You can restore it with Undo.")
       }
   }
 }

@@ -27,7 +27,7 @@ final class WorkspaceTests: XCTestCase {
 
   func testSelectAndReadIndividualFileWithoutSiblingAccess() async throws {
     let workspace = try service(file: true)
-    let listing = try await workspace.listFiles()
+    let listing = try await workspace.listFiles().entries
     XCTAssertEqual(listing, ["notes.txt"])
     let text = try await workspace.readFile("notes.txt")
     XCTAssertTrue(text.contains("original"))
@@ -39,11 +39,11 @@ final class WorkspaceTests: XCTestCase {
 
   func testSelectFolderAndSearchNamesAndText() async throws {
     let workspace = try service()
-    let listing = try await workspace.listFiles()
+    let listing = try await workspace.listFiles().entries
     XCTAssertTrue(listing.contains("notes.txt"))
-    let results = try await workspace.searchFiles("needle")
+    let results = try await workspace.searchFiles("needle").matches
     XCTAssertEqual(results, ["notes.txt:2: needle"])
-    let names = try await workspace.searchFiles("notes", namesOnly: true)
+    let names = try await workspace.searchFiles("notes", namesOnly: true).matches
     XCTAssertEqual(names, ["notes.txt"])
   }
 
@@ -51,8 +51,86 @@ final class WorkspaceTests: XCTestCase {
     try Data((String(repeating: "first line filler ", count: 2_500) + "\nlate needle\n").utf8)
       .write(to: project.appendingPathComponent("long.txt"))
     let workspace = try service()
-    let results = try await workspace.searchFiles("late needle")
+    let results = try await workspace.searchFiles("late needle").matches
     XCTAssertEqual(results, ["long.txt:2: late needle"])
+  }
+
+  func testAListingSaysWhenThereIsMore() async throws {
+    let many = project.appendingPathComponent("many")
+    try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+    for index in 0..<250 { try Data().write(to: many.appendingPathComponent(String(format: "%03d.txt", index))) }
+    let workspace = try service()
+    let first = try await workspace.listFiles("many")
+    XCTAssertEqual(first.entries.count, 200)
+    XCTAssertTrue(first.hasMore)
+    let all = try await workspace.listFiles("many", limit: 250)
+    XCTAssertEqual(all.entries.count, 250)
+    XCTAssertFalse(all.hasMore)
+    let result = await AgentFileTools(workspace: workspace).execute(name: "list_files", arguments: .object(["path": .string("many")]))
+    XCTAssertTrue(result.text.contains(#""has_more":true"#), result.text)
+  }
+
+  /// One folder with more names than are read used to fail the whole search.
+  func testSearchGoesPastAHugeFolderAndSaysItStoppedEarly() async throws {
+    let huge = project.appendingPathComponent("huge")
+    try FileManager.default.createDirectory(at: huge, withIntermediateDirectories: true)
+    for index in 0...10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: huge.path + "/f\(index)", contents: nil)) }
+    try FileManager.default.createDirectory(at: project.appendingPathComponent("later"), withIntermediateDirectories: true)
+    try Data("a needle".utf8).write(to: project.appendingPathComponent("later/found.txt"))
+    let workspace = try service()
+    let result = try await workspace.searchFiles("needle")
+    XCTAssertEqual(result.matches, ["notes.txt:2: needle", "later/found.txt:1: a needle"])
+    XCTAssertTrue(result.isTruncated)
+    let whole = try await workspace.searchFiles("needle", path: "later")
+    XCTAssertFalse(whole.isTruncated)
+    do { _ = try await workspace.searchFiles("needle", path: "missing"); XCTFail("A mistyped folder is an error") } catch {}
+  }
+
+  func testSearchReadsOnlyTheStartOfBinaries() async throws {
+    for index in 0..<4 {
+      try Data(count: 1_500_000).write(to: project.appendingPathComponent("a\(index).bin"))
+    }
+    let workspace = try service()
+    let result = try await workspace.searchFiles("needle")
+    XCTAssertEqual(result.matches, ["notes.txt:2: needle"])
+    XCTAssertFalse(result.isTruncated)
+    XCTAssertLessThan(result.bytesRead, 100_000)
+  }
+
+  func testStopEndsASearchInsideAFolder() async throws {
+    for index in 0..<400 {
+      try Data(repeating: UInt8(ascii: "a"), count: 9_000).write(to: project.appendingPathComponent("a\(index).txt"))
+    }
+    let workspace = try service()
+    let started = expectation(description: "Reading files")
+    started.assertForOverFulfill = false
+    // Cancelled once the search is reading this one folder.
+    await workspace.onSearchRead { started.fulfill() }
+    let search = Task { try await workspace.searchFiles("needle") }
+    await fulfillment(of: [started], timeout: 5)
+    search.cancel()
+    let result = await search.result
+    XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
+  }
+
+  func testSearchSaysWhichFilesWereTooLargeToSearch() async throws {
+    try Data(repeating: UInt8(ascii: "a"), count: WorkspaceAccess.fileLimit + 1).write(to: project.appendingPathComponent("big.txt"))
+    let result = try await service().searchFiles("needle")
+    XCTAssertEqual(result.matches, ["notes.txt:2: needle"])
+    XCTAssertEqual(result.tooLarge, 1)
+  }
+
+  func testOnlyFilesWithoutTheirContentsCountAsNotDownloaded() {
+    XCTAssertTrue(WorkspaceAccess.isNotDownloaded(flags: UInt32(SF_DATALESS) | UInt32(UF_HIDDEN)))
+    XCTAssertFalse(WorkspaceAccess.isNotDownloaded(flags: UInt32(UF_HIDDEN)))
+  }
+
+  func testNewFilesAreReadableLikeAnyOther() async throws {
+    let workspace = try service()
+    try await workspace.apply([.create(path: "new.txt", content: "hello")])
+    let mask = umask(0); umask(mask)
+    let attributes = try FileManager.default.attributesOfItem(atPath: project.appendingPathComponent("new.txt").path)
+    XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.uint16Value, 0o666 & ~UInt16(mask))
   }
 
   func testRejectTraversalAbsolutePathsAndSymlinkEscapes() async throws {
@@ -65,7 +143,7 @@ final class WorkspaceTests: XCTestCase {
       do { try await workspace.apply([.write(path: path, content: "bad")]); XCTFail("Write escaped: \(path)") } catch {}
     }
     XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("private.txt"), encoding: .utf8), "private")
-    let listing = try await workspace.listFiles()
+    let listing = try await workspace.listFiles().entries
     XCTAssertEqual(listing, ["notes.txt"])
   }
 
