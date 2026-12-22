@@ -124,7 +124,7 @@ final class LocalInferenceTests: XCTestCase {
     await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
     XCTAssertEqual(viewModel.lastRouteName, "Local · Fixture")
     let text = try log.files.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
-    XCTAssertTrue(text.contains("Request moved to: Local · Fixture"), text)
+    XCTAssertTrue(text.contains("Request moved to: Local · imported model"), text)
     XCTAssertFalse(text.contains("Hello"), text)
   }
 
@@ -870,15 +870,19 @@ final class ConcurrentModelInstallTests: XCTestCase {
 
   func testTheModelSheetCanCloseWhileAModelDownloads() async throws {
     let engine = InstallingEngine()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+    let directory = FileManager.default.temporaryDirectory.appending(path: "EnigmaLog-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = EnigmaLog(directory: directory, writesFile: true)
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(), log: log)
     await chat.refreshInstalledModel()
     XCTAssertTrue(LocalModelSettingsLogic.canDismissModelSheet(chat: chat))
     chat.downloadModel(LocalModelManifest.bundled.models[0])
     try await until { engine.isDownloading }
     XCTAssertFalse(chat.canChangeModels)
     XCTAssertTrue(LocalModelSettingsLogic.canDismissModelSheet(chat: chat), "A download must not trap the sheet open")
-    engine.finishDownload(failing: CancellationError())
+    engine.finishDownload(failing: LocalModelCatalogError.checksumMismatch)
     try await until { !chat.isManagingModels }
+    XCTAssertTrue(log.text().contains("A model install, delete or switch failed (download-checksumMismatch)"), log.text())
   }
 
   func testADownloadFailureDuringAReplyIsKeptApartFromTheChat() async throws {
@@ -1031,7 +1035,10 @@ final class ConcurrentModelInstallTests: XCTestCase {
     engine.addModel(id: "other")
     engine.addModel(id: "third")
     engine.holdSelections()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
+    let directory = FileManager.default.temporaryDirectory.appending(path: "EnigmaLog-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = EnigmaLog(directory: directory, writesFile: true)
+    let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(), log: log)
     await chat.refreshInstalledModel()
     chat.submit("First")
     firstReply.yield("Partial")
@@ -1046,6 +1053,8 @@ final class ConcurrentModelInstallTests: XCTestCase {
     XCTAssertNil(chat.pendingModelID)
     XCTAssertEqual(engine.managementCalls, ["select", "select"])
     XCTAssertEqual(chat.state, .failed(MockError.failed.localizedDescription), "The reply's error stays")
+    XCTAssertTrue(log.text().contains("end=failed"), log.text())
+    XCTAssertFalse(log.text().contains("refused"), "Only a reply failed: \(log.text())")
   }
 
   /// B21: a pick made while other chat work holds it, here the file picker, loads at the

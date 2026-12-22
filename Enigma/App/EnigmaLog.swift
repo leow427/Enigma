@@ -4,7 +4,7 @@ import os
 /// Enigma's event log (F12): what the app did, never what anyone wrote. Each event goes to the
 /// unified log and to a small rolling file in ~/Library/Logs/Enigma, so a bug report can include
 /// earlier launches (`OSLogStore` reads only the current one). Never pass chat text, model output,
-/// prompts, queries, URLs, file paths, or an error's description: errors log their domain and code.
+/// prompts, queries, URLs, file paths, or an error's description: errors log their `category`.
 final class EnigmaLog: Sendable {
   static let shared = EnigmaLog(
     directory: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
@@ -31,8 +31,7 @@ final class EnigmaLog: Sendable {
   static func event(_ message: String, error: Error) { shared.record(message, error: error) }
 
   func record(_ message: String, error: Error) {
-    let error = error as NSError
-    record("\(message) (\(error.domain) \(error.code))")
+    record("\(message) (\(Self.category(for: error)))")
   }
 
   func record(_ message: String, date: Date = .now) {
@@ -42,9 +41,12 @@ final class EnigmaLog: Sendable {
     queue.async { [self] in append(line) }
   }
 
+  /// Waits until every event so far is in the file.
+  func flush() { queue.sync {} }
+
   /// The log files that exist, oldest first, once every event so far is written.
   var files: [URL] {
-    queue.sync {}
+    flush()
     return [previousFileURL, fileURL].filter { FileManager.default.fileExists(atPath: $0.path) }
   }
 
