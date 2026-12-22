@@ -1,9 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Local models in Settings, the one place to choose a model: this Mac, the
-/// three choices picked for it, installed models, every catalogue family,
-/// file tools, and GGUF import.
+/// Local models in Settings, the one place to choose a model: installed models first, then the
+/// choices picked for this Mac, every catalogue family, file tools, and this Mac's numbers.
 struct LocalModelManagerSection: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
@@ -13,75 +12,43 @@ struct LocalModelManagerSection: View {
   @AppStorage(LocalContextWindowPreference.key, store: EnigmaStorage.defaults) private var contextPreference = LocalContextWindowPreference.automatic
   @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var contextAccepted = ""
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var settingsStyle
 
   var body: some View {
     let recommendations = advisor.recommendations(installedModels: chat.installedModels)
+    let suggestsCloud = LocalModelSettingsLogic.suggestsCloud(roles: recommendations.roles, cloudConnected: cloud.hasAnyCloudAccess)
+    let suggested = LocalModelSettingsLogic.notInstalled(recommendations.roles, installed: chat.installedModels)
     VStack(alignment: .leading, spacing: 0) {
-      if let hardware = advisor.hardware {
-        HStack(alignment: .top, spacing: 22) {
-          stat(hardware.inferenceMemoryBudget.formatted(.byteCount(style: .memory)), "available for inference")
-          stat(hardware.availableDiskBytes.formatted(.byteCount(style: .file)), "free disk")
-          stat(hardware.chip, "chip")
-          let bandwidth = LocalModelSettingsLogic.bandwidthStat(hardware)
-          stat(bandwidth.value, bandwidth.label)
-        }
-        .padding(.top, 16)
-        Text(LocalModelSettingsLogic.hardwareDetails(hardware))
-          .font(EnigmaTypography.detail(11, settings: settingsStyle))
-          .foregroundStyle(palette.textTertiary.color)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 6)
-      }
       if LocalModelSettingsLogic.showsOperation(chat: chat, advisor: advisor) {
-        LocalModelOperationView(chat: chat, advisor: advisor).padding(.top, 14)
+        LocalModelOperationView(chat: chat, advisor: advisor, showsMetrics: false).padding(.top, 14)
       }
-      VStack(alignment: .leading, spacing: 6) {
-        EnigmaNote("One selected model handles chat, screenshots and search answers. Every recommended package includes image support.")
-        if LocalModelSettingsLogic.suggestsCloud(roles: recommendations.roles, cloudConnected: cloud.hasAnyCloudAccess) {
-          EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
-        }
-        if chat.installedModel?.supportsVision == false {
-          EnigmaStatusLine(.attention, "Your selected model supports text and OCR only. Install a recommended package to answer visual questions. Your existing files stay available below.")
-        }
-      }
-      .padding(.top, 14)
-      HStack(spacing: 8) {
-        Button("Check this Mac") {
-          Task {
-            await advisor.detectHardware(remeasureBandwidth: true)
-            await advisor.refreshCatalog(force: true)
-          }
-        }
-        .enigmaButtonStyle(.secondary)
-        .enigmaTestMarker("Check this Mac")
-        Button("Check performance") { chat.runModelBenchmark() }
-          .enigmaButtonStyle(.secondary)
-          .disabled(chat.installedModel == nil)
-          .enigmaTestMarker("Check performance")
-      }
-      .disabled(!chat.canChangeModels || advisor.isDetecting)
-      .padding(.top, 12)
-
-      EnigmaSectionHeader("For this Mac")
-      EnigmaNote("Picked for this Mac's memory and measured speed. Check performance measures the selected model here.")
-      if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
-        VStack(alignment: .leading, spacing: 4) {
-          EnigmaStatusLine(.attention, "No suitable model found")
-          Text("No supported text-and-image model fits this Mac's memory or disk budget. All models below shows the specific limits. Cloud is also available.")
-            .font(EnigmaTypography.ui(12))
-            .foregroundStyle(palette.textSecondary.color)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 10)
-      }
-      if let note = recommendations.needsDiskNote { EnigmaNote(note).enigmaTestMarker("Better model needs disk") }
-      ForEach(recommendations.roles) { choice in modelRow(choice.assessment, badge: choice.tag) }
-      EnigmaHairline()
 
       if !chat.installedModels.isEmpty {
         EnigmaSectionHeader("On this Mac")
-        ForEach(chat.installedModels) { model in installedRow(model) }
+        if chat.installedModels.count > 1 {
+          EnigmaNote("The selected model answers chat, screenshots and searches.")
+        }
+        ForEach(chat.installedModels) { model in installedRow(model, in: recommendations) }
+        EnigmaHairline()
+      }
+
+      if !suggested.isEmpty || suggestsCloud || recommendations.needsDiskNote != nil || recommendations.roles.isEmpty {
+        EnigmaSectionHeader("For this Mac")
+        if !suggested.isEmpty { EnigmaNote("Picked for this Mac's memory and speed.") }
+        if suggestsCloud {
+          EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
+        }
+        if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
+          VStack(alignment: .leading, spacing: 4) {
+            EnigmaStatusLine(.attention, "No suitable model found")
+            Text("No supported text-and-image model fits this Mac's memory or disk budget. All models below shows the specific limits. Cloud is also available.")
+              .font(EnigmaTypography.ui(12))
+              .foregroundStyle(palette.textSecondary.color)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(.vertical, 10)
+        }
+        if let note = recommendations.needsDiskNote { EnigmaNote(note).enigmaTestMarker("Better model needs disk") }
+        ForEach(suggested) { choice in modelRow(choice.assessment, badge: choice.tag) }
         EnigmaHairline()
       }
 
@@ -104,8 +71,14 @@ struct LocalModelManagerSection: View {
         .disabled(!chat.canChangeModels)
         .padding(.leading, -8)
         .padding(.top, 8)
-      EnigmaHint("approved model catalog · version \(advisor.manifest.version)").padding(.top, 6)
-      SettingsAdvanced { LocalContextSizeRow(advisor: advisor, chat: chat) }
+      if let hardware = advisor.hardware { thisMac(hardware).padding(.top, 6) }
+      SettingsAdvanced {
+        LocalContextSizeRow(advisor: advisor, chat: chat)
+        if let hardware = advisor.hardware {
+          EnigmaNote(LocalModelSettingsLogic.hardwareDetails(hardware)).enigmaTestMarker("Hardware details")
+        }
+        EnigmaHint("approved model catalog · version \(advisor.manifest.version)").padding(.top, 6)
+      }
     }
     .task { await LocalModelSettingsLogic.prepare(advisor: advisor, chat: chat) }
     .fileImporter(isPresented: $isImporterPresented,
@@ -125,64 +98,72 @@ struct LocalModelManagerSection: View {
     }
   }
 
-  private func stat(_ value: String, _ label: String) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(value)
-        .font(EnigmaTypography.ui(17, weight: .semibold))
-        .foregroundStyle(palette.textPrimary.color)
-      Text(label)
-        .font(EnigmaTypography.detail(11, settings: settingsStyle))
-        .foregroundStyle(palette.textTertiary.color)
+  /// This Mac in one line, with the button that measures it again.
+  private func thisMac(_ hardware: LocalHardwareProfile) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 4) {
+      line(LocalModelSettingsLogic.hardwareSummary(hardware))
+        .enigmaTestMarker("This Mac")
+      Button("Check again") {
+        Task {
+          await advisor.detectHardware(remeasureBandwidth: true)
+          await advisor.refreshCatalog(force: true)
+        }
+      }
+      .enigmaButtonStyle(.text)
+      .disabled(!chat.canChangeModels || advisor.isDetecting)
+      .accessibilityLabel("Check this Mac again")
+      .enigmaTestMarker("Check this Mac")
     }
-    .accessibilityElement(children: .combine)
-    .enigmaTestMarker(value)
   }
 
+  /// What choosing needs: what it is, whether it fits, how fast it is. The rest is under Model details.
   private func modelRow(_ assessment: LocalModelAssessment, badge: String? = nil) -> some View {
     let model = assessment.model
+    let installed = chat.installedModels.first { $0.id == assessment.id }
     return EnigmaRow(model.displayName, badge: badge, subtitle: model.summary) {
       VStack(alignment: .leading, spacing: 2) {
-        if assessment.fit.canRun {
-          mono(assessment.fit.rawValue, color: palette.textSecondary)
-        } else {
-          EnigmaStatusLine(.attention, assessment.fit.rawValue)
+        line(LocalModelSettingsLogic.facts(assessment)).enigmaTestMarker("Facts \(model.displayName)")
+        if !assessment.fit.canRun {
+          EnigmaStatusLine(.attention, "\(assessment.fit.rawValue). \(assessment.reason)")
+          if assessment.permitsMemoryOverride { line(LocalModelSettingsLogic.memoryWarning) }
         }
-        mono("\(model.maker) · \(model.downloadByteCount.formatted(.byteCount(style: .file))) · \(model.license)")
-        mono(LocalModelSettingsLogic.sensitiveToolsLine(allowed: model.allowsSensitiveTools == true))
-        // When the model can't run here, this is the reason, which people need to read.
-        mono(assessment.performanceDescription, color: assessment.fit.canRun ? nil : palette.textSecondary)
-        if let range = model.advertisedMemoryRange {
-          mono("~\(range) GB RAM planning estimate · \(model.quantization)")
-        }
-        if model.modelSupportsAudio == true {
-          mono("Vision + Audio model · Audio is not yet available in Enigma.")
-        }
-        if assessment.permitsMemoryOverride {
-          EnigmaStatusLine(.attention, LocalModelSettingsLogic.memoryWarning).padding(.top, 2)
-        }
+        if model.allowsSensitiveTools != true { line(LocalModelSettingsLogic.noSensitiveToolsLine) }
         EnigmaDisclosure("Model details") {
           VStack(alignment: .leading, spacing: 2) {
-            mono(LocalModelSettingsLogic.contextDetail(for: model, installed: chat.installedModels) { descriptor in
+            if assessment.fit.canRun { line(assessment.performanceDescription) }
+            line(LocalModelSettingsLogic.contextDetail(for: model, installed: chat.installedModels) { descriptor in
               advisor.hardware.map { LocalContextWindowChoice.runtimeSize(for: descriptor, preference: contextPreference,
                                                                                      accepted: contextAccepted, hardware: $0) }
             })
-            mono("Estimated memory \(model.estimatedRuntimeMemory.formatted(.byteCount(style: .memory))) · Minimum Mac memory \(model.minimumMemory.formatted(.byteCount(style: .memory)))")
+            line("Estimated memory \(model.estimatedRuntimeMemory.formatted(.byteCount(style: .memory))) · Minimum Mac memory \(model.minimumMemory.formatted(.byteCount(style: .memory)))")
+            if let range = model.advertisedMemoryRange { line("~\(range) GB RAM planning estimate") }
+            if model.modelSupportsAudio == true { line("Vision + Audio model · Audio is not yet available in Enigma.") }
+            line("\(model.maker) · \(model.license)")
             Link("Model card and license", destination: model.downloadURL
               .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
               .enigmaButtonStyle(.text)
               .padding(.leading, -8)
+            if let installed, installed.id == chat.installedModel?.id { performance(of: installed) }
           }
         }
       }
-      .padding(.top, 3)
+      .padding(.top, 1)
     } trailing: {
       HStack(spacing: 6) {
         actionButton(for: assessment)
-        if let installed = chat.installedModels.first(where: { $0.id == assessment.id }) {
-          deleteButton(installed)
-        }
+        if let installed { deleteButton(installed) }
       }
     }
+  }
+
+  /// The selected model's last performance check, and the button that runs it.
+  @ViewBuilder private func performance(of model: LocalModel) -> some View {
+    if let benchmark = advisor.latestBenchmark(for: model) { LocalModelMetricsView(metrics: benchmark.metrics) }
+    Button("Check performance") { chat.runModelBenchmark() }
+      .enigmaButtonStyle(.secondary)
+      .disabled(!chat.canChangeModels || advisor.isDetecting)
+      .enigmaTestMarker("Check performance")
+      .padding(.top, 4)
   }
 
   @ViewBuilder private func actionButton(for assessment: LocalModelAssessment) -> some View {
@@ -205,19 +186,34 @@ struct LocalModelManagerSection: View {
     .enigmaTestMarker("\(title) \(assessment.model.displayName)")
   }
 
-  /// An installed model, from the catalogue or not. The installed copy stays
-  /// usable while For this Mac offers its update.
-  private func installedRow(_ model: LocalModel) -> some View {
-    let selected = chat.installedModel?.id == model.id
-    let inCatalogue = advisor.manifest.models.contains { $0.id == model.id }
-    return EnigmaRow(model.displayName,
-                     subtitle: LocalModelSettingsLogic.installedSubtitle(for: model, inCatalogue: inCatalogue)) {
-      HStack(spacing: 6) {
-        Button(selected ? "Selected" : "Use") { chat.selectModel(id: model.id) }
-          .enigmaButtonStyle(.secondary)
-          .disabled(!chat.canChangeModels || selected)
-          .enigmaTestMarker("\(selected ? "Selected" : "Use") \(model.displayName)")
-        deleteButton(model)
+  /// An installed model. One the catalogue still offers as it is gets the full row; an imported,
+  /// retired or outdated one stays usable, while For this Mac or All models offers an update.
+  @ViewBuilder private func installedRow(_ model: LocalModel, in recommendations: LocalModelRecommendations) -> some View {
+    if let assessment = recommendations.assessments.first(where: { $0.id == model.id && !$0.model.requiresUpdate(model) }) {
+      modelRow(assessment, badge: recommendations.roles.first { $0.id == model.id }?.tag)
+    } else {
+      let selected = chat.installedModel?.id == model.id
+      let inCatalogue = advisor.manifest.models.contains { $0.id == model.id }
+      EnigmaRow(model.displayName,
+                subtitle: LocalModelSettingsLogic.installedSubtitle(for: model, inCatalogue: inCatalogue)) {
+        VStack(alignment: .leading, spacing: 2) {
+          if !model.allowsSensitiveTools { line(LocalModelSettingsLogic.noSensitiveToolsLine) }
+          if selected {
+            if !model.supportsVision {
+              EnigmaStatusLine(.attention, "Reads only the text in pictures. Choose another model for questions about them.")
+            }
+            EnigmaDisclosure("Model details") { VStack(alignment: .leading, spacing: 2) { performance(of: model) } }
+          }
+        }
+        .padding(.top, 1)
+      } trailing: {
+        HStack(spacing: 6) {
+          Button(selected ? "Selected" : "Use") { chat.selectModel(id: model.id) }
+            .enigmaButtonStyle(.secondary)
+            .disabled(!chat.canChangeModels || selected)
+            .enigmaTestMarker("\(selected ? "Selected" : "Use") \(model.displayName)")
+          deleteButton(model)
+        }
       }
     }
   }
@@ -230,10 +226,10 @@ struct LocalModelManagerSection: View {
       .enigmaTestMarker("Delete \(model.displayName)")
   }
 
-  private func mono(_ text: String, color: EnigmaColor? = nil) -> some View {
+  private func line(_ text: String) -> some View {
     Text(text)
-      .font(EnigmaTypography.detail(11, settings: settingsStyle))
-      .foregroundStyle((color ?? palette.textTertiary).color)
+      .font(EnigmaTypography.ui(12))
+      .foregroundStyle(palette.textSecondary.color)
       .fixedSize(horizontal: false, vertical: true)
   }
 }
