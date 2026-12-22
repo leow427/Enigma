@@ -368,7 +368,9 @@ model gets it. See [Messages](Messages.md#permission-cards).
   selection chat, or Enigma quits.
 - **Temporary chats.** A chat started from selected text in the compact panel is
   temporary: it's marked **temporary · not saved** and nothing of it is written
-  to disk. Sending its first question, or ⌘O, moves it to the main window and
+  to disk, except what **Undo** needs if a task in it changes your files, which is
+  deleted when the chat ends or Enigma quits (or, after a crash, at the next
+  launch). A task cut short partway keeps it, and is listed in Settings. Sending its first question, or ⌘O, moves it to the main window and
   lists it at the top of Recents, written once its first question lands, unless
   **Keep selection chats private** is on in **Settings → Selection**. A private chat stays temporary, stays out of
   Recents, and is gone when you start another chat.

@@ -246,6 +246,8 @@
 		C30000000000000000000002 /* LocalModelInstallationStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* LocalModelInstallationStoreTests.swift */; };
 		C40000000000000000000002 /* CloudStreamingTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40000000000000000000001 /* CloudStreamingTransportTests.swift */; };
 		C461A3249BD254564E9FA9E6 /* Enigma/Files/WorkspaceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB984D58DB712EC44001FDD /* Enigma/Files/WorkspaceService.swift */; };
+		D1044BB43AEF7257D8D4292B /* Enigma/Files/FileLineDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CFC255BE53B2F867013E1A4 /* Enigma/Files/FileLineDiff.swift */; };
+		8FED4091B841C5A39022E9BB /* Enigma/Files/WorkspaceJournalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50ED9A07040DD93FA9A0B7E1 /* Enigma/Files/WorkspaceJournalStore.swift */; };
 		C50000000000000000000002 /* CloudModelSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50000000000000000000001 /* CloudModelSelectionTests.swift */; };
 		C50000000000000000000004 /* CloudModelCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50000000000000000000003 /* CloudModelCapabilities.swift */; };
 		CA0F234239D0AE49BA5AB66D /* EnigmaTests/FileAgentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6737F803E809057721E621C7 /* EnigmaTests/FileAgentTests.swift */; };
@@ -509,6 +511,8 @@
 		95BC0902BF24E66AE8E86868 /* EnigmaTests/ScreenRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/ScreenRoutingTests.swift"; sourceTree = SOURCE_ROOT; };
 		9D078BE01A99A60B0E8E696A /* Enigma/Screen/ScreenSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Screen/ScreenSettings.swift"; sourceTree = SOURCE_ROOT; };
 		9DB984D58DB712EC44001FDD /* Enigma/Files/WorkspaceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/WorkspaceService.swift"; sourceTree = SOURCE_ROOT; };
+		6CFC255BE53B2F867013E1A4 /* Enigma/Files/FileLineDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/FileLineDiff.swift"; sourceTree = SOURCE_ROOT; };
+		50ED9A07040DD93FA9A0B7E1 /* Enigma/Files/WorkspaceJournalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/WorkspaceJournalStore.swift"; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000001 /* AI_SpotlightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AI_SpotlightApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* ApplicationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationDelegate.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* AppCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCommand.swift; sourceTree = "<group>"; };
@@ -825,6 +829,8 @@
 				F1C6689B264C3ACCED690935 /* Enigma/Files/AgentFileTools.swift */,
 				DA71017E0A573695B2D29C84 /* EnigmaTests/WorkspaceTests.swift */,
 				9DB984D58DB712EC44001FDD /* Enigma/Files/WorkspaceService.swift */,
+				6CFC255BE53B2F867013E1A4 /* Enigma/Files/FileLineDiff.swift */,
+				50ED9A07040DD93FA9A0B7E1 /* Enigma/Files/WorkspaceJournalStore.swift */,
 				7CED3473E2C0640A46466B8F /* Enigma/Files/WorkspaceAccess.swift */,
 				8423E65D659544F0E0BC57F6 /* EnigmaTests/AppBundleTests.swift */,
 				41B9B38819695DE62E80CBE1 /* EnigmaTests/ScreenNativeSmokeTests.swift */,
@@ -1248,6 +1254,8 @@
 				FF70383D00EFDC94759EC47F /* Enigma/Files/LocalFileInference.swift in Sources */,
 				CB0228C45D6046A5112037B1 /* Enigma/Files/AgentFileTools.swift in Sources */,
 				C461A3249BD254564E9FA9E6 /* Enigma/Files/WorkspaceService.swift in Sources */,
+				D1044BB43AEF7257D8D4292B /* Enigma/Files/FileLineDiff.swift in Sources */,
+				8FED4091B841C5A39022E9BB /* Enigma/Files/WorkspaceJournalStore.swift in Sources */,
 				573FCAC21400EDC7D918408C /* Enigma/Files/WorkspaceAccess.swift in Sources */,
 				B5173475932912D82BC87FC7 /* Enigma/Screen/ScreenConnectivity.swift in Sources */,
 				905F6E0F59B1620D167CED63 /* Enigma/Screen/ScreenPromptContext.swift in Sources */,
