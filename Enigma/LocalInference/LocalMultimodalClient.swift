@@ -24,7 +24,7 @@ struct LocalMultimodalClient: Sendable {
       body["cache_prompt"] = false
       body["stream_options"] = ["include_usage": true]
       body["chat_template_kwargs"] = ["enable_thinking": ThinkCommand.enabled(in: messages)]
-      body["reasoning_budget"] = ThinkCommand.enabled(in: messages) ? 1_024 : 0
+      if ThinkCommand.enabled(in: messages) { body["reasoning_budget_tokens"] = ThinkCommand.localThinkingTokens }
     }
     var request = URLRequest(url: endpoint)
     request.httpMethod = "POST"

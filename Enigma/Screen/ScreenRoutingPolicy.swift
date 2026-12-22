@@ -62,45 +62,16 @@ extension LocalModelDescriptor {
 extension CloudModel {
   var supportsText: Bool { CloudModelCapabilities.compatibility(provider: provider, modelID: id).allowsSending }
   /// Codex reports each model's input types; a model built from an ID alone falls back
-  /// to the list Codex last returned. Other providers use reviewed IDs.
+  /// to the list Codex last returned.
   var supportsVision: Bool {
     if provider == .chatGPT, let inputModalities { return inputModalities.contains("image") }
-    return CloudModelCapabilities.visionModelIDs(for: provider).contains(id)
+    return CloudModelCapabilities.takesImages(provider: provider, modelID: id)
   }
   var isLocal: Bool { false }
   var visionProjectorPath: String? { nil }
   var screenModel: ScreenModel {
     ScreenModel(id: id, provider: provider.rawValue, isLocal: false,
                 capabilities: ModelInputCapabilities(supportsText: supportsText, supportsVision: supportsVision))
-  }
-}
-
-extension CloudModelCapabilities {
-  /// Exact reviewed IDs, or for Codex the IDs its model list marks as taking images.
-  /// Unknown/manual IDs never acquire vision from their names.
-  static func visionModelIDs(for provider: CloudProviderID) -> [String] {
-    switch provider {
-    case .openAI:
-      ["gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4.1", "gpt-4.1-2025-04-14",
-       "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-4o", "gpt-4o-2024-11-20", "gpt-4o-2024-08-06",
-       "gpt-5-mini", "gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"]
-    case .anthropic:
-      ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5", "claude-haiku-4-5-20251001",
-       "claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-20250514",
-       "claude-opus-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"]
-    case .gemini:
-      ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"]
-    case .chatGPT:
-      // Codex's own list says which models take images; caches written before it was
-      // recorded count as text-only until the next refresh.
-      CodexListedModels.shared.models.filter { $0.inputModalities?.contains("image") == true }.map(\.id)
-    case .claudeCode:
-      // Each alias resolves to the plan's newest model of its tier, all of which take images.
-      ClaudeCodeSubscriptionClient.models.map(\.id)
-    case .free:
-      // Apple's cloud model stays text-only until image input is confirmed live (F34).
-      visionModelIDs(for: .gemini).filter(FreeModelCatalog.ranked.contains)
-    }
   }
 }
 

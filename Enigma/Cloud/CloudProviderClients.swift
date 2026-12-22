@@ -102,7 +102,9 @@ struct OpenAIResponsesClient: ChatProvider {
       "input": try MultimodalSerialization.messages(prepared.messages, image: request.image, format: .openAIResponses),
       "stream": true, "store": false, "max_output_tokens": prepared.budget.outputTokens,
     ]
-    if ThinkCommand.enabled(in: prepared.messages) { body["reasoning"] = ["effort": "high"] }
+    if ThinkCommand.enabled(in: prepared.messages), CloudModelCapabilities.reasons(openAIModel: request.route.modelID) {
+      body["reasoning"] = ["effort": "high"]
+    }
     var urlRequest = URLRequest(url: responsesURL)
     urlRequest.httpMethod = "POST"
     urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")

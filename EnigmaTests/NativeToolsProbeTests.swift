@@ -199,9 +199,11 @@ final class NativeToolsProbeTests: XCTestCase {
   private static func todaysRequest(_ messages: [[String: Any]], thinking: Bool = false, cache: Bool = false,
                                     instructions: String = ChatResponseStyle.instructions) -> [String: Any] {
     // 2,048 output tokens with /think, as ThinkCommand.localOutputTokens gives.
-    ["messages": [["role": "system", "content": instructions]] + messages, "stream": true, "max_tokens": thinking ? 2_048 : 512,
+    var body: [String: Any] = ["messages": [["role": "system", "content": instructions]] + messages, "stream": true, "max_tokens": thinking ? 2_048 : 512,
      "temperature": 0.7, "cache_prompt": cache, "stream_options": ["include_usage": true],
-     "chat_template_kwargs": ["enable_thinking": thinking], "reasoning_budget": thinking ? 1_024 : 0]
+     "chat_template_kwargs": ["enable_thinking": thinking]]
+    if thinking { body["reasoning_budget_tokens"] = ThinkCommand.localThinkingTokens }
+    return body
   }
 
   private static var realisticTools: [AgentToolDefinition] {

@@ -19,7 +19,7 @@ enum LocalFileRuntimeSetup {
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
     defer { FileManager.default.removeItemIfPresent(at: staging) }
     let archive = staging.appendingPathComponent("runtime.tar.gz")
-    try await runtime.archive.download(to: archive, session: session, progress: progress)
+    try await runtime.archive.download(to: archive, part: "file-tools runtime", session: session, progress: progress)
     // Existing verified download/extraction path; this is app setup, never an agent command.
     _ = try await runtime.install(archive: archive, staging: staging, destination: directory)
   }

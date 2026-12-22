@@ -104,6 +104,10 @@ final class RequestTraceTests: XCTestCase {
       XCTAssertEqual(finished.last?.contains(" end=\(end) "), true, log.text())
     }
     XCTAssertEqual(finished.count, 2)
+    let empty = await makeChat(reply: AsyncThrowingStream { $0.finish() })
+    empty.submit("Hello")
+    await waitUntil { !empty.isBusy }
+    XCTAssertEqual(finished.last?.contains(" end=failed error=emptyReply "), true, log.text())
   }
 
   func testAFailedCompactIsNotLoggedAsOK() async throws {

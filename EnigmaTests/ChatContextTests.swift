@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -132,6 +133,55 @@ final class ChatContextTests: XCTestCase {
     XCTAssertEqual(async, sync)
     XCTAssertTrue(async.messages.last?.content.hasPrefix(ThinkCommand.guidance) == true)
     XCTAssertEqual(async.messages.map(\.id), Array(messages.suffix(3)).map(\.id))
+  }
+
+  func testAChatThatFitsIsCountedOnce() async throws {
+    let messages = turns(20) + [ChatMessage(role: .user, content: "Current")]
+    let counts = Mutex(0)
+    let prepared = try await ChatContextPreparer.prepareAsync(messages,
+      budget: ContextBudget(contextWindow: 100_000, outputTokens: 512, overheadTokens: 64)) {
+      counts.withLock { $0 += 1 }
+      return $0.reduce(0) { $0 + $1.content.utf8.count }
+    }
+    XCTAssertEqual(prepared.messages.count, 41)
+    XCTAssertEqual(counts.withLock { $0 }, 1)
+  }
+
+  func testAsyncTrimmingMatchesTheTurnByTurnRule() async throws {
+    var random = SeededGenerator(state: 7)
+    func size(_ messages: [ChatMessage]) -> Int { messages.reduce(0) { $0 + $1.content.utf8.count + 8 } }
+    for round in 0..<300 {
+      var messages: [ChatMessage] = []
+      if round.isMultiple(of: 2) {
+        messages += ChatCompactor.summaryTurn(String(repeating: "s", count: Int.random(in: 1...900, using: &random)))
+      }
+      messages += turns(Int.random(in: 0...12, using: &random)) { Int.random(in: 1...300, using: &random) }
+      messages.append(ChatMessage(role: .user, content: String(repeating: "c", count: Int.random(in: 1...400, using: &random))))
+      let budget = ContextBudget(contextWindow: Int.random(in: 300...4_000, using: &random), outputTokens: 100, overheadTokens: 0)
+      let counts = Mutex(0)
+      let expected = try? ChatContextPreparer.prepare(messages, budget: budget, countTokens: size)
+      let actual = try? await ChatContextPreparer.prepareAsync(messages, budget: budget) {
+        counts.withLock { $0 += 1 }
+        return size($0)
+      }
+      XCTAssertEqual(actual, expected, "round \(round)")
+      XCTAssertLessThanOrEqual(counts.withLock { $0 }, 7, "round \(round)")
+    }
+  }
+
+  private func turns(_ count: Int, bytes: () -> Int = { 40 }) -> [ChatMessage] {
+    (0..<count).flatMap { _ in
+      [ChatMessage(role: .user, content: String(repeating: "q", count: bytes())),
+       ChatMessage(role: .assistant, content: String(repeating: "a", count: bytes()))]
+    }
+  }
+
+  private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+      return state ^ (state >> 33)
+    }
   }
 
   func testNativeFormatterUsesAllMessagesAndAssistantGenerationPrefix() throws {

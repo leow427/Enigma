@@ -556,6 +556,7 @@ final class CloudSettingsModel: ObservableObject {
     try credentialStore.setAPIKey(trimmedAPIKey, for: provider)
     credentialRevision += 1
     connectionStates[provider] = .idle
+    if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
     if provider == .gemini, preferredProvider == .free { showFreeModels() }
   }
 
@@ -563,6 +564,7 @@ final class CloudSettingsModel: ObservableObject {
     try credentialStore.removeAPIKey(for: provider)
     credentialRevision += 1
     connectionStates[provider] = .idle
+    if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
     if provider == .gemini, preferredProvider == .free { showFreeModels() }
   }
 

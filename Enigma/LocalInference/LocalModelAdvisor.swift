@@ -18,6 +18,8 @@ final class LocalModelAdvisor: ObservableObject {
   private let detect: @Sendable (URL) -> LocalHardwareProfile
   private let measureBandwidth: (@Sendable () -> Double?)?
   private var initialized = false
+  /// What stopped downloads left on the disk, by model, as of the last hardware check.
+  private var keptBytes: [String: Int64] = [:]
   /// Fingerprint and power mode of Macs whose bandwidth test failed this
   /// session. Kept in memory only, so the next launch tries again.
   private var failedBandwidthTests: Set<String> = []
@@ -66,7 +68,8 @@ final class LocalModelAdvisor: ObservableObject {
     let measure = measureBandwidth
     let current = remeasureBandwidth ? nil : hardware
     let failed = remeasureBandwidth ? [] : failedBandwidthTests
-    let profile = await Task.detached(priority: .utility) {
+    let models = manifest.models
+    let (profile, kept) = await Task.detached(priority: .utility) {
       var profile = detect(directory)
       func reusable(_ known: LocalHardwareProfile?) -> Double? {
         guard let known, known.fingerprint == profile.fingerprint, known.lowPowerMode == profile.lowPowerMode else { return nil }
@@ -78,8 +81,10 @@ final class LocalModelAdvisor: ObservableObject {
       } else if !failed.contains(Self.bandwidthKey(profile)) {
         profile.measuredBandwidth = measure?()
       }
-      return profile
+      let kept = models.reduce(into: [String: Int64]()) { $0[$1.id] = PartialDownload.byteCount(of: $1, in: directory) }
+      return (profile, kept)
     }.value
+    keptBytes = kept
     if measureBandwidth != nil, profile.measuredBandwidth == nil {
       failedBandwidthTests.insert(Self.bandwidthKey(profile))
     } else {
@@ -106,7 +111,8 @@ final class LocalModelAdvisor: ObservableObject {
     }
     return LocalModelSelector.select(manifest: manifest, hardware: hardware,
       measurements: measurements, installedIDs: Set(installedModels.map(\.id)),
-      contextSizes: Dictionary(installedModels.map { ($0.id, $0.contextWindow) }) { first, _ in first })
+      contextSizes: Dictionary(installedModels.map { ($0.id, $0.contextWindow) }) { first, _ in first },
+      keptBytes: keptBytes)
   }
 
   func confirmDownload(_ model: LocalModelDescriptor, installedModels: [LocalModel]) async throws -> LocalModelAssessment {

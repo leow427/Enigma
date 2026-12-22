@@ -61,7 +61,7 @@ final class NativeToolsTests: XCTestCase {
     for id in ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-4-6"] {
       XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: .anthropic, modelID: id), id)
     }
-    for id in ["gemini-3-flash", "gemini-3.1-pro-preview", "gemini-2.5-flash-lite", " gemini-3-flash ",
+    for id in ["gemini-4-neon", "gemini-helium", "gemini-3-flash", "gemini-3.1-pro-preview", "gemini-2.5-flash-lite", " gemini-3-flash ",
                "gemini-flash-latest", "gemini-pro-latest"] {
       XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: .gemini, modelID: id), id)
     }

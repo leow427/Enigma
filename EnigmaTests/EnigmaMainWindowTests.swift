@@ -41,6 +41,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(operation(.deleting).text, "Deleting local model…")
     let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
     XCTAssertEqual(operation(download).text, "Downloading 42%")
+    XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork))).text,
+                   "Download waiting to try again…")
     XCTAssertEqual(operation(download, state: .streaming), ChatRouteStatus(kind: .busy, text: "Generating locally"),
                    "A reply during a download shows the reply")
     for state in [LocalChatViewModel.State.preparing, .refiningSearch, .searching] {
@@ -2426,6 +2428,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
   private var requests = 0
   private var latest: LocalModelRequest?
   private var replies: [AsyncThrowingStream<String, Error>.Continuation] = []
+  private var hasText = false
 
   private var withholds = false
   private var window = 4_096
@@ -2492,7 +2495,7 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
     throw LocalInferenceError.invalidModelFile
   }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    lock.withLock { requests += 1; latest = request }
+    lock.withLock { requests += 1; latest = request; hasText = false }
     return AsyncThrowingStream { continuation in self.lock.withLock { self.replies.append(continuation) } }
   }
 
@@ -2505,12 +2508,15 @@ final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @uncheck
 
   /// Streams `text` into the latest reply.
   func send(_ text: String) {
-    _ = lock.withLock { replies.last }?.yield(text)
+    _ = lock.withLock { hasText = true; return replies.last }?.yield(text)
   }
 
-  /// Ends the latest reply, or fails it with `error`.
+  /// Ends the latest reply, or fails it with `error`. A reply that got no text says "Done.":
+  /// an empty one is an error.
   func finish(throwing error: Error? = nil) {
-    lock.withLock { replies.last }?.finish(throwing: error)
+    let (reply, isEmpty) = lock.withLock { (replies.last, !hasText) }
+    if error == nil, isEmpty { reply?.yield("Done.") }
+    reply?.finish(throwing: error)
   }
   func unload() async {}
 }

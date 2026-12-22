@@ -3,6 +3,7 @@ import Combine
 import CryptoKit
 import Darwin
 import SwiftUI
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -204,17 +205,26 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--api-key", "--alias", "--ctx-size", "--parallel",
       "--offline", "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "--reasoning-budget", "--fit",
-      "--image-max-tokens", "--ubatch-size"]
+      "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints"]
     for id in ["gemma-4-12b-q5_k_m", "qwen3.5-4b-q5_k_m"] {
       var model = try fixture(in: directory)
       model.catalogDescriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.id == id })
       let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, key: "fixture", alias: "test")
+      XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2", id)
       for (index, argument) in args.enumerated() where argument.hasPrefix("-") {
         if index > 0 && args[index - 1] == "--reasoning-budget" { continue }
         XCTAssertTrue(known.contains(argument), "\(id): \(argument)")
       }
       for removed in ["--mmap", "--no-mmap", "--mlock", "-dio"] { XCTAssertFalse(args.contains(removed)) }
     }
+  }
+
+  /// Text models reach the server by another list of arguments.
+  func testATextModelKeepsTheSameTwoCheckpoints() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let args = try LocalFileRuntime.textArguments(model: try fixture(in: directory), port: 1, key: "k", alias: "a")
+    XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2")
   }
 
   func testInvalidOrMissingProjectorCannotBecomeAVisionProfile() throws {
@@ -378,20 +388,11 @@ final class LocalVisionTests: XCTestCase {
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let text = try store.install(LocalModel(id: "old-text", displayName: "Old text", fileURL: package.source.fileURL))
-    let base = LocalModelManifest.bundled.models[0]
-    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any])
-    json["downloadURL"] = package.descriptor.model.url.absoluteString
-    json["expectedByteCount"] = package.descriptor.model.expectedByteCount
-    json["checksumSHA256"] = package.descriptor.model.checksumSHA256
-    json["projector"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(package.descriptor.projector))
-    let descriptor = try JSONDecoder().decode(LocalModelDescriptor.self, from: JSONSerialization.data(withJSONObject: json))
+    let descriptor = try catalogDescriptor(package.descriptor)
     let session = downloadSession()
     defer { session.invalidateAndCancel() }
     let progress = VisionProgressProbe()
-    let hardware = LocalHardwareProfile(physicalMemory: 64 * LocalHardwareProfile.gib, isAppleSilicon: true,
-      hasMetal: true, hasUnifiedMemory: true, chip: "Fixture", device: "Fixture", cpuCount: 12, performanceCPUCount: 8,
-      availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
-      metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
+    let hardware = Self.fixtureMac
     let catalog = LocalModelCatalog(installationStore: store, session: session, detectHardware: { _ in hardware })
     let installed = try await catalog.download(descriptor, runtime: package.runtime) { await progress.record($0) }
     XCTAssertEqual(store.installedModel(), installed)
@@ -411,7 +412,9 @@ final class LocalVisionTests: XCTestCase {
     do { _ = try await failed.download(descriptor, runtime: package.runtime) { _ in }; XCTFail("Expected rollback") }
     catch { }
     XCTAssertEqual(store.installedModel(), installed)
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(), before)
+    let kept = [package.descriptor.model, package.descriptor.projector].map(Self.partial)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(),
+                   Set(before + kept).sorted(), "Whole files stay for another try")
     let upgraded = try await catalog.download(descriptor, runtime: package.runtime) { _ in }
     XCTAssertEqual(store.installedModel(), upgraded)
     XCTAssertNotEqual(upgraded.fileURL, installed.fileURL)
@@ -518,8 +521,186 @@ final class LocalVisionTests: XCTestCase {
         XCTFail("Expected \(scenario) failure")
       } catch { }
       XCTAssertEqual(store.installedModel(), original, scenario)
-      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(), before, scenario)
+      // Only a part that came wrong goes; what is good stays for the next attempt.
+      let kept: [VerifiedModelArtifact] = switch scenario {
+      // The fixture gives no length, so what ended early can't be told from a page that isn't the file.
+      case "projector checksum", "http", "truncated": [package.descriptor.model]
+      case "metadata": [package.descriptor.model, package.descriptor.projector]
+      default: []
+      }
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(),
+                     (before + kept.map(Self.partial)).sorted(), scenario)
     }
+  }
+
+  /// Problems that aren't the file's own never cost what an earlier attempt downloaded.
+  func testAPartialSurvivesFailuresThatArentItsOwn() async throws {
+    for scenario in ["runtime launch", "disk", "commit"] {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let package = try downloadFixture(in: directory, runnable: scenario != "runtime launch")
+      let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
+      try FileManager.default.createDirectory(at: store.modelsDirectoryURL, withIntermediateDirectories: true)
+      let model = package.descriptor.model, kept = store.modelsDirectoryURL.appending(path: Self.partial(model))
+      let start = VisionDownloadProtocol.data(for: model.url)!.prefix(10)
+      try start.write(to: kept)
+      let checks = Mutex(0)
+      let session = downloadSession()
+      defer { session.invalidateAndCancel() }
+      let catalog = LocalModelCatalog(installationStore: store, session: session, availableDisk: { _ in
+        let check = checks.withLock { $0 += 1; return $0 }
+        return scenario == "disk" && check > 1 ? 0 : 100 * LocalHardwareProfile.gib
+      }, transferPolicy: .immediate)
+      do {
+        _ = try await catalog.downloadVision(package.descriptor, runtime: package.runtime,
+          beforeCommit: { if scenario == "commit" { throw LocalModelCatalogError.invalidManifest("test") } }) { _ in }
+        XCTFail("Expected \(scenario) failure")
+      } catch {}
+      let left = try Data(contentsOf: kept)
+      XCTAssertTrue(left.starts(with: start), scenario)
+      XCTAssertGreaterThanOrEqual(left.count, start.count, scenario)
+    }
+  }
+
+  /// Two installs of one package: the second must not write into the first one's file.
+  func testTwoInstallsNeverShareAPartial() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let artifact = try downloadFixture(in: directory).descriptor.model
+    let staging = directory.appending(path: "staging")
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    let session = downloadSession()
+    defer { session.invalidateAndCancel() }
+    // Damaged, so it starts over, which must not let go of the lock.
+    let name = directory.appending(path: Self.partial(artifact))
+    try Data(repeating: 0, count: Int(artifact.expectedByteCount)).write(to: name)
+    let first = PartialDownload(artifact, in: directory, staging: staging)
+    try await first.download(part: "model", session: session, policy: .immediate) { _ in }
+    XCTAssertEqual(try Data(contentsOf: name), VisionDownloadProtocol.data(for: artifact.url))
+    XCTAssertNil(FileLock(name, creating: true), "Still the first one's")
+    let second = PartialDownload(artifact, in: directory, staging: staging)
+    try await second.download(part: "model", session: session, policy: .immediate) { _ in }
+    second.finish(keeps: false)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: name.path), "Only the first one's owner removes it")
+    first.finish(keeps: true)
+    XCTAssertNotNil(FileLock(name))
+  }
+
+  /// While a package installs, another launch's clean-up leaves its staging folder alone, and
+  /// nothing stands outside that folder until the commit.
+  func testAnInstallInProgressIsSafeAndShowsItsPhases() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let package = try downloadFixture(in: directory)
+    let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
+    let session = downloadSession()
+    defer { session.invalidateAndCancel() }
+    let catalog = LocalModelCatalog(installationStore: store, session: session,
+      availableDisk: { _ in 100 * LocalHardwareProfile.gib }, transferPolicy: .immediate)
+    let names = Mutex<[String]>([]), phases = Mutex<[ModelDownloadProgress.Phase]>([])
+    _ = try await catalog.downloadVision(package.descriptor, runtime: package.runtime, beforeCommit: {
+      store.removeAbandonedStaging(now: Date(timeIntervalSinceNow: 3_600))
+      let found = try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path)
+      names.withLock { $0 = found }
+    }) { update in phases.withLock { $0.append(update.phase) } }
+    let found = names.withLock { $0 }
+    XCTAssertTrue(found.contains { $0.hasPrefix(LocalModelInstallationStore.stagingPrefix) }, "\(found)")
+    XCTAssertFalse(found.contains { $0.hasPrefix("vision-runtime-") }, "\(found)")
+    XCTAssertTrue(phases.withLock { $0 }.contains(.verifying))
+  }
+
+  /// A package that fitted when its download began must be able to go on after it stopped.
+  func testWhatWasDownloadedCountsTowardTheRoomItNeeds() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let package = try downloadFixture(in: directory)
+    let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
+    try FileManager.default.createDirectory(at: store.modelsDirectoryURL, withIntermediateDirectories: true)
+    let descriptor = try catalogDescriptor(package.descriptor)
+    let kept: Int64 = 20
+    try VisionDownloadProtocol.data(for: package.descriptor.model.url)!.prefix(Int(kept))
+      .write(to: store.modelsDirectoryURL.appending(path: Self.partial(package.descriptor.model)))
+    let session = downloadSession()
+    defer { session.invalidateAndCancel() }
+    var hardware = Self.fixtureMac
+    hardware.availableDiskBytes = descriptor.downloadByteCount * 2 - kept + 2 * LocalHardwareProfile.gib
+    XCTAssertEqual(LocalModelSelector.assess(descriptor, hardware: hardware).fit, .disk)
+    let catalog = LocalModelCatalog(installationStore: store, session: session, detectHardware: { [hardware] _ in hardware },
+      availableDisk: { _ in 100 * LocalHardwareProfile.gib }, transferPolicy: .immediate)
+    let installed = try await catalog.download(descriptor, runtime: package.runtime) { _ in }
+    XCTAssertEqual(installed.id, descriptor.id)
+  }
+
+  func testARuntimeThatIgnoresBeingStoppedIsKilled() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let script = directory.appending(path: "stubborn")
+    try Data("#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    let started = ContinuousClock.now
+    _ = try? await LocalVisionRuntime.run(script, [], in: directory, timeout: .milliseconds(300), grace: .milliseconds(200))
+    XCTAssertLessThan(started.duration(to: .now), .seconds(10))
+  }
+
+  private static let fixtureMac = LocalHardwareProfile(physicalMemory: 64 * LocalHardwareProfile.gib, isAppleSilicon: true,
+    hasMetal: true, hasUnifiedMemory: true, chip: "Fixture", device: "Fixture", cpuCount: 12, performanceCPUCount: 8,
+    availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
+    metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
+
+  /// A bundled model whose files are the fixture's.
+  private func catalogDescriptor(_ package: LocalVisionModelDescriptor) throws -> LocalModelDescriptor {
+    let base = LocalModelManifest.bundled.models[0]
+    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any])
+    json["downloadURL"] = package.model.url.absoluteString
+    json["expectedByteCount"] = package.model.expectedByteCount
+    json["checksumSHA256"] = package.model.checksumSHA256
+    json["projector"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(package.projector))
+    return try JSONDecoder().decode(LocalModelDescriptor.self, from: JSONSerialization.data(withJSONObject: json))
+  }
+
+  private static func partial(_ artifact: VerifiedModelArtifact) -> String { PartialDownload.prefix + artifact.checksumSHA256 }
+
+  func testAProblemWithTheRuntimeShowsBeforeTheModelIsDownloaded() async throws {
+    for launches in [true, false] {
+      let directory = try temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let package = try downloadFixture(in: directory, runnable: launches)
+      VisionDownloadProtocol.fail(package.descriptor.model.url, with: nil)
+      VisionDownloadProtocol.fail(package.runtime.archive.url, with: launches ? .cannotFindHost : nil)
+      defer { VisionDownloadProtocol.fail(package.runtime.archive.url, with: nil) }
+      let session = downloadSession()
+      defer { session.invalidateAndCancel() }
+      let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
+      let catalog = LocalModelCatalog(installationStore: store, session: session,
+        availableDisk: { _ in 100 * LocalHardwareProfile.gib }, transferPolicy: .immediate)
+      do {
+        _ = try await catalog.downloadVision(package.descriptor, runtime: package.runtime) { _ in }
+        XCTFail("Expected the runtime to fail")
+      } catch {}
+      XCTAssertEqual(VisionDownloadProtocol.requestCount(for: package.descriptor.model.url), 0)
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path), [])
+    }
+  }
+
+  /// A kept file that was damaged is downloaded again rather than failing the install.
+  func testADamagedPartialDownloadStartsOver() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let package = try downloadFixture(in: directory)
+    let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
+    try FileManager.default.createDirectory(at: store.modelsDirectoryURL, withIntermediateDirectories: true)
+    let model = package.descriptor.model
+    try Data(repeating: 0, count: Int(model.expectedByteCount))
+      .write(to: store.modelsDirectoryURL.appending(path: Self.partial(model)))
+    VisionDownloadProtocol.fail(model.url, with: nil)
+    let session = downloadSession()
+    defer { session.invalidateAndCancel() }
+    let catalog = LocalModelCatalog(installationStore: store, session: session,
+      availableDisk: { _ in 100 * LocalHardwareProfile.gib }, transferPolicy: .immediate)
+    let installed = try await catalog.downloadVision(package.descriptor, runtime: package.runtime) { _ in }
+    XCTAssertEqual(try Data(contentsOf: installed.fileURL), VisionDownloadProtocol.data(for: model.url))
+    XCTAssertEqual(VisionDownloadProtocol.requestCount(for: model.url), 1)
+    XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).contains { $0.hasPrefix(".") })
   }
 
   func testPersistentConnectionDropReportsTheNetworkErrorAndEndsTheActivity() async throws {
@@ -549,11 +730,16 @@ final class LocalVisionTests: XCTestCase {
       XCTAssertEqual(activity.began, 1)
       XCTAssertEqual(activity.ended, 1)
       XCTAssertEqual(store.installedModel(), original)
-      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(), before)
+      // The model was whole when the projector failed.
+      let kept = artifactIndex == 1 ? [Self.partial(package.descriptor.model)] : []
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).sorted(), (before + kept).sorted())
 
       VisionDownloadProtocol.fail(artifact.url, with: nil)
+      VisionDownloadProtocol.fail(package.descriptor.model.url, with: nil)
       let installed = try await catalog.downloadVision(package.descriptor, runtime: package.runtime) { _ in }
       XCTAssertTrue(installed.supportsVision)
+      XCTAssertEqual(VisionDownloadProtocol.requestCount(for: package.descriptor.model.url), artifactIndex == 1 ? 0 : 1)
+      XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: store.modelsDirectoryURL.path).contains { $0.hasPrefix(".") })
       XCTAssertEqual(activity.began, 2)
       XCTAssertEqual(activity.ended, 2)
     }
@@ -571,7 +757,8 @@ final class LocalVisionTests: XCTestCase {
     let catalog = LocalModelCatalog(installationStore: store, session: session, availableDisk: { _ in 100 * LocalHardwareProfile.gib })
     let task = Task {
       try await catalog.downloadVision(package.descriptor, runtime: package.runtime) { update in
-        if update.receivedByteCount == package.descriptor.model.expectedByteCount {
+        // The runtime comes first.
+        if update.receivedByteCount == package.runtime.archive.expectedByteCount + package.descriptor.model.expectedByteCount {
           await gate.wait { received.fulfill() }
         }
       }
@@ -1075,7 +1262,8 @@ final class LocalVisionTests: XCTestCase {
     let projector = directory.appendingPathComponent("mmproj.gguf")
     let bytes = Data([0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0]) + Data(repeating: 0, count: 24)
     try bytes.write(to: model)
-    try bytes.write(to: projector)
+    // Not the model's own bytes: files with one checksum would share a partial file.
+    try (bytes.dropLast() + [1]).write(to: projector)
     return LocalModel(id: "visual", displayName: "Vision", fileURL: model,
       visionConfiguration: LocalVisionConfiguration(projectorURL: projector, serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))
   }

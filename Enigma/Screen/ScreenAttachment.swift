@@ -182,6 +182,9 @@ enum ThinkCommand {
   static func localOutputTokens(_ messages: [ChatMessage]) -> Int {
     enabled(in: messages) ? 2_048 : 512
   }
+
+  /// How many of those a local model may think with, so half are left for the answer.
+  static let localThinkingTokens = 1_024
 }
 
 extension ThinkCommand {

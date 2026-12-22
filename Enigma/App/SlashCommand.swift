@@ -36,8 +36,10 @@ enum SlashCommand: String, CaseIterable, Identifiable {
 
   // Quoted examples and code are literal. Requiring whitespace before a slash
   // avoids interpreting URLs, paths, and escaped commands as tool requests.
+  // A straight quote after a digit opens nothing: 5" is five inches. German „quotes“ close with
+  // the mark that opens English ones.
   private static let candidates = try! NSRegularExpression(
-    pattern: #"`[^`]*(?:`|$)|"[^"\n]*(?:"|$)|(?<!\S)(/[A-Za-z]*)(?=$|\s|[.,!?;:])"#)
+    pattern: #"`[^`]*(?:`|$)|(?<!\p{N})"[^"\n]*(?:"|$)|„[^“”]*(?:[“”]|$)|“[^”]*(?:”|$)|(?<!\S)(/[A-Za-z]*)(?=$|\s|[.,!?;:])"#)
 
   private static func ranges(in text: String) -> [NSRange] {
     candidates.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))

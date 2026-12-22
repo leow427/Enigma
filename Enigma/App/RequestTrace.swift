@@ -55,13 +55,14 @@ final class RequestTrace {
 
   /// Ends the interval and returns the log's line, with times in milliseconds since the start.
   func finish(_ end: End, error: (any Error)? = nil, route: Route, messageCount: Int) -> String {
-    let end = end == .ok ? problem ?? .ok : end
+    let interrupted = (error as? ReplyEndingError) == .interrupted
+    let end = interrupted ? .interrupted : end == .ok ? problem ?? .ok : end
     Self.signposter.endInterval("Request", interval, "\(end.rawValue, privacy: .public)")
     func milliseconds(_ instant: ContinuousClock.Instant) -> Int { Int(start.duration(to: instant) / .milliseconds(1)) }
     let provider = CloudProviderID(rawValue: route.providerID)?.rawValue ?? "other"
     var fields = ["route=\(route.mode == .local ? "local" : "cloud-\(provider)")", "end=\(end.rawValue)"]
     if isCompact { fields.insert("kind=compact", at: 0) }
-    if let error { fields.append("error=\(EnigmaLog.category(for: error).replacing(" ", with: "-"))") }
+    if let error, !interrupted { fields.append("error=\(EnigmaLog.category(for: error).replacing(" ", with: "-"))") }
     fields += marks.map { "\($0.mark.rawValue)=\(milliseconds($0.at))" }
     fields += ["total=\(milliseconds(now()))", "messages=\(messageCount)"]
     return "Request finished: " + fields.joined(separator: " ")
@@ -88,6 +89,8 @@ extension EnigmaLog {
     case let error as MessagesError: name(error)
     case let error as ScreenCaptureError: name(error)
     case NativeToolsError.messageTextStays: "messageTextStays"
+    case ReplyEndingError.empty: "emptyReply"
+    case ReplyEndingError.interrupted: "interrupted"
     default: { "\($0.domain) \($0.code)" }(error as NSError)
     }
   }
@@ -149,6 +152,7 @@ extension EnigmaLog {
     case .unexpectedDownloadSize: "download-unexpectedSize"
     case .checksumMismatch: "download-checksumMismatch"
     case .invalidResponse: "download-invalidResponse"
+    case .resumeRefused: "download-resumeRefused"
     }
   }
 

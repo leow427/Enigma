@@ -41,6 +41,9 @@ struct LocalModelInstallationStore: Sendable {
 
   var modelsDirectoryURL: URL { modelsDirectory }
 
+  /// The folder a download is put together in, locked while its owner runs.
+  static let stagingPrefix = ".download-"
+
   init(modelsDirectory: URL? = nil, fileOperations: FileOperations = FileOperations(),
        contextWindow: @escaping @Sendable (LocalModelDescriptor) -> Int? = LocalContextWindowChoice.current) {
     let resolvedDirectory = modelsDirectory ?? EnigmaStorage.applicationSupport
@@ -228,9 +231,10 @@ struct LocalModelInstallationStore: Sendable {
     let deletionID = UUID().uuidString
     var stagedResources: [(source: URL, staged: URL)] = []
     do {
-      for (index, source) in resources.enumerated()
+      for source in resources
       where FileManager.default.fileExists(atPath: source.path) {
-        let staged = modelsDirectory.appending(path: ".deleting-\(deletionID)-\(index)")
+        // With its own name, so a delete that never finished can be undone.
+        let staged = modelsDirectory.appending(path: "\(Self.deletionPrefix)\(deletionID)-\(source.lastPathComponent)")
         try fileOperations.moveItem(source, staged)
         stagedResources.append((source, staged))
       }
@@ -259,6 +263,84 @@ struct LocalModelInstallationStore: Sendable {
     for resource in stagedResources {
       try? fileOperations.removeItem(resource.staged)
     }
+  }
+
+  private static let deletionPrefix = ".deleting-"
+
+  /// Removes what a quit, a crash or an update in the middle of an install or a delete left behind:
+  /// hidden names that only Enigma makes, and only when nothing can still be using them. Installed
+  /// files (`model-*`, `mmproj-*`, `vision-runtime-*`) are never touched, even if no record names
+  /// them, because a record may still be on its way.
+  func removeAbandonedStaging(now: Date = Date()) {
+    let day: TimeInterval = 24 * 60 * 60
+    // Relative to the Models folder's parent, where the file-tools runtime is staged.
+    for directory in [modelsDirectory, modelsDirectory.deletingLastPathComponent()] {
+      for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
+        let url = directory.appending(path: name)
+        func isOlder(than age: TimeInterval) -> Bool {
+          Self.newestChange(in: url).map { now.timeIntervalSince($0) > age } ?? false
+        }
+        func isStaging(_ prefix: String, suffix: String = "") -> Bool {
+          name.hasPrefix(prefix) && name.hasSuffix(suffix)
+            && UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(suffix.count))) != nil
+        }
+        if directory != modelsDirectory {
+          if isStaging(".file-tools-"), isOlder(than: day) { try? fileOperations.removeItem(url) }
+        } else if isStaging(Self.stagingPrefix) {
+          // Its owner may be about to lock it.
+          guard isOlder(than: 60), let lock = FileLock(url) else { continue }
+          try? fileOperations.removeItem(url)
+          lock.release()
+        } else if name.hasPrefix(PartialDownload.prefix) {
+          guard name.dropFirst(PartialDownload.prefix.count).wholeMatch(of: /[0-9a-f]{64}/) != nil,
+                isOlder(than: PartialDownload.lifetime), let lock = FileLock(url) else { continue }
+          try? fileOperations.removeItem(url)
+          lock.release()
+        } else if isStaging(".vision-download-") || isStaging(".installing-", suffix: ".gguf")
+                    || isStaging(".installing-mmproj-", suffix: ".gguf") {
+          // Older versions' downloads, and copies, which nothing locks.
+          if isOlder(than: day) { try? fileOperations.removeItem(url) }
+        } else if name.hasPrefix(Self.deletionPrefix), isOlder(than: day) {
+          finishDeletion(of: url)
+        }
+      }
+    }
+  }
+
+  /// Finishes a delete that was cut short, or undoes it if the library still names the file.
+  private func finishDeletion(of url: URL) {
+    let rest = url.lastPathComponent.dropFirst(Self.deletionPrefix.count)
+    guard UUID(uuidString: String(rest.prefix(36))) != nil, rest.dropFirst(36).first == "-" else { return }
+    let name = String(rest.dropFirst(37))
+    Self.libraryLock.lock()
+    defer { Self.libraryLock.unlock() }
+    guard let library = try? loadLibrary() else { return }
+    let named = library.models.flatMap { record in
+      [modelFileURL(from: record), record.visionConfiguration?.projectorURL, record.visionConfiguration?.managedRuntimeDirectory]
+        .compactMap { $0 }
+    }
+    if Int(name) != nil {
+      // An older version's number in place of the name: it could be any file that is missing.
+      guard named.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else { return }
+    } else if let original = named.first(where: { $0.lastPathComponent == name }),
+              !FileManager.default.fileExists(atPath: original.path) {
+      try? fileOperations.moveItem(url, original)
+      return
+    }
+    try? fileOperations.removeItem(url)
+  }
+
+  /// The last change to an item or anything in it. Not its modification date, which a copy
+  /// inherits, nor a folder's own, which stays while a file inside it grows.
+  private static func newestChange(in url: URL) -> Date? {
+    let key = URLResourceKey.attributeModificationDateKey
+    func change(_ url: URL) -> Date? { (try? url.resourceValues(forKeys: [key]))?.attributeModificationDate }
+    guard var newest = change(url) else { return nil }
+    let contents = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [key])
+    while let item = contents?.nextObject() as? URL {
+      if let date = change(item) { newest = max(newest, date) }
+    }
+    return newest
   }
 
   private func saveLibrary(_ library: Library) throws {

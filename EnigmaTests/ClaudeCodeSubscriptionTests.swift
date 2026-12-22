@@ -646,7 +646,10 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     let manual = ModelContextPolicy.cloud(provider: .claudeCode, modelID: "claude-future-model")
     XCTAssertEqual(manual.contextWindow, 262_144, "An unlisted model gets the 256K minimum")
     XCTAssertEqual(manual.availableInputTokens, 65_536, "The input cap")
-    XCTAssertEqual(CloudModelCapabilities.visionModelIDs(for: .claudeCode), ["sonnet", "opus", "fable", "haiku"])
+    for alias in ["sonnet", "opus", "fable", "haiku"] {
+      XCTAssertTrue(CloudModelCapabilities.takesImages(provider: .claudeCode, modelID: alias), alias)
+    }
+    XCTAssertFalse(CloudModelCapabilities.takesImages(provider: .claudeCode, modelID: "claude-unlisted"))
     XCTAssertFalse(CloudModel(id: "claude-future-model", displayName: "x", provider: .claudeCode).supportsVision,
                    "Full model names typed in stay text-only")
   }
@@ -981,7 +984,8 @@ extension ClaudeCodeSubscriptionTests {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while kill(pid, 0) == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
     XCTAssertNotEqual(kill(pid, 0), 0, "Claude Code kept running after the restart")
-    let written = try String(contentsOf: inputLog, encoding: .utf8)
+    // The restart can stop the script before it opens the log, and then nothing was written either.
+    let written = (try? String(contentsOf: inputLog, encoding: .utf8)) ?? ""
     XCTAssertFalse(written.contains("req-call"), "The held-back call is never answered")
     XCTAssertFalse(written.contains("The request was restarted."))
     XCTAssertFalse(written.contains("control_response"))

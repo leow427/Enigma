@@ -3,6 +3,71 @@ import XCTest
 @testable import Enigma
 
 final class LocalModelInstallationStoreTests: XCTestCase {
+  /// What an interrupted install or delete left is removed at the next launch, and nothing else.
+  func testAbandonedStagingIsRemovedAndEverythingElseStays() throws {
+    let fixture = try makeFixture()
+    let library = fixture.store.modelsDirectoryURL, parent = library.deletingLastPathComponent()
+    let installed = try fixture.store.install(try fixture.input(id: "kept", bytes: "kept"))
+    func add(_ name: String, in directory: URL? = nil, isFolder: Bool = false) throws -> URL {
+      let url = (directory ?? library).appending(path: name)
+      if isFolder {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data("part".utf8).write(to: url.appending(path: "model.gguf"))
+      } else { try Data("part".utf8).write(to: url) }
+      return url
+    }
+    let id = UUID().uuidString, checksum = String(repeating: "a", count: 64)
+    let staging = try add(".download-\(id)", isFolder: true)
+    let oldStaging = try add(".vision-download-\(id)", isFolder: true)
+    let tools = try add(".file-tools-\(id)", in: parent, isFolder: true)
+    let copy = try add(".installing-\(id).gguf"), projectorCopy = try add(".installing-mmproj-\(id).gguf")
+    let deleted = try add(".deleting-\(id)-model-\(id).gguf"), oldDeleted = try add(".deleting-\(id)-0")
+    let partial = try add(".partial-\(checksum)")
+    let abandoned = [staging, oldStaging, tools, copy, projectorCopy, deleted, oldDeleted, partial]
+    let untouched = try [add("model-\(id).gguf"), add("mmproj-\(id).gguf"), add("vision-runtime-\(id)", isFolder: true),
+      add(".download-mine"), add(".deleting-mine"), add(".partial-mine"), add(".installing-mine.gguf"), add("notes.txt"), installed.fileURL]
+    func remaining() -> [URL] { abandoned.filter { FileManager.default.fileExists(atPath: $0.path) } }
+
+    fixture.store.removeAbandonedStaging()
+    XCTAssertEqual(remaining(), abandoned, "All of it is new, so it may be in use")
+    let minutes = Date(timeIntervalSinceNow: 5 * 60), days = Date(timeIntervalSinceNow: 2 * 86_400)
+    let lock = try XCTUnwrap(FileLock(staging))
+    fixture.store.removeAbandonedStaging(now: minutes)
+    XCTAssertEqual(remaining(), abandoned, "Its owner still runs")
+    lock.release()
+    fixture.store.removeAbandonedStaging(now: minutes)
+    XCTAssertEqual(remaining(), Array(abandoned.dropFirst()), "Nothing holds the lock any more")
+    fixture.store.removeAbandonedStaging(now: days)
+    XCTAssertEqual(remaining(), [partial], "Kept for a week")
+    fixture.store.removeAbandonedStaging(now: Date(timeIntervalSinceNow: 8 * 86_400))
+    XCTAssertEqual(remaining(), [])
+    for url in untouched { XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), url.lastPathComponent) }
+    XCTAssertEqual(fixture.store.installedModel(), installed)
+  }
+
+  func testAnInterruptedDeleteIsUndoneAndAnUnreadableLibraryKeepsIt() throws {
+    let fixture = try makeFixture()
+    let library = fixture.store.modelsDirectoryURL, later = Date(timeIntervalSinceNow: 2 * 86_400)
+    let model = try fixture.store.install(try fixture.input(id: "model", bytes: "bytes"))
+    let aside = library.appending(path: ".deleting-\(UUID().uuidString)-\(model.fileURL.lastPathComponent)")
+    let old = library.appending(path: ".deleting-\(UUID().uuidString)-0")
+    try FileManager.default.moveItem(at: model.fileURL, to: aside)
+    try Data("unknown".utf8).write(to: old)
+
+    let record = library.appending(path: "installed-model.json")
+    let metadata = try Data(contentsOf: record)
+    try Data("{".utf8).write(to: record)
+    fixture.store.removeAbandonedStaging(now: later)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: aside.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: old.path))
+
+    try metadata.write(to: record)
+    try FileManager.default.moveItem(at: old, to: library.appending(path: ".hold"))
+    fixture.store.removeAbandonedStaging(now: later)
+    XCTAssertEqual(fixture.store.installedModel(), model, "The library still named it")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: aside.path))
+  }
+
   func testPunctuationCollisionsKeepIndependentBytesAndSelectionsAfterReload() throws {
     let fixture = try makeFixture()
     let first = try fixture.store.install(fixture.input(id: "model.v1", bytes: "first", name: "model.v1.gguf"))

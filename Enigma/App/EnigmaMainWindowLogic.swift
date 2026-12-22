@@ -87,7 +87,8 @@ struct ChatRouteStatus: Equatable {
     case .installing: ChatRouteStatus(kind: .busy, text: "Installing local model…")
     case .deleting: ChatRouteStatus(kind: .busy, text: "Deleting local model…")
     case .downloading(let progress):
-      ChatRouteStatus(kind: .busy, text: "Downloading \(Int((progress.fractionCompleted * 100).rounded()))%")
+      ChatRouteStatus(kind: .busy, text: progress.phase == .waitingForNetwork ? "Download waiting to try again…"
+        : "Downloading \(Int((progress.fractionCompleted * 100).rounded()))%")
     case .waitingToInstall: ChatRouteStatus(kind: .busy, text: "Installing after this reply…")
     }
   }

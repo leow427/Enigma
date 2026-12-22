@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Synchronization
 import XCTest
 @testable import Enigma
@@ -672,6 +673,20 @@ final class SlashCommandTests: XCTestCase {
     }
   }
 
+  func testCurlyQuotesAreLiteralAndInchMarksAreNot() {
+    for text in ["\u{201C}what does /search do\u{201D}", "see (\"/screen\")", "say \"/search now\" twice"] {
+      XCTAssertTrue(SlashCommand.tokens(in: text).isEmpty, text)
+    }
+    for text in ["explain x=\"use /search now\"", "he said:\"what does /search do\"", "**\"use /screen now\"**",
+                 "\u{201E}was macht /search\u{201C}"] {
+      XCTAssertTrue(SlashCommand.tokens(in: text).isEmpty, text)
+    }
+    for text in ["a 5\" pipe /search price", "\u{201C}quoted\u{201D} /search this", "Was hei\u{DF}t \u{201E}Haus\u{201C}? /search",
+                 "\"in 2024\" /search"] {
+      XCTAssertEqual(SlashCommand.tokens(in: text).map(\.command), [.search], text)
+    }
+  }
+
   func testEditAndTranslateComposeWithToolsAndStandaloneCommands() throws {
     let edit = ComposerCommands("/search /think /edit make it shorter")
     XCTAssertTrue(edit.search)
@@ -791,6 +806,189 @@ final class SlashCommandTests: XCTestCase {
     capture.image = nil
     _ = await coordinator.capture(submittedCommand: true)
     XCTAssertEqual(coordinator.draft, "keep /snapshot this /think")
+  }
+
+  // MARK: The hosted field
+
+  @MainActor
+  private final class DraftModel: ObservableObject {
+    @Published var text = ""
+    @Published var focused = true
+    var sent: [String] = []
+  }
+
+  private struct DraftField: View {
+    @ObservedObject var draft: DraftModel
+    var body: some View {
+      SlashCommandComposer(text: $draft.text, isFocused: $draft.focused, isEnabled: true, availableCommands: SlashCommand.available()) {
+        draft.sent.append(draft.text)
+        draft.text = ""
+      }
+      .frame(width: 400, height: 80)
+    }
+  }
+
+  private func hostedField() async throws -> (DraftModel, SlashCommandTextView, NSWindow) {
+    let draft = DraftModel()
+    let host = NSHostingView(rootView: DraftField(draft: draft))
+    host.frame = NSRect(x: 0, y: 0, width: 400, height: 80)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    func find(_ view: NSView) -> SlashCommandTextView? {
+      view as? SlashCommandTextView ?? view.subviews.lazy.compactMap(find).first
+    }
+    let editor = try XCTUnwrap(find(host))
+    addTeardownBlock { @MainActor in window.contentView = nil }
+    // The field takes focus a moment later, which would end a composition.
+    let deadline = ContinuousClock.now + .seconds(3)
+    while window.firstResponder !== editor, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertTrue(window.firstResponder === editor)
+    return (draft, editor, window)
+  }
+
+  private func settle(_ editor: SlashCommandTextView, _ text: String) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while editor.string != text, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(editor.string, text)
+  }
+
+  private func type(_ text: String, in editor: SlashCommandTextView) {
+    editor.insertText(text, replacementRange: editor.selectedRange())
+  }
+
+  func testUndoAfterASendLeavesTheFieldEmptyAndKeepsWorking() async throws {
+    let (draft, editor, window) = try await hostedField()
+    type("a first message", in: editor)
+    XCTAssertEqual(draft.text, "a first message")
+    let undo = try XCTUnwrap(editor.undoManager)
+    XCTAssertTrue(undo !== window.undoManager, "The draft's undo steps are the field's own")
+    XCTAssertTrue(undo.canUndo)
+    draft.text = ""
+    try await settle(editor, "")
+    XCTAssertFalse(undo.canUndo, "Its steps describe text that is gone")
+    undo.undo()
+    XCTAssertEqual(editor.string, "")
+    type("second", in: editor)
+    undo.undo()
+    XCTAssertEqual(editor.string, "")
+    XCTAssertFalse(undo.isUndoing)
+    undo.redo()
+    XCTAssertEqual(editor.string, "second")
+  }
+
+  func testUndoAfterTheAppRewritesTheDraft() async throws {
+    let (draft, editor, _) = try await hostedField()
+    type("/search what is this", in: editor)
+    // As attaching a file does.
+    draft.text = "what is this"
+    try await settle(editor, "what is this")
+    editor.undoManager?.undo()
+    XCTAssertEqual(editor.string, "what is this")
+    editor.setSelectedRange(NSRange(location: 12, length: 0))
+    type("?", in: editor)
+    editor.undoManager?.undo()
+    XCTAssertEqual(editor.string, "what is this")
+    XCTAssertEqual(draft.text, "what is this")
+  }
+
+  /// With Korean, Japanese or Chinese input, the last letters are still being composed when Send is clicked.
+  func testTextBeingComposedIsPartOfTheDraft() async throws {
+    let (draft, editor, window) = try await hostedField()
+    type("abc", in: editor)
+    editor.setMarkedText("\u{B155}", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    XCTAssertTrue(editor.hasMarkedText())
+    XCTAssertEqual(draft.text, "abc\u{B155}")
+    // The view updates while composing; the composition stays.
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(editor.hasMarkedText())
+    draft.text = ""
+    try await settle(editor, "")
+    XCTAssertFalse(editor.hasMarkedText())
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(draft.text, "", "The composed text doesn't come back")
+    XCTAssertEqual(editor.string, "")
+    XCTAssertFalse(window.undoManager?.canUndo ?? false, "Undo elsewhere in the window doesn't reach for it")
+    type("next", in: editor)
+    XCTAssertTrue(editor.undoManager?.canUndo ?? false)
+  }
+
+  /// macOS shows the grey words it suggests as marked text; nobody typed them.
+  func testASuggestionIsNotPartOfTheDraft() async throws {
+    let (draft, editor, _) = try await hostedField()
+    type("I am looking forw", in: editor)
+    let suggestion = NSAttributedString(string: "ard to", attributes: [SlashCommandTextView.suggestionKey: true])
+    editor.setMarkedText(suggestion, selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    XCTAssertEqual(draft.text, "I am looking forw")
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(editor.string, "I am looking forward to", "An update leaves the suggestion showing")
+    draft.text = ""
+    try await settle(editor, "")
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(draft.text, "")
+  }
+
+  /// An input method that commits on Shift-Return passes the key on as a plain new-line command.
+  func testShiftReturnPassedOnByAnInputMethodAddsALine() async throws {
+    let (draft, editor, _) = try await hostedField()
+    func press(_ modifiers: NSEvent.ModifierFlags) throws {
+      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      NSApp.postEvent(event, atStart: true)
+      XCTAssertNotNil(NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true))
+      XCTAssertEqual(NSApp.currentEvent?.keyCode, 36)
+      XCTAssertEqual(editor.delegate?.textView?(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))), true)
+    }
+    type("one", in: editor)
+    try press(.shift)
+    XCTAssertEqual(draft.text, "one\n")
+    XCTAssertEqual(draft.sent, [])
+    try press([])
+    XCTAssertEqual(draft.sent, ["one\n"])
+  }
+
+  func testTheFieldKeepsQuotesAndDashesAsTyped() async throws {
+    let (_, editor, _) = try await hostedField()
+    XCTAssertFalse(editor.isAutomaticQuoteSubstitutionEnabled)
+    XCTAssertFalse(editor.isAutomaticDashSubstitutionEnabled)
+  }
+
+  func testOnlyShiftReturnIsANewLine() throws {
+    func event(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+      try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code))
+    }
+    XCTAssertTrue(SlashCommandTextView.isShiftReturn(try event(36, .shift)))
+    XCTAssertTrue(SlashCommandTextView.isShiftReturn(try event(76, [.shift, .numericPad])))
+    XCTAssertFalse(SlashCommandTextView.isShiftReturn(try event(36, [])))
+    XCTAssertFalse(SlashCommandTextView.isShiftReturn(try event(36, [.shift, .command])))
+    XCTAssertFalse(SlashCommandTextView.isShiftReturn(try event(48, .shift)))
+    XCTAssertFalse(SlashCommandTextView.isShiftReturn(nil))
+  }
+
+  func testCommandColorsFollowEachEdit() throws {
+    let editor = SlashCommandTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 40))
+    func colored() -> [String] {
+      var found: [String] = []
+      editor.textStorage?.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: editor.textStorage!.length)) { color, range, _ in
+        if color as? NSColor == editor.commandTextColor { found.append((editor.string as NSString).substring(with: range)) }
+      }
+      return found
+    }
+    for (text, expected) in [("/search a /think", ["/search", "/think"]), ("/searc a /think", ["/think"]),
+                             ("\"/search a /think\"", []), ("x /search", ["/search"]), ("", [])] as [(String, [String])] {
+      editor.textStorage?.mutableString.setString(text)
+      editor.highlightCommands()
+      XCTAssertEqual(colored(), expected, text)
+    }
+    editor.string = "/search \u{D55C}\u{AD6D} text"
+    editor.highlightCommands()
+    editor.textStorage?.addAttribute(.font, value: NSFont.systemFont(ofSize: 30), range: NSRange(location: 8, length: 5))
+    editor.highlightCommands()
+    editor.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: editor.textStorage!.length)) { font, range, _ in
+      XCTAssertEqual((font as? NSFont)?.pointSize, editor.font?.pointSize ?? 15, "\(range)")
+    }
   }
 
   func testHighlightingAndCompletionPreserveDraftSelectionAndUndo() throws {

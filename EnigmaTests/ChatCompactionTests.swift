@@ -562,6 +562,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let model = try XCTUnwrap(chat.installedModel)
     await chat.compactNow(route: Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false))
     XCTAssertNotNil(chat.selectedSession?.summary)
+    XCTAssertEqual(chat.state, .idle, "/compact writes no reply, which isn't a failure")
     let afterCompact = try XCTUnwrap(chat.contextUsage)
     chat.submit("Now?")
     try await waitUntil { !chat.isBusy && chat.messages.count == 14 }
