@@ -1078,6 +1078,29 @@ extension CloudToolLoopTests {
     XCTAssertNil(transport.bodies[1]["tool_choice"])
   }
 
+  func testClaudeCachesAChatFromItsSecondQuestion() async throws {
+    let answer: [String: Any] = ["content": [["type": "text", "text": "42."]], "stop_reason": "end_turn"]
+    let transport = QueuedTransport([answer, answer])
+    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let route = Route(mode: .cloud, providerID: CloudProviderID.anthropic.rawValue, modelID: "claude-sonnet-4-6", usesNetwork: true)
+    let question = ChatMessage(role: .user, content: "What is the answer?")
+    _ = try await collect(client.stream(ChatRequest(sessionID: UUID(), messages: [question], route: route)))
+    _ = try await collect(client.stream(ChatRequest(sessionID: UUID(), messages: [question, ChatMessage(role: .assistant, content: "42."),
+                                                                                  ChatMessage(role: .user, content: "Why?")], route: route)))
+    XCTAssertNil(transport.bodies[0]["cache_control"], "A question with no follow-up would only pay more")
+    XCTAssertEqual(transport.bodies[1]["cache_control"] as? [String: String], ["type": "ephemeral"])
+  }
+
+  func testOpenAIReturnsReasoningOnlyFromModelsKnownToReason() async throws {
+    let answer: [String: Any] = ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "42."]]]]]
+    for (model, include) in [("gpt-5.6-luna", ["reasoning.encrypted_content"]), ("gpt-4.1-mini", nil), ("gpt-unknown", nil)] {
+      let transport = QueuedTransport([answer])
+      let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
+      _ = try await collect(client.stream(request(.openAI, model: model), toolbox: RecordingToolbox()))
+      XCTAssertEqual(transport.bodies[0]["include"] as? [String], include, model)
+    }
+  }
+
   func testRequiredToolIsSentOnFirstStepOnlyOnAnthropic() async throws {
     let transport = QueuedTransport([
       ["content": [["type": "tool_use", "id": "t", "name": "lookup", "input": ["query": "x"]]], "stop_reason": "tool_use"],
@@ -1087,6 +1110,8 @@ extension CloudToolLoopTests {
     _ = try await collect(client.stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: RequiringToolbox()))
     XCTAssertEqual(transport.bodies[0]["tool_choice"] as? [String: String], ["type": "tool", "name": "lookup"])
     XCTAssertNil(transport.bodies[1]["tool_choice"])
+    XCTAssertNil(transport.bodies[0]["cache_control"], "The next step couldn't read what a forced one stores")
+    XCTAssertEqual(transport.bodies[1]["cache_control"] as? [String: String], ["type": "ephemeral"])
   }
 
   func testRequiredToolIsNotForcedWithAnthropicExtendedThinking() async throws {
@@ -1643,10 +1668,13 @@ extension CloudToolLoopTests {
     .anthropic: ["content": [["type": "text", "text": "Here is what I found."]], "stop_reason": "end_turn"],
     .gemini: ["candidates": [["content": ["role": "model", "parts": [["text": "Here is what I found."]]], "finishReason": "STOP"]]],
   ]
-  private func searchBodies(_ provider: CloudProviderID, thinks: Bool = false,
+  /// A search the model asked for without thinking first.
+  nonisolated(unsafe) private static let plainAnthropicCall: [String: Any] = ["content": [
+    ["type": "tool_use", "id": "toolu", "name": "web_search", "input": ["query": "news"]]], "stop_reason": "tool_use"]
+  private func searchBodies(_ provider: CloudProviderID, thinks: Bool = false, call: [String: Any]? = nil,
                             toolbox: AssistantToolbox? = nil, limit: Int = .max,
                             ignoresWithdrawal: Bool = false) async throws -> ([[String: Any]], [ChatEvent]) {
-    let transport = SearchingTransport(call: Self.searchCall[provider]!, answer: Self.searchAnswer[provider]!, limit: limit,
+    let transport = SearchingTransport(call: call ?? Self.searchCall[provider]!, answer: Self.searchAnswer[provider]!, limit: limit,
                                        ignoresWithdrawal: ignoresWithdrawal)
     let client: any ToolCallingChatProvider = switch provider {
     case .openAI: OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
@@ -1664,18 +1692,26 @@ extension CloudToolLoopTests {
     return (transport.bodies, events)
   }
 
-  private func assertShrinksThenAnswers(_ provider: CloudProviderID, items key: String,
+  private func assertShrinksThenAnswers(_ provider: CloudProviderID, thinks: Bool = true, items key: String,
                                         withdrawn: ([String: Any]) -> Bool, system: ([String: Any]) -> String?,
                                         results: ([String: Any]) -> [String]) async throws {
-    let (bodies, events) = try await searchBodies(provider)
+    let (bodies, events) = try await searchBodies(provider, call: thinks ? nil : Self.plainAnthropicCall)
     XCTAssertEqual(events.compactMap { event -> String? in if case .token(let text) = event { text } else { nil } }.last, "Here is what I found.")
     XCTAssertEqual(events.last, .completed)
     let searches = bodies.count - 1
     XCTAssertGreaterThanOrEqual(searches, 3, "\(provider)")
     XCTAssertLessThan(bodies.count, CloudToolLoop.maximumSteps, "\(provider)")
     XCTAssertEqual(bodies.map(withdrawn), Array(repeating: false, count: searches) + [true], "\(provider)")
-    XCTAssertTrue(system(bodies.last!)?.hasSuffix("\n" + ToolStepBudget.answerInstruction) == true)
-    XCTAssertFalse(bodies.dropLast().contains { system($0)?.contains(ToolStepBudget.answerInstruction) == true })
+    if provider == .anthropic {
+      // Its newest models refuse a changed system prompt, so the instruction follows the results.
+      XCTAssertEqual(Set(bodies.map(system)).count, 1)
+      let blocks = (bodies.last!["messages"] as? [[String: Any]])?.last?["content"] as? [[String: Any]]
+      XCTAssertEqual(blocks?.last?["text"] as? String, ToolStepBudget.answerInstruction)
+      XCTAssertEqual(blocks?.first?["type"] as? String, "tool_result")
+    } else {
+      XCTAssertTrue(system(bodies.last!)?.hasSuffix("\n" + ToolStepBudget.answerInstruction) == true)
+      XCTAssertFalse(bodies.dropLast().contains { system($0)?.contains(ToolStepBudget.answerInstruction) == true })
+    }
     let last = results(bodies.last!)
     XCTAssertEqual(last.count, searches)
     XCTAssertTrue(last.dropLast().allSatisfy { $0.contains(ToolStepBudget.removedExcerpt) && !$0.contains("word word") }, "\(provider)")
@@ -1693,12 +1729,24 @@ extension CloudToolLoopTests {
     XCTAssertNotNil(bodies.last?["tools"], "Tools stay defined, so the calls in the input stay valid")
   }
 
+  func testReasoningNeverPushesOutTheResultsJustFound() async throws {
+    let call: [String: Any] = ["status": "completed", "output": [
+      ["type": "reasoning", "summary": [], "encrypted_content": String(repeating: "r", count: 40_000)],
+      ["type": "function_call", "call_id": "call", "name": "web_search", "arguments": #"{"query":"news"}"#]]]
+    let (bodies, _) = try await searchBodies(.openAI, call: call, limit: 1)
+    let next = try XCTUnwrap(bodies.dropFirst().first), items = next["input"] as? [[String: Any]] ?? []
+    XCTAssertTrue(items.contains { $0["type"] as? String == "reasoning" })
+    let result = items.first { $0["type"] as? String == "function_call_output" }?["output"] as? String
+    XCTAssertTrue(result?.contains("word word") == true, "The model must see what it just searched for")
+    XCTAssertNil(next["tool_choice"], "It may still use tools")
+  }
+
   func testRepeatedSearchesShrinkThenAnswerAnthropic() async throws {
     let results: ([String: Any]) -> [String] = { body in
       (body["messages"] as? [[String: Any]] ?? []).flatMap { $0["content"] as? [[String: Any]] ?? [] }
         .filter { $0["type"] as? String == "tool_result" }.compactMap { $0["content"] as? String }
     }
-    try await assertShrinksThenAnswers(.anthropic, items: "messages",
+    try await assertShrinksThenAnswers(.anthropic, thinks: false, items: "messages",
       withdrawn: { ($0["tool_choice"] as? [String: Any])?["type"] as? String == "none" },
       system: { $0["system"] as? String }, results: results)
     // With /think, the assistant's thinking blocks go back unchanged on the withdrawn step.
@@ -1706,6 +1754,15 @@ extension CloudToolLoopTests {
     XCTAssertEqual(events.last, .completed)
     let last = try XCTUnwrap(bodies.last)
     XCTAssertEqual((last["tool_choice"] as? [String: Any])?["type"] as? String, "none")
+    // Those blocks are tied to everything before them, so no earlier result shrinks.
+    XCTAssertTrue(results(last).allSatisfy { !$0.contains(ToolStepBudget.removedExcerpt) })
+    XCTAssertEqual(Set(bodies.map { $0["system"] as? String }).count, 1)
+    for (earlier, later) in zip(bodies, bodies.dropFirst()) {
+      let before = earlier["messages"] as? [[String: Any]] ?? [], after = later["messages"] as? [[String: Any]] ?? []
+      XCTAssertEqual(CloudToolLoop.jsonString(before), CloudToolLoop.jsonString(Array(after.prefix(before.count))))
+    }
+    XCTAssertTrue(bodies.dropLast().allSatisfy { $0["cache_control"] as? [String: String] == ["type": "ephemeral"] })
+    XCTAssertNil(last["cache_control"], "Nothing could read what the withdrawn step stores")
     XCTAssertNotNil(last["thinking"])
     let assistant = (last["messages"] as? [[String: Any]] ?? []).filter { $0["role"] as? String == "assistant" }
     XCTAssertEqual(assistant.count, bodies.count - 1)

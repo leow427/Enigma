@@ -14,8 +14,8 @@ struct GeminiContentClient: ChatProvider {
   let credentialStore: any CloudCredentialStore
   let transport: any CloudNetworkTransport
 
-  /// Gemini says nothing while it thinks, which can take longer than the usual 60 seconds.
-  static let silenceLimit: TimeInterval = 300
+  /// The free pool moves on to another model instead of trying a busy one again.
+  var retryDelays = CloudToolLoop.retryDelays
 
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     CloudToolLoop.stream { continuation in
@@ -30,7 +30,7 @@ struct GeminiContentClient: ChatProvider {
           "contents": MultimodalSerialization.messages(prepared.messages, image: request.image, format: .gemini),
           "generationConfig": generationConfig,
           "systemInstruction": ["parts": [["text": ChatResponseStyle.instructions]]],
-        ], provider: .gemini, transport: transport)) { continuation.yield($0) }
+        ], provider: .gemini, transport: transport, retryDelays: retryDelays)) { continuation.yield($0) }
     }
   }
 

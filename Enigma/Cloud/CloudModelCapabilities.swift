@@ -134,7 +134,7 @@ enum CloudModelCapabilities {
     }
   }
 
-  // Gemini variants that generate content but take no function declarations, and the
+  // Gemini variants for images and speech, which take no function declarations, and the
   // aliases Gemini keeps pointed at its current text models.
   private static let geminiWithoutTools = ["-image", "-tts", "-audio", "-live"]
   private static let geminiLatestAliases: Set = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"]
@@ -216,6 +216,8 @@ enum CloudModelCapabilities {
       $0.provider == provider && !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         && seen.insert($0.id).inserted
     }
+    // Gemini's list also has models for images and speech, which can't hold a text chat.
+    if provider == .gemini { return unique.filter { model in !geminiWithoutTools.contains { model.id.contains($0) } } }
     guard provider == .openAI else {
       // Anthropic Messages and Codex advertise their own chat models. Keep the
       // provider's order; OpenAI's general-purpose Models API needs our allowlist.

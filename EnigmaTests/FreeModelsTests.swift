@@ -357,12 +357,12 @@ final class FreeModelsTests: XCTestCase {
   // MARK: - Task 5: Auto and the all-out route
 
   @MainActor
-  private func freeSettings(geminiKey: Bool = true) throws -> CloudSettingsModel {
+  private func freeSettings(geminiKey: Bool = true, transport: any CloudNetworkTransport = OfflineTransport()) throws -> CloudSettingsModel {
     let credentials = MemoryCredentials()
     if geminiKey { try credentials.setAPIKey("test-only-key", for: .gemini) }
     let settings = CloudSettingsModel(
       credentialStore: credentials,
-      catalog: CloudModelCatalog(credentialStore: credentials, transport: OfflineTransport(),
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: transport,
                                  cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "FreeModels-\(UUID())")),
       preferences: CloudPreferencesStore(defaults: UserDefaults(suiteName: "FreeModels-\(UUID())")!), codexAvailable: { false })
     settings.preferredProvider = .free
@@ -551,16 +551,61 @@ final class FreeModelsTests: XCTestCase {
 
   @MainActor
   func testPastingAKeySavesSelectsAndListsFreeModels() async throws {
-    let settings = try freeSettings(geminiKey: false)
+    let list = #"{"models":[{"name":"models/gemini-3.6-flash","supportedGenerationMethods":["generateContent"]}]}"#
+    let settings = try freeSettings(geminiKey: false, transport: ListTransport(statusCode: 200, body: list))
     settings.preferredProvider = .chatGPT
     var key = "  test-only-key  "
-    let error = await FreeModelsConnectionControls.connect(&key, in: settings)
-    XCTAssertNil(error)
+    XCTAssertNil(FreeModelsConnectionControls.save(&key, in: settings))
     XCTAssertEqual(key, "")
+    let error = await FreeModelsConnectionControls.check(in: settings)
+    XCTAssertNil(error)
     XCTAssertTrue(settings.hasAPIKey(for: .gemini))
     XCTAssertEqual(settings.preferredProvider, .free)
     XCTAssertEqual(settings.models.map(\.id), ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"])
     XCTAssertEqual(settings.preferredModelID, "gemini-3.6-flash")
+  }
+
+  @MainActor
+  func testARejectedKeyIsSavedButShownAsAProblem() async throws {
+    let rejected = #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid.","details":[{"reason":"API_KEY_INVALID"}]}}"#
+    let settings = try freeSettings(geminiKey: false, transport: ListTransport(statusCode: 400, body: rejected))
+    var key = "wrong"
+    XCTAssertNil(FreeModelsConnectionControls.save(&key, in: settings))
+    let error = await FreeModelsConnectionControls.check(in: settings)
+    XCTAssertEqual(error, CloudProviderError.authenticationFailed(.gemini).localizedDescription)
+    XCTAssertTrue(settings.hasAPIKey(for: .gemini), "The network may be at fault, so the key stays")
+    XCTAssertEqual(FreeModelsConnectionControls.failure(in: settings), error)
+    let status = FreeModelsConnectionControls.status(hasAccess: true, isSelected: true, testFailed: true)
+    XCTAssertEqual(status.0, .problem)
+    XCTAssertEqual(status.1, "last check failed")
+  }
+
+  @MainActor
+  func testAKeyThatCannotBeSavedStaysInTheField() throws {
+    struct FullKeychain: CloudCredentialStore {
+      struct Failure: Error {}
+      func apiKey(for provider: CloudProviderID) throws -> String? { nil }
+      func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws { throw Failure() }
+      func removeAPIKey(for provider: CloudProviderID) throws {}
+    }
+    let settings = CloudSettingsModel(credentialStore: FullKeychain(),
+      catalog: CloudModelCatalog(credentialStore: FullKeychain(), transport: OfflineTransport(),
+                                 cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "FreeModels-\(UUID())")),
+      preferences: CloudPreferencesStore(defaults: UserDefaults(suiteName: "FreeModels-\(UUID())")!), codexAvailable: { false })
+    var key = "pasted"
+    XCTAssertNotNil(FreeModelsConnectionControls.save(&key, in: settings))
+    XCTAssertEqual(key, "pasted")
+  }
+
+  /// The pool moves on at once; the same busy model on the user's own Gemini route is tried again.
+  func testThePoolTriesEachModelOnce() async throws {
+    let transport = ListTransport(statusCode: 503, body: "{}")
+    let credentials = MemoryCredentials()
+    try credentials.setAPIKey("test-only-key", for: .gemini)
+    var client = GeminiContentClient(credentialStore: credentials, transport: transport)
+    client.retryDelays = [.milliseconds(1), .milliseconds(1)]
+    do { _ = try await events(FreeModelPool.live(gemini: client, credentialStore: credentials).stream(request("gemini-3.8-flash"))) } catch {}
+    XCTAssertEqual(transport.count, FreeModelCatalog.available(hasGeminiKey: true, appleAvailable: false).count)
   }
 
   func testMenuMarksAFreeModelOutOfUsage() {
@@ -644,6 +689,26 @@ final class MemoryCredentials: CloudCredentialStore, @unchecked Sendable {
   func apiKey(for provider: CloudProviderID) throws -> String? { lock.withLock { keys[provider] } }
   func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws { lock.withLock { keys[provider] = apiKey } }
   func removeAPIKey(for provider: CloudProviderID) throws { _ = lock.withLock { keys.removeValue(forKey: provider) } }
+}
+
+/// Answers every request the same, and counts them.
+final class ListTransport: CloudNetworkTransport, @unchecked Sendable {
+  private let lock = NSLock()
+  private var requests = 0
+  let statusCode: Int
+  let body: String
+  var count: Int { lock.withLock { requests } }
+  init(statusCode: Int, body: String) { (self.statusCode, self.body) = (statusCode, body) }
+  func data(for request: URLRequest) async throws -> CloudDataResponse {
+    lock.withLock { requests += 1 }
+    return CloudDataResponse(data: Data(body.utf8), statusCode: statusCode)
+  }
+  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
+    lock.withLock { requests += 1 }
+    return AsyncThrowingStream {
+      $0.yield(.response(statusCode: statusCode)); $0.yield(.data(Data(body.utf8))); $0.finish()
+    }
+  }
 }
 
 /// Every request fails as offline, so no test reaches the network.

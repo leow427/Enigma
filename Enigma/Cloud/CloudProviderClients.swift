@@ -132,12 +132,18 @@ struct AnthropicMessagesClient: ChatProvider {
         "messages": try MultimodalSerialization.messages(prepared.messages, image: request.image, format: .anthropic),
         "stream": true,
       ]
+      // Writing the cache costs more than reading it saves on a question with no follow-up.
+      if prepared.messages.contains(where: { $0.role == .assistant }) { body["cache_control"] = Self.cacheControl }
       if ThinkCommand.enabled(in: prepared.messages) { body.merge(Self.thinking(modelID: request.route.modelID)) { $1 } }
       try await CloudToolLoop.streamReply(AnthropicToolStreamAssembler(), CloudToolLoop.streamPost(messagesURL,
         headers: ["x-api-key": apiKey, "anthropic-version": "2023-06-01"],
         body: body, provider: .anthropic, transport: transport)) { continuation.yield($0) }
     }
   }
+
+  /// Keeps the request so far in Anthropic's memory for five minutes, so the next step or
+  /// question doesn't have it read again at full price.
+  static let cacheControl = ["type": "ephemeral"]
 
   static func thinking(modelID: String) -> [String: Any] {
     let manual = ["claude-3", "claude-sonnet-4-202", "claude-opus-4-202", "claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-1", "claude-opus-4-5"].contains { modelID.hasPrefix($0) }

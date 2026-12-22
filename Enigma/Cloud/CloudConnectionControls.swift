@@ -117,24 +117,35 @@ struct FreeModelsConnectionControls: View {
   /// The longer explanation, behind the row's ⓘ.
   static let info = "Free models use Gemini's free tier on your own Google key. When one reaches its free limit, Enigma moves to the next one and says so. \(freeTierNote)"
 
-  static func status(hasAccess: Bool, isSelected: Bool) -> (EnigmaStatusLine.Status, String) {
+  static func status(hasAccess: Bool, isSelected: Bool, testFailed: Bool = false) -> (EnigmaStatusLine.Status, String) {
     guard hasAccess else { return (.off, "not set up") }
+    if testFailed { return (.problem, "last check failed") }
     return (.on, isSelected ? "ready · selected for cloud" : "ready")
   }
 
-  /// Saves a pasted key, selects Free models and lists them, then tests the key. Returns the
-  /// error's message on failure.
-  static func connect(_ key: inout String, in settings: CloudSettingsModel) async -> String? {
+  /// Saves a pasted key and selects Free models, or keeps the text and returns the error's message.
+  static func save(_ key: inout String, in settings: CloudSettingsModel) -> String? {
     if let error = CloudSettingsForm.saveAPIKey(&key, for: .gemini, in: settings) { return error }
     settings.preferredProvider = .free
-    await settings.discoverModels()
-    await settings.testConnection(to: .gemini)
     return nil
+  }
+
+  /// Lists the free models and tests the saved key, returning the error's message on failure.
+  /// The key stays either way, since the network may be at fault.
+  static func check(in settings: CloudSettingsModel) async -> String? {
+    if settings.preferredProvider == .free { await settings.discoverModels() }
+    await settings.testConnection(to: .gemini)
+    return failure(in: settings)
+  }
+
+  static func failure(in settings: CloudSettingsModel) -> String? {
+    if case .failed(let message) = settings.connectionState(for: .gemini) { message } else { nil }
   }
 
   var body: some View {
     let hasKey = settings.hasAPIKey(for: .gemini)
-    let status = Self.status(hasAccess: settings.hasCloudAccess(for: .free), isSelected: settings.preferredProvider == .free)
+    let status = Self.status(hasAccess: settings.hasCloudAccess(for: .free), isSelected: settings.preferredProvider == .free,
+                             testFailed: Self.failure(in: settings) != nil)
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("Free models", subtitle: "Gemini's free tier on your own Google key", info: Self.info) {
         HStack(spacing: 12) {
@@ -157,10 +168,17 @@ struct FreeModelsConnectionControls: View {
           EnigmaRow(Self.autoToggleTitle, subtitle: Self.freeTierNote) {
             EnigmaSwitch(Self.autoToggleTitle, isOn: $settings.autoMayUseFreeGemini)
           }
-          Button("Remove key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
-            .enigmaButtonStyle(.text)
-            .accessibilityLabel("Remove Gemini key")
-            .padding(.leading, -8)
+          HStack(spacing: 8) {
+            Button("Remove key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
+              .enigmaButtonStyle(.text)
+              .accessibilityLabel("Remove Gemini key")
+            if Self.failure(in: settings) != nil {
+              Button("Check again") { Task { error = await Self.check(in: settings) } }
+                .enigmaButtonStyle(.text)
+                .accessibilityLabel("Check the Gemini key again")
+            }
+          }
+          .padding(.leading, -8)
         }
         EnigmaConnectionNote(Self.billingNote)
         if FreeModelCatalog.showsApple {
@@ -191,12 +209,9 @@ struct FreeModelsConnectionControls: View {
 
   private func save() {
     guard CloudSettingsForm.canSave(key) else { return }
-    let pasted = key
-    key = ""
-    Task {
-      var pasted = pasted
-      error = await Self.connect(&pasted, in: settings)
-    }
+    error = Self.save(&key, in: settings)
+    guard error == nil else { return }
+    Task { error = await Self.check(in: settings) }
   }
 }
 

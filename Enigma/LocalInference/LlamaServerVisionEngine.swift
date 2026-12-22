@@ -467,7 +467,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           try Task.checkCancellation()
           guard activeID == id else { throw CancellationError() }
           switch event {
-          case .response(let code): status = code
+          case .response(let code, _, _): status = code
           case .data(let data):
             guard status == 200 else {
               throw LocalInferenceError.bridgeFailure("The local model returned an error. Verify the model and projector match.")
@@ -493,7 +493,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         continuation.finish()
       } catch {
         if Task.isCancelled { await stopTools(id: id) } else { await cancel(id: id) }
-        continuation.finish(throwing: error)
+        continuation.finish(throwing: normalizedCloudError(error))
       }
     } onCancel: { Task { await self.stopTools(id: id) } }
   }

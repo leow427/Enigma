@@ -287,6 +287,58 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertEqual(settings.selectedModelCompatibility, .compatible)
   }
 
+  func testAFailedRefreshKeepsTheListAndARejectedKeyClearsIt() async {
+    let answers = AnswerQueue([.success(#"{"data":[{"id":"gpt-5.6-luna"}]}"#), .failure(URLError(.notConnectedToInternet)),
+                               .failure(CloudProviderError.authenticationFailed(.openAI))])
+    let (settings, _, _) = makeSettings(ids: [], dataHandler: { _ in try answers.next() })
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.models.map(\.id), ["gpt-5.6-luna"])
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.models.map(\.id), ["gpt-5.6-luna"])
+    XCTAssertEqual(settings.discoveryError, CloudProviderError.offline.localizedDescription)
+    await settings.discoverModels(forceRefresh: true)
+    XCTAssertEqual(settings.models, [])
+    XCTAssertNotNil(settings.discoveryError)
+  }
+
+  func testAnOldListIsShownWhenTheRefreshFails() async throws {
+    let directory = temporaryDirectory()
+    let online = CloudModelCatalog(credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: ["gpt-5.6-luna"]),
+                                   cacheDirectory: directory)
+    _ = try await online.models(for: .openAI, now: .now.addingTimeInterval(-40 * 86_400))
+    let preferences = CloudPreferencesStore(defaults: UserDefaults(suiteName: "CloudModelSelectionTests.\(UUID())")!)
+    preferences.setPreferredProvider(.openAI)
+    let settings = CloudSettingsModel(credentialStore: SelectionCredentials(),
+      catalog: CloudModelCatalog(credentialStore: SelectionCredentials(), transport: OfflineTransport(), cacheDirectory: directory),
+      preferences: preferences, codexAvailable: { false })
+    await settings.discoverModels()
+    XCTAssertEqual(settings.models.map(\.id), ["gpt-5.6-luna"])
+    XCTAssertEqual(settings.discoveryError, CloudProviderError.offline.localizedDescription)
+  }
+
+  func testAFetchedListSurvivesACacheThatCannotBeWritten() async throws {
+    let file = temporaryDirectory()
+    try Data().write(to: file)
+    let catalog = CloudModelCatalog(credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: ["gpt-5.6-luna"]),
+                                    cacheDirectory: file.appending(path: "inside-a-file"))
+    let models = try await catalog.models(for: .openAI)
+    XCTAssertEqual(models.map(\.id), ["gpt-5.6-luna"])
+  }
+
+  func testGeminiListsOnlyTextModelsAndSaysWhenItsReplyIsUnreadable() async throws {
+    let names = ["gemini-3.6-flash", "gemini-3-pro-image", "gemini-2.5-flash-preview-tts", "gemini-live-2.5-flash", "gemini-2.5-flash-live-001"]
+    let models = names.map { #"{"name":"models/\#($0)","supportedGenerationMethods":["generateContent"]}"# }.joined(separator: ",")
+    let answers = AnswerQueue([.success(#"{"models":[\#(models)]}"#), .success("not-json")])
+    let catalog = CloudModelCatalog(credentialStore: SelectionCredentials(),
+      transport: SelectionTransport(ids: [], dataHandler: { _ in try answers.next() }), cacheDirectory: temporaryDirectory())
+    let listed = try await catalog.models(for: .gemini, forceRefresh: true)
+    XCTAssertEqual(listed.map(\.id), ["gemini-3.6-flash"])
+    do {
+      _ = try await catalog.models(for: .gemini, forceRefresh: true)
+      XCTFail("Expected an error")
+    } catch { XCTAssertEqual(error as? CloudProviderError, .invalidResponse) }
+  }
+
   func testDiscoveryFailuresKeepManualChoiceAndDoNotCertifyCompatibility() async {
     let responses = [
       CloudDataResponse(data: Data("{\"error\":{\"message\":\"Denied\"}}".utf8), statusCode: 401),
@@ -375,6 +427,15 @@ final class CloudModelSelectionTests: XCTestCase {
     let url = FileManager.default.temporaryDirectory.appending(path: "CloudModelSelection-\(UUID())")
     addTeardownBlock { try? FileManager.default.removeItem(at: url) }
     return url
+  }
+}
+
+private final class AnswerQueue: @unchecked Sendable {
+  private let lock = NSLock()
+  private var answers: [Result<String, Error>]
+  init(_ answers: [Result<String, Error>]) { self.answers = answers }
+  func next() throws -> CloudDataResponse {
+    CloudDataResponse(data: Data(try lock.withLock { answers.removeFirst() }.get().utf8), statusCode: 200)
   }
 }
 

@@ -41,7 +41,12 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
           guard let httpResponse = response as? HTTPURLResponse else {
             throw CloudProviderError.invalidResponse
           }
-          continuation.yield(.response(statusCode: httpResponse.statusCode))
+          continuation.yield(.response(
+            statusCode: httpResponse.statusCode,
+            // A date instead of seconds counts as too long to wait.
+            retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After").map { TimeInterval($0) ?? .infinity },
+            shouldRetry: httpResponse.value(forHTTPHeaderField: "x-should-retry").flatMap(Bool.init)
+          ))
 
           var buffer = [UInt8]()
           buffer.reserveCapacity(4_096)
@@ -60,7 +65,9 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
           }
           continuation.finish()
         } catch {
-          continuation.finish(throwing: normalizedCloudError(error))
+          // As it is, so the caller can tell a dropped connection from being offline.
+          continuation.finish(throwing: error is CancellationError || (error as? URLError)?.code == .cancelled
+            ? CancellationError() : error)
         }
       }
       continuation.onTermination = { @Sendable _ in

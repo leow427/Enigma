@@ -78,7 +78,7 @@ actor CloudModelCatalog {
 
     if provider == .chatGPT || provider == .claudeCode {
       let discovered = provider == .chatGPT ? try await codex.models() : try await claudeCode.models()
-      return try store(discovered, for: provider, fetchedAt: now, startedAt: generation)
+      return store(discovered, for: provider, fetchedAt: now, startedAt: generation)
     }
 
     guard let apiKey = try credentialStore.apiKey(for: provider), !apiKey.isEmpty else {
@@ -100,7 +100,7 @@ actor CloudModelCatalog {
     }
 
     let discoveredModels = try decodeModels(response.data, provider: provider)
-    return try store(discoveredModels, for: provider, fetchedAt: now, startedAt: generation)
+    return store(discoveredModels, for: provider, fetchedAt: now, startedAt: generation)
   }
 
   /// Saves a fetched list unless the cache changed for `provider` since the fetch began,
@@ -108,15 +108,21 @@ actor CloudModelCatalog {
   /// the current cache (empty after sign-out, or the newer list), never the stale one.
   /// The archive is read again, since other providers' lists may have changed meanwhile.
   private func store(_ models: [CloudModel], for provider: CloudProviderID, fetchedAt: Date,
-                     startedAt generation: Int) throws -> [CloudModel] {
+                     startedAt generation: Int) -> [CloudModel] {
     var archive = loadArchive()
     guard generations[provider, default: 0] == generation else {
       return CloudModelCapabilities.chatModels(archive.providers[provider.rawValue]?.models ?? [], for: provider)
     }
     generations[provider, default: 0] += 1
     archive.providers[provider.rawValue] = CacheEntry(fetchedAt: fetchedAt, models: models)
-    try saveArchive(archive)
+    // Only a cache: a full disk doesn't undo the fetch.
+    do { try saveArchive(archive) } catch { publishCodexModels(in: archive) }
     return CloudModelCapabilities.chatModels(models, for: provider)
+  }
+
+  /// The last list fetched for `provider`, however old: better than none when a refresh fails.
+  func lastModels(for provider: CloudProviderID) -> [CloudModel] {
+    CloudModelCapabilities.chatModels(loadArchive().providers[provider.rawValue]?.models ?? [], for: provider)
   }
 
   /// Whether a list for `provider` is cached at any age: a sign it was set up in Enigma.
@@ -162,7 +168,9 @@ actor CloudModelCatalog {
         struct Model: Decodable { let name: String; let displayName: String?; let supportedGenerationMethods: [String]? }
         let models: [Model]
       }
-      let response = try JSONDecoder().decode(Response.self, from: data)
+      guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
+        throw CloudProviderError.invalidResponse
+      }
       return response.models.filter { $0.supportedGenerationMethods?.contains("generateContent") == true }.map {
         let id = $0.name.hasPrefix("models/") ? String($0.name.dropFirst(7)) : $0.name
         return CloudModel(id: id, displayName: $0.displayName ?? id, provider: .gemini)

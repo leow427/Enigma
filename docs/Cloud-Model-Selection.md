@@ -179,7 +179,9 @@ The status under **Manual model ID** is one of:
 A list with no compatible models is still a successful check. Settings then
 says **No verified text-chat models were found. Refresh after checking model
 access, or enter a model ID manually. Saved selections are kept.** Wrong keys,
-rate limits, offline errors and unreadable lists are reported as errors.
+rate limits, offline errors and unreadable lists are reported as errors. The
+last list stays on screen beside such an error, unless the key was rejected or
+removed.
 
 Cloud mode is ready when the preferred provider is signed in or has a key and
 the preferred model is compatible or unverified.
@@ -219,7 +221,13 @@ For the subscription routes:
 - API keys are stored in the macOS Keychain. Checking whether a key exists
   doesn't read the key, so it never triggers a Keychain prompt.
 - A model-list check or **Test connection** sends no prompt.
-- OpenAI requests set `store: false`.
+- OpenAI requests set `store: false`. With tools, a reasoning model's reasoning
+  comes back encrypted and goes back to OpenAI with the next step of the same
+  reply; Enigma keeps it no longer than that.
+- With tools, and from a chat's second question on, Claude API requests ask
+  Anthropic to cache the prompt, so the next step or question can cost less and
+  start sooner. Steps that force or withdraw tools don't, since no other step
+  could read them. Anthropic keeps it in memory for five minutes after its last use.
 - ChatGPT requests run in temporary Codex threads with a read-only sandbox, no
   approvals and an instruction not to use tools. Claude requests run in a fresh
   Claude Code process with tools, MCP servers, hooks, plugins and CLAUDE.md
@@ -271,7 +279,24 @@ request fails and says why. Tool calls from such a turn never run, since their
 arguments may be cut off too. A stream that stops before the provider ends it is a
 dropped connection, and the reply says it ended before it was complete.
 
-`CloudModelCatalog` caches each provider's raw list for 24 hours. Every read
+A request that fails before anything has arrived is tried again up to twice,
+after about 0.5 and 2 seconds (`CloudToolLoop.streamPost`), if the provider was
+busy, had a server error or dropped the connection. `x-should-retry` overrides
+that rule, and `Retry-After` the wait; if it asks for more than 10 seconds, the
+request fails at once. A reply that has started is never sent again. A provider
+may say nothing for five minutes, since some think that long.
+`cloudHTTPError` reads the error's own code before its HTTP status, so an account
+without credit is told apart from a busy provider and from a wrong key.
+
+Within one reply with tools, once the turn holds thinking, a Claude request only
+ever adds to the one before: its newest models refuse earlier messages that
+changed after they thought about them. So the instruction to answer comes after
+the last tool results, not in the system prompt, and earlier search results are
+no longer shortened. OpenAI's encrypted reasoning isn't counted against the
+budget for a reply's tool results, so it never pushes out what was just found.
+
+`CloudModelCatalog` caches each provider's raw list for 24 hours. If the cache
+can't be written, the fetched list is still used. Every read
 reapplies the current compatibility rules and drops empty, duplicate and
 wrong-provider entries, so a rules change takes effect without a refresh.
 `CloudContext.prepare` rejects an unsupported model before any request is built.
@@ -409,6 +434,7 @@ or paid request:
   the 24-hour cache, streaming, cancellation and partial output.
 - `AutoRouterTests`: Auto's routing rules, including no `/search` stop when the
   local model chooses its own tools.
+- `CloudRetryTests`: which failures are tried again, and what each error body means.
 - `CloudToolLoopTests` and the `…ToolStreamAssemblerTests` in
   `CloudToolStreamingTests.swift`: each provider's streamed tool calls (text
   only, one call, several, text between calls, a stream cut mid-call) and its

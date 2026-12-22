@@ -132,17 +132,21 @@ final class OpenAIToolStreamAssemblerTests: XCTestCase {
     XCTAssertEqual(try assemble(&assembler, events).turn.text, "Hello there, nice to meet you!")
   }
 
-  func testReasoningItemsAreNotReplayed() throws {
+  func testReasoningIsReplayedOnlyWithItsEncryptedContent() throws {
     var assembler = OpenAIToolStreamAssembler()
     _ = try assemble(&assembler, F32Fixture.events(in: """
       data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs-0","summary":[]}}
 
-      data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc-0","status":"completed","call_id":"call-0","name":"get_weather","arguments":"{}"}}
+      data: {"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"rs-1","summary":[],"encrypted_content":"abc"}}
+
+      data: {"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","id":"fc-0","status":"completed","call_id":"call-0","name":"get_weather","arguments":"{}"}}
 
       data: {"type":"response.completed","response":{"status":"completed"}}
 
       """))
-    assertEqualJSON(assembler.replayItems, [["type": "function_call", "call_id": "call-0", "name": "get_weather", "arguments": "{}"]])
+    assertEqualJSON(assembler.replayItems, [
+      ["type": "reasoning", "summary": [], "encrypted_content": "abc"],
+      ["type": "function_call", "call_id": "call-0", "name": "get_weather", "arguments": "{}"]])
   }
 
   func testIncompleteWithNothingSaysWhy() throws {
@@ -496,7 +500,8 @@ final class CloudToolStreamPostTests: XCTestCase {
     for (status, expected) in cases {
       let transport = StreamingTransport(statusCode: status, body: #"{"error":{"message":"Overloaded"}}"#)
       do {
-        for try await _ in CloudToolLoop.streamPost(url, headers: [:], body: [:], provider: .anthropic, transport: transport) {}
+        for try await _ in CloudToolLoop.streamPost(url, headers: [:], body: [:], provider: .anthropic, transport: transport,
+                                                    retryDelays: []) {}
         XCTFail("Expected HTTP \(status) to fail")
       } catch { XCTAssertEqual(error as? CloudProviderError, expected) }
     }
@@ -747,5 +752,119 @@ final class CloudReplyEndingTests: XCTestCase {
     // The chat's room is decided as before.
     XCTAssertEqual(ModelContextPolicy.cloud(provider: .anthropic, modelID: "claude-sonnet-4-6").outputTokens, 4_096)
     XCTAssertFalse(CloudProviderError.streamEndedUnexpectedly.localizedDescription.lowercased().contains("cloud"), "On-device replies say it too")
+  }
+}
+
+/// Errors, and which of them are tried again.
+final class CloudRetryTests: XCTestCase {
+  private enum Attempt {
+    case http(Int, body: String = "{}", retryAfter: TimeInterval? = nil, shouldRetry: Bool? = nil)
+    case fails(URLError.Code, after: String = "")
+  }
+
+  private final class Attempts: CloudNetworkTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var left: [Attempt]
+    private var sent: [URLRequest] = []
+    var requests: [URLRequest] { lock.withLock { sent } }
+    init(_ attempts: [Attempt]) { left = attempts }
+    func data(for request: URLRequest) async throws -> CloudDataResponse { throw CloudProviderError.invalidResponse }
+    func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
+      let attempt = lock.withLock { sent.append(request); return left.removeFirst() }
+      return AsyncThrowingStream { continuation in
+        switch attempt {
+        case .http(let status, let body, let retryAfter, let shouldRetry):
+          continuation.yield(.response(statusCode: status, retryAfter: retryAfter, shouldRetry: shouldRetry))
+          continuation.yield(.data(Data(body.utf8)))
+          continuation.finish()
+        case .fails(let code, let body):
+          continuation.yield(.response(statusCode: 200))
+          continuation.yield(.data(Data(body.utf8)))
+          continuation.finish(throwing: URLError(code))
+        }
+      }
+    }
+  }
+
+  private static let event = "data: {}\n\n"
+
+  private func run(_ attempts: [Attempt], delays: [Duration] = [.milliseconds(1), .milliseconds(1)]) async
+    -> (events: Int, requests: Int, error: CloudProviderError?) {
+    let transport = Attempts(attempts)
+    var events = 0
+    do {
+      for try await _ in CloudToolLoop.streamPost(URL(string: "https://api.anthropic.com/v1/messages")!, headers: [:], body: ["b": 1, "a": 2],
+        provider: .anthropic, transport: transport, retryDelays: delays) { events += 1 }
+      XCTAssertTrue(transport.requests.allSatisfy { $0.timeoutInterval == 300 && $0.httpBody == Data(#"{"a":2,"b":1}"#.utf8) })
+      return (events, transport.requests.count, nil)
+    } catch { return (events, transport.requests.count, error as? CloudProviderError) }
+  }
+
+  func testABriefFailureIsTriedAgain() async {
+    for failure in [Attempt.http(408), .http(429), .http(500), .http(529), .http(503, retryAfter: 0.01), .http(409, shouldRetry: true),
+                    .fails(.networkConnectionLost)] {
+      let result = await run([failure, .http(200, body: Self.event)])
+      XCTAssertEqual(result.events, 1, "\(failure)")
+      XCTAssertEqual(result.requests, 2, "\(failure)")
+      XCTAssertNil(result.error, "\(failure)")
+    }
+    let twice = await run([.http(529), .http(529), .http(200, body: Self.event)])
+    XCTAssertEqual(twice.requests, 3)
+    let thrice = await run([.http(529), .http(529), .http(529), .http(200)])
+    XCTAssertEqual(thrice.requests, 3, "Two more tries at most")
+    XCTAssertEqual(thrice.error, .requestFailed(statusCode: 529, message: nil))
+  }
+
+  func testOtherFailuresAreNotTriedAgain() async {
+    let credit = #"{"error":{"type":"rate_limit_error","message":"m","details":{"error_code":"enforced_spend_limit_reached"}}}"#
+    let cases: [(Attempt, CloudProviderError)] = [
+      (.http(400), .requestFailed(statusCode: 400, message: nil)), (.http(401), .authenticationFailed(.anthropic)),
+      (.http(429, body: credit), .outOfCredit(.anthropic)), (.http(429, retryAfter: 60), .rateLimited(.anthropic)),
+      (.http(500, shouldRetry: false), .requestFailed(statusCode: 500, message: nil)),
+      (.fails(.timedOut), .timedOut), (.fails(.notConnectedToInternet), .offline),
+      // A reply that has begun is never started again.
+      (.fails(.networkConnectionLost, after: Self.event), .offline),
+    ]
+    for (failure, expected) in cases {
+      let result = await run([failure, .http(200, body: Self.event)])
+      XCTAssertEqual(result.requests, 1, "\(failure)")
+      XCTAssertEqual(result.error, expected, "\(failure)")
+    }
+  }
+
+  func testStoppingDuringTheWaitEndsAtOnce() async {
+    let transport = Attempts([.http(529), .http(200)])
+    let started = ContinuousClock.now
+    let task = Task {
+      for try await _ in CloudToolLoop.streamPost(URL(string: "https://api.anthropic.com/v1/messages")!, headers: [:], body: [:],
+        provider: .anthropic, transport: transport, retryDelays: [.seconds(60)]) {}
+    }
+    while transport.requests.isEmpty { await Task.yield() }
+    task.cancel()
+    _ = await task.result
+    XCTAssertLessThan(ContinuousClock.now - started, .seconds(10))
+    XCTAssertEqual(transport.requests.count, 1)
+  }
+
+  func testAnErrorsOwnCodeComesBeforeItsStatus() {
+    let cases: [(CloudProviderID, Int, String, CloudProviderError)] = [
+      (.openAI, 429, #"{"error":{"message":"m","type":"insufficient_quota","code":"insufficient_quota"}}"#, .outOfCredit(.openAI)),
+      (.openAI, 429, #"{"error":{"message":"m","code":"project_spend_limit_exceeded"}}"#, .outOfCredit(.openAI)),
+      (.openAI, 429, #"{"error":{"message":"m","code":"rate_limit_exceeded"}}"#, .rateLimited(.openAI)),
+      (.anthropic, 402, #"{"error":{"type":"billing_error","message":"m"}}"#, .outOfCredit(.anthropic)),
+      (.anthropic, 402, "", .outOfCredit(.anthropic)),
+      (.anthropic, 429, #"{"error":{"type":"rate_limit_error","message":"m"}}"#, .rateLimited(.anthropic)),
+      (.anthropic, 401, #"{"error":{"type":"authentication_error","message":"m"}}"#, .authenticationFailed(.anthropic)),
+      (.gemini, 400, #"{"error":{"code":400,"message":"m","details":[{"reason":"API_KEY_INVALID"}]}}"#, .authenticationFailed(.gemini)),
+      (.gemini, 400, #"{"error":{"code":400,"message":"Bad field"}}"#, .requestFailed(statusCode: 400, message: "Bad field")),
+      (.openAI, 403, #"{"error":{"message":"Country not supported","code":"unsupported_country_region_territory"}}"#,
+       .providerMessage("Country not supported")),
+      (.openAI, 403, "<html>", .authenticationFailed(.openAI)),
+    ]
+    for (provider, status, body, expected) in cases {
+      XCTAssertEqual(cloudHTTPError(provider: provider, statusCode: status, data: Data(body.utf8)), expected, "\(status) \(body)")
+    }
+    XCTAssertEqual(normalizedCloudError(URLError(.timedOut)) as? CloudProviderError, .timedOut)
+    XCTAssertEqual(normalizedCloudError(URLError(.networkConnectionLost)) as? CloudProviderError, .offline)
   }
 }

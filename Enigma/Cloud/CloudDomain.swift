@@ -140,6 +140,10 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
   case missingAPIKey(CloudProviderID)
   case unsupportedModel(CloudProviderID, modelID: String)
   case offline
+  /// The provider was reached but said nothing for too long.
+  case timedOut
+  /// The account has no credit left, or reached a spending limit: waiting or retrying won't help.
+  case outOfCredit(CloudProviderID)
   case authenticationFailed(CloudProviderID)
   case rateLimited(CloudProviderID)
   /// A daily usage limit (F34): unlike `rateLimited`, waiting a minute won't help.
@@ -159,6 +163,10 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
       "\(modelID) cannot be used for text chat with \(provider.displayName) in Enigma. Choose a compatible model in Settings → Cloud."
     case .offline:
       "The cloud provider could not be reached. Check your internet connection."
+    case .timedOut:
+      "The provider took too long to answer. Try again."
+    case .outOfCredit(let provider):
+      "Your \(provider.displayName) account is out of credit or has reached its spending limit. Check its billing page, then try again."
     case .authenticationFailed(let provider):
       "\(provider.displayName) rejected the API key. Check it in Settings → Cloud."
     case .rateLimited(.free):
@@ -201,7 +209,8 @@ extension CloudCredentialStore {
 }
 
 enum CloudNetworkEvent: Sendable, Equatable {
-  case response(statusCode: Int)
+  /// `retryAfter` and `shouldRetry` are what the provider's headers say about trying again.
+  case response(statusCode: Int, retryAfter: TimeInterval? = nil, shouldRetry: Bool? = nil)
   case data(Data)
 }
 
@@ -224,8 +233,10 @@ func normalizedCloudError(_ error: Error) -> Error {
   case .cancelled:
     return CancellationError()
   case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
-       .cannotFindHost, .dnsLookupFailed, .timedOut:
+       .cannotFindHost, .dnsLookupFailed:
     return CloudProviderError.offline
+  case .timedOut:
+    return CloudProviderError.timedOut
   default:
     return error
   }
@@ -237,9 +248,16 @@ func cloudHTTPError(
   data: Data,
   now: Date = Date()
 ) -> CloudProviderError {
+  // One status covers several causes, so the error's own code comes first.
+  let codes = providerErrorCodes(in: data)
+  if statusCode == 402 || codes.contains(where: isOutOfCredit) { return .outOfCredit(provider) }
+  if statusCode == 400, codes.contains("API_KEY_INVALID") { return .authenticationFailed(provider) }
   switch statusCode {
-  case 401, 403:
+  case 401:
     return .authenticationFailed(provider)
+  case 403:
+    // A blocked country, model or project: the key itself may be fine.
+    return providerErrorMessage(in: data).map { .providerMessage($0) } ?? .authenticationFailed(provider)
   case 429:
     return dailyQuotaReset(in: data, now: now).map { .quotaExhausted(provider, resetsAt: $0) } ?? .rateLimited(provider)
   default:
@@ -261,6 +279,22 @@ private func dailyQuotaReset(in data: Data, now: Date) -> Date? {
   var calendar = Calendar(identifier: .gregorian)
   calendar.timeZone = pacific
   return calendar.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)
+}
+
+private func isOutOfCredit(_ code: String) -> Bool {
+  ["billing_error", "insufficient_quota", "credit_balance_exhausted", "organization_usage_limit_exceeded",
+   "enforced_spend_limit_reached"].contains(code) || code.hasSuffix("_spend_limit_exceeded")
+}
+
+/// Every code an error body names: OpenAI's `code` and `type`, Anthropic's `type` and
+/// `details.error_code`, and the `reason`s in Google's list of details.
+private func providerErrorCodes(in data: Data) -> Set<String> {
+  guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let error = object["error"] as? [String: Any] else { return [] }
+  let details = error["details"]
+  let codes = [error["code"], error["type"], (details as? [String: Any])?["error_code"]]
+    + (details as? [[String: Any]] ?? []).map { $0["reason"] }
+  return Set(codes.compactMap { $0 as? String })
 }
 
 private func providerErrorMessage(in data: Data) -> String? {
