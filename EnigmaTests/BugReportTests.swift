@@ -32,6 +32,23 @@ final class BugReportTests: XCTestCase {
                    URL(string: "https://formspree.io/f/mjyyanzn"))
   }
 
+  func testTheFormSaysWhatIsInTheReport() {
+    var report = BugReport()
+    let always = "Goes to Enigma's developer: your words, and which Mac, version and models you use. "
+    let anonymous = " It's anonymous unless you add your email."
+    XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs and this chat are off." + anonymous)
+    report.includesLogs = true
+    XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs are in it. This chat is off." + anonymous)
+    report.includesConversation = true
+    XCTAssertEqual(BugReportView.place(report, hasChat: true), always + "Logs and the chat are in it." + anonymous)
+    XCTAssertEqual(BugReportView.place(report, hasChat: false), always + "Logs are in it. This chat is off." + anonymous, "No chat to send")
+    XCTAssertFalse(BugReportView.place(report, hasChat: true, byEmail: true).contains("anonymous"), "An email shows who sent it")
+    XCTAssertTrue(BugReportView.place(report, hasChat: true, byEmail: true).contains("your email address"))
+    report.contactEmail = "sam@example.com"
+    XCTAssertEqual(BugReportView.place(report, hasChat: false), "Goes to Enigma's developer: your words, your email address, "
+      + "and which Mac, version and models you use. Logs are in it. This chat is off.")
+  }
+
   func testReplyToOnlyForAnAddress() {
     var report = BugReport()
     XCTAssertNil(report.replyTo)

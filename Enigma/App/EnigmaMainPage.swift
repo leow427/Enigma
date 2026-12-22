@@ -44,7 +44,8 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
   @ViewBuilder let topBar: () -> TopBar
   let header: (MainPageLayout.Header) -> Header
   @ViewBuilder let conversation: () -> Conversation
-  @ViewBuilder let accessories: () -> Accessories
+  /// Given whether the empty page has no room for its header.
+  @ViewBuilder let accessories: (Bool) -> Accessories
   /// Given whether the composer is docked at the bottom.
   let composer: (Bool) -> Composer
   /// Given how many example lines fit.
@@ -58,7 +59,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
 
   init(isEmpty: Bool, showsTopBar: Bool, availableExamples: Int, @ViewBuilder topBar: @escaping () -> TopBar,
        header: @escaping (MainPageLayout.Header) -> Header, @ViewBuilder conversation: @escaping () -> Conversation,
-       @ViewBuilder accessories: @escaping () -> Accessories, composer: @escaping (Bool) -> Composer,
+       @ViewBuilder accessories: @escaping (Bool) -> Accessories, composer: @escaping (Bool) -> Composer,
        examples: @escaping (Int) -> Examples) {
     self.isEmpty = isEmpty
     self.showsTopBar = showsTopBar
@@ -90,7 +91,7 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -30)))
         }
         VStack(spacing: MainPageLayout.accessoriesSpacing) {
-          accessoriesArea(limit: layout.accessoriesLimit)
+          accessoriesArea(limit: layout.accessoriesLimit, hidesHeader: !docked && layout.header == .hidden)
           composer(docked)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
@@ -118,9 +119,9 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
 
   /// Notices, attachments, and cards over the composer. They scroll once
   /// they'd push the composer out of a small window.
-  private func accessoriesArea(limit: CGFloat) -> some View {
+  private func accessoriesArea(limit: CGFloat, hidesHeader: Bool) -> some View {
     ScrollView {
-      accessories()
+      accessories(hidesHeader)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoriesHeight = $0 }
     }
@@ -140,44 +141,82 @@ struct EnigmaMainColumn<TopBar: View, Header: View, Conversation: View, Accessor
 
 /// The empty page above the composer: the character's 92 pt slot, the
 /// greeting, what the route is missing or waiting for, and the routing mode.
-struct EnigmaMainPageHeader: View {
+/// With nothing to answer yet the greeting moves up, and the character stands on a card that asks where to think.
+struct EnigmaMainPageHeader<Offers: View>: View {
   let style: MainPageLayout.Header
   let greeting: String
   let status: ChatRouteStatus?
   let performStatusAction: (ChatRouteStatus.Action) -> Void
   @Binding var mode: ChatMode
   let isStatusActionEnabled: Bool
+  /// Asks where to think, when neither this Mac nor a provider can answer.
+  var setup: EnigmaSetupCard?
+  /// What the page offers once, such as the tour.
+  @ViewBuilder var offers: Offers
+  @State private var greetingHeight: CGFloat = 28
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  /// Where the slot sits over the setup card's top edge, so the character's feet are on it.
+  private static var standing: CGFloat { 6 }
+  private static var setupGap: CGFloat { 12 }
+
   var body: some View {
+    // The greeting's own height, where it isn't in `info`. Both ways the header is as tall as `MainPageLayout` says.
+    let isAbove = setup != nil && style == .full
     VStack(spacing: 0) {
+      if isAbove {
+        greetingText
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { greetingHeight = $0 }
+          .padding(.top, MainPageLayout.slotBlock - MainWindowCharacter.mainSlotSize + Self.standing)
+      }
       if style == .full {
         Color.clear
           .enigmaCharacterSlot(id: MainWindowCharacter.mainSlot, size: MainWindowCharacter.mainSlotSize)
           .padding(.top, MainPageLayout.slotTopPadding)
-          .padding(.bottom, MainPageLayout.slotBlock - MainWindowCharacter.mainSlotSize)
+          .padding(.bottom, isAbove ? -Self.standing : MainPageLayout.slotBlock - MainWindowCharacter.mainSlotSize)
       } else {
         Color.clear.frame(height: MainPageLayout.compactTopPadding)
       }
       info
         .background {
-          GeometryReader { proxy in Color.clear.preference(key: MainPageInfoHeight.self, value: proxy.size.height) }
+          GeometryReader { proxy in
+            Color.clear.preference(key: MainPageInfoHeight.self, value: proxy.size.height + (isAbove ? greetingHeight : 0))
+          }
         }
       Color.clear.frame(height: MainPageLayout.headerGap)
     }
     .padding(.horizontal, 24)
   }
 
-  private var info: some View {
+  private var greetingText: some View {
+    Text(greeting)
+      .font(EnigmaTypography.ui(23, weight: .semibold))
+      .tracking(-0.35)
+      .foregroundStyle(palette.textPrimary.color)
+      .multilineTextAlignment(.center)
+      .lineLimit(2)
+      .accessibilityAddTraits(.isHeader)
+  }
+
+  @ViewBuilder private var info: some View {
+    VStack(spacing: 14) {
+      if let setup {
+        VStack(spacing: Self.setupGap) {
+          if style != .full { greetingText }
+          setup
+        }
+      } else {
+        route
+      }
+      offers
+    }
+    .frame(maxWidth: MainPageLayout.columnMaximumWidth)
+  }
+
+  private var route: some View {
     VStack(spacing: 8) {
-      Text(greeting)
-        .font(EnigmaTypography.ui(23, weight: .semibold))
-        .tracking(-0.35)
-        .foregroundStyle(palette.textPrimary.color)
-        .multilineTextAlignment(.center)
-        .lineLimit(2)
-        .accessibilityAddTraits(.isHeader)
+      greetingText
       if let status {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
           EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
@@ -199,7 +238,58 @@ struct EnigmaMainPageHeader: View {
         .padding(.top, 4)
     }
     .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: status == nil)
-    .frame(maxWidth: MainPageLayout.columnMaximumWidth)
+  }
+}
+
+/// The empty page's question while nothing can answer: a model on this Mac, or a provider. Neither weighs more.
+struct EnigmaSetupCard: View {
+  /// What the recommended model downloads, when one fits this Mac.
+  let download: Int64?
+  let isEnabled: Bool
+  let chooseModel: () -> Void
+  let signIn: () -> Void
+  @Environment(\.enigmaPalette) private var palette
+
+  static func local(download: Int64?) -> String {
+    "Your questions stay here. Works offline."
+      + (download.map { " One download, \(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file))." } ?? "")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Where should I think?")
+        .font(EnigmaTypography.reply(size: 16.5, weight: .medium))
+        .foregroundStyle(palette.textPrimary.color)
+        .accessibilityAddTraits(.isHeader)
+        .enigmaTestMarker("Asks Where should I think?")
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .top, spacing: 20) { choices.frame(minWidth: 230, idealWidth: 230, maxWidth: .infinity, alignment: .topLeading) }
+        VStack(alignment: .leading, spacing: 14) { choices }
+      }
+    }
+    .enigmaCard()
+    .accessibilityElement(children: .contain)
+    .disabled(!isEnabled)
+  }
+
+  @ViewBuilder private var choices: some View {
+    choice(staysHere: true, "On this Mac", Self.local(download: download), "Choose a model…", chooseModel)
+    choice(staysHere: false, "With a provider", "Your questions go to them. Use a plan you have, or a free one.", "Sign in…", signIn)
+  }
+
+  private func choice(staysHere: Bool, _ title: String, _ text: String, _ button: String,
+                      _ action: @escaping () -> Void) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      EnigmaPlaceLine(staysHere: staysHere, text: title)
+      Text(text)
+        .font(EnigmaTypography.ui(12.5))
+        .foregroundStyle(palette.textSecondary.color)
+        .fixedSize(horizontal: false, vertical: true)
+      Button(button, action: action)
+        .enigmaAnswerStyle()
+        .padding(.top, 4)
+        .enigmaTestMarker(button)
+    }
   }
 }
 
@@ -211,8 +301,8 @@ struct EnigmaRouteStatusLine: View {
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Spacer(minLength: 0)
-      EnigmaStatusLine(status.lineStatus, status.text, tintsGlyphOnly: true)
+      EnigmaChatNote(status.text, mark: status.kind == .problem ? .problem : status.kind == .limit ? .attention : .info,
+                     isLive: status.kind == .modelWork)
         .lineLimit(status.lineLimit)
         .help(status.isExplanation ? status.text : "")
         .enigmaTestMarker("Route status \(status.text)")

@@ -113,26 +113,32 @@ struct MessagesSendApprovalCard: View {
   }
 }
 
-/// Why /messages couldn't run, with the settings pane that fixes it.
+/// Why /messages couldn't run, or the macOS permission it needs.
 struct MessagesIssueCard: View {
   let issue: MessagesIssue
   let openSettings: (MessagesPrivacyPane) -> Void
   let dismiss: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      EnigmaStatusLine(issue.pane == nil ? .problem : .attention, issue.message)
-      HStack(spacing: 8) {
-        if let pane = issue.pane {
-          Button(pane.settingsButtonTitle) { openSettings(pane) }
-            .enigmaButtonStyle(.compactPrimary)
-            .enigmaTestMarker(pane.settingsButtonTitle)
-        }
-        Button("Dismiss", action: dismiss)
-          .enigmaButtonStyle(.secondary)
-          .enigmaTestMarker("Dismiss")
+    if let pane = issue.pane {
+      EnigmaPlainCard(title: pane.question, place: MacPermission.placeLine, note: pane.explanation) {
+        Button(pane.settingsButtonTitle) { openSettings(pane) }
+          .enigmaButtonStyle(.compactPrimary)
+          .enigmaTestMarker(pane.settingsButtonTitle)
+        dismissButton
       }
+    } else {
+      VStack(alignment: .leading, spacing: 8) {
+        EnigmaStatusLine(.problem, issue.message)
+        dismissButton
+      }
+      .enigmaCard(padding: 12)
     }
-    .enigmaCard(padding: 12)
+  }
+
+  private var dismissButton: some View {
+    Button("Dismiss", action: dismiss)
+      .enigmaButtonStyle(.secondary)
+      .enigmaTestMarker("Dismiss")
   }
 }

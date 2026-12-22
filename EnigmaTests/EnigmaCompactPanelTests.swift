@@ -630,11 +630,10 @@ final class EnigmaCompactPanelTests: XCTestCase {
     XCTAssertEqual(store.load().map(\.id), kept)
   }
 
-  /// An empty window chat shows a problem on the main page, under its
-  /// greeting, not as a second line over the composer: only the panel,
-  /// which has no page, shows it there.
+  /// An empty window chat shows a problem once, on its card, not on the page or in a line over the
+  /// composer as well.
   @MainActor
-  func testAnEmptyWindowChatShowsItsProblemOnlyOnThePage() async throws {
+  func testAnEmptyWindowChatShowsItsProblemOnlyOnItsCard() async throws {
     let fixture = try await Fixture(test: self)
     let host = try await CompactPanelHost(fixture, test: self, visible: Self.testScreen)
     let editor = try XCTUnwrap(composerEditor(in: host.view))
@@ -643,10 +642,11 @@ final class EnigmaCompactPanelTests: XCTestCase {
     fixture.engine.withholdsModel = true
     try host.pressReturn()
     let message = LocalInferenceError.noModelInstalled.localizedDescription
-    try await waitForUI("the problem on the page", in: host.view) {
-      fixture.chat.activeRequest == nil && host.shows("Page status \(message)")
+    try await waitForUI("the problem on its card", in: host.view) {
+      fixture.chat.activeRequest == nil && host.shows("Failure Choose a model to chat on this Mac.")
     }
     XCTAssertTrue(fixture.chat.messages.isEmpty)
+    XCTAssertFalse(host.shows("Page status \(message)"), "The page doesn't say it again")
     XCTAssertFalse(host.shows("Route status \(message)"), "No second line over the composer")
   }
 
@@ -1037,8 +1037,7 @@ final class EnigmaCompactPanelTests: XCTestCase {
     XCTAssertEqual(fixture.screen.draft, "Explain this passage", "It waits in the composer to send again")
     XCTAssertEqual(fixture.chat.attachedContexts.count, 1, "The selection stays attached")
     XCTAssertEqual(fixture.chat.isTemporaryChat, keepsPrivate)
-    // The chat is empty, so the main page shows it under its greeting.
-    let problem = "Page status " + LocalInferenceError.noModelInstalled.localizedDescription
+    let problem = "Failure Choose a model to chat on this Mac."
     try await waitForUI("the problem in the window", in: host.view) { host.shows(problem) }
     fixture.chat.applicationBecameInactive()
     await fixture.chat.sessionWriter.waitForPendingWrites()

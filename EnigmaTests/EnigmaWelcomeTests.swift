@@ -272,7 +272,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     let fixture = try await Fixture(test: self)
     for (appearance, palette) in [(EnigmaAppearance.paper, EnigmaPalette.paper), (.ink, .ink)] {
       let image = try EnigmaSnapshot.render(
-        LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat).enigmaTheme(appearance),
+        LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat, useThisMac: {}).enigmaTheme(appearance),
         size: CGSize(width: 560, height: 650))
       try assertPixel(image, at: CGPoint(x: 8, y: 325), is: palette.background, "\(appearance) sheet")
     }
@@ -777,7 +777,7 @@ extension EnigmaWelcomeTests {
   func testReturnInTheModelSheetNeverStartsADownload() async throws {
     let engine = RecordingModelEngine()
     let fixture = try await Fixture(test: self, engine: engine)
-    let view = NSHostingView(rootView: LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat)
+    let view = NSHostingView(rootView: LocalModelOnboardingView(advisor: fixture.advisor, chat: fixture.chat, useThisMac: {})
       .enigmaTheme(.paper))
     let window = KeyableTestWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 650), styleMask: [.borderless],
                                    backing: .buffered, defer: false)

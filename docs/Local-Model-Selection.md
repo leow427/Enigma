@@ -94,7 +94,9 @@ One download contains three parts: the pinned llama.cpp runtime (about 12 MB),
 which comes first because it has to start on this Mac, the model weights, and
 the matching image projector. Progress counts all three together, says
 **verifying…** while a part's size and checksum are checked, and ends with
-**verifying and installing package…**. **Cancel** works throughout. A failed or
+**verifying and installing…** (**verifying and installing package…** in Settings). The
+model sheet then says the model is ready, and **Use it** (Return) closes the sheet and
+switches Cloud to Local. **Cancel** works throughout. A failed or
 cancelled install leaves your previous model and selection untouched.
 
 A dropped connection doesn't restart the package. Each part resumes from the

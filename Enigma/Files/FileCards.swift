@@ -3,8 +3,8 @@ import SwiftUI
 // File mode cards: the attached files over the composer, the line that offers
 // Review and Undo after a task changes files, and the review sheet.
 
-/// Attached files and folders: each with its access and a remove button,
-/// what will happen to them, and any notice.
+/// Attached files and folders, one row each: what may be done with them, where they go, and a remove
+/// button. Under them, why they are read only and any notice.
 struct FileAttachmentCard: View {
   @ObservedObject var files: FileModeCoordinator
   let access: FileAccessLevel
@@ -28,10 +28,14 @@ struct FileAttachmentCard: View {
               .font(EnigmaTypography.ui(12.5, weight: .medium))
               .foregroundStyle(palette.textPrimary.color)
               .lineLimit(1)
-            Text(access.rawValue.lowercased())
-              .font(EnigmaTypography.mono(11))
+            Text("\(access.rawValue.lowercased()) ·")
+              .font(EnigmaTypography.ui(12))
               .foregroundStyle(palette.textSecondary.color)
+              .fixedSize()
+            // Without Codex a cloud model gets nothing from them.
+            EnigmaSmallPlace(staysHere: !goesToCodex, text: goesToCodex ? "goes to Codex when you send" : "stays on this Mac")
               .lineLimit(1)
+              .layoutPriority(1)
             Spacer(minLength: 4)
             Button { files.remove(id: attachment.id) } label: {
               Image(systemName: "xmark").font(EnigmaTypography.smallIconButtonSymbol)
@@ -42,7 +46,8 @@ struct FileAttachmentCard: View {
             .enigmaTestMarker("Remove \(attachment.name)")
           }
           .accessibilityElement(children: .contain)
-          .accessibilityLabel("\(attachment.name) — \(access.rawValue)")
+          .accessibilityLabel(attachment.name)
+          .frame(minHeight: 28)
         }
         if access == .readOnly {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -62,9 +67,6 @@ struct FileAttachmentCard: View {
                 .enigmaTestMarker("Use Codex")
             }
           }
-        } else {
-          note(isCloud ? "Relevant file contents may be sent to Codex when you send a request."
-               : "Notes and text files can be edited locally. Protected edits use Codex when available, with your permission.")
         }
       }
       if let notice = files.notice { note(notice) }
@@ -84,6 +86,8 @@ struct FileAttachmentCard: View {
     .enigmaCard(padding: 10)
   }
 
+  private var goesToCodex: Bool { isCloud && access == .readWrite }
+
   private func note(_ text: String) -> some View {
     Text(text)
       .font(EnigmaTypography.ui(12))
@@ -92,7 +96,7 @@ struct FileAttachmentCard: View {
   }
 }
 
-/// After a task changes files: how many, with Review and Undo, and earlier
+/// After a task changes files: how many and where, with Undo and Review, and earlier
 /// change sets in a menu.
 struct FileChangeSummary: View {
   @ObservedObject var files: FileModeCoordinator
@@ -102,16 +106,21 @@ struct FileChangeSummary: View {
   var body: some View {
     if let latest = files.visibleChanges.first {
       HStack(alignment: .center, spacing: 6) {
-        Text("\(latest.countText) changed")
-          .font(EnigmaTypography.mono(11.5))
-          .foregroundStyle(palette.textSecondary.color)
-        Button("Review") { Task { await files.review(latest) } }
-          .enigmaButtonStyle(.text)
-          .enigmaTestMarker("Review file changes")
+        // With one file attached, that file is what changed.
+        let attached = latest.selection.attachments
+        let isOneFile = attached.count == 1 && !attached[0].isDirectory
+        (Text("\(isOneFile ? attached[0].name : latest.countText) changed").fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
+          + Text(isOneFile ? "" : " in \(latest.selection.displayName)").foregroundStyle(palette.textSecondary.color))
+          .font(EnigmaTypography.ui(13))
+          .lineLimit(1)
+          .truncationMode(.middle)
         Button("Undo") { Task { await files.undo(latest) } }
           .enigmaButtonStyle(.text)
           .disabled(isBusy || files.isWorking)
           .enigmaTestMarker("Undo file changes")
+        Button("Review") { Task { await files.review(latest) } }
+          .enigmaButtonStyle(.text)
+          .enigmaTestMarker("Review file changes")
         if files.visibleChanges.count > 1 {
           EnigmaMenu("Earlier changes", sections: [EnigmaMenuSection(items: files.visibleChanges.dropFirst().map { change in
             EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {

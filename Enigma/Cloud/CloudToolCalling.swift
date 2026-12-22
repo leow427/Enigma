@@ -29,11 +29,11 @@ enum CloudToolLoop {
     let reason: Reason
 
     /// The error of a reply with no text.
-    var message: String {
+    var error: CloudProviderError {
       switch reason {
-      case .length: "\(provider.displayName) reached its reply limit before answering."
-      case .refused: "\(provider.displayName) declined to answer this."
-      case .other(let reason): "\(provider.displayName) stopped before answering: \(reason)."
+      case .length: .replyLimit(provider)
+      case .refused: .providerMessage("\(provider.displayName) declined to answer this.")
+      case .other(let reason): .providerMessage("\(provider.displayName) stopped before answering: \(reason).")
       }
     }
   }
@@ -41,7 +41,7 @@ enum CloudToolLoop {
   /// Ends a reply with its last turn: cut-off text stays, with a notice saying so.
   private static func end(_ turn: Turn, showedText: Bool, emit: (ChatEvent) -> Void) throws {
     if let early = turn.earlyEnd {
-      guard showedText else { throw CloudProviderError.providerMessage(early.message) }
+      guard showedText else { throw early.error }
       emit(.activity(early.reason == .length ? .lengthLimit : .cutOff("\(early.provider.displayName) stopped this reply.")))
     }
     emit(.completed)
@@ -85,11 +85,14 @@ enum CloudToolLoop {
       // The last step answers with what the tools found, rather than losing it to the limit.
       if index == maximumSteps - 1 { offersTools = false }
       let text = StepText(afterEarlierText: emittedText)
-      let turn = try await withoutActuallyEscaping(emit) { emit in
-        try await step(index == 0, offersTools) { delta in
-          if let shown = text.append(delta) { emit(.token(shown)) }
+      let turn: Turn
+      do {
+        turn = try await withoutActuallyEscaping(emit) { emit in
+          try await step(index == 0, offersTools) { delta in
+            if let shown = text.append(delta) { emit(.token(shown)) }
+          }
         }
-      }
+      } catch { throw index > 0 ? laterCloudError(error) : error }
       emittedText = emittedText || text.started
       try Task.checkCancellation()
       // Calls of a turn that was cut off may be cut off too, even when they look whole.
@@ -191,9 +194,9 @@ enum CloudToolLoop {
           var request = request
           request.httpBody = try encoded.get()
           for attempt in 0... {
-            var hasStarted = false
+            var hasStarted = false, hasResponse = false
             do {
-              try await post(request, provider: provider, transport: transport) {
+              try await post(request, provider: provider, transport: transport, onResponse: { hasResponse = true }) {
                 hasStarted = true
                 continuation.yield($0)
               }
@@ -201,7 +204,8 @@ enum CloudToolLoop {
             } catch {
               guard !hasStarted, attempt < retryDelays.count,
                     let wait = retryWait(after: error, usually: retryDelays[attempt]) else {
-                throw (error as? HTTPFailure)?.error ?? error
+                let error = (error as? HTTPFailure)?.error ?? error
+                throw attempt > 0 || hasResponse ? laterCloudError(error) : error
               }
               try await Task.sleep(for: wait)
             }
@@ -223,7 +227,7 @@ enum CloudToolLoop {
 
   /// One attempt at a streaming request.
   private static func post(_ request: URLRequest, provider: CloudProviderID, transport: any CloudNetworkTransport,
-                           onEvent: (ServerSentEvent) -> Void) async throws {
+                           onResponse: () -> Void, onEvent: (ServerSentEvent) -> Void) async throws {
     var parser = ServerSentEventParser()
     var response: (status: Int, retryAfter: TimeInterval?, shouldRetry: Bool?)?
     var errorData = Data()
@@ -231,7 +235,9 @@ enum CloudToolLoop {
       // Keep draining after cancellation so the transport's stream terminates its producer.
       if Task.isCancelled { continue }
       switch event {
-      case .response(let status, let retryAfter, let shouldRetry): response = (status, retryAfter, shouldRetry)
+      case .response(let status, let retryAfter, let shouldRetry): 
+        response = (status, retryAfter, shouldRetry)
+        onResponse()
       case .data(let data):
         guard let response else { throw CloudProviderError.invalidResponse }
         if (200...299).contains(response.status) { parser.append(data).forEach(onEvent) }

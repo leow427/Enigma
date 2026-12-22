@@ -698,6 +698,24 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(unloaded, 1)
   }
 
+  /// Local vision takes over from the cloud, then fails before it writes anything.
+  func testAFailureAfterTheFallbackNamesThisMacAndClaimsNothingItCannotKnow() async throws {
+    for (error, stayed) in [(CloudProviderError.offline, true), (.connectionLost, false)] {
+      let failing = AsyncThrowingStream<String, Error> { $0.finish(throwing: LocalInferenceError.bridgeFailure("It broke.")) }
+      let fixture = try makeFixture(cloud: PipelineCloud(error: error), vision: PipelineVision(controlledStreams: [failing]), withVision: true)
+      await fixture.chat.refreshInstalledModel()
+      let model = CloudModel(id: "gpt-4o-mini", displayName: "Cloud", provider: .openAI).screenModel
+      fixture.chat.submitScreen("describe the chart", attachment: try attachment(), decision: .vision(model),
+                                selectedMode: .auto, cloudUploadAllowed: { true })
+      let deadline = Date().addingTimeInterval(3)
+      while fixture.chat.failure == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+      let failure = try XCTUnwrap(fixture.chat.failure)
+      XCTAssertEqual(failure.sentence, "\(fixture.visual.displayName) couldn't answer.")
+      XCTAssertTrue(failure.ranHere)
+      XCTAssertEqual(failure.place, stayed ? .nothingSent : nil, "\(error)")
+    }
+  }
+
   /// ChatGPT's and Claude's tools report a lost connection only as their own failure.
   func testACommandLineToolsFailureFallsBackOnlyWhileOffline() async throws {
     let errors: [any Error] = [CodexError.disconnected, CodexError.timedOut, ClaudeCodeError.exited(1, nil)]
