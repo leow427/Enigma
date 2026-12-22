@@ -63,6 +63,13 @@ final class ManualClock: Clock, @unchecked Sendable {
       try? await Task.sleep(for: .milliseconds(1))
     }
   }
+
+  /// Waits, the same way, until a task that just started sleeping has all of `duration` left.
+  func waitForSleep(of duration: Duration) async {
+    for _ in 0..<5_000 where !lock.withLock({ sleepers.contains { $0.deadline == current.advanced(by: duration) } }) {
+      try? await Task.sleep(for: .milliseconds(1))
+    }
+  }
 }
 
 /// A search HTTP client that answers from a table and records what it was asked.

@@ -10,6 +10,12 @@ enum OnDeviceSearchTiming {
   static let readLimit = 6
   /// Reading stops once this many pages pass the checks (spec 4).
   static let earlyStopPages = 5
+  /// Once this many pages pass, reading also stops when no other passes within `settleTime`, so
+  /// one slow site can't hold the whole window.
+  static let settledPages = 3
+  static let settleTime: Duration = .milliseconds(700)
+  /// How long Wikidata's facts may still take once the pages and Wikipedia are in.
+  static let factsGrace: Duration = .milliseconds(700)
   /// One page's extraction (spec 500 ms; 1 MB pages missed it in CP4's live check).
   static let extractionTimeout: Duration = .milliseconds(800)
   /// Candidates under this share of the top score are dropped (spec and `RankingTuning.cutoff` 0.15).
@@ -63,7 +69,7 @@ struct ExtraSearchSources: Sendable {
   let facts: WikidataFacts
   let news: GoogleNewsSearch
   let client: any SearchHTTPClient
-  /// Wikidata's lookup takes up to four requests.
+  /// Wikidata's lookup takes up to four requests, two for a Wikipedia title.
   var factsTimeout: Duration = .milliseconds(2_500)
   var newsTimeout: Duration = SearchSiteRunner.primaryTimeout
 }
@@ -245,10 +251,35 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let region = SearchRegion.current()
     var siteOutcomes: [String: String] = [:]
 
-    // Wikidata and Google News run beside the sites (D109, D110); Wikidata starts now when the
-    // rewrite named an entity, or after the sites from Wikipedia's article.
-    var factsTask: Task<WikidataEntityFacts?, Never>?
-    if let entity = plan.entity { factsTask = startFacts(entity: entity, wikipediaTitle: nil, languages: languages) }
+    let questionLemmas = PassageRanker.contentLemmas(request.query)
+
+    // Wikipedia, Wikidata and Google News run beside the sites and the reading, so pages never wait
+    // for them (D109, D110). Wikipedia gets the first query, and isn't asked for day or week
+    // questions. Wikidata starts now when the rewrite named an entity, or from Wikipedia's article.
+    let asksWikipedia = request.recency != .day && request.recency != .week
+    let wikipediaTask: Task<WikipediaOutcome, Never>? = asksWikipedia ? Task { [sites] in
+      await sites.lookUpWikipedia(plan.queries[0], preferredLanguages: languages)
+    } : nil
+    /// The article, when it isn't blocked and shares a content word with the question.
+    @Sendable func usable(_ outcome: WikipediaOutcome) -> WikipediaArticle? {
+      guard case .article(let article) = outcome, !quality.isBlocked(article.url),
+            Self.shares(article, questionLemmas) else { return nil }
+      return article
+    }
+    let factsTask: Task<WikidataEntityFacts?, Never>? = extras.flatMap { extras in
+      guard plan.entity != nil || wikipediaTask != nil else { return nil }
+      return Task { [clock] in
+        var title: String?
+        if plan.entity == nil {
+          guard let outcome = await wikipediaTask?.value, let article = usable(outcome), !Task.isCancelled else { return nil }
+          title = article.title
+        }
+        return await Self.withTimeout(extras.factsTimeout, clock: clock) { [title] in
+          await extras.facts.lookup(entity: plan.entity, wikipediaTitle: title, preferredLanguages: languages,
+                                    using: extras.client)
+        } ?? nil
+      }
+    }
     let newsTask: Task<[NewsHeadline]?, Never>? = extras.flatMap { extras in
       // Google never receives a location: a request with a city skips the headlines (D122).
       // A user who blocked Google News never has it asked (D125).
@@ -264,63 +295,41 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       }
     }
     defer {
+      wikipediaTask?.cancel()
       factsTask?.cancel()
       newsTask?.cancel()
     }
 
-    // 1–2. The sites, one run per query at once (the sites pace themselves). Wikipedia gets the
-    // first query, and isn't asked for day or week questions.
-    let runs = await withTaskGroup(of: (Int, SiteRunResult).self) { group in
+    // 1–2. The sites, one run per query at once (the sites pace themselves).
+    let runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { group in
       for (index, query) in plan.queries.enumerated() {
         group.addTask { [sites] in
-          (index, await sites.run(EngineQuery(text: query, region: region, recency: request.recency),
-                                  includeWikipedia: index == 0 && request.recency != .day && request.recency != .week,
-                                  preferredLanguages: languages))
+          (index, await sites.run(EngineQuery(text: query, region: region, recency: request.recency)))
         }
       }
-      var results: [Int: SiteRunResult] = [:]
+      var results: [Int: [SearchEngineID: EngineOutcome]] = [:]
       for await (index, run) in group { results[index] = run }
       return plan.queries.indices.compactMap { results[$0] }
     }
     try Task.checkCancellation()
-    let run = runs[0]
-    for (index, eachRun) in runs.enumerated() {
-      for (engine, outcome) in eachRun.outcomes {
+    for (index, run) in runs.enumerated() {
+      for (engine, outcome) in run {
         siteOutcomes[engine.rawValue + (index == 0 ? "" : "#\(index + 1)")] = Self.outcomeName(outcome)
       }
     }
-    switch run.wikipedia {
-    case .article: siteOutcomes["wikipedia"] = "results:1"
-    case WikipediaOutcome.none:
-      siteOutcomes["wikipedia"] = request.recency == .day || request.recency == .week ? "skipped" : "noResults"
-    case .failed: siteOutcomes["wikipedia"] = "failed"
-    }
     trace?.recordSites(siteOutcomes)
-    let foundLists = runs.map { eachRun in
-      eachRun.outcomes.values.flatMap { outcome -> [EngineResult] in
-        if case .results(let results) = outcome { return results }
-        return []
-      }
-    }
+    let foundLists = runs.map { $0.values.flatMap(Self.results) }
     let found = foundLists.flatMap { $0 }
-    var wikipedia: WikipediaArticle?
-    if case .article(let article) = run.wikipedia { wikipedia = article }
 
-    // 3–4. Ranking, and Wikipedia's lane when it shares a content word with the question.
+    // 3–4. Ranking.
     let merged = Self.fuse(foundLists.map { ResultRanking.merge($0, weights: RankingTuning.engineWeights, quality: quality) })
     let selection = ResultRanking.select(merged, quality: quality, cutoff: OnDeviceSearchTiming.rankingCutoff)
-    let questionLemmas = PassageRanker.contentLemmas(request.query)
-    if let article = wikipedia,
-       quality.isBlocked(article.url) || !Self.shares(article, questionLemmas) { wikipedia = nil }
-    if factsTask == nil, let article = wikipedia {
-      factsTask = startFacts(entity: nil, wikipediaTitle: article.title, languages: languages)
-    }
-    if found.isEmpty, wikipedia == nil, factsTask == nil, newsTask == nil { throw Self.failure(run) }
 
     // 5. Report.
     let toRead = selection.readQueue
-    await onActivity(.sourcesDiscovered(toRead.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)
-                                        + (wikipedia.map { [WebSearchSource(title: $0.title, url: $0.url)] } ?? [])))
+    if !toRead.isEmpty {
+      await onActivity(.sourcesDiscovered(toRead.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)))
+    }
     try Task.checkCancellation()
 
     // 6. Read within the window.
@@ -332,14 +341,36 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       guard case .passed(let page)? = outcomes[index] else { return nil }
       return Source(kind: .article, candidate: toRead[index], page: page)
     }
-    if let article = wikipedia, let page = Self.wikipediaPage(article, allowedLanguages: allowed) {
-      sources.append(Source(kind: .wikipedia, candidate: nil, page: page))
+
+    // Wikipedia's lane, when it shares a content word with the question.
+    var wikipedia: WikipediaArticle?
+    if let wikipediaTask {
+      let outcome = await Self.value(of: wikipediaTask)
+      switch outcome {
+      case .article: siteOutcomes["wikipedia"] = "results:1"
+      case .none: siteOutcomes["wikipedia"] = "noResults"
+      case .failed: siteOutcomes["wikipedia"] = "failed"
+      }
+      wikipedia = usable(outcome)
+    } else {
+      siteOutcomes["wikipedia"] = "skipped"
+    }
+    trace?.recordSites(siteOutcomes)
+    try Task.checkCancellation()
+    if found.isEmpty, wikipedia == nil, plan.entity == nil || factsTask == nil, newsTask == nil { throw Self.failure(runs) }
+    if let article = wikipedia {
+      await onActivity(.sourcesDiscovered([WebSearchSource(title: article.title, url: article.url)]))
+      if let page = Self.wikipediaPage(article, allowedLanguages: allowed) {
+        sources.append(Source(kind: .wikipedia, candidate: nil, page: page))
+      }
     }
 
     // Wikidata's facts when the entity shares a content word with the question; the headlines.
     var excerpts: [WebSearchResult] = []
     if let factsTask {
-      let facts = await Self.value(of: factsTask)
+      // With no page read, the facts matter more and get their whole time.
+      let facts = !sources.contains(where: { $0.kind == .article }) ? await Self.value(of: factsTask)
+        : await Self.withTimeout(OnDeviceSearchTiming.factsGrace, clock: clock) { await Self.value(of: factsTask) } ?? nil
       siteOutcomes["wikidata"] = facts.map { "results:\($0.facts.count)" } ?? "noResults"
       if let facts, !quality.isBlocked(facts.url),
          !PassageRanker.contentLemmas(facts.label).isDisjoint(with: questionLemmas) {
@@ -364,15 +395,11 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     if let assistant, request.isTypedQuestion {
       if let missing = await check(request.query, ordered: assembled.ordered, excerpts: excerpts, assistant: assistant) {
         let retryQuery = Self.siteQuery(plan.queries[0] + " " + missing)
-        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: request.recency),
-                                       includeWikipedia: false, preferredLanguages: languages)
+        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: request.recency))
         try Task.checkCancellation()
-        for (_, outcome) in retryRun.outcomes { siteOutcomes["retry"] = Self.outcomeName(outcome) }
+        for outcome in retryRun.values { siteOutcomes["retry"] = Self.outcomeName(outcome) }
         trace?.recordSites(siteOutcomes)
-        let retryFound = retryRun.outcomes.values.flatMap { outcome -> [EngineResult] in
-          if case .results(let results) = outcome { return results }
-          return []
-        }
+        let retryFound = retryRun.values.flatMap(Self.results)
         let seen = Set(merged.map { URLNormalizer.key($0.url) })
         let fresh = ResultRanking.select(ResultRanking.merge(retryFound, weights: RankingTuning.engineWeights,
                                                              quality: quality),
@@ -397,7 +424,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let ordered = assembled.ordered
 
     // Nothing left: when the sites themselves failed, say so rather than "no results" (D77).
-    guard !ordered.isEmpty || !excerpts.isEmpty else { throw found.isEmpty ? Self.failure(run) : WebSearchError.noResults }
+    guard !ordered.isEmpty || !excerpts.isEmpty else { throw found.isEmpty ? Self.failure(runs) : WebSearchError.noResults }
     if !excerpts.isEmpty { await onActivity(.sourcesDiscovered(excerpts.map(\.source))) }
 
     // 10. Results within the budget; Wikidata's facts and the headlines first.
@@ -438,7 +465,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let milliseconds = Self.milliseconds(since: started)
     switch reply {
     case .value(let output):
-      guard let parsed = SearchQueryRewrite.parse(output) else {
+      guard let parsed = SearchQueryRewrite.parse(output, question: siteText) else {
         trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "junk")
         return SearchQueryPlan(queries: [fallback], entity: nil, outcome: "junk")
       }
@@ -476,7 +503,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let milliseconds = Self.milliseconds(since: started)
     switch reply {
     case .value(let output):
-      switch SearchSufficiencyCheck.parse(output) {
+      switch SearchSufficiencyCheck.parse(output, question: question) {
       case .enough?:
         trace?.recordStep("check", milliseconds: milliseconds, outcome: "yes")
         return nil
@@ -493,16 +520,6 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     case .failed:
       trace?.recordStep("check", milliseconds: milliseconds, outcome: "failed")
       return nil
-    }
-  }
-
-  private func startFacts(entity: String?, wikipediaTitle: String?, languages: [String]) -> Task<WikidataEntityFacts?, Never>? {
-    guard let extras else { return nil }
-    return Task { [clock] in
-      await Self.withTimeout(extras.factsTimeout, clock: clock) {
-        await extras.facts.lookup(entity: entity, wikipediaTitle: wikipediaTitle, preferredLanguages: languages,
-                                  using: extras.client)
-      } ?? nil
     }
   }
 
@@ -565,6 +582,11 @@ struct OnDeviceSearchProvider: WebSearchProvider {
   /// The task's value; cancelling the search cancels the task too (D124).
   private static func value<T: Sendable>(of task: Task<T, Never>) async -> T {
     await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+  }
+
+  private static func results(_ outcome: EngineOutcome) -> [EngineResult] {
+    if case .results(let results) = outcome { return results }
+    return []
   }
 
   private static func outcomeName(_ outcome: EngineOutcome) -> String {
@@ -647,6 +669,17 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let url: URL
     let article: ExtractedArticle
     let passages: [Passage]
+    /// Prepared once per page, where pages are read side by side: scoring runs again on a retry.
+    let lemmas: [[String]]
+    let shingles: Set<UInt64>
+
+    init(url: URL, article: ExtractedArticle, passages: [Passage]) {
+      self.url = url
+      self.article = article
+      self.passages = passages
+      lemmas = PassageRanker.passageLemmas(passages, wordLimit: OnDeviceSearchTiming.maximumWordsScoredPerPage)
+      shingles = PageChecks.shingles(article.blocks.map(\.text).joined(separator: "\n"))
+    }
   }
 
   enum ReadOutcome: Sendable {
@@ -668,10 +701,13 @@ struct OnDeviceSearchProvider: WebSearchProvider {
   private enum ReadEvent: Sendable {
     case read(Int, ReadOutcome)
     case windowEnded
+    /// `settleTime` went by since this many pages had passed.
+    case settled(Int)
   }
 
   /// Keeps up to `readLimit` reads running, within `readingWindow`. A failure starts the next
-  /// candidate; `earlyStopPages` passes, the window's end or cancellation stops every read.
+  /// candidate; `earlyStopPages` passes, `settledPages` passes and then a quiet `settleTime`, the
+  /// window's end or cancellation stops every read.
   private func read(_ queue: [RankedCandidate], allowedLanguages: Set<String>,
                     window: Duration) async -> [Int: ReadOutcome] {
     guard !queue.isEmpty else { return [:] }
@@ -689,12 +725,19 @@ struct OnDeviceSearchProvider: WebSearchProvider {
         running += 1
       }
       while let event = await group.next() {
+        if case .settled(let count) = event, count < passed { continue }
         guard case .read(let index, let outcome) = event else { break }
         running -= 1
         outcomes[index] = outcome
         if case .passed = outcome {
           passed += 1
           if passed >= OnDeviceSearchTiming.earlyStopPages { break }
+          if passed >= OnDeviceSearchTiming.settledPages, running > 0 {
+            group.addTask { [clock, passed] in
+              try? await clock.sleep(for: OnDeviceSearchTiming.settleTime)
+              return .settled(passed)
+            }
+          }
         } else if next < queue.count, !Task.isCancelled {
           let start = next, candidate = queue[start]
           group.addTask { .read(start, await readPage(candidate, allowedLanguages: allowedLanguages)) }
@@ -728,6 +771,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     guard verdict == .keep else { return .rejected(verdict) }
     let passages = fetched.format == .html ? PassageRanker.passages(from: article.blocks)
       : PassageRanker.passages(fromPlainText: fetched.content)
+    guard !Task.isCancelled else { return .unread }
     return .passed(ReadPage(url: fetched.finalURL, article: article, passages: passages))
   }
 
@@ -740,9 +784,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
   }
 
   private func dropDuplicates(_ sources: [Source], quality: SourceQuality) -> [Source] {
-    let shingles = sources.map { source in
-      PageChecks.shingles(source.page?.article.blocks.map(\.text).joined(separator: "\n") ?? "")
-    }
+    let shingles = sources.map { $0.page?.shingles ?? [] }
     var dropped = Set<Int>()
     for first in sources.indices where !dropped.contains(first) {
       for second in sources.indices where second > first && !dropped.contains(second) {
@@ -772,8 +814,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
   private func order(_ sources: [Source], question: String, questionLemmas: Set<String>,
                      recency: SearchRecency?) -> [(source: Source, passages: [Passage])] {
     guard !sources.isEmpty else { return [] }
-    let scored = PassageRanker.scoreWithLemmas(sources.map { $0.page?.passages ?? [] }, question: question,
-                                               wordLimit: OnDeviceSearchTiming.maximumWordsScoredPerPage)
+    let scored = PassageRanker.scoreWithLemmas(sources.map { $0.page?.passages ?? [] },
+                                               lemmas: sources.map { $0.page?.lemmas ?? [] }, question: question)
     let bests = scored.pages.map { $0.map(\.score).max() ?? 0 }
     let overallBest = bests.max() ?? 0
     var kept = Array(sources.indices)
@@ -870,11 +912,12 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     return text.trimmingCharacters(in: .whitespaces)
   }
 
-  /// Rate limited if any site was; unavailable if every site failed; otherwise nothing found.
-  static func failure(_ run: SiteRunResult) -> WebSearchError {
-    let outcomes = Array(run.outcomes.values)
-    if outcomes.contains(.rateLimited) { return .rateLimited }
-    if outcomes.allSatisfy({ $0 == .failed || $0 == .blocked || $0 == .unrecognized }) { return .unavailable }
+  /// Rate limited if any site was, or asked for a challenge; unavailable if every site failed;
+  /// otherwise nothing found.
+  static func failure(_ runs: [[SearchEngineID: EngineOutcome]]) -> WebSearchError {
+    let outcomes = runs.flatMap(\.values)
+    if outcomes.contains(.rateLimited) || outcomes.contains(.blocked) { return .rateLimited }
+    if outcomes.allSatisfy({ $0 == .failed || $0 == .unrecognized }) { return .unavailable }
     return .noResults
   }
 

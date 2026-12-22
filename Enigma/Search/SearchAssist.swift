@@ -70,7 +70,7 @@ enum SearchQueryRewrite {
   }
 
   /// The model's queries and entity, or nil when the reply isn't in the format (junk).
-  static func parse(_ output: String) -> (queries: [String], entity: String?)? {
+  static func parse(_ output: String, question: String = "") -> (queries: [String], entity: String?)? {
     var queries: [String] = []
     var entity: String?
     var seen = Set<String>()
@@ -85,13 +85,13 @@ enum SearchQueryRewrite {
         .trimmingCharacters(in: .whitespaces)
       switch label {
       case "query":
-        guard let query = validQuery(value), seen.insert(query.lowercased()).inserted,
+        guard let query = validQuery(value, question: question), seen.insert(query.lowercased()).inserted,
               queries.count < SearchAssistTuning.maximumQueries else { continue }
         queries.append(query)
       case "entity":
         let name = value.trimmingCharacters(in: CharacterSet(charactersIn: ".")).trimmingCharacters(in: .whitespaces)
         if entity == nil, !name.isEmpty, name.lowercased() != "none", name.count <= 80,
-           name.split(whereSeparator: \.isWhitespace).count <= 8, !looksLikeURL(name) {
+           name.split(whereSeparator: \.isWhitespace).count <= 8, !looksLikeURL(name, question: question) {
           entity = name
         }
       default:
@@ -101,25 +101,29 @@ enum SearchQueryRewrite {
     return queries.isEmpty ? nil : (queries, entity)
   }
 
-  private static func validQuery(_ value: String) -> String? {
+  private static func validQuery(_ value: String, question: String) -> String? {
     let words = value.split(whereSeparator: \.isWhitespace)
     let query = words.joined(separator: " ")
     guard !words.isEmpty, words.count <= SearchAssistTuning.maximumQueryWords,
-          query.count <= SearchAssistTuning.maximumQueryCharacters, !looksLikeURL(query),
+          query.count <= SearchAssistTuning.maximumQueryCharacters, !looksLikeURL(query, question: question),
           query.rangeOfCharacter(from: .controlCharacters) == nil,
           query.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
     return query
   }
 
   /// A URL, a `www.` name or a word ending in a common top-level domain ("example.com"); not
-  /// version numbers or names such as "3.12" or "node.js" (D126).
-  static func looksLikeURL(_ text: String) -> Bool {
+  /// version numbers or names such as "3.12" or "node.js" (D126), nor a name the question itself
+  /// holds, such as "ASP.NET" or "booking.com".
+  static func looksLikeURL(_ text: String, question: String = "") -> Bool {
     let lowered = text.lowercased()
     if lowered.contains("://") { return true }
+    let names = Set(question.lowercased().split(whereSeparator: \.isWhitespace).map(bare))
     return lowered.split(whereSeparator: \.isWhitespace).contains { word in
-      word.hasPrefix("www.") || word.firstMatch(of: domainEnding) != nil
+      (word.hasPrefix("www.") || word.firstMatch(of: domainEnding) != nil) && !names.contains(bare(word))
     }
   }
+
+  private static func bare(_ word: Substring) -> String { word.trimmingCharacters(in: .punctuationCharacters) }
 
   nonisolated(unsafe) private static let domainEnding =
     /[a-z0-9-]\.(?:com|org|net|edu|gov|io|co|uk|de|fr|info|biz|ai|app|dev|me|tv|ly|us|ca|au)(?:\/|[.,;:!?)]*$)/
@@ -137,18 +141,28 @@ enum SearchQueryRewrite {
   static let dropped: Set<String> = [
     "what", "what's", "whats", "which", "who", "who's", "whom", "whose", "when", "when's", "where", "where's",
     "why", "how", "how's", "is", "are", "was", "were", "be", "been", "being", "am", "do", "does", "did",
-    "can", "could", "would", "should", "will", "shall", "may", "might", "must", "please", "pls", "kindly",
-    "tell", "me", "us", "i", "i'm", "im", "you", "your", "my", "we", "our", "a", "an", "the", "of", "to",
+    "can", "could", "would", "should", "will", "shall", "might", "must", "please", "pls", "kindly",
+    "tell", "me", "i", "i'm", "im", "you", "your", "my", "we", "our", "a", "an", "the", "of", "to",
     "about", "there", "it", "it's", "its", "that", "this", "these", "those", "any", "some", "know", "find",
     "out", "give", "show", "explain", "describe", "let", "hey", "hi", "thanks", "thank", "actually", "exactly",
     "really", "just", "so", "currently", "right", "anyone", "someone", "has", "have", "had", "and",
   ]
 
+  /// After these, "it" is IT, not a pronoun.
+  private static let beforeIT: Set<String> = ["the", "best", "top", "good", "leading", "largest", "biggest", "popular", "free",
+                                              "online", "junior", "senior", "average", "new"]
+
   /// A stop-word goes when lowercase, and when capitalized only as the first word, so names stay
-  /// ("Theresa May", "The Who"); "Will" or "May" before a capitalized word is a name ("Will
+  /// ("Theresa May", "The Who"); "Will" before a capitalized word is a name ("Will
   /// Smith"); "I" stays after a capitalized word ("World War I"); "how to" stays (D126).
   private static func keeps(_ words: [String], at index: Int) -> Bool {
     let word = words[index], lowered = word.lowercased()
+    let previous = index > 0 ? words[index - 1].lowercased() : "", next = index + 1 < words.count ? words[index + 1].lowercased() : ""
+    // "tell us", not "the us president"; "may I", not "may 2026".
+    if word == "us", ["tell", "show", "give", "let"].contains(previous) { return false }
+    if lowered == "may", index == 0, ["i", "we"].contains(next) { return false }
+    // "the it crowd" and "best it certifications" name something.
+    if lowered == "it", !next.isEmpty, beforeIT.contains(previous) || word == "IT" { return true }
     guard dropped.contains(lowered) else { return true }
     if lowered == "how", index + 1 < words.count, words[index + 1].lowercased() == "to" { return true }
     if lowered == "to", index > 0, words[index - 1].lowercased() == "how" { return true }
@@ -157,7 +171,7 @@ enum SearchQueryRewrite {
     // "World War I", not "Can I": the word before is a kept capitalized word.
     if word == "I" { return index > 0 && words[index - 1].first?.isUppercase == true && keeps(words, at: index - 1) }
     guard capitalized else { return false }
-    if index == 0 { return ["will", "may"].contains(lowered) && nextCapitalized }
+    if index == 0 { return lowered == "will" && nextCapitalized }
     return true
   }
 
@@ -205,7 +219,7 @@ enum SearchSufficiencyCheck {
   }
 
   /// nil for junk, which never retries.
-  static func parse(_ output: String) -> Verdict? {
+  static func parse(_ output: String, question: String = "") -> Verdict? {
     let text = SearchQueryRewrite.stripThinking(output).trimmingCharacters(in: .whitespacesAndNewlines)
     guard let first = text.split(whereSeparator: \.isNewline).first else { return nil }
     let line = first.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'`*"))
@@ -219,7 +233,7 @@ enum SearchSufficiencyCheck {
     rest = rest.drop(while: { $0 == ":" || $0 == "," || $0 == "." || $0 == " " || $0 == "-" })
     let words = SearchQueryRewrite.keywords(String(rest)).split(whereSeparator: \.isWhitespace)
     guard !words.isEmpty, words.count <= SearchAssistTuning.maximumMissingWords,
-          !SearchQueryRewrite.looksLikeURL(String(rest)) else { return nil }
+          !SearchQueryRewrite.looksLikeURL(String(rest), question: question) else { return nil }
     return .missing(words.joined(separator: " "))
   }
 }

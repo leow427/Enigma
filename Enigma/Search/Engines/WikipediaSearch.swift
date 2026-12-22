@@ -10,7 +10,8 @@ struct WikipediaArticle: Equatable, Sendable {
 enum WikipediaOutcome: Equatable, Sendable { case article(WikipediaArticle), none, failed }
 
 /// Wikipedia's official API (spec §2). Full-text search rather than ddgs's title lookup, which finds
-/// nothing for question wording; then the plain text of the first hit that isn't a disambiguation page.
+/// nothing for question wording. One request gives the first hit's plain text; when that hit is a
+/// disambiguation page, the next hits are tried one by one.
 struct WikipediaSearch: Sendable {
   /// Hits searched per query.
   static let searchLimit = 3
@@ -39,6 +40,19 @@ struct WikipediaSearch: Sendable {
     return editions.contains(code) ? code : "en"
   }
 
+  /// The first hit and its text at once.
+  static func topArticleRequest(for query: String, language: String) -> URLRequest {
+    request(language: language, query: [
+      ("action", "query"), ("generator", "search"), ("gsrsearch", query), ("gsrlimit", "1"),
+    ] + article)
+  }
+
+  /// The text, and the mark a disambiguation page carries in every language.
+  private static let article = [
+    ("prop", "extracts|pageprops"), ("ppprop", "disambiguation"), ("explaintext", "1"), ("exsectionformat", "plain"),
+    ("redirects", "1"), ("format", "json"),
+  ]
+
   static func searchRequest(for query: String, language: String) -> URLRequest {
     request(language: language, query: [
       ("action", "query"), ("list", "search"), ("srsearch", query), ("srlimit", String(searchLimit)), ("format", "json"),
@@ -46,10 +60,7 @@ struct WikipediaSearch: Sendable {
   }
 
   static func extractRequest(title: String, language: String) -> URLRequest {
-    request(language: language, query: [
-      ("action", "query"), ("prop", "extracts"), ("explaintext", "1"), ("exsectionformat", "plain"),
-      ("redirects", "1"), ("titles", title), ("format", "json"),
-    ])
+    request(language: language, query: [("action", "query"), ("titles", title)] + article)
   }
 
   private static func request(language: String, query: [(String, String)]) -> URLRequest {
@@ -63,19 +74,33 @@ struct WikipediaSearch: Sendable {
 
   func lookup(_ query: String, preferredLanguages: [String], using client: any SearchHTTPClient) async -> WikipediaOutcome {
     let language = Self.language(for: preferredLanguages)
+    guard let top = await Self.json(Self.topArticleRequest(for: query, language: language), client: client) else { return .failed }
+    // Without a hit the answer has no "query" at all.
+    guard top["query"] != nil else { return top["batchcomplete"] == nil ? .failed : .none }
+    guard let first = Self.page(top) else { return .failed }
+    if let article = Self.article(first, language: language) { return .article(article) }
+
     guard let search = await Self.json(Self.searchRequest(for: query, language: language), client: client),
           let hits = (search["query"] as? [String: Any])?["search"] as? [[String: Any]] else { return .failed }
-    for title in hits.prefix(Self.searchLimit).compactMap({ $0["title"] as? String }) {
-      guard let extract = await Self.json(Self.extractRequest(title: title, language: language), client: client),
-            let pages = (extract["query"] as? [String: Any])?["pages"] as? [String: Any] else { return .failed }
-      guard let page = pages.values.compactMap({ $0 as? [String: Any] }).first,
-            let text = page["extract"] as? String, !text.isEmpty else { continue }
-      if text.contains("may refer to:") { continue }
-      let resolved = page["title"] as? String ?? title
-      guard let url = Self.articleURL(title: resolved, language: language) else { continue }
-      return .article(WikipediaArticle(title: resolved, url: url, text: String(text.prefix(Self.maximumCharacters))))
+    let titles = hits.prefix(Self.searchLimit).compactMap { $0["title"] as? String }
+    for title in titles where title != first["title"] as? String {
+      guard let page = await Self.json(Self.extractRequest(title: title, language: language), client: client)
+        .flatMap(Self.page) else { return .failed }
+      if let article = Self.article(page, language: language) { return .article(article) }
     }
     return .none
+  }
+
+  private static func page(_ json: [String: Any]) -> [String: Any]? {
+    ((json["query"] as? [String: Any])?["pages"] as? [String: Any])?.values.compactMap { $0 as? [String: Any] }.first
+  }
+
+  /// Nil for a disambiguation page or one without text.
+  private static func article(_ page: [String: Any], language: String) -> WikipediaArticle? {
+    guard (page["pageprops"] as? [String: Any])?["disambiguation"] == nil,
+          let title = page["title"] as? String, let text = page["extract"] as? String, !text.isEmpty,
+          let url = articleURL(title: title, language: language) else { return nil }
+    return WikipediaArticle(title: title, url: url, text: String(text.prefix(maximumCharacters)))
   }
 
   static func articleURL(title: String, language: String) -> URL? {

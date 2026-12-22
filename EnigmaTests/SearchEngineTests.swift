@@ -252,14 +252,24 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(components.host, "en.wikipedia.org")
     XCTAssertEqual(components.path, "/w/api.php")
     let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-    XCTAssertEqual(items, ["action": "query", "prop": "extracts", "explaintext": "1", "exsectionformat": "plain",
-                           "redirects": "1", "titles": "Alan Turing", "format": "json"])
+    let article = ["action": "query", "prop": "extracts|pageprops", "ppprop": "disambiguation", "explaintext": "1",
+                   "exsectionformat": "plain", "redirects": "1", "format": "json"]
+    XCTAssertEqual(items, article.merging(["titles": "Alan Turing"]) { $1 })
     XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), WikipediaSearch.userAgent)
+
+    let top = WikipediaSearch.topArticleRequest(for: "alan turing", language: "en")
+    let topItems = URLComponents(url: top.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    XCTAssertEqual(Dictionary(uniqueKeysWithValues: topItems.map { ($0.name, $0.value ?? "") }),
+                   article.merging(["generator": "search", "gsrsearch": "alan turing", "gsrlimit": "1"]) { $1 })
   }
 
-  private func stubWikipedia(_ client: FakeSearchHTTPClient, query: String, search: Data,
+  /// `titles` in search order: the first one's text also answers the combined request.
+  private func stubWikipedia(_ client: FakeSearchHTTPClient, query: String, titles: [String],
                              extracts: [String: Data], language: String = "en") {
-    client.stub(WikipediaSearch.searchRequest(for: query, language: language).url!, .response(status: 200, body: search))
+    let first = titles.first.flatMap { extracts[$0] } ?? Data(#"{"batchcomplete":""}"#.utf8)
+    client.stub(WikipediaSearch.topArticleRequest(for: query, language: language).url!, .response(status: 200, body: first))
+    client.stub(WikipediaSearch.searchRequest(for: query, language: language).url!,
+                .response(status: 200, body: searchJSON(titles)))
     for (title, body) in extracts {
       client.stub(WikipediaSearch.extractRequest(title: title, language: language).url!, .response(status: 200, body: body))
     }
@@ -270,44 +280,59 @@ final class SearchEngineTests: XCTestCase {
     return try! JSONSerialization.data(withJSONObject: ["batchcomplete": "", "query": ["search": hits]])
   }
 
-  private func extractJSON(_ title: String, _ text: String) -> Data {
-    try! JSONSerialization.data(withJSONObject: [
-      "batchcomplete": "", "query": ["pages": ["7": ["pageid": 7, "ns": 0, "title": title, "extract": text]]],
-    ])
+  private func extractJSON(_ title: String, _ text: String, disambiguation: Bool = false) -> Data {
+    var page: [String: Any] = ["pageid": 7, "ns": 0, "title": title, "extract": text]
+    if disambiguation { page["pageprops"] = ["disambiguation": ""] }
+    return try! JSONSerialization.data(withJSONObject: ["batchcomplete": "", "query": ["pages": ["7": page]]])
   }
 
   func testWikipediaReturnsTopArticle() async {
     let client = FakeSearchHTTPClient()
-    stubWikipedia(client, query: "synthetic topic", search: SearchFixture.data("wikipedia-search.json"),
+    stubWikipedia(client, query: "synthetic topic", titles: ["Synthetic Topic"],
                   extracts: ["Synthetic Topic": SearchFixture.data("wikipedia-extract.json")])
     let outcome = await WikipediaSearch().lookup("synthetic topic", preferredLanguages: ["en-US"], using: client)
     guard case .article(let article) = outcome else { return XCTFail("Expected an article, got \(outcome)") }
     XCTAssertEqual(article.title, "Synthetic Topic")
     XCTAssertEqual(article.url, URL(string: "https://en.wikipedia.org/wiki/Synthetic_Topic"))
     XCTAssertTrue(article.text.hasPrefix("Synthetic Topic is a made-up article"))
-    XCTAssertEqual(client.requests.count, 2)
+    XCTAssertEqual(client.requests.count, 1, "The search and the text in one request")
   }
 
   func testWikipediaSkipsDisambiguation() async {
     let client = FakeSearchHTTPClient()
-    stubWikipedia(client, query: "mercury", search: searchJSON(["Mercury", "Mercury (planet)", "Mercury (element)"]),
-                  extracts: ["Mercury": extractJSON("Mercury", "Mercury may refer to:\nMercury (planet)\n"),
+    stubWikipedia(client, query: "mercury", titles: ["Mercury", "Mercury (planet)", "Mercury (element)"],
+                  extracts: ["Mercury": extractJSON("Mercury", "Mercury may refer to:\nMercury (planet)\n", disambiguation: true),
                              "Mercury (planet)": extractJSON("Mercury (planet)", "Mercury is the first planet.")])
     let outcome = await WikipediaSearch().lookup("mercury", preferredLanguages: ["en"], using: client)
     guard case .article(let article) = outcome else { return XCTFail("Expected an article, got \(outcome)") }
     XCTAssertEqual(article.title, "Mercury (planet)")
     XCTAssertEqual(article.url, URL(string: "https://en.wikipedia.org/wiki/Mercury_(planet)"))
+    XCTAssertEqual(client.requests.count, 3, "The disambiguation page isn't asked for twice")
 
     let onlyDisambiguation = FakeSearchHTTPClient()
-    stubWikipedia(onlyDisambiguation, query: "mercury", search: searchJSON(["Mercury"]),
-                  extracts: ["Mercury": extractJSON("Mercury", "Mercury may refer to:\nMercury (planet)\n")])
+    stubWikipedia(onlyDisambiguation, query: "mercury", titles: ["Mercury"],
+                  extracts: ["Mercury": extractJSON("Mercury", "Mercury may refer to:\nMercury (planet)\n", disambiguation: true)])
     let none = await WikipediaSearch().lookup("mercury", preferredLanguages: ["en"], using: onlyDisambiguation)
     XCTAssertEqual(none, WikipediaOutcome.none)
+
+    // The page says what it is, not its wording: an article may quote those words, and a
+    // disambiguation page in another language has others.
+    let quoting = FakeSearchHTTPClient()
+    stubWikipedia(quoting, query: "term", titles: ["Term"],
+                  extracts: ["Term": extractJSON("Term", "The word term may refer to: a period of time.")])
+    guard case .article = await WikipediaSearch().lookup("term", preferredLanguages: ["en"], using: quoting) else {
+      return XCTFail("Expected the article")
+    }
+    let french = FakeSearchHTTPClient()
+    stubWikipedia(french, query: "mercure", titles: ["Mercure"],
+                  extracts: ["Mercure": extractJSON("Mercure", "Mercure peut désigner :", disambiguation: true)], language: "fr")
+    let homonymie = await WikipediaSearch().lookup("mercure", preferredLanguages: ["fr"], using: french)
+    XCTAssertEqual(homonymie, WikipediaOutcome.none)
   }
 
   func testWikipediaCapsText() async {
     let client = FakeSearchHTTPClient()
-    stubWikipedia(client, query: "long", search: searchJSON(["Long"]),
+    stubWikipedia(client, query: "long", titles: ["Long"],
                   extracts: ["Long": extractJSON("Long", String(repeating: "a", count: 35_000))])
     let outcome = await WikipediaSearch().lookup("long", preferredLanguages: ["en"], using: client)
     guard case .article(let article) = outcome else { return XCTFail("Expected an article, got \(outcome)") }
@@ -324,7 +349,7 @@ final class SearchEngineTests: XCTestCase {
 
   func testWikipediaUsesPreferredEdition() async {
     let client = FakeSearchHTTPClient()
-    stubWikipedia(client, query: "tokyo", search: searchJSON(["Tokyo"]),
+    stubWikipedia(client, query: "tokyo", titles: ["Tokyo"],
                   extracts: ["Tokyo": extractJSON("Tokyo", "Tokyo est la capitale du Japon.")], language: "fr")
     let outcome = await WikipediaSearch().lookup("tokyo", preferredLanguages: ["fr-FR"], using: client)
     guard case .article(let article) = outcome else { return XCTFail("Expected an article, got \(outcome)") }
@@ -333,7 +358,7 @@ final class SearchEngineTests: XCTestCase {
 
   func testWikipediaNoHitsIsNone() async {
     let client = FakeSearchHTTPClient()
-    stubWikipedia(client, query: "qzxv", search: searchJSON([]), extracts: [:])
+    stubWikipedia(client, query: "qzxv", titles: [], extracts: [:])
     let outcome = await WikipediaSearch().lookup("qzxv", preferredLanguages: ["en"], using: client)
     XCTAssertEqual(outcome, WikipediaOutcome.none)
   }
@@ -344,12 +369,12 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(failed, .failed)
 
     let status = FakeSearchHTTPClient()
-    status.stub(WikipediaSearch.searchRequest(for: "x", language: "en").url!, .response(status: 429, body: Data()))
+    status.stub(WikipediaSearch.topArticleRequest(for: "x", language: "en").url!, .response(status: 429, body: Data()))
     let limited = await WikipediaSearch().lookup("x", preferredLanguages: ["en"], using: status)
     XCTAssertEqual(limited, .failed)
 
     let garbage = FakeSearchHTTPClient()
-    garbage.stub(WikipediaSearch.searchRequest(for: "x", language: "en").url!,
+    garbage.stub(WikipediaSearch.topArticleRequest(for: "x", language: "en").url!,
                  .response(status: 200, body: Data("<html>".utf8)))
     let invalid = await WikipediaSearch().lookup("x", preferredLanguages: ["en"], using: garbage)
     XCTAssertEqual(invalid, .failed)
