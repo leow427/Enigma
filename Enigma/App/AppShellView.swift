@@ -1148,7 +1148,8 @@ struct AppShellView: View {
                       regenerate: regenerateAction, canRegenerate: canRegenerate,
                       edit: guidedTour.isActive ? nil : { resend(from: $0, text: $1) },
                       returnedEdit: localChat.returnedEdit,
-                      takeReturnedEdit: { _ = localChat.takeReturnedEdit(for: $0) }) {
+                      takeReturnedEdit: { _ = localChat.takeReturnedEdit(for: $0) },
+                      revisionState: revisionState) {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
@@ -1161,10 +1162,15 @@ struct AppShellView: View {
     return opened.isPrivate ? CompactPanelHints.privateNote : CompactPanelHints.savedNote
   }
 
+  private func revisionState(_ message: ChatMessage) -> SelectionRevisionState? {
+    guard let revision = localChat.selectionRevisions[message.id], !revision.automatic else { return nil }
+    return SelectionRevisionState(revision: revision, isDisabled: localChat.isBusy || !selectionContext.canReplace)
+  }
+
   /// The /edit revision card under a reply, when it has one to review.
   @ViewBuilder private func revisionCard(_ message: ChatMessage) -> some View {
-    if let revision = localChat.selectionRevisions[message.id], !revision.automatic {
-      SelectionRevisionCard(revision: revision, disabled: localChat.isBusy || !selectionContext.canReplace,
+    if let state = revisionState(message) {
+      SelectionRevisionCard(revision: state.revision, disabled: state.isDisabled,
         update: { localChat.updateSelectionRevision(messageID: message.id, text: $0) },
         replace: { Task { await localChat.applySelectionRevision(messageID: message.id) } })
     }

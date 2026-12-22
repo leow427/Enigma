@@ -44,8 +44,8 @@ final class WeatherCardTests: XCTestCase {
   }
 
   private func card(_ days: WeatherDays = .today, now: Date = fixtureNow, place: String = "Chicago, Illinois, United States",
-                    _ edit: (inout [String: Any]) -> Void = { _ in }) throws -> WeatherCardModel {
-    try XCTUnwrap(WeatherCardModel(forecast: Self.forecast(edit), placeName: place, days: days, now: now))
+                    locale: Locale = Locale(identifier: "en_US"), _ edit: (inout [String: Any]) -> Void = { _ in }) throws -> WeatherCardModel {
+    try XCTUnwrap(WeatherCardModel(forecast: Self.forecast(edit), placeName: place, days: days, now: now, locale: locale))
   }
 
   // MARK: The card from the forecast
@@ -109,6 +109,21 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(hours.map(\.time), ["6 AM", "9 AM", "12 PM", "3 PM", "6 PM", "9 PM"],
                    "The forecast's 168 hours cover tomorrow's strip")
     XCTAssertTrue(card.accessibilityLabel.hasPrefix("Chicago, Tomorrow, Wed 28 Oct, overcast, high 75, low 51"))
+  }
+
+  /// Times follow the Mac's clock, like the time under each reply (owner, 2026-12-21).
+  func testTimesFollowTheMacs24HourClock() throws {
+    for identifier in ["en_GB", "de_DE", "en_US@hours=h23"] {
+      let locale = Locale(identifier: identifier)
+      guard case let .now(_, _, _, _, _, _, hours) = try card(locale: locale).content else { return XCTFail("Today shows now") }
+      XCTAssertEqual(hours.map(\.time), ["16:00", "17:00", "18:00", "19:00", "20:00", "21:00"], identifier)
+      guard case let .day(_, _, _, _, _, sunset, _) = try card(.tomorrow, locale: locale).content else { return XCTFail("One day") }
+      XCTAssertEqual(sunset, "17:49", identifier)
+    }
+    // A 12-hour clock whose own times say "下午" instead of "PM".
+    guard case let .day(_, _, _, _, _, sunset, _) = try card(.tomorrow, locale: Locale(identifier: "zh_Hant_TW")).content
+    else { return XCTFail("One day") }
+    XCTAssertEqual(sunset, "5:49 PM")
   }
 
   func testSnowyDayShowsSnowfallInCentimetres() throws {

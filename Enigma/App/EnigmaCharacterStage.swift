@@ -40,14 +40,27 @@ enum EnigmaCharacterPacing: Equatable, Sendable {
   case paused
   /// Only the idle loop moves: the slow turn, the bob, and the 12 fps outline.
   case ambient
+  /// Thinking on its own, which goes on for a while: 60 fps, also on a 120 Hz display.
+  case thinking
   /// Every display frame, for falls, drags, ripples, and settling springs.
   case live
 
   /// The idle loop redraws on twos: 24 fps, twice the outline's 12 fps.
   static let ambientInterval = 1.0 / 24
+  static let thinkingInterval = 1.0 / 60
 
-  static func resolve(windowVisible: Bool, reduceMotion: Bool, isAtRest: Bool, needsEveryFrame: Bool) -> Self {
+  var interval: Double? {
+    switch self {
+    case .ambient: Self.ambientInterval
+    case .thinking: Self.thinkingInterval
+    case .paused, .live: nil
+    }
+  }
+
+  static func resolve(windowVisible: Bool, reduceMotion: Bool, isAtRest: Bool, needsEveryFrame: Bool,
+                      isOnlyThinking: Bool = false) -> Self {
     if !windowVisible || reduceMotion || isAtRest { return .paused }
+    if isOnlyThinking { return .thinking }
     return needsEveryFrame ? .live : .ambient
   }
 
@@ -66,6 +79,7 @@ final class EnigmaCharacterController: ObservableObject {
   enum Activity: Equatable, Sendable {
     case rest
     case ambient
+    case thinking
     case live
   }
 
@@ -91,6 +105,14 @@ final class EnigmaCharacterController: ObservableObject {
   private(set) var wornCostume: EnigmaCharacterCostume?
   private var outfitSwapAt: TimeInterval?
   private var outfitSwapPending = false
+
+  /// Low Power Mode: the idle loop stops soon after the last event.
+  var savesPower = false {
+    didSet {
+      model.savesPower = savesPower
+      if savesPower != oldValue, isPresent { wake() }
+    }
+  }
 
   /// The slot the character is at or heading to.
   @Published private(set) var activeSlot: EnigmaCharacterSlotID?
@@ -218,7 +240,8 @@ final class EnigmaCharacterController: ObservableObject {
 
   func pointerMoved(to point: CGPoint?) {
     model.pointer = point
-    if isPresent, model.needsEveryFrame { wake() }
+    // While thinking it keeps its own, slower pace.
+    if isPresent, model.needsEveryFrame, !model.isOnlyThinking { wake() }
   }
 
   func contains(_ point: CGPoint) -> Bool { isPresent && model.contains(point) }
@@ -311,6 +334,7 @@ final class EnigmaCharacterController: ObservableObject {
   /// coming back changes the anchors, which draws a frame and wakes it.
   var neededActivity: Activity {
     if !isPresent || model.isAtRest { return .rest }
+    if model.isOnlyThinking { return .thinking }
     return model.needsEveryFrame ? .live : .ambient
   }
 
@@ -465,7 +489,8 @@ struct EnigmaCharacterStage: ViewModifier {
   func body(content: Content) -> some View {
     let pacing = EnigmaCharacterPacing.resolve(
       windowVisible: isWindowVisible, reduceMotion: reduceMotion,
-      isAtRest: controller.activity == .rest, needsEveryFrame: controller.activity == .live)
+      isAtRest: controller.activity == .rest, needsEveryFrame: controller.activity == .live,
+      isOnlyThinking: controller.activity == .thinking)
     content
       .modifier(PointerTracking(controller: controller, isOn: tracksPointer))
       .overlayPreferenceValue(EnigmaCharacterAnchorKey.self) { anchors in
@@ -475,6 +500,10 @@ struct EnigmaCharacterStage: ViewModifier {
         }
       }
       .background(EnigmaWindowVisibilityReader { isWindowVisible = $0 })
+      .onAppear { controller.savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
+      .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
+        controller.savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+      }
       .onDisappear { controller.stageDidDisappear() }
   }
 }
@@ -498,7 +527,7 @@ private struct EnigmaCharacterLayer: View {
   let pacing: EnigmaCharacterPacing
 
   var body: some View {
-    TimelineView(.animation(minimumInterval: pacing == .ambient ? EnigmaCharacterPacing.ambientInterval : nil,
+    TimelineView(.animation(minimumInterval: pacing.interval,
                             paused: pacing == .paused)) { timeline in
       let frame = controller.frame(at: timeline.date.timeIntervalSinceReferenceDate, slots: places.slots,
                                    targets: places.targets, reduceMotion: reduceMotion)

@@ -388,6 +388,17 @@ final class LocalChatViewModel: ObservableObject {
   // Presentation is immediate; persistence still waits for successful preparation.
   @Published private(set) var pendingUserMessage: ChatMessage?
   @Published private(set) var hasReceivedResponse = false
+  private struct HeldText {
+    let text: String
+    let messageID: UUID
+    let sessionID: UUID
+  }
+  /// Reply text received but not shown yet, for at most `textInterval`.
+  private var heldText: HeldText?
+  private var heldTextTask: Task<Void, Never>?
+  private var lastTextShownAt: ContinuousClock.Instant?
+  /// About 30 updates a second (owner, 2026-12-21). Tests change it.
+  var textInterval: Duration = .milliseconds(33)
   var presentationMessages: [ChatMessage] {
     guard let pendingUserMessage, !messages.contains(where: { $0.id == pendingUserMessage.id }) else { return messages }
     return messages + [pendingUserMessage]
@@ -1548,6 +1559,7 @@ final class LocalChatViewModel: ObservableObject {
   /// belong to the request that stopped.
   private func restartNativeReply(messageID: UUID, sessionID: UUID, requestID: UUID) {
     guard activeRequest?.id == requestID else { return }
+    discardHeldText()
     if let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
        let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) {
       sessions[sessionIndex].messages[messageIndex].content = ""
@@ -1663,7 +1675,6 @@ final class LocalChatViewModel: ObservableObject {
 
   private func appendFileText(_ text: String, messageID: UUID, sessionID: UUID, requestID: UUID) {
     guard activeRequest?.id == requestID else { return }
-    state = .streaming
     append(text, to: messageID, in: sessionID)
   }
 
@@ -1762,7 +1773,6 @@ final class LocalChatViewModel: ObservableObject {
         for try await fragment in engine.stream(boundedRequest) {
           try Task.checkCancellation()
           guard let self, self.activeRequest?.id == active.id else { return }
-          self.state = .streaming
           self.append(fragment, to: responseID, in: sessionID)
         }
         try Task.checkCancellation()
@@ -1956,7 +1966,6 @@ final class LocalChatViewModel: ObservableObject {
                 try Task.checkCancellation()
                 guard owner.activeRequest?.id == active.id else { return }
               }
-              owner.state = .streaming
               owner.append(fragment, to: responseID, in: acceptedSession!)
             }
             guard acceptedSession != nil else { throw CloudProviderError.streamEndedUnexpectedly }
@@ -2079,7 +2088,6 @@ final class LocalChatViewModel: ObservableObject {
           case .activity(let update):
             self.receiveActivity(update, requestID: active.id)
           case .token(let fragment):
-            self.state = .streaming
             self.append(fragment, to: responseID, in: sessionID)
           case .completed:
             break
@@ -2155,7 +2163,6 @@ final class LocalChatViewModel: ObservableObject {
           guard owner.activeRequest?.id == active.id else { return }
           if case .activity(let update) = event { owner.receiveActivity(update, requestID: active.id) }
           if case .token(let fragment) = event {
-            owner.state = .streaming
             owner.append(fragment, to: responseID, in: sessionID)
           }
         }
@@ -2303,6 +2310,7 @@ final class LocalChatViewModel: ObservableObject {
   @discardableResult
   func stopStreaming() -> Task<Void, Never>? {
     guard let task = generationTask else { return nil }
+    showHeldText()
     files.revoke()
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
@@ -2385,13 +2393,17 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// Everything not yet written, on this thread: the app quits as soon as this returns.
-  func saveBeforeQuit() { sessionWriter.flushSynchronously() }
+  func saveBeforeQuit() {
+    showHeldText()
+    sessionWriter.flushSynchronously()
+  }
 
   func applicationBecameActive() {
     scheduleIdleUnload()
   }
 
   func applicationBecameInactive() {
+    showHeldText()
     sessionWriter.flush()
     scheduleIdleUnload()
   }
@@ -2456,20 +2468,51 @@ final class LocalChatViewModel: ObservableObject {
     sortAndPersistSessions(changed: sessionID)
   }
 
+  /// Adds a piece of the reply. The first shows at once and later ones at most every
+  /// `textInterval`: each update lays out the whole chat, so a fast model would outrun the window.
   private func append(_ fragment: String, to messageID: UUID, in sessionID: UUID) {
-    if !fragment.isEmpty, pendingResend?.saved.id == sessionID, pendingResend?.replacedIDs.contains(messageID) == false {
-      commitResend()
+    lastRequestActivityAt = .now
+    if state != .streaming { state = .streaming }
+    guard !fragment.isEmpty else { return }
+    if pendingResend?.saved.id == sessionID, pendingResend?.replacedIDs.contains(messageID) == false { commitResend() }
+    if !hasReceivedResponse { hasReceivedResponse = true }
+    if heldText?.messageID != messageID { showHeldText() }
+    heldText = HeldText(text: (heldText?.text ?? "") + fragment, messageID: messageID, sessionID: sessionID)
+    if let id = activeRequest?.id, activity?.phase != .generating { receiveActivity(.phase(.generating), requestID: id) }
+    let wait = lastTextShownAt.map { textInterval - $0.duration(to: .now) } ?? .zero
+    if wait <= .zero {
+      showHeldText()
+    } else if heldTextTask == nil {
+      heldTextTask = Task { [weak self] in
+        guard (try? await Task.sleep(for: wait)) != nil else { return }
+        self?.showHeldText()
+      }
     }
-    guard let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
-          let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
-    if !fragment.isEmpty {
-      hasReceivedResponse = true
-      if let id = activeRequest?.id { receiveActivity(.phase(.generating), requestID: id) }
-    }
-    sessions[sessionIndex].messages[messageIndex].content.append(fragment)
-    sessions[sessionIndex].lastActivityAt = .now
+  }
+
+  /// Puts the text received since the last update in its reply. Runs before anything reads the
+  /// reply, ends it, or shows a step that came after the text.
+  private func showHeldText() {
+    heldTextTask?.cancel()
+    heldTextTask = nil
+    guard let held = heldText else { return }
+    heldText = nil
+    lastTextShownAt = .now
+    guard let sessionIndex = sessions.firstIndex(where: { $0.id == held.sessionID }),
+          let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == held.messageID }) else { return }
+    // One change to `sessions`, so one update of the window.
+    var session = sessions[sessionIndex]
+    session.messages[messageIndex].content.append(held.text)
+    session.lastActivityAt = .now
+    sessions[sessionIndex] = session
     // Appending the assistant message already put this session first and applied retention.
-    persistSessions(immediately: false, changed: sessionID)
+    persistSessions(immediately: false, changed: held.sessionID)
+  }
+
+  private func discardHeldText() {
+    heldTextTask?.cancel()
+    heldTextTask = nil
+    heldText = nil
   }
 
   /// A chat kept out of retention and of the saved file: the temporary chat,
@@ -2701,6 +2744,8 @@ final class LocalChatViewModel: ObservableObject {
     guard activeRequest?.id == requestID, var updated = activity else { return }
     updated.apply(event)
     guard updated != activity else { return }
+    // Text that came before this step shows before it.
+    showHeldText()
     activity = updated
     guard activeRequest?.id == requestID, let messageID = activityMessageID,
           let sessionIndex = sessions.firstIndex(where: { $0.messages.contains(where: { $0.id == messageID }) }),
@@ -2731,6 +2776,7 @@ final class LocalChatViewModel: ObservableObject {
     pendingWeatherCards = [:]
     pendingUserMessage = nil
     hasReceivedResponse = false
+    lastTextShownAt = nil
     activeRequest = request
     requestSource = (userMessage.contexts ?? [], userMessage.selectionDraft)
     nativeProposals = nil
@@ -2829,6 +2875,7 @@ final class LocalChatViewModel: ObservableObject {
     // Also after Stop, which returns early below: File Mode's workspace and
     // the replaced request's cleanup have let go only now.
     defer { drainQueueSoon() }
+    showHeldText()
     if error == nil, !Task.isCancelled, let active = activeRequest, active.id == id,
        let editing = selectionEditRequest, editing.id == id,
        attachedContexts.contains(where: { $0.id == editing.contextID }),
