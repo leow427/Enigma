@@ -296,7 +296,8 @@ Run them with `scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenView
 `EnigmaTests/ScreenNativeSmokeTests.swift` has two checks that run only when you name
 their config file; they're skipped otherwise, including in CI. They never download
 models or change your installed library. Each writes its report beside the config
-file, as `<name>.result.txt`.
+file, as `<name>.result.txt`. Both hold paths from your Mac, so keep them outside
+the checkout.
 
 **Local vision engine.** Create a config file such as `vision-smoke.json`:
 
@@ -317,7 +318,7 @@ synthetic image of a red circle and a blue square, checks a text-only arithmetic
 answer, checks the model stays loaded between requests, and runs a short benchmark.
 
 ```sh
-TEST_RUNNER_ENIGMA_VISION_SMOKE="$PWD/vision-smoke.json" \
+TEST_RUNNER_ENIGMA_VISION_SMOKE="$HOME/enigma-smoke/vision-smoke.json" \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenNativeSmokeTests
 ```
 
@@ -338,7 +339,7 @@ returns fixed public evidence; `"liveSearch": true` runs real on-device searches
 instead.
 
 ```sh
-TEST_RUNNER_ENIGMA_SCREEN_SEARCH_SMOKE="$PWD/search-smoke.json" \
+TEST_RUNNER_ENIGMA_SCREEN_SEARCH_SMOKE="$HOME/enigma-smoke/search-smoke.json" \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/ScreenSearchNativeSmokeTests
 ```
 

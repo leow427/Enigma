@@ -217,11 +217,6 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(manager.locationRequests, 0)
   }
 
-  private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
-    XCTAssertTrue(condition(), "Timed out", file: file, line: line)
-  }
-
   func testNearbySearchUsesLocationAcrossRoutesWithoutPersistingIt() async throws {
     for route in ["local", "auto", "cloud"] {
       let location = SearchLocation()

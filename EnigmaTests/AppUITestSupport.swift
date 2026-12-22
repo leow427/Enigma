@@ -229,7 +229,6 @@ func clickTestControl(_ name: String, in view: NSView, below distance: CGFloat? 
 @MainActor @objc(TestFocusObserver)
 final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
   private var developerApp: NSRunningApplication?
-  private var windowGuard: WindowGuard?
 
   override init() {
     super.init()
@@ -239,7 +238,7 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
 
   func testCaseWillStart(_ testCase: XCTestCase) {
     rememberDeveloperApp()
-    if WindowGuard.isOn { windowGuard = WindowGuard(testCase) }
+    if WindowGuard.isOn { _ = WindowGuard(testCase) }
   }
 
   func testCaseDidFinish(_ testCase: XCTestCase) {
@@ -257,10 +256,11 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
 
 /// Fails a test that shows a window in the EnigmaHeadless plan, whose runs must leave the
 /// developer's screen and typing alone. Such a test belongs in that plan's `skippedTests`.
+/// It can miss a window that never becomes key and goes before the run loop turns.
 @MainActor
 private final class WindowGuard {
   static let isOn = ProcessInfo.processInfo.environment["ENIGMA_HEADLESS_TESTS"] == "1"
-  /// The menu bar's item, and anything an earlier test already failed for.
+  /// Already up, such as a window an earlier test failed for and left.
   private let earlier = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
   private var shown: String?
   private var observers: [any NSObjectProtocol] = []
