@@ -5,7 +5,7 @@ import Synchronization
 
 @MainActor
 final class LocalChatViewModel: ObservableObject {
-  static let shared = LocalChatViewModel(engine: LlamaCPPModelEngine(), modelAdvisor: .shared,
+  static let shared = LocalChatViewModel(engine: LocalModelLibrary(), modelAdvisor: .shared,
                                          webSearch: OnDeviceSearchProvider.live(), braveSearch: BraveSearchClient(),
                                          searchSettings: .shared,
                                          locationProvider: LocationService.shared, nativeToolsEnabled: NativeTools.isEnabled)
@@ -533,14 +533,13 @@ final class LocalChatViewModel: ObservableObject {
   private let braveSearch: (any WebSearchProvider)?
   private let cloudProviders: CloudProviderRegistry
   let sessionWriter: ChatSessionWriter
-  private let idleUnloadDelay: Duration
   private let sleep: Sleep
   private var generationTask: Task<Void, Never>?
   private var installationTask: Task<Void, Never>?
   /// Asks before a model is downloaded over a connection that may cost money. Takes its name and bytes.
   typealias AllowsDownload = @MainActor @Sendable (String, Int64) async -> Bool
   private let allowsDownload: AllowsDownload
-  private var idleUnloadTask: Task<Void, Never>?
+  private let installEngine: LocalFileToolsInstallation.Install
 
   init(
     engine: any LocalModelEngine,
@@ -557,7 +556,7 @@ final class LocalChatViewModel: ObservableObject {
     fileInference: (any LocalToolInference)? = nil,
     fileCodex: CodexSubscriptionClient = .fileMode,
     fileCloudAvailability: WorkspaceWritePolicy.CloudCheck? = nil,
-    visionEngine: any LocalVisionServing = LlamaServerVisionEngine(),
+    visionEngine: (any LocalVisionServing)? = nil,
     modelAdvisor: LocalModelAdvisor? = nil,
     cloudProviders: CloudProviderRegistry = .live,
     webSearch: any WebSearchProvider = OnDeviceSearchProvider.live(),
@@ -566,7 +565,6 @@ final class LocalChatViewModel: ObservableObject {
     locationProvider: (any LocationProviding)? = nil,
     sessionStore: ChatSessionStore = ChatSessionStore(),
     sessionWriter: ChatSessionWriter? = nil,
-    idleUnloadDelay: Duration = LocalModelIdlePolicy.unloadDelay,
     sleep: @escaping Sleep = { duration in try await Task.sleep(for: duration) },
     nativeToolsEnabled: Bool = NativeTools.isEnabled,
     nativeWebSearchProviders: Set<CloudProviderID> = CloudProviderID.nativeWebSearchProviders,
@@ -574,6 +572,7 @@ final class LocalChatViewModel: ObservableObject {
     allowsDownload: @escaping AllowsDownload = { name, bytes in
       TestHost.isActive ? true : await MeteredDownloadPrompt.allows(name, bytes: bytes)
     },
+    installEngine: @escaping LocalFileToolsInstallation.Install = { try await LocalFileRuntimeSetup.install(progress: $0) },
     log: EnigmaLog = .shared
   ) {
     self.log = log
@@ -586,10 +585,13 @@ final class LocalChatViewModel: ObservableObject {
     self.nativeToolsEnabled = nativeToolsEnabled
     self.writesTitles = writesTitles
     self.allowsDownload = allowsDownload
+    self.installEngine = installEngine
     self.nativeWebSearchProviders = nativeWebSearchProviders
     makeMessagesToolbox = messagesToolbox ?? { confirm in MessagesTools(confirmSend: confirm) }
     self.messagesAccess = messagesAccess ?? { try MessagesDatabase().checkAccess() }
     self.localToolRuntime = localToolRuntime ?? { LocalFileRuntime.executable(for: $0) != nil }
+    // One server answers everything. A library that runs its own models, as scripted ones do, is that server.
+    let visionEngine = visionEngine ?? (engine as? any LocalVisionServing) ?? LlamaServerVisionEngine()
     self.fileInference = fileInference ?? (visionEngine as? any LocalToolInference) ?? LlamaServerVisionEngine()
     self.fileCodex = fileCodex
     self.fileCloudAvailability = fileCloudAvailability ?? {
@@ -605,7 +607,6 @@ final class LocalChatViewModel: ObservableObject {
     self.locationProvider = locationProvider
     self.cloudProviders = cloudProviders
     self.sessionWriter = sessionWriter ?? ChatSessionWriter { try sessionStore.save($0) }
-    self.idleUnloadDelay = idleUnloadDelay
     self.sleep = sleep
     // Launch opens a new chat: saved chats stay in Recents, and the new one
     // is made, and written, only once something needs it.
@@ -672,12 +673,20 @@ final class LocalChatViewModel: ObservableObject {
     showModelFailure(error)
   }
 
-  /// Importing copies and commits in one step, so it holds chat like a commit.
-  func installModel(from sourceURL: URL, vision: LocalVisionConfiguration? = nil) {
+  /// Whether importing this file must download the engine first: nothing on this Mac could run it.
+  func importNeedsEngine(_ sourceURL: URL) -> Bool {
+    !localToolRuntime(LocalModel(id: "import", displayName: "", fileURL: sourceURL))
+  }
+
+  /// Importing copies and commits in one step, so it holds chat like a commit. `installsEngine`
+  /// downloads the engine first, while chat goes on; without it, nothing is imported.
+  func installModel(from sourceURL: URL, vision: LocalVisionConfiguration? = nil, installsEngine: Bool = false) {
     guard canChangeModels else { return }
-    cancelIdleUnload()
     clearModelFailure()
-    modelOperation = .installing
+    let engineBytes = LocalVisionRuntime.bundled.archive.expectedByteCount
+    if installsEngine { downloadedModelName = LocalFileToolsInstallation.name }
+    modelOperation = installsEngine ? .downloading(ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: engineBytes))
+      : .installing
     let didAccessSecurityScope = sourceURL.startAccessingSecurityScopedResource()
     let modelName = sourceURL.deletingPathExtension().lastPathComponent
     let accessedProjector = vision?.projectorURL.startAccessingSecurityScopedResource() ?? false
@@ -690,7 +699,13 @@ final class LocalChatViewModel: ObservableObject {
       }
       do {
         try LocalVisionModelValidation.validateGGUF(sourceURL)
+        if vision == nil { try await Task.detached { try LocalVisionModelValidation.validateChatTemplate(sourceURL) }.value }
         try await engine.checkLibrary()
+        if installsEngine {
+          guard await self?.allowsDownload(LocalFileToolsInstallation.name, engineBytes) == true else { throw CancellationError() }
+          try await self?.installEngine { [weak self] in await self?.updateDownloadProgress($0) }
+          try await self?.holdChatForModelCommit()
+        }
         await self?.stopLocalBackgroundRuns()
         await self?.visionEngine.unload()
         try await engine.install(model)
@@ -766,7 +781,6 @@ final class LocalChatViewModel: ObservableObject {
 
   func runModelBenchmark() {
     guard canChangeModels, let installedModel else { return }
-    cancelIdleUnload()
     clearModelFailure()
     modelOperation = .benchmarking
     installationTask = Task { [weak self] in
@@ -787,8 +801,7 @@ final class LocalChatViewModel: ObservableObject {
     do {
       try Task.checkCancellation()
       if modelAdvisor.hardware == nil { await modelAdvisor.detectHardware() }
-      let measured = model.supportsVision ? try await visionEngine.benchmark(model: model) : try await engine.benchmark()
-      if let metrics = measured {
+      if let metrics = try await visionEngine.benchmark(model: model) {
         try Task.checkCancellation()
         modelAdvisor.record(metrics, model: model, prediction: prediction)
         benchmarkNotice = "Performance check complete. Results are saved on this Mac."
@@ -812,7 +825,6 @@ final class LocalChatViewModel: ObservableObject {
       return
     }
     pendingModelID = nil
-    cancelIdleUnload()
     clearModelFailure()
     failureToRestore = if keepsFailure, case .failed = state { (state, failure) } else { nil }
     let settle = { (chat: LocalChatViewModel) in
@@ -833,11 +845,9 @@ final class LocalChatViewModel: ObservableObject {
         guard let self else { return }
         await self.refreshInstalledModel()
         settle(self)
-        self.scheduleIdleUnload()
       } catch {
         if let self { settle(self) }
         self?.showModelFailure(error)
-        self?.scheduleIdleUnload()
       }
       // A later pick made while this one loaded, then messages queued behind the reply.
       self?.applyPendingModelSelection()
@@ -854,7 +864,6 @@ final class LocalChatViewModel: ObservableObject {
 
   func deleteModel(id: String) {
     guard canChangeModels, installedModels.contains(where: { $0.id == id }) else { return }
-    cancelIdleUnload()
     benchmarkNotice = nil
     clearModelFailure()
     modelOperation = .deleting
@@ -862,7 +871,6 @@ final class LocalChatViewModel: ObservableObject {
       do {
         await self?.stopLocalBackgroundRuns()
         await self?.visionEngine.unload()
-        await engine.unload()
         try await engine.deleteModel(id: id)
         guard let self else { return }
         await self.refreshInstalledModel()
@@ -927,8 +935,6 @@ final class LocalChatViewModel: ObservableObject {
         if local, let model {
           // The engine may be busy with this chat's background run (F35).
           await self?.waitBeforeEngine(sessionID, requestID: active.id)
-          // The inference-only bridge releases its model before the tool-capable runtime loads it.
-          await engine.unload()
           guard let owner = self else { throw CancellationError() }
           let workspace = fileTools.workspace
           let prepared = try await owner.compactedRequest(history, sessionID: sessionID, requestID: active.id,
@@ -953,8 +959,6 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
       // Finish closes the authority before enabling the composer, including Stop and late events.
-      // An imported model's own server goes, as chat runs it elsewhere; chat's server stays for the next turn.
-      if local, model?.supportsVision != true { await fileInference.unload() }
       let changedFiles = await files.finish(workspace: fileTools.workspace)
       // An edit without a word is still an answer: the files, or the card asking about one, show it.
       await self?.finishGeneration(id: active.id, error: failure,
@@ -986,7 +990,7 @@ final class LocalChatViewModel: ObservableObject {
         return
       }
       guard localToolRuntime(model) else {
-        appleMessages.report("Messages with a local model needs llama-server. Open Settings → On this Mac → Files → Local file tools → Install, or choose Cloud.")
+        appleMessages.report(LocalFileToolsInstallation.neededText)
         return
       }
     } else {
@@ -1043,8 +1047,6 @@ final class LocalChatViewModel: ObservableObject {
         if local, let model {
           // The engine may be busy with this chat's background run (F35).
           await self?.waitBeforeEngine(sessionID, requestID: active.id)
-          // The inference-only bridge releases its model before the tool-capable runtime loads it.
-          await engine.unload()
           let owner = self
           guard let chat = owner else { throw CancellationError() }
           // Older turns go before the tools do (F35).
@@ -1074,8 +1076,6 @@ final class LocalChatViewModel: ObservableObject {
         }
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
-      // The server may already be the next request's.
-      if local, model?.supportsVision != true, self?.activeRequest?.id == active.id { await fileInference.unload() }
       // A request that ends while an approval is open never sends. One that was stopped declined
       // it then, and a card open now belongs to the next.
       if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
@@ -1105,8 +1105,8 @@ final class LocalChatViewModel: ObservableObject {
   /// Warms the local model while the user types (F32): starts its server and reads the next
   /// turn's system prompt, tools if it has any, and earlier messages into the prompt cache, so the
   /// reply after a pause doesn't wait for them. Only where a local turn would run: Local, and Auto,
-  /// which starts local. An imported model, which runs on another engine, isn't warmed. The draft is read for its typed commands only, which shape that prompt; its text
-  /// is never sent, as it may never be. Returns whether a warm-up started.
+  /// which starts local. The draft is read for its typed commands only, which shape that prompt; its
+  /// text is never sent, as it may never be. Returns whether a warm-up started.
   @discardableResult
   func warmNativeTurn(draft: String, mode: ChatMode, hasScreenshot: Bool) -> Bool {
     guard nativeToolsEnabled else { return false }
@@ -1120,7 +1120,7 @@ final class LocalChatViewModel: ObservableObject {
     let route = Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false)
     let typed = ComposerCommands(draft)
     let usesTools = NativeTools.isCapable(route: route, localModel: model)
-    guard usesTools || model.supportsVision, !typed.screen, !typed.compact,
+    guard !typed.screen, !typed.compact,
           let destination = ToolDestination(route: route) else { return false }
     let commands = Set(SlashCommand.tokens(in: draft).map(\.command))
     if let lastWarmUp, lastWarmUp.modelID == model.id, lastWarmUp.commands == commands,
@@ -1277,8 +1277,6 @@ final class LocalChatViewModel: ObservableObject {
         if local, let model {
           guard let chat = owner else { throw CancellationError() }
           await chat.waitBeforeEngine(sessionID, requestID: active.id)
-          // The inference-only bridge lets go of its model before the server summarizes or answers.
-          await engine.unload()
           let prepared = try await chat.compactedRequest(history, sessionID: sessionID, requestID: active.id,
             prepare: { try LocalToolAgent.prepare($0, model: model, toolbox: toolbox) },
             summary: { chat.toolRuntimeSummary($0, model: model) }).prepared
@@ -1913,94 +1911,11 @@ final class LocalChatViewModel: ObservableObject {
     guard !ThinkCommand.message(trimmedPrompt).content.isEmpty, !isBusy else { return }
     let searchEnabled = shouldSearch(trimmedPrompt, explicitlyEnabled: searchEnabled,
                                      allowsAutomaticSearch: allowsAutomaticSearch)
-    if let model = installedModel, model.supportsVision {
-      submitScreen(trimmedPrompt, attachment: nil, decision: .text(model.screenModel), selectedMode: .local,
-                   searchEnabled: searchEnabled, allowsAutomaticSearch: false, cloudUploadAllowed: { false },
-                   onAccepted: onAccepted)
-      return
-    }
-    screenRouteDecision = nil
-    let responseID = UUID()
-    let userMessage = contextualMessage(trimmedPrompt)
-    let request = LocalModelRequest(messages: requestMessages + [userMessage])
-    let active = beginGeneration(
-      route: Route(mode: .local, providerID: "local", modelID: installedModel?.id ?? "", usesNetwork: searchEnabled),
-      modelDisplayName: installedModel?.displayName ?? "Local model", userMessage: userMessage
-    )
-    contextNotice = nil
-    state = .preparing
-    pendingUserMessage = userMessage
-    let compactedSession = selectedSessionID
-
-    generationTask = Task { [weak self, engine] in
-      do {
-        try Task.checkCancellation()
-        // The engine may be busy with this chat's background run, so wait for it first.
-        await self?.waitBeforeEngine(compactedSession, requestID: active.id)
-        let model = await engine.installedModel()
-        try Task.checkCancellation()
-        guard let owner = self, owner.activeRequest?.id == active.id else { return }
-        guard let model else { throw LocalInferenceError.noModelInstalled }
-        // Resolve the engine's selection before preparation, including when the
-        // initial model-library refresh has not finished yet.
-        owner.activeRequest = ActiveRequest(
-          id: active.id,
-          route: Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: searchEnabled),
-          modelDisplayName: model.displayName
-        )
-        let maximumTokens = request.maximumTokenCount
-        let compaction = try await owner.compactedRequest(request.messages, sessionID: compactedSession, requestID: active.id,
-          prepare: { try await engine.prepare(LocalModelRequest(messages: $0, maximumTokenCount: maximumTokens)) },
-          prepareSummary: { try await engine.prepare(LocalModelRequest(messages: $0, maximumTokenCount: ChatCompactor.summaryOutputTokens)) },
-          summary: { engine.stream(LocalModelRequest(messages: $0.messages, maximumTokenCount: ChatCompactor.summaryOutputTokens,
-                                                     temperature: 0.2)) })
-        var prepared = compaction.prepared
-        var sources: [WebSearchSource]?
-        if searchEnabled {
-          try Task.checkCancellation()
-          guard owner.activeRequest?.id == active.id else { return }
-          owner.state = .searching
-          let results = try await owner.search(trimmedPrompt, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id,
-                                               assistantModel: model)
-          try Task.checkCancellation()
-          guard owner.activeRequest?.id == active.id else { return }
-          owner.state = .preparing
-          let grounded = try await WebSearchContext.prepare(messages: owner.locationGrounded(compaction.messages), results: results) {
-            try await engine.prepare(LocalModelRequest(messages: $0))
-          }
-          prepared = grounded.prepared
-          sources = grounded.sources
-          owner.addReplyPlaces(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
-          owner.addWeatherCards(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
-          owner.receiveActivity(.sourcesSelected(grounded.sources), requestID: active.id)
-        }
-        try Task.checkCancellation()
-        guard owner.activeRequest?.id == active.id else { return }
-        let sessionID = owner.ensureSelectedSession()
-        owner.show(prepared)
-        owner.append(userMessage, to: sessionID)
-        owner.append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: sessionID)
-        owner.messagesFollowUpSessionID = nil
-        onAccepted()
-        try Task.checkCancellation()
-        guard owner.activeRequest?.id == active.id else { return }
-        let boundedRequest = LocalModelRequest(
-          messages: prepared.messages,
-          maximumTokenCount: request.maximumTokenCount,
-          temperature: request.temperature
-        )
-        owner.receiveActivity(.phase(.thinking), requestID: active.id)
-        for try await fragment in engine.stream(boundedRequest) {
-          try Task.checkCancellation()
-          guard let self, self.activeRequest?.id == active.id else { return }
-          self.append(fragment, to: responseID, in: sessionID)
-        }
-        try Task.checkCancellation()
-        await self?.finishGeneration(id: active.id)
-      } catch {
-        await self?.finishGeneration(id: active.id, error: ReplyEndingError.reported(error))
-      }
-    }
+    // Before the list of installed models has been read, the request itself looks up the selected one.
+    let model = installedModel?.screenModel ?? ScreenModel(id: "", provider: "local", isLocal: true, capabilities: .textOnly)
+    submitScreen(trimmedPrompt, attachment: nil, decision: .text(model), selectedMode: .local,
+                 searchEnabled: searchEnabled, allowsAutomaticSearch: false, cloudUploadAllowed: { false },
+                 onAccepted: onAccepted)
   }
 
   func submitScreen(
@@ -2064,6 +1979,14 @@ final class LocalChatViewModel: ObservableObject {
         guard owner.activeRequest?.id == active.id else { return }
         await owner.waitBeforeEngine(compactedSession, requestID: active.id)
         var target = model
+        if target.isLocal, target.id.isEmpty {
+          guard let selected = await engine.installedModel() else { throw LocalInferenceError.noModelInstalled }
+          try Task.checkCancellation()
+          guard owner.activeRequest?.id == active.id else { return }
+          target = selected.screenModel
+          owner.activeRequest = ActiveRequest(id: active.id, route: target.route(searchEnabled: searchEnabled),
+                                              modelDisplayName: selected.displayName)
+        }
         let requestImage = image
         var requestHistory = history
         var searchQuery: String?
@@ -2084,17 +2007,10 @@ final class LocalChatViewModel: ObservableObject {
               localModel = installedModel
               if installedModel.supportsVision {
                 try LocalVisionModelValidation.validate(installedModel)
-                await engine.unload()
-                try Task.checkCancellation()
-                guard owner.activeRequest?.id == active.id else { return }
-                prepare = { try await owner.visionEngine.prepare(messages: $0, image: $1, model: installedModel) }
               } else {
                 guard requestImage == nil else { throw ScreenRequestError.textOnlyModel }
-                guard await engine.installedModel()?.id == target.id else {
-                  throw LocalInferenceError.bridgeFailure("The selected local model changed. Please send your draft again.")
-                }
-                prepare = { messages, _ in try await engine.prepare(LocalModelRequest(messages: messages)) }
               }
+              prepare = { try await owner.visionEngine.prepare(messages: $0, image: $1, model: installedModel) }
             } else {
               localModel = nil
               guard CloudProviderID(rawValue: target.provider) != nil else { throw CloudProviderError.invalidResponse }
@@ -2142,7 +2058,8 @@ final class LocalChatViewModel: ObservableObject {
                 owner.state = .searching
                 // Screen queries resolve the user's references with relevant observed facts.
                 // Pixels, raw OCR, and conversation history are never attached to a search.
-                searchResults = try await owner.search(prompt, writtenQuery: searchQuery, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id)
+                searchResults = try await owner.search(prompt, writtenQuery: searchQuery, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id,
+                                                       assistantModel: attachment == nil ? localModel : nil)
               }
               try Task.checkCancellation()
               guard owner.activeRequest?.id == active.id else { return }
@@ -2228,17 +2145,8 @@ final class LocalChatViewModel: ObservableObject {
     try Task.checkCancellation()
     guard activeRequest?.id == activeID else { throw CancellationError() }
     if let localModel {
-      if localModel.supportsVision {
-        // The embedded engine was released before loading the tokenizer for preparation.
-        return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature,
-                                   onCutOff: onCutOff)
-      }
-      guard await engine.installedModel()?.id == target.id else {
-        throw LocalInferenceError.bridgeFailure("The selected local model changed. Please send your draft again.")
-      }
-      try Task.checkCancellation()
-      guard activeRequest?.id == activeID else { throw CancellationError() }
-      return engine.stream(LocalModelRequest(messages: prepared.messages, temperature: temperature))
+      return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature,
+                                 onCutOff: onCutOff)
     }
     guard let providerID = CloudProviderID(rawValue: target.provider) else { throw CloudProviderError.invalidResponse }
     let request = ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: prepared.messages,
@@ -2554,7 +2462,6 @@ final class LocalChatViewModel: ObservableObject {
     state = .idle
     task.cancel()
     sessionWriter.flush()
-    scheduleIdleUnload()
     applyPendingModelSelection()
     return task
   }
@@ -2658,46 +2565,9 @@ final class LocalChatViewModel: ObservableObject {
     files.saveBeforeQuit()
   }
 
-  func applicationBecameActive() {
-    scheduleIdleUnload()
-  }
-
   func applicationBecameInactive() {
     showHeldText()
     sessionWriter.flush()
-    scheduleIdleUnload()
-  }
-
-  private func cancelIdleUnload() {
-    idleUnloadTask?.cancel()
-    idleUnloadTask = nil
-  }
-
-  private func scheduleIdleUnload() {
-    // Focus changes and reading an open chat do not extend the model's lifetime.
-    // File picking and applying a finished selection also do not use inference.
-    // A download doesn't use the engine, so it doesn't keep the model loaded.
-    guard idleUnloadTask == nil, activeRequest == nil, generationTask == nil, compactions.isEmpty, titleRun == nil,
-          modelOperation?.blocksChat != true else { return }
-    switch state {
-    case .idle, .failed: break
-    default: return
-    }
-    idleUnloadTask = Task { [weak self, engine, idleUnloadDelay, sleep] in
-      do {
-        try await sleep(idleUnloadDelay)
-        try Task.checkCancellation()
-        guard let self else { return }
-        self.idleUnloadTask = nil
-        guard self.activeRequest == nil, self.generationTask == nil, self.compactions.isEmpty, self.titleRun == nil,
-              self.modelOperation?.blocksChat != true else { return }
-        // The server manages its own idle timer on its actor, where it can check
-        // active inference atomically. A UI timer must not terminate a new request.
-        await engine.unload()
-      } catch {
-        // A new request or model operation superseded this idle period.
-      }
-    }
   }
 
   private func ensureSelectedSession() -> UUID {
@@ -2820,7 +2690,6 @@ final class LocalChatViewModel: ObservableObject {
   private func finishInstallation() {
     modelOperation = nil
     installationTask = nil
-    scheduleIdleUnload()
     drainQueueSoon()
     // The free space changed, and with it which models fit.
     if let modelAdvisor, modelAdvisor.hardware != nil { Task { await modelAdvisor.detectHardware() } }
@@ -2843,12 +2712,10 @@ final class LocalChatViewModel: ObservableObject {
       try await Task.sleep(for: .milliseconds(100))
     }
     try Task.checkCancellation()
-    cancelIdleUnload()
     guard modelOperation?.blocksChat != true else { return }
     modelOperation = .installing
     await stopLocalBackgroundRuns()
     // The old model leaves memory before the new package is installed and measured.
-    await engine.unload()
     await visionEngine.unload()
     try Task.checkCancellation()
   }
@@ -2914,13 +2781,8 @@ final class LocalChatViewModel: ObservableObject {
       let stream: AsyncThrowingStream<String, Error>
       if active.route.mode == .local {
         guard let model = await engine.installedModel() else { throw LocalInferenceError.noModelInstalled }
-        if model.supportsVision {
-          prepared = try await visionEngine.prepare(messages: [message], image: nil, model: model)
-          stream = visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
-        } else {
-          prepared = try await engine.prepare(LocalModelRequest(messages: [message]))
-          stream = engine.stream(LocalModelRequest(messages: prepared.messages, maximumTokenCount: 128, temperature: 0))
-        }
+        prepared = try await visionEngine.prepare(messages: [message], image: nil, model: model)
+        stream = visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
       } else {
         guard let providerID = CloudProviderID(rawValue: active.route.providerID) else { throw CloudProviderError.invalidResponse }
         prepared = try CloudContext.prepare(ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: [message], route: active.route))
@@ -2973,10 +2835,10 @@ final class LocalChatViewModel: ObservableObject {
         try Task.checkCancellation()
       }
     }
-    // Only the embedded text engine's models: a vision model on this path gets the code-only
-    // clean-up and no check (D120, D124).
+    // Only text-only models, which are imported: one with vision gets the code-only clean-up and no
+    // check on this path (D120, D124).
     let assistant = assistantModel.flatMap {
-      $0.supportsVision ? nil : LocalModelSearchAssistant(engine: engine) as any SearchModelAssistant
+      $0.supportsVision ? nil : LocalModelSearchAssistant(server: visionEngine, model: $0) as any SearchModelAssistant
     }
     let onActivity: AssistantActivitySink = { [weak self] event in
       // Retrieval candidates are not citation sources until context fitting selects them.
@@ -3065,7 +2927,6 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   private func beginGeneration(route: Route, modelDisplayName: String, userMessage: ChatMessage) -> ActiveRequest {
-    cancelIdleUnload()
     toolPermissions.startTurn()
     // A title still being written gives way to the new message (F38).
     titleRun?.task.cancel()
@@ -3183,13 +3044,8 @@ final class LocalChatViewModel: ObservableObject {
       guard let model = await engine.installedModel(), model.id == active.route.modelID else {
         throw LocalInferenceError.noModelInstalled
       }
-      if model.supportsVision {
-        let prepared = try await visionEngine.prepare(messages: history, image: nil, model: model)
-        stream = visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
-      } else {
-        let prepared = try await engine.prepare(LocalModelRequest(messages: history))
-        stream = engine.stream(LocalModelRequest(messages: prepared.messages, temperature: 0))
-      }
+      let prepared = try await visionEngine.prepare(messages: history, image: nil, model: model)
+      stream = visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
     } else {
       guard let providerID = CloudProviderID(rawValue: active.route.providerID) else { throw CloudProviderError.invalidResponse }
       let prepared = try CloudContext.prepare(ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: history, route: active.route))
@@ -3347,7 +3203,6 @@ final class LocalChatViewModel: ObservableObject {
     if let error, showsProblem { fail(error, failed, request: request) } else { state = .idle }
     trace = nil
     sessionWriter.flush()
-    scheduleIdleUnload()
     if error == nil, !Task.isCancelled { queuedInFlight = nil } else { holdQueue() }
     // A model pick waiting for this reply (B21) changes the route, so nothing compacts on the old one.
     let switchesModel = pendingModelID != nil
@@ -3444,7 +3299,6 @@ final class LocalChatViewModel: ObservableObject {
         if route.mode == .local { await owner.waitBeforeEngine(sessionID, requestID: active.id) }
         try Task.checkCancellation()
         let steps = try owner.compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: active.id)
-        if steps.unloadsEngine { await owner.engine.unload() }
         let result = try await owner.compactedRequest(history + [standIn], sessionID: sessionID, requestID: active.id,
                                                       force: true, prepare: steps.prepare,
                                                       prepareSummary: steps.prepareSummary, summary: steps.summary)
@@ -3469,8 +3323,6 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   private struct CompactionSteps {
-    /// The local model summarizes on another runtime, so the embedded one is unloaded first.
-    let unloadsEngine: Bool
     /// Counts as the next send does.
     let prepare: ([ChatMessage]) async throws -> PreparedConversation
     /// Prepares the summary request as it goes: no image, the summary's own allowance.
@@ -3479,10 +3331,8 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// How a chat on `route` is counted and summarized.
-  /// `outputTokens` and `temperature` default to a summary's; a title (F38) asks for less.
-  private func compactionSteps(route: Route, localModel: LocalModel?, sessionID: UUID, requestID: UUID,
-                               outputTokens: Int = ChatCompactor.summaryOutputTokens,
-                               temperature: Float = 0.2) throws -> CompactionSteps {
+  private func compactionSteps(route: Route, localModel: LocalModel?, sessionID: UUID,
+                               requestID: UUID) throws -> CompactionSteps {
     // A route whose turns have tools is counted with the toolbox its next turn would get, so the
     // usage shown is the next send's; a local one summarizes on the tool runtime, so the model
     // isn't loaded twice.
@@ -3494,30 +3344,21 @@ final class LocalChatViewModel: ObservableObject {
     }
     let noTools = destination.map { nativeToolbox(plan: .empty, destination: $0, sessionID: sessionID, responseID: UUID(),
                                                   requestID: requestID, evidenceTokens: ToolStepBudget.localEvidenceTokens) }
-    let (engine, visionEngine) = (engine, visionEngine)
+    let visionEngine = visionEngine
     if let model = localModel, let toolbox = nextToolbox, let noTools {
-      return CompactionSteps(unloadsEngine: true,
-                             prepare: { try LocalToolAgent.prepare($0, model: model, toolbox: toolbox) },
+      return CompactionSteps(prepare: { try LocalToolAgent.prepare($0, model: model, toolbox: toolbox) },
                              prepareSummary: { try LocalToolAgent.prepare($0, model: model, toolbox: noTools) },
                              summary: { [unowned self] in toolRuntimeSummary($0, model: model) })
-    } else if let model = localModel, model.supportsVision {
+    } else if let model = localModel {
       let prepare: ([ChatMessage]) async throws -> PreparedConversation = {
         try await visionEngine.prepare(messages: $0, image: nil, model: model)
       }
-      return CompactionSteps(unloadsEngine: true, prepare: prepare, prepareSummary: prepare,
-                             summary: { visionEngine.stream(messages: $0.messages, image: nil, model: model, temperature: temperature) })
-    } else if localModel != nil {
-      return CompactionSteps(
-        unloadsEngine: false,
-        prepare: { try await engine.prepare(LocalModelRequest(messages: $0)) },
-        prepareSummary: { try await engine.prepare(LocalModelRequest(messages: $0, maximumTokenCount: outputTokens)) },
-        summary: { engine.stream(LocalModelRequest(messages: $0.messages, maximumTokenCount: outputTokens,
-                                                   temperature: temperature)) })
+      return CompactionSteps(prepare: prepare, prepareSummary: prepare,
+                             summary: { visionEngine.stream(messages: $0.messages, image: nil, model: model, temperature: 0.2) })
     }
     guard let providerID = CloudProviderID(rawValue: route.providerID) else { throw CloudProviderError.invalidResponse }
     let provider = cloudProviders.provider(for: providerID)
     return CompactionSteps(
-      unloadsEngine: false,
       prepare: { try CloudContext.prepare(ChatRequest(sessionID: UUID(), messages: $0, route: route), toolbox: nextToolbox) },
       prepareSummary: { try CloudContext.prepare(ChatRequest(sessionID: UUID(), messages: $0, route: route)) },
       summary: { provider.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
@@ -3559,7 +3400,6 @@ final class LocalChatViewModel: ObservableObject {
       var kept = false
       do {
         let steps = try compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: UUID())
-        if steps.unloadsEngine { await engine.unload() }
         let result = try await compactor.compact(history, existing: existing, force: true, prepare: steps.prepare,
                                                  prepareSummary: steps.prepareSummary) { messages, existing in
           let request = try await steps.prepareSummary([ChatCompactor.summaryRequest(messages, existing: existing)])
@@ -3581,12 +3421,10 @@ final class LocalChatViewModel: ObservableObject {
       return kept
     })
     compactions[sessionID] = run
-    cancelIdleUnload()
     Task { [weak self] in
       _ = await run.task.value
       guard let self, compactions[sessionID]?.id == run.id else { return }
       compactions[sessionID] = nil
-      scheduleIdleUnload()
     }
   }
 
@@ -3684,10 +3522,9 @@ final class LocalChatViewModel: ObservableObject {
 
   private struct TitleRun {
     let id = UUID()
-    /// Runs on this Mac's model, so a send waits for it to let go of the engine once cancelled.
+    /// Runs on this Mac's model, so a send waits for it to let go of the engine once cancelled, and
+    /// it takes the server's one prompt cache from the chat.
     let isLocal: Bool
-    /// On the local server, whose one prompt cache the title takes from the chat.
-    let onServer: Bool
     let sessionID: UUID
     let task: Task<Void, Never>
   }
@@ -3696,7 +3533,6 @@ final class LocalChatViewModel: ObservableObject {
   private var titleRun: TitleRun?
   /// A temporary chat's first exchange, titled only if it's opened in the window as an ordinary chat.
   private var untitledTemporaryChat: (id: UUID, route: Route)?
-  static let titleOutputTokens = 24
 
   /// The request for a title: the question the first reply answered and its start, nothing else.
   static func titleRequest(question: String, reply: String) -> String {
@@ -3752,25 +3588,20 @@ final class LocalChatViewModel: ObservableObject {
     if localModel != nil, compactions.values.contains(where: \.isLocal) { return }
     let prompt = ChatMessage(role: .user, content: Self.titleRequest(question: question.content, reply: reply.content))
     titleRun?.task.cancel()
-    let onServer = localModel != nil
-      && (try? compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: UUID()).unloadsEngine) == true
-    let run = TitleRun(isLocal: localModel != nil, onServer: onServer, sessionID: sessionID, task: Task { [weak self] in
+    let run = TitleRun(isLocal: localModel != nil, sessionID: sessionID, task: Task { [weak self] in
       guard let self else { return }
       do {
-        let steps = try compactionSteps(route: route, localModel: localModel, sessionID: sessionID, requestID: UUID(),
-                                        outputTokens: Self.titleOutputTokens, temperature: 0)
-        try Task.checkCancellation()
         let text: String
-        if onServer, let localModel {
+        if let localModel {
           // The model runs on the local server the chat's turns use. A streamed step, stopped by a
           // send or once read, keeps that server loaded rather than restarting it.
-          await engine.unload()
           let events = fileInference.streamTools(messages: [AgentInferenceMessage(role: "user", content: prompt.content)],
                                                  tools: [], model: localModel, requiredTool: nil)
           text = try await Self.titleText(events.compactMap { event -> String? in
             if case .text(let fragment) = event { fragment } else { nil }
           })
         } else {
+          let steps = try compactionSteps(route: route, localModel: nil, sessionID: sessionID, requestID: UUID())
           let request = try await steps.prepareSummary([prompt])
           text = try await Self.titleText(steps.summary(request))
         }
@@ -3790,15 +3621,13 @@ final class LocalChatViewModel: ObservableObject {
       }
     })
     titleRun = run
-    cancelIdleUnload()
     Task { [weak self] in
       await run.task.value
       guard let self, titleRun?.id == run.id else { return }
       titleRun = nil
-      scheduleIdleUnload()
       // The title took the server's prompt cache: the chat's next turn is read into it again now,
       // as typing would. Only typed commands shape that prefix; "." stands in for a draft with none.
-      if run.onServer {
+      if run.isLocal {
         lastWarmUp = nil
         if selectedSessionID == sessionID { warmNativeTurn(draft: ".", mode: .local, hasScreenshot: false) }
       }
@@ -4036,16 +3865,21 @@ private struct SavingMessagesGate: MessagesAccessGate {
   }
 }
 
-/// The small-model path's own loaded model for the on-device search's helper calls (D107, D108,
-/// D120): the embedded text engine the answer uses; nothing new is loaded.
+/// An imported model's help with the on-device search (D107, D108, D120): its query and its check of
+/// the results come from the model that answers, on the server the answer uses.
 private struct LocalModelSearchAssistant: SearchModelAssistant {
-  let engine: any LocalModelEngine
+  let server: any LocalVisionServing
+  let model: LocalModel
 
   func complete(_ prompt: String, maximumTokens: Int) async throws -> String {
     let message = ChatMessage(role: .user, content: prompt)
-    let prepared = try await engine.prepare(LocalModelRequest(messages: [message], maximumTokenCount: maximumTokens))
-    let stream = engine.stream(LocalModelRequest(messages: prepared.messages, maximumTokenCount: maximumTokens,
-                                                 temperature: 0))
-    return try await ScreenSearchContext.collect(stream, maximumBytes: 4_096)
+    var reply = ""
+    for try await fragment in server.stream(messages: [message], image: nil, model: model, temperature: 0) {
+      reply += fragment
+      // The server isn't told the limit, so a reply past it, at about 4 characters a token, is stopped here.
+      if reply.count > maximumTokens * 4 { break }
+    }
+    try Task.checkCancellation()
+    return reply
   }
 }

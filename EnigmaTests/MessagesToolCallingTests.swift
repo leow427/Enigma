@@ -26,10 +26,15 @@ private final class GatedStoppingToolbox: AgentToolbox, @unchecked Sendable {
   let definitions = RecordingToolbox().definitions
   let entered = AsyncStream<Void>.makeStream()
   let release = AsyncStream<Void>.makeStream()
+  /// Keeps working after the request is stopped, as a call to another app does.
+  private let ignoresStop: Bool
+
+  init(ignoresStop: Bool = false) { self.ignoresStop = ignoresStop }
 
   func execute(name: String, arguments: CodexValue) async -> AgentToolResult {
     entered.continuation.yield()
-    for await _ in release.stream { break }
+    let wait = { @Sendable [release] in for await _ in release.stream { break } }
+    if ignoresStop { await Task { await wait() }.value } else { await wait() }
     return AgentToolResult(text: MessagesError.automationDenied.localizedDescription, success: false, terminal: true,
       stop: .messages(.automationDenied))
   }
@@ -621,27 +626,6 @@ private actor RepeatingToolInference: LocalToolInference {
   }
 }
 
-/// Waits inside `unload()` until released, which the local route awaits after its loop ends.
-private actor GatedUnloadInference: LocalToolInference {
-  nonisolated let unloading = AsyncStream<Void>.makeStream()
-  nonisolated let release = AsyncStream<Void>.makeStream()
-  /// Keeps unloading after the request is stopped, as a real server does.
-  private let ignoresStop: Bool
-
-  init(ignoresStop: Bool = false) { self.ignoresStop = ignoresStop }
-
-  func unload() async {
-    unloading.continuation.yield()
-    let wait = { @Sendable [release] in for await _ in release.stream { break } }
-    if ignoresStop { await Task { await wait() }.value } else { await wait() }
-  }
-
-  func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
-    AgentInferenceMessage(role: "assistant", content: nil, toolCalls: [
-      AgentToolCall(id: "call", function: .init(name: "lookup", arguments: #"{"query":"x"}"#))])
-  }
-}
-
 /// Returns the result a stopped Messages call gives.
 private final class CancelledResultToolbox: AgentToolbox, @unchecked Sendable {
   let instructions = "Use lookup for facts."
@@ -652,7 +636,7 @@ private final class CancelledResultToolbox: AgentToolbox, @unchecked Sendable {
   }
 }
 
-private actor MessagesTestEngine: LocalModelEngine {
+private actor MessagesTestEngine: ScriptedLocalEngine {
   let model: LocalModel
   init(model: LocalModel = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"))) {
     self.model = model
@@ -715,7 +699,7 @@ final class MessagesRequestTests: XCTestCase {
       sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Who texted me?", mode: .auto, cloudProvider: .anthropic, cloudModelID: "claude-sonnet-4-6")
-    XCTAssertTrue(chat.appleMessages.issue?.message.contains("llama-server") == true)
+    XCTAssertEqual(chat.appleMessages.issue?.message, LocalFileToolsInstallation.neededText)
     XCTAssertNil(chat.activeRequest, "Auto never falls back to the cloud for Messages")
     await chat.sessionWriter.waitForPendingWrites()
   }
@@ -855,13 +839,13 @@ final class MessagesRequestTests: XCTestCase {
     await chat.sessionWriter.waitForPendingWrites()
   }
 
-  /// Chat's own server stays for the next turn; an imported model's goes, as chat runs that model elsewhere.
-  func testAMessagesTaskUnloadsOnlyAServerChatDoesNotUse() async throws {
+  /// Chat runs every model on this server, so it stays for the next turn.
+  func testAMessagesTaskKeepsTheServerLoaded() async throws {
     let imported = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"))
     var catalogue = imported
     catalogue.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
                                                              serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    for (model, unloads) in [(catalogue, 0), (imported, 1)] {
+    for model in [catalogue, imported] {
       let inference = ScriptedToolInference()
       let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { _ in RecordingToolbox() },
         messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: inference,
@@ -870,7 +854,7 @@ final class MessagesRequestTests: XCTestCase {
       chat.submitMessages("Who texted me last?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
       await waitForTheRequestToFinish(chat)
       let counted = await inference.unloads
-      XCTAssertEqual(counted, unloads)
+      XCTAssertEqual(counted, 0)
       await chat.sessionWriter.waitForPendingWrites()
     }
   }
@@ -973,19 +957,19 @@ final class MessagesRequestTests: XCTestCase {
 
   /// V1-14: the cleanup of a request that was replaced must not decline the next one's approval.
   func testAStoppedRequestsCleanupLeavesTheNextSendCardOpen() async throws {
-    let inference = GatedUnloadInference(ignoresStop: true)
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in StoppingToolbox() }, messagesAccess: {},
-      localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
+    let toolbox = GatedStoppingToolbox(ignoresStop: true)
+    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+      localToolRuntime: { _ in true }, fileInference: RepeatingToolInference(), sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
-    var unloading = inference.unloading.stream.makeAsyncIterator()
-    _ = await unloading.next()
+    var entered = toolbox.entered.stream.makeAsyncIterator()
+    _ = await entered.next()
     let task = chat.stopStreaming()
     let approval = MessagesSendApproval(conversationName: nil, recipients: [.init(name: "Alice", handle: "+15550100")],
                                         service: "iMessage", text: "hi", target: .iMessage("+15550100"))
     let next = Task { await chat.appleMessages.confirm(approval) }
     while chat.appleMessages.pendingSend == nil { await Task.yield() }
-    inference.release.continuation.yield()
+    toolbox.release.continuation.yield()
     await task?.value
     XCTAssertNotNil(chat.appleMessages.pendingSend, "The next request's card stays")
     chat.appleMessages.answer(true)
@@ -994,20 +978,19 @@ final class MessagesRequestTests: XCTestCase {
     await chat.sessionWriter.waitForPendingWrites()
   }
 
-  func testNewChatWhileUnloadingAfterADenialShowsNoCard() async throws {
-    let inference = GatedUnloadInference()
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in StoppingToolbox() }, messagesAccess: {},
-      localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
+  func testNewChatBeforeADenialArrivesShowsNoCard() async throws {
+    let toolbox = GatedStoppingToolbox(ignoresStop: true)
+    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+      localToolRuntime: { _ in true }, fileInference: RepeatingToolInference(), sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
-    // The loop has already thrown the denial; the request is unloading the model.
-    var unloading = inference.unloading.stream.makeAsyncIterator()
-    _ = await unloading.next()
+    var entered = toolbox.entered.stream.makeAsyncIterator()
+    _ = await entered.next()
     let task = chat.stopStreaming()
     chat.newChat()
-    inference.release.continuation.yield()
+    toolbox.release.continuation.yield()
     await task?.value
-    XCTAssertNil(chat.appleMessages.issue, "A new chat opened while the model unloads must not get the old card")
+    XCTAssertNil(chat.appleMessages.issue, "A new chat opened before the denial arrives must not get the old card")
     XCTAssertEqual(chat.state, .idle)
     await chat.sessionWriter.waitForPendingWrites()
   }

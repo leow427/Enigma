@@ -298,7 +298,7 @@ final class CloudModeTests: XCTestCase {
       free: FreeModelPool(gemini: gemini, apple: nil, models: { ["gemini-2.5-flash", "gemini-3.8-flash"] },
                           allowsGeminiInAuto: { false }, onSwitch: { _ in }))
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: registry, sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     viewModel.submitCloud("hello", provider: .free, modelID: "gemini-2.5-flash")
     for _ in 0..<300 where viewModel.isBusy || viewModel.messages.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
@@ -317,7 +317,7 @@ final class CloudModeTests: XCTestCase {
         marked.fulfill()
       }))
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: registry, sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     viewModel.submitAuto("Write a Swift function that parses ISO dates",
       cloud: AutoRouter.CloudConfiguration(provider: .free, modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash"))
@@ -364,7 +364,7 @@ final class CloudModeTests: XCTestCase {
         claudeCode: ContextCompletionProvider(onRequest: sent)
       )
       let viewModel = LocalChatViewModel(
-        engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+        engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
         cloudProviders: registry, sessionStore: store
       )
       viewModel.selectSession(id: store.load()[0].id)

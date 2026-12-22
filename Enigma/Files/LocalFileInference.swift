@@ -31,11 +31,9 @@ enum LocalFileRuntime {
 
   static func textArguments(model: LocalModel, port: UInt16, alias: String) throws -> [String] {
     guard model.fileURL.isFileURL, model.fileURL.pathExtension.lowercased() == "gguf",
-          FileManager.default.isReadableFile(atPath: model.fileURL.path), executable(for: model) != nil else {
-      throw FileModeError.operation("Local File Mode needs llama-server. Open Settings → On this Mac → Files → Local file tools → Install, or choose a recommended model with its included runtime. Your files stay on this Mac.")
-    }
+          FileManager.default.isReadableFile(atPath: model.fileURL.path) else { throw LocalInferenceError.invalidModelFile }
     return ["-m", model.fileURL.path, "--host", "127.0.0.1", "--port", String(port),
-      "--alias", alias, "--ctx-size", String(contextWindow(for: model)), "--parallel", "1", "--offline",
+      "--alias", alias, "--ctx-size", String(model.contextWindow), "--parallel", "1", "--offline",
       "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "0", "--ctx-checkpoints", String(contextCheckpoints),
       "--reasoning-budget", "-1", "--fit", "off"]
   }
@@ -45,14 +43,8 @@ enum LocalFileRuntime {
   /// `LocalMultimodalProfile.runtimeReserve` covers two, except on Gemma 4 31B.
   static let contextCheckpoints = 2
 
-  static func contextWindow(for model: LocalModel) -> Int {
-    // The window chosen for this Mac (F35), else the package's.
-    model.runtimeContextWindow ?? model.visionConfiguration?.contextWindow
-      ?? max(4_096, min(16_384, model.catalogDescriptor?.recommendedContextSize ?? 8_192))
-  }
-
   static func validateBudget(promptTokens: Int, maximumTokens: Int, contextWindow: Int) throws {
-    guard promptTokens >= 0, (128...4_096).contains(maximumTokens), (4_096...32_768).contains(contextWindow) else {
+    guard promptTokens >= 0, (128...4_096).contains(maximumTokens), (1...32_768).contains(contextWindow) else {
       throw FileModeError.invalidArguments
     }
     guard promptTokens < contextWindow - maximumTokens - 64 else { throw FileModeError.contextExhausted }

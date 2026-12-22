@@ -312,9 +312,6 @@ final class LocalModelSelectionTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(model.recommendedContextSize, 4_096)
       XCTAssertEqual(model.downloadURL.pathComponents[4], model.revision)
     }
-    let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appending(path: "Packages/LlamaBridge/Package.swift")
-    XCTAssertTrue(try String(contentsOf: source, encoding: .utf8).contains("releases/download/b\(LocalModelCompatibility.llamaBuild)/"))
   }
 
   func testGemmaTwelveBUsesPinnedOfficialQuantizedPackage() throws {
@@ -1053,7 +1050,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   private func benchmark(model: LocalModelDescriptor, hardware: LocalHardwareProfile, speed: Double = 20,
                          memory: Int64 = 2_000_000_000, promptSpeed: Double = 100) -> LocalModelBenchmark {
-    LocalModelBenchmark(version: 1, llamaBuild: model.runtimeBuild ?? LocalModelCompatibility.llamaBuild,
+    LocalModelBenchmark(version: 1, llamaBuild: model.runtimeBuild ?? LocalVisionRuntime.build,
       hardwareFingerprint: hardware.fingerprint, lowPowerMode: hardware.lowPowerMode,
       modelID: model.id, modelChecksum: model.checksumSHA256, modelByteCount: model.expectedByteCount,
       parameterBillions: model.parameterBillions, architecture: model.architecture, contextSize: model.recommendedContextSize,
@@ -1076,7 +1073,7 @@ final class LocalModelSelectionTests: XCTestCase {
   }
 }
 
-private actor SelectionTestEngine: LocalModelEngine {
+private actor SelectionTestEngine: ScriptedLocalEngine {
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { nil }
   func installedModels() async -> [LocalModel] { [] }
@@ -1091,7 +1088,7 @@ private actor SelectionTestEngine: LocalModelEngine {
 }
 
 /// Adds a download beside the models it has without making it active, until asked.
-private actor KeepsActiveModelEngine: LocalModelEngine {
+private actor KeepsActiveModelEngine: ScriptedLocalEngine {
   var models: [LocalModel]
   var activeID: String?
 
@@ -1116,7 +1113,7 @@ private actor KeepsActiveModelEngine: LocalModelEngine {
   func unload() async {}
 }
 
-private actor SelectionWorkflowEngine: LocalModelEngine {
+private actor SelectionWorkflowEngine: ScriptedLocalEngine {
   var model: LocalModel?
   var downloadCount = 0
   let started: @Sendable () -> Void

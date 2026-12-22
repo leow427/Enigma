@@ -858,7 +858,7 @@ private struct PipelineFixture {
   let visual: LocalModel
 }
 
-private actor PipelineEngine: LocalModelEngine {
+private actor PipelineEngine: ScriptedLocalEngine {
   let model: LocalModel
   let models: [LocalModel]
   var requests: [LocalModelRequest] = []

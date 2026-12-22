@@ -239,33 +239,31 @@ built_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents
 cmp -s "$notes" "$app/Contents/Resources/release-notes/$version.md" \
   || fail "the app does not bundle docs/release-notes/$version.md for What's new?"
 
-# `xcodebuild archive` signs the app and llama.framework for development and
-# leaves Sparkle's helpers ad-hoc signed (an Organizer export would re-sign them).
+# `xcodebuild archive` signs the app for development and leaves Sparkle's helpers
+# ad-hoc signed (an Organizer export would re-sign them).
 # Re-sign everything with the Developer ID identity, the hardened runtime and a
 # secure timestamp, which notarization requires: innermost first, in the order
 # and with the flags Sparkle documents
 # (https://sparkle-project.org/documentation/sandboxing/#code-signing), then
-# llama.framework, then the app itself with its entitlements. No --deep:
+# the app itself with its entitlements. No --deep:
 # Downloader keeps its own entitlements.
 sign() {
   codesign -f -s "$signing_identity" -o runtime --timestamp "$@"
 }
 sparkle_framework="$app/Contents/Frameworks/Sparkle.framework"
 sparkle_code="$sparkle_framework/Versions/B"
-llama_framework="$app/Contents/Frameworks/llama.framework"
 say "signing with $signing_name"
 sign "$sparkle_code/XPCServices/Installer.xpc"
 sign --preserve-metadata=entitlements "$sparkle_code/XPCServices/Downloader.xpc"
 sign "$sparkle_code/Autoupdate"
 sign "$sparkle_code/Updater.app"
 sign "$sparkle_framework"
-sign "$llama_framework"
 sign --preserve-metadata=entitlements "$app"
 
 codesign --verify --deep --strict "$app" || fail "codesign --verify failed"
 for code in "$sparkle_code/XPCServices/Installer.xpc" "$sparkle_code/XPCServices/Downloader.xpc" \
   "$sparkle_code/Autoupdate" "$sparkle_code/Updater.app" "$sparkle_framework" \
-  "$llama_framework" "$app"; do
+  "$app"; do
   name=${code#"$app/"}
   [ "$code" = "$app" ] && name=Enigma.app
   details=$(codesign -dvv "$code" 2>&1)

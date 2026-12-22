@@ -502,7 +502,7 @@ final class WeatherCardTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appending(path: "WeatherTour-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
     let chat = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     var script = TourScript.weather
     script.phaseDuration = 1

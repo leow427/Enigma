@@ -44,9 +44,7 @@ struct LocalModelBenchmark: Codable, Sendable, Equatable {
 
   /// `build` is the runtime a model runs on, today's when not given.
   func isApplicable(to hardware: LocalHardwareProfile, build: Int? = nil, now: Date = .now) -> Bool {
-    let today = LocalMultimodalProfile.allCases.contains { $0.architecture == architecture }
-      ? LocalVisionRuntime.build : LocalModelCompatibility.llamaBuild
-    return version == Self.version && llamaBuild == build ?? today
+    version == Self.version && llamaBuild == build ?? LocalVisionRuntime.build
       && hardwareFingerprint == hardware.fingerprint && lowPowerMode == hardware.lowPowerMode
       && recordedAt <= now && now.timeIntervalSince(recordedAt) < 90 * 86_400 && metrics.isValid
   }

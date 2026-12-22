@@ -1721,7 +1721,7 @@ private actor PanelSearch: WebSearchProvider {
   }
 }
 
-private actor PanelScreenEngine: LocalModelEngine {
+private actor PanelScreenEngine: ScriptedLocalEngine {
   let model: LocalModel
   nonisolated let response: AsyncThrowingStream<String, Error>
   nonisolated let started: @Sendable () -> Void
@@ -1760,7 +1760,7 @@ private struct PreviewOCR: ScreenOCRReading {
   }
 }
 
-private final class RepeatedPanelEngine: LocalModelEngine, @unchecked Sendable {
+private final class RepeatedPanelEngine: ScriptedLocalEngine, @unchecked Sendable {
   let model: LocalModel
   private let response: AsyncThrowingStream<String, Error>?
   private let started: @Sendable () -> Void

@@ -490,7 +490,7 @@ final class MapCardTests: XCTestCase {
 
 
 /// A small local model that answers `reply`, holding the stream open after it while `holds`.
-actor MapCardEngine: LocalModelEngine {
+actor MapCardEngine: ScriptedLocalEngine {
   /// A vision model whose files exist in `directory` (screen requests check them).
   static func visionModel(in directory: URL) throws -> LocalModel {
     let file = directory.appendingPathComponent("vision.gguf"), projector = directory.appendingPathComponent("vision-mmproj.gguf")

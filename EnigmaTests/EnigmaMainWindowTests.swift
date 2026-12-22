@@ -2923,7 +2923,7 @@ final class MainWindowTestFlag: @unchecked Sendable {
 /// A local model whose replies wait until the request is stopped, unless a
 /// test streams words into them with `send(_:)` and ends them with `finish`.
 /// It also answers for a vision model's projector, the same way.
-final class MainWindowTestEngine: LocalModelEngine, LocalVisionServing, @unchecked Sendable {
+final class MainWindowTestEngine: ScriptedLocalEngine, @unchecked Sendable {
   private let model: LocalModel?
   private let lock = NSLock()
   private var requests = 0

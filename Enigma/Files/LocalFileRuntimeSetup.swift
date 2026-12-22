@@ -51,7 +51,7 @@ enum LocalFileRuntimeSetup {
   }
 }
 
-/// Installs the file-tools runtime once, with progress and cancellation. The app owns it, so
+/// Installs the engine that runs imported models once, with progress and cancellation. The app owns it, so
 /// leaving the page doesn't stop it.
 @MainActor
 final class LocalFileToolsInstallation: ObservableObject {
@@ -108,6 +108,8 @@ final class LocalFileToolsInstallation: ObservableObject {
 }
 
 extension LocalFileToolsInstallation {
-  static let readyText = "Ready · Notes and text files can be edited locally. Protected edits offer Codex with your permission, or use a local fallback when Codex is unavailable. Review and Undo remain available."
-  static let installText = "Install the small file-tools runtime once to analyze files with imported local models. This download sends no attached files."
+  static let name = "The engine for imported models"
+  static let readyText = "Ready · Imported models can chat and analyze files."
+  static let installText = "Runs models you import, in chat and with files. It downloads once and sends nothing from this Mac."
+  nonisolated static let neededText = "Imported models need a small engine to run. Open Settings → On this Mac → Engine for imported models → Install, or choose another model."
 }

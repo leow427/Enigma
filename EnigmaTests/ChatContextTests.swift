@@ -184,25 +184,6 @@ final class ChatContextTests: XCTestCase {
     }
   }
 
-  func testNativeFormatterUsesAllMessagesAndAssistantGenerationPrefix() throws {
-    let messages = [
-      ChatMessage(role: .user, content: "Remember blåbær"),
-      ChatMessage(role: .assistant, content: "I will remember blåbær"),
-      ChatMessage(role: .user, content: "What did I ask you to remember?"),
-    ]
-    let formatted = try format(messages, template: "chatml")
-    XCTAssertEqual(formatted, "<|im_start|>user\n\(ChatResponseStyle.instructions)\n\nRemember blåbær<|im_end|>\n<|im_start|>assistant\nI will remember blåbær<|im_end|>\n<|im_start|>user\nWhat did I ask you to remember?<|im_end|>\n<|im_start|>assistant\n")
-    let other = try format([ChatMessage(role: .user, content: "Separate chat")], template: "chatml")
-    XCTAssertFalse(other.contains("blåbær"))
-    XCTAssertEqual(other, "<|im_start|>user\n\(ChatResponseStyle.instructions)\n\nSeparate chat<|im_end|>\n<|im_start|>assistant\n")
-  }
-
-  func testNativeFormatterDoesNotSilentlyDropHistoryForUnsupportedTemplates() throws {
-    XCTAssertThrowsError(try format([ChatMessage(role: .user, content: "Hello")], template: "unsupported-template"))
-    XCTAssertThrowsError(try format([ChatMessage(role: .user, content: "Hello")], template: ""))
-    XCTAssertThrowsError(try format([ChatMessage(role: .user, content: "Hello\0hidden")], template: "chatml"))
-  }
-
   private func prepare(_ messages: [ChatMessage]) throws -> PreparedConversation {
     try ChatContextPreparer.prepare(messages, budget: budget) { $0.reduce(0) { $0 + $1.content.utf8.count } }
   }
@@ -411,9 +392,6 @@ final class ChatContextTests: XCTestCase {
                 route: Route(mode: .cloud, providerID: provider.rawValue, modelID: model, usesNetwork: true))
   }
 
-  private func format(_ messages: [ChatMessage], template: String) throws -> String {
-    try LocalChatBridge.formatted(messages, template: template)
-  }
 }
 
 final class ChatMarkdownTests: XCTestCase {

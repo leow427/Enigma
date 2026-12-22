@@ -279,7 +279,7 @@ final class LocalModelEstimateTests: XCTestCase {
 
   func testImportedModelBenchmarksNeverCalibrate() throws {
     let imported = record(id: "imported", architecture: "unverified", bytes: 0, parameters: 0, speed: 50,
-                          prompt: 400, build: LocalModelCompatibility.llamaBuild, recordedAt: .now - 60,
+                          prompt: 400, build: LocalVisionRuntime.build, recordedAt: .now - 60,
                           checksum: "unverified-import")
     XCTAssertFalse(imported.isApplicableForCalibration(to: ownersMac))
     let model = try package("gemma-4-12b-q5_k_m")

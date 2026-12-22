@@ -168,9 +168,9 @@ final class LocalModelAdvisor: ObservableObject {
     catch { notice = "The benchmark finished, but its results could not be saved: \(error.localizedDescription)" }
   }
 
-  /// An installed package keeps the runtime it came with until it is updated.
+  /// An installed package keeps the runtime it came with until it is updated; imports use today's.
   private static func runtimeBuild(of model: LocalModel) -> Int {
-    model.catalogDescriptor?.runtimeBuild ?? LocalModelCompatibility.llamaBuild
+    model.catalogDescriptor?.runtimeBuild ?? LocalVisionRuntime.build
   }
 
   /// The last check of an installed model, on the runtime it has.

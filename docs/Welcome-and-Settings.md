@@ -196,7 +196,7 @@ Rarely needed settings are under a page's **› Advanced**.
   Replay**.
 - **Shortcuts:** every shortcut, changeable (see [Keyboard
   shortcuts](#keyboard-shortcuts)).
-- **On this Mac:** installed models, then **For this Mac**, **All models**, **Files** (the **Local file tools** runtime and
+- **On this Mac:** installed models, then **For this Mac**, **All models**, **Files** (the **Engine for imported models** and
   **Saved file changes**), **Advanced: Import text GGUF…**, and this Mac in one line with **Check again**. See
   [Local-Model-Selection.md](Local-Model-Selection.md).
 - **Cloud:** one row each for **ChatGPT**, **Claude** and **Free models**, with

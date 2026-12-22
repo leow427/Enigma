@@ -599,9 +599,10 @@ final class ChatCompactionSendTests: XCTestCase {
 }
 
 /// A local model that writes a summary for a summary request and "Reply." for anything else.
-private final class SummaryEngine: LocalModelEngine, @unchecked Sendable {
+private final class SummaryEngine: ScriptedLocalEngine, @unchecked Sendable {
   static let summary = "Notes about the earlier turns."
-  let model = LocalModel(id: "summary", displayName: "Summary", fileURL: URL(fileURLWithPath: "/tmp/summary.gguf"))
+  let model = LocalModel(id: "summary", displayName: "Summary", fileURL: URL(fileURLWithPath: "/tmp/summary.gguf"),
+                         runtimeContextWindow: 4_096)
   private let lock = NSLock()
   private var recorded: [LocalModelRequest] = []
   var requests: [LocalModelRequest] { lock.withLock { recorded } }
@@ -821,7 +822,7 @@ final class BackgroundCompactionTests: XCTestCase {
     for (name, change) in changes {
       let engine = GatedEngine()
       let chat = try await chat(engine)
-      try Data("GGUF\u{3}\0\0\0".utf8).write(to: file)
+      try GGUFFixture.chat.write(to: file)
       try await reply(chat)
       try await waitUntil { engine.summaryRequests == 1 }
       change(chat)
@@ -879,25 +880,6 @@ final class BackgroundCompactionTests: XCTestCase {
     try await waitUntil { engine.held }
     XCTAssertTrue(chat.isCompacting)
     return chat
-  }
-
-  func testIdleUnloadWaitsForTheRun() async throws {
-    let engine = GatedEngine()
-    let store = ChatSessionStore(applicationSupportDirectory: root)
-    try store.save([session(bytes: 470)])
-    // The idle delay passes at once; the compaction wait never does.
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store, sleep: { duration in
-      if duration == LocalChatViewModel.compactionWait { try await Task.sleep(for: .seconds(3_600)) }
-    })
-    chat.selectSession(id: store.load()[0].id)
-    await chat.refreshInstalledModel()
-    try await reply(chat)
-    try await waitUntil { engine.summaryRequests == 1 }
-    try await Task.sleep(for: .milliseconds(50))
-    XCTAssertEqual(engine.unloads, 0, "Not while the run uses the model")
-    await engine.summaryGate.open()
-    try await waitUntil { !chat.isCompacting }
-    try await waitUntil { engine.unloads == 1 }
   }
 
   func testNoCompactionWhenTheReplyAppliesAModelPick() async throws {
@@ -1079,13 +1061,15 @@ private actor Gate {
 }
 
 /// Summaries wait for `summaryGate`; replies answer at once unless told to wait or fail.
-private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
+private final class GatedEngine: ScriptedLocalEngine, @unchecked Sendable {
   static let summary = "Gated notes."
-  let model = LocalModel(id: "gated", displayName: "Gated", fileURL: URL(fileURLWithPath: "/tmp/gated.gguf"))
+  let model = LocalModel(id: "gated", displayName: "Gated", fileURL: URL(fileURLWithPath: "/tmp/gated.gguf"),
+                         runtimeContextWindow: 4_096)
   let summaryGate = Gate()
   let replyGate = Gate()
   let selectGate = Gate()
-  let other = LocalModel(id: "other", displayName: "Other", fileURL: URL(fileURLWithPath: "/tmp/other.gguf"))
+  let other = LocalModel(id: "other", displayName: "Other", fileURL: URL(fileURLWithPath: "/tmp/other.gguf"),
+                         runtimeContextWindow: 4_096)
   private var unloadCount = 0
   var unloads: Int { lock.withLock { unloadCount } }
   private let summaryFails: Bool, replyFails: Bool, replyWaits: Bool, selectWaits: Bool
@@ -1139,7 +1123,7 @@ private final class GatedEngine: LocalModelEngine, @unchecked Sendable {
   func unload() async { lock.withLock { unloadCount += 1 } }
 }
 
-/// Opens one call at a time, as `LlamaCPPModelEngine` (an actor) does: a summary holds it while it generates.
+/// Opens one call at a time, as an engine that is an actor does: a summary holds it while it generates.
 private actor EngineLock {
   private var busy = false
   private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -1152,7 +1136,7 @@ private actor EngineLock {
   }
 }
 
-private final class SerialEngine: LocalModelEngine, @unchecked Sendable {
+private final class SerialEngine: ScriptedLocalEngine, @unchecked Sendable {
   let inner = GatedEngine()
   private let lock = EngineLock()
   private let flag = NSLock()

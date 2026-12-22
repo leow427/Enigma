@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The file-tools runtime on the Local models page. It installs through
+/// The engine for imported models on the Local models page. It installs through
 /// `LocalFileToolsInstallation`.
 struct LocalFileToolsRow: View {
   let model: LocalModel?
@@ -8,11 +8,11 @@ struct LocalFileToolsRow: View {
 
   var body: some View {
     let checked = installation.isReady(for: model), ready = checked == true
-    EnigmaRow("Local file tools",
+    EnigmaRow("Engine for imported models",
               subtitle: checked != false ? LocalFileToolsInstallation.readyText : LocalFileToolsInstallation.installText) {
       VStack(alignment: .leading, spacing: 6) {
         if !ready && installation.isInstalling {
-          EnigmaProgressBar(fraction: installation.progress, width: nil, label: "File tools download progress")
+          EnigmaProgressBar(fraction: installation.progress, width: nil, label: "Engine download progress")
         }
         if let error = installation.error { EnigmaStatusLine(.problem, error) }
       }
@@ -23,11 +23,11 @@ struct LocalFileToolsRow: View {
       } else if installation.isInstalling {
         Button("Cancel") { installation.cancel() }
           .enigmaButtonStyle(.text)
-          .accessibilityLabel("Cancel file tools install")
+          .accessibilityLabel("Cancel engine install")
       } else if checked == false {
         Button("Install · 13 MB") { installation.start() }
           .enigmaButtonStyle(.secondary)
-          .accessibilityLabel("Install Local File Tools (13 MB)")
+          .accessibilityLabel("Install the engine for imported models (13 MB)")
       }
     }
     .task(id: model) { await installation.check(model) }

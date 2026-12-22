@@ -261,10 +261,10 @@
 		CB0228C45D6046A5112037B1 /* Enigma/Files/AgentFileTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C6689B264C3ACCED690935 /* Enigma/Files/AgentFileTools.swift */; };
 		D10000000000000000000001 /* LocalModelEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000001 /* LocalModelEngine.swift */; };
 		D10000000000000000000002 /* LocalModelInstallationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000002 /* LocalModelInstallationStore.swift */; };
-		D10000000000000000000003 /* LlamaCPPModelEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000003 /* LlamaCPPModelEngine.swift */; };
+		D10000000000000000000003 /* LocalModelLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000003 /* LocalModelLibrary.swift */; };
 		D10000000000000000000004 /* LocalChatViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000004 /* LocalChatViewModel.swift */; };
-		D10000000000000000000005 /* LlamaBridge in Frameworks */ = {isa = PBXBuildFile; productRef = D40000000000000000000001 /* LlamaBridge */; };
 		D10000000000000000000008 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = D40000000000000000000002 /* Sparkle */; };
+		D1000000000000000000F035 /* ScriptedLocalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2000000000000000000F035 /* ScriptedLocalEngine.swift */; };
 		D10000000000000000000006 /* LocalInferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000005 /* LocalInferenceTests.swift */; };
 		D10000000000000000000007 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000006 /* ThirdPartyNotices.txt */; };
 		D10000000000000000000009 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000007 /* LICENSE */; };
@@ -582,8 +582,9 @@
 		C914AEA42F47A9209266F278 /* Enigma/Screen/ScreenAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Screen/ScreenAttachment.swift"; sourceTree = SOURCE_ROOT; };
 		D20000000000000000000001 /* LocalModelEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModelEngine.swift; sourceTree = "<group>"; };
 		D20000000000000000000002 /* LocalModelInstallationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModelInstallationStore.swift; sourceTree = "<group>"; };
-		D20000000000000000000003 /* LlamaCPPModelEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LlamaCPPModelEngine.swift; sourceTree = "<group>"; };
+		D20000000000000000000003 /* LocalModelLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModelLibrary.swift; sourceTree = "<group>"; };
 		D20000000000000000000004 /* LocalChatViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalChatViewModel.swift; sourceTree = "<group>"; };
+		D2000000000000000000F035 /* ScriptedLocalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptedLocalEngine.swift; sourceTree = "<group>"; };
 		D20000000000000000000005 /* LocalInferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalInferenceTests.swift; sourceTree = "<group>"; };
 		D20000000000000000000006 /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		D20000000000000000000007 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = SOURCE_ROOT; };
@@ -643,7 +644,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D10000000000000000000005 /* LlamaBridge in Frameworks */,
 				D10000000000000000000008 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -957,6 +957,7 @@
 				A795709EB21FFFC646E2CD8F /* LocalModelEstimateTests.swift */,
 				AB0300000000000000000001 /* LocalModelSelectionTests.swift */,
 				D0A100000000000000000004 /* ResumableArtifactTransferTests.swift */,
+				D2000000000000000000F035 /* ScriptedLocalEngine.swift */,
 				D20000000000000000000005 /* LocalInferenceTests.swift */,
 				C30000000000000000000001 /* LocalModelInstallationStoreTests.swift */,
 				C40000000000000000000001 /* CloudStreamingTransportTests.swift */,
@@ -997,7 +998,7 @@
 			isa = PBXGroup;
 			children = (
 				D20000000000000000000004 /* LocalChatViewModel.swift */,
-				D20000000000000000000003 /* LlamaCPPModelEngine.swift */,
+				D20000000000000000000003 /* LocalModelLibrary.swift */,
 				D20000000000000000000002 /* LocalModelInstallationStore.swift */,
 				D20000000000000000000001 /* LocalModelEngine.swift */,
 				AB0100000000000000000001 /* LocalHardwareProfile.swift */,
@@ -1063,7 +1064,6 @@
 			);
 			name = "Enigma";
 			packageProductDependencies = (
-				D40000000000000000000001 /* LlamaBridge */,
 				D40000000000000000000002 /* Sparkle */,
 			);
 			productName = Enigma;
@@ -1121,7 +1121,6 @@
 			);
 			mainGroup = A70000000000000000000001;
 			packageReferences = (
-				D30000000000000000000001 /* XCLocalSwiftPackageReference "Packages/LlamaBridge" */,
 				D30000000000000000000002 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			productRefGroup = A70000000000000000000006 /* Products */;
@@ -1323,7 +1322,7 @@
 				A1000000000000000000000A /* SpotlightPanelController.swift in Sources */,
 				D10000000000000000000001 /* LocalModelEngine.swift in Sources */,
 				D10000000000000000000002 /* LocalModelInstallationStore.swift in Sources */,
-				D10000000000000000000003 /* LlamaCPPModelEngine.swift in Sources */,
+				D10000000000000000000003 /* LocalModelLibrary.swift in Sources */,
 				D10000000000000000000004 /* LocalChatViewModel.swift in Sources */,
 				E10000000000000000000001 /* ChatDomain.swift in Sources */,
 				AC1000000000000000000003 /* AssistantActivity.swift in Sources */,
@@ -1448,6 +1447,7 @@
 				C09969EC7BD1A0AEB1FD5C68 /* LocalModelEstimateTests.swift in Sources */,
 				AB0300000000000000000002 /* LocalModelSelectionTests.swift in Sources */,
 				D0A100000000000000000003 /* ResumableArtifactTransferTests.swift in Sources */,
+				D1000000000000000000F035 /* ScriptedLocalEngine.swift in Sources */,
 				D10000000000000000000006 /* LocalInferenceTests.swift in Sources */,
 				C30000000000000000000002 /* LocalModelInstallationStoreTests.swift in Sources */,
 				C40000000000000000000002 /* CloudStreamingTransportTests.swift in Sources */,
@@ -1635,13 +1635,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		D30000000000000000000001 /* XCLocalSwiftPackageReference "Packages/LlamaBridge" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/LlamaBridge;
-		};
-/* End XCLocalSwiftPackageReference section */
-
 /* Begin XCRemoteSwiftPackageReference section */
 		D30000000000000000000002 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -1654,10 +1647,6 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		D40000000000000000000001 /* LlamaBridge */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = LlamaBridge;
-		};
 		D40000000000000000000002 /* Sparkle */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = D30000000000000000000002 /* XCRemoteSwiftPackageReference "Sparkle" */;

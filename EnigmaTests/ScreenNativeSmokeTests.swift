@@ -110,7 +110,7 @@ final class ScreenSearchNativeSmokeTests: XCTestCase {
     XCTAssertEqual(textModel.id, config.modelID, "The test must use the normally selected model")
     let visionModel = try XCTUnwrap(store.installedModels().first { $0.id == config.modelID })
     let log = NativeSmokeLog()
-    let engine = NativeSmokeEngine(base: LlamaCPPModelEngine(installationStore: store), log: log)
+    let engine = LocalModelLibrary(installationStore: store)
     let directory = FileManager.default.temporaryDirectory.appending(path: "ScreenSearchNative-\(UUID())")
     defer { try? FileManager.default.removeItem(at: directory) }
     var reports: [String] = []
@@ -189,7 +189,6 @@ final class ScreenSearchNativeSmokeTests: XCTestCase {
       if visible == "HTTP 404" { XCTAssertTrue(answer.lowercased().contains("not found") || answer.lowercased().contains("cannot find")) }
       XCTAssertTrue(chat.messages.last?.searchSources?.allSatisfy { retrieved.contains($0) } == true)
       XCTAssertFalse(chat.messages.last?.searchSources?.isEmpty ?? true)
-      await engine.unload()
     }
     let attachment = XCTAttachment(string: reports.joined(separator: "\n"))
     attachment.lifetime = .keepAlways
@@ -253,17 +252,4 @@ private struct NativeSmokeVision: LocalVisionServing {
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
     log.wrap(runtime.stream(messages: messages, image: image, model: model), label: "Selected model")
   }
-}
-
-private struct NativeSmokeEngine: LocalModelEngine {
-  let base: LlamaCPPModelEngine
-  let log: NativeSmokeLog
-  func installedModel() async -> LocalModel? { await base.installedModel() }
-  func installedModels() async -> [LocalModel] { await base.installedModels() }
-  func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation { try await base.prepare(request) }
-  func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { log.wrap(base.stream(request), label: "Text") }
-  func unload() async { await base.unload() }
-  func install(_ model: LocalModel) throws { throw LocalInferenceError.invalidModelFile }
-  func selectModel(id: String) throws { throw LocalInferenceError.unknownInstalledModel }
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) throws -> LocalModel { throw LocalInferenceError.noModelInstalled }
 }

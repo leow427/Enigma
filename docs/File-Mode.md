@@ -71,11 +71,12 @@ install finishing), a short note over the composer says so; see
 [Messages](Messages.md#small-local-models).
 
 Without a local model, Local and Auto ask you to choose one or to use Codex.
-Local File Mode also needs the small `llama-server` runtime: install it from
-**Settings → On this Mac → Files → Local file tools → Install · 13 MB**.
-File tools from an earlier version of Enigma keep working until then.
-If a compatible runtime is already on this Mac, for example from an installed
-vision model, Enigma uses it instead. The download contains only the runtime and
+A catalogue model comes with the engine that runs it. An imported one needs that engine too:
+Enigma offers it (13 MB) when you import the model, and it's under
+**Settings → On this Mac → Files → Engine for imported models → Install · 13 MB**.
+An engine from an earlier version of Enigma, installed as local file tools, keeps working until then.
+If a compatible one is already on this Mac, for example from an installed
+catalogue model, Enigma uses it instead. The download contains only the engine and
 sends none of your files.
 
 Cloud File Mode needs a ChatGPT sign-in through Codex; the first sign-in

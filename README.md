@@ -84,7 +84,6 @@ See [docs/Testing.md](docs/Testing.md) for details and
 | --- | --- |
 | `Enigma/` | The app: `App/` (windows, panel, settings, shortcuts), `Chat/`, `Cloud/`, `LocalInference/`, `Screen/`, `Files/`, `Search/`, `Messages/`, `Resources/` |
 | `EnigmaTests/` | The XCTest suite |
-| `Packages/LlamaBridge/` | Swift package wrapping the pinned llama.cpp framework |
 | `scripts/` | Verification, install, icon, and File Mode evaluation scripts |
 | `docs/` | Feature docs, guides, the design reference, and history |
 

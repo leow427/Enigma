@@ -338,7 +338,7 @@ final class LocalToolStreamingTests: XCTestCase {
                                                      tools: [weather], model: model, requiredTool: nil))
       XCTFail("A request over the context window must fail")
     } catch {
-      let window = LocalFileRuntime.contextWindow(for: model)
+      let window = model.contextWindow
       XCTAssertEqual(error as? ChatContextError, .oversizedPrompt(inputLimit: window - 1_024 - 64),
                      "A chat turn gets the chat's context error, not File Mode's")
     }

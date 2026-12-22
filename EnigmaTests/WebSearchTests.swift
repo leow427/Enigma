@@ -1885,18 +1885,19 @@ final class WebSearchTests: XCTestCase {
     }
   }
 
-  func testDefaultLocalPreparationUsesSelectedMetadataAndFallback() async throws {
+  func testLocalPreparationUsesSelectedMetadataAndFallback() throws {
+    func window(_ model: LocalModel, characters: Int) throws -> Int {
+      try LlamaServerVisionEngine.prepare(messages: [ChatMessage(role: .user, content: String(repeating: "x", count: characters))],
+                                          image: nil, model: model).budget.contextWindow
+    }
     var model = LocalModel(id: "metadata", displayName: "Metadata", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf"))
-    XCTAssertEqual(model.contextWindow, 4_096)
-    let fallback = try await SearchLocalEngine(model: model).prepare(LocalModelRequest(prompt: "Hello"))
-    XCTAssertEqual(fallback.budget.contextWindow, 4_096)
+    XCTAssertEqual(model.contextWindow, 8_192)
+    XCTAssertEqual(try window(model, characters: 5), 8_192)
     model.catalogDescriptor = BundledLocalModels.models[0]
-    let recommended = try await SearchLocalEngine(model: model).prepare(LocalModelRequest(prompt: String(repeating: "x", count: 5_000)))
-    XCTAssertEqual(recommended.budget.contextWindow, model.catalogDescriptor?.recommendedContextSize)
+    XCTAssertEqual(try window(model, characters: 5_000), model.catalogDescriptor?.recommendedContextSize)
     model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/projector.gguf"),
       serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"), contextWindow: 16_384)
-    let configured = try await SearchLocalEngine(model: model).prepare(LocalModelRequest(prompt: String(repeating: "x", count: 10_000)))
-    XCTAssertEqual(configured.budget.contextWindow, 16_384)
+    XCTAssertEqual(try window(model, characters: 10_000), 16_384)
   }
 
   func testLargerRetrievalPoolRetainsTenDistinctSources() async throws {
@@ -2285,7 +2286,7 @@ private actor SearchGate {
   func release() { continuation?.resume(); continuation = nil }
 }
 
-private actor SearchLocalEngine: LocalModelEngine {
+private actor SearchLocalEngine: ScriptedLocalEngine {
   var requests: [LocalModelRequest] = []
   let model: LocalModel
   init(model: LocalModel = LocalModel(id: "fixture", displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf"))) {

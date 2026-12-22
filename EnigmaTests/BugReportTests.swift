@@ -104,7 +104,7 @@ final class BugReportTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appending(path: "BugReportSend-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     var draft = BugReport()
     draft.whatHappened = "The reply stopped."
@@ -247,7 +247,7 @@ final class BugReportTests: XCTestCase {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([saved])
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: store, nativeToolsEnabled: false)
     viewModel.selectSession(id: saved.id)
     XCTAssertEqual(BugReport.defaultChatID(in: viewModel), saved.id)
@@ -266,7 +266,7 @@ final class BugReportTests: XCTestCase {
     let log = EnigmaLog(directory: root.appending(path: "logs"), writesFile: true)
     let cloud = FailingCloud()
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud, gemini: cloud),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false, log: log)
     viewModel.submitCloud("PROMPT-MARKER", provider: .openAI, modelID: "gpt-test")
@@ -288,7 +288,7 @@ final class BugReportTests: XCTestCase {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([chat()])
     let viewModel = LocalChatViewModel(
-      engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: store, nativeToolsEnabled: false)
     try EnigmaSnapshot.save("bug-report", size: BugReportView.size) {
       BugReportView(chat: viewModel, diagnostics: diagnostics, recipient: "bugs@example.com",

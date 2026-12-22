@@ -85,8 +85,7 @@ macOS still asks the user before granting access. The app requests no JIT,
 unsigned-executable-memory, DYLD-environment, or library-validation exceptions,
 and App Sandbox is not enabled.
 
-The `LlamaBridge` package's llama.cpp framework is embedded in the app as
-`Contents/Frameworks/llama.framework` and signed with the app. A downloaded
+Sparkle is the only framework embedded in the app. A downloaded
 `llama-server` and the installed Codex and Claude Code CLIs run as separate
 processes; they are not loaded into Enigma.
 

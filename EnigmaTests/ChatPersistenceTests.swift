@@ -385,7 +385,6 @@ final class ChatTitleTests: XCTestCase {
     XCTAssertTrue(request.prompt.contains(Self.question))
     XCTAssertTrue(request.prompt.contains("Reply."), "With the start of the reply")
     XCTAssertEqual(request.temperature, 0)
-    XCTAssertEqual(request.maximumTokenCount, LocalChatViewModel.titleOutputTokens)
     try await waitUntil {
       ChatSessionStore(applicationSupportDirectory: self.root).load().first?.title == "Weekend trip to Lisbon"
     }
@@ -561,7 +560,7 @@ private actor TitleGate {
 }
 
 /// Replies "Reply."; a title request gets `title`, or fails, or waits for `titleGate`.
-private final class TitleEngine: LocalModelEngine, @unchecked Sendable {
+private final class TitleEngine: ScriptedLocalEngine, LocalToolInference, @unchecked Sendable {
   let model = LocalModel(id: "titles", displayName: "Titles", fileURL: URL(fileURLWithPath: "/tmp/titles.gguf"))
   let titleGate = TitleGate()
   let replyGate = TitleGate()
@@ -590,6 +589,23 @@ private final class TitleEngine: LocalModelEngine, @unchecked Sendable {
     throw LocalInferenceError.noModelInstalled
   }
   func unload() async {}
+  func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
+    throw LocalInferenceError.noModelInstalled
+  }
+  /// A title is a greedy step on the server, with no tools.
+  func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
+                   requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    let fragments = stream(LocalModelRequest(messages: messages.map { ChatMessage(role: .user, content: $0.content ?? "") }, temperature: 0))
+    return AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          for try await fragment in fragments { continuation.yield(.text(fragment)) }
+          continuation.finish()
+        } catch { continuation.finish(throwing: error) }
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     let isTitle = Self.titles(request)
     let isFirstReply = lock.withLock {

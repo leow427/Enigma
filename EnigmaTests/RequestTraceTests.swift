@@ -150,7 +150,7 @@ final class RequestTraceTests: XCTestCase {
   }
 }
 
-private struct OneReplyEngine: LocalModelEngine {
+private struct OneReplyEngine: ScriptedLocalEngine {
   let model: LocalModel?
   let reply: AsyncThrowingStream<String, Error>
   func download(_ descriptor: LocalModelDescriptor,

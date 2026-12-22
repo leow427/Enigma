@@ -42,7 +42,8 @@ final class RequestLifecycleTests: XCTestCase {
       XCTAssertEqual(replacement.route, Route(mode: .local, providerID: "local", modelID: "fixture", usesNetwork: false))
       XCTAssertEqual(replacement.displayName, "Local · Fixture")
       XCTAssertEqual(viewModel.sessions.first { $0.id == firstSession }?.messages.last?.content, "A partial")
-      XCTAssertEqual(viewModel.messages.map(\.content), ["B", ""])
+      XCTAssertEqual(viewModel.presentationMessages.first?.content, "B")
+      XCTAssertEqual(viewModel.messages, [], "A question joins its chat with the first word of the reply")
       viewModel.submit("Unintended third request")
       XCTAssertEqual(engine.requests.map(\.prompt), ["A", "B"])
 
@@ -211,21 +212,28 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(provider.requests.isEmpty)
   }
 
-  func testLocalAcceptanceCallbackCanStopBeforeStartingProducer() async {
-    let engine = LifecycleLocalEngine()
+  /// A local question is accepted with its reply's first word, which stopping then keeps out of the chat.
+  func testLocalAcceptanceCallbackCanStopTheReply() async throws {
+    let first = ControlledStream<String>()
+    let engine = LifecycleLocalEngine(streams: [first])
     let cloud = ControlledStream<ChatEvent>()
     let viewModel = LocalChatViewModel(
       engine: engine, cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [cloud])), sessionStore: makeStore()
     )
     var oldTask: Task<Void, Never>?
+    var oldSession: UUID?
     viewModel.submit("A", onAccepted: {
+      oldSession = viewModel.selectedSessionID
       oldTask = viewModel.stopStreaming()
       viewModel.newChat()
       viewModel.submitCloud("B", provider: .chatGPT, modelID: "replacement")
     })
+    first.continuation.yield("Too late")
     await fulfillment(of: [cloud.started], timeout: 2)
     await oldTask?.value
-    XCTAssertTrue(engine.requests.isEmpty)
+    XCTAssertEqual(engine.requests.count, 1)
+    let left = try XCTUnwrap(viewModel.sessions.first { $0.id == oldSession })
+    XCTAssertEqual(left.messages.map(\.content), ["A", ""])
     XCTAssertEqual(viewModel.messages.map(\.content), ["B", ""])
     XCTAssertEqual(viewModel.activeRequest?.route.modelID, "replacement")
     await viewModel.stopStreaming()?.value
@@ -436,7 +444,9 @@ final class RequestLifecycleTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [stream]),
       sessionStore: probe.store, sessionWriter: writer)
     viewModel.submit("Fast stream")
-    await fulfillment(of: [stream.started, probe.started], timeout: 2)
+    await fulfillment(of: [stream.started], timeout: 2)
+    await receive("x", from: stream, in: viewModel, expecting: "x")
+    await fulfillment(of: [probe.started], timeout: 2)
     let received = expectation(description: "All fragments visible while disk is blocked")
     var lengths: [Int] = []
     var publishes = 0
@@ -448,16 +458,15 @@ final class RequestLifecycleTests: XCTestCase {
       lengths.append(count)
       if count == 1_000 { received.fulfill() }
     }
-    for _ in 0..<1_000 { stream.continuation.yield("x") }
+    for _ in 1..<1_000 { stream.continuation.yield("x") }
     await fulfillment(of: [received, delay.started], timeout: 5)
     observation.cancel()
     changes.cancel()
     let updates = Int(start.duration(to: .now) / viewModel.textInterval) + 2
-    XCTAssertTrue(Set(lengths).isSuperset(of: [0, 1, 1_000]), "The first fragment shows at once, and the last is shown: \(lengths)")
+    XCTAssertTrue(Set(lengths).isSuperset(of: [1, 1_000]), "The last fragment is shown: \(lengths)")
     XCTAssertEqual(lengths, lengths.sorted(), "The reply never goes backwards")
     XCTAssertLessThanOrEqual(lengths.count, updates + 1)
-    // The first fragment also changes the state, the activity and the reply's copy of it.
-    XCTAssertLessThanOrEqual(publishes, updates + 6)
+    XCTAssertLessThanOrEqual(publishes, updates + 1)
     XCTAssertEqual(probe.snapshots.count, 1)
     XCTAssertTrue(viewModel.isBusy)
     await viewModel.stopStreaming()?.value
@@ -595,9 +604,9 @@ final class RequestLifecycleTests: XCTestCase {
     viewModel.submit("Kept question")
     await fulfillment(of: [kept.started], timeout: 2)
     let evicted = earlier[0].id
-    // The question landing is the first write, which is held while more queue behind it.
-    await fulfillment(of: [probe.started], timeout: 2)
+    // The question landing, with the first word, is the first write, which is held while more queue behind it.
     await receive("Kept answer", from: kept, in: viewModel, expecting: "Kept answer")
+    await fulfillment(of: [probe.started], timeout: 2)
     await viewModel.stopStreaming()?.value
     viewModel.startTemporaryChat(context: nil)
     let temporary = viewModel.selectedSessionID
@@ -706,6 +715,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(viewModel.queueMessage("C"))
     answer(on: streams[0])
     await fulfillment(of: [streams[1].started], timeout: 2)
+    streams[1].continuation.yield("Part")
     streams[1].continuation.finish(throwing: LifecycleError.failed)
     await waitUntil("B's failure lands") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A", "B"])
@@ -796,7 +806,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[0].cancelled, streams[1].started], timeout: 2)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["B"])
     XCTAssertFalse(viewModel.messageQueue.isHeld)
-    XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A", "C"])
+    XCTAssertEqual(viewModel.presentationMessages.filter { $0.role == .user }.map(\.content), ["A", "C"])
     XCTAssertEqual(viewModel.messages.first { $0.role == .assistant }?.content, "A partial", "The stopped reply keeps its text")
     answer(on: streams[1])
     await fulfillment(of: [streams[2].started], timeout: 2)
@@ -809,6 +819,7 @@ final class RequestLifecycleTests: XCTestCase {
     let viewModel = await queueingChat(engine)
     viewModel.submit("A")
     await fulfillment(of: [streams[0].started], timeout: 2)
+    await receive("One", from: streams[0], in: viewModel, expecting: "One")
     XCTAssertTrue(viewModel.queueMessage("B"))
     viewModel.newChat()
     XCTAssertTrue(viewModel.messageQueue.isEmpty)
@@ -817,6 +828,7 @@ final class RequestLifecycleTests: XCTestCase {
 
     viewModel.submit("X")
     await fulfillment(of: [streams[1].started], timeout: 2)
+    await receive("Two", from: streams[1], in: viewModel, expecting: "Two")
     XCTAssertTrue(viewModel.queueMessage("Y"))
     viewModel.stopStreaming()
     XCTAssertTrue(viewModel.messageQueue.isHeld)
@@ -872,6 +884,7 @@ final class RequestLifecycleTests: XCTestCase {
     let viewModel = await queueingChat(engine, store: store)
     viewModel.submit("A")
     await fulfillment(of: [streams[0].started], timeout: 2)
+    await receive("Part", from: streams[0], in: viewModel, expecting: "Part")
     XCTAssertTrue(viewModel.queueMessage("Queued secret"))
     let task = try XCTUnwrap(viewModel.stopStreaming())
     await task.value
@@ -1357,11 +1370,13 @@ final class RequestLifecycleTests: XCTestCase {
   private func receive<Element>(_ token: Element, from stream: ControlledStream<Element>,
                                 in viewModel: LocalChatViewModel, expecting content: String) async {
     let received = expectation(description: "Presented token: \(content)")
+    // A new chat gets its session with the first token.
     let sessionID = viewModel.selectedSessionID
     // Activity and route updates also publish sessions. Only the expected text
     // in this request's session proves the consumer has received the token.
     let observation = viewModel.$sessions.filter {
-      $0.first(where: { $0.id == sessionID })?.messages.last?.content == content
+      let id = sessionID ?? viewModel.selectedSessionID
+      return $0.first(where: { $0.id == id })?.messages.last?.content == content
     }.prefix(1).sink { _ in received.fulfill() }
     stream.continuation.yield(token)
     await fulfillment(of: [received], timeout: 2)
@@ -1415,7 +1430,7 @@ private struct BrokenSearch: WebSearchProvider {
   func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] { throw WebSearchError.unavailable }
 }
 
-private final class LifecycleLocalEngine: LocalModelEngine, @unchecked Sendable {
+private final class LifecycleLocalEngine: ScriptedLocalEngine, @unchecked Sendable {
   private let lock = NSLock()
   private let streams: [ControlledStream<String>]
   private let preparation: @Sendable (LocalModelRequest) async throws -> PreparedConversation

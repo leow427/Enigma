@@ -54,7 +54,7 @@ enum LocalContextWindowPreference: String, CaseIterable, Sendable {
 }
 
 /// The window a local model runs at (F35): a runtime choice that reaches llama-server's
-/// `--ctx-size`, the embedded engine and `LocalModel.contextWindow`. It is never written into
+/// `--ctx-size` and `LocalModel.contextWindow`. It is never written into
 /// `visionConfiguration`, so it never trips the package's Update check.
 enum LocalContextWindowChoice {
   static let sizes = [8_192, 16_384, 32_768]

@@ -85,25 +85,16 @@ final class LocalVisionTests: XCTestCase {
   func testFileModeUsesChosenWindow() throws {
     var text = LocalModel(id: "text", displayName: "Text", fileURL: URL(fileURLWithPath: "/tmp/t.gguf"),
                           catalogDescriptor: try XCTUnwrap(LocalModelManifest.bundled.models.first))
-    XCTAssertEqual(LocalFileRuntime.contextWindow(for: text), 8_192)
+    XCTAssertEqual(text.contextWindow, 8_192)
     text.runtimeContextWindow = 32_768
-    XCTAssertEqual(LocalFileRuntime.contextWindow(for: text), 32_768, "No 16,384 clamp below 32K")
+    XCTAssertEqual(text.contextWindow, 32_768, "No 16,384 clamp below 32K")
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     var vision = try fixture(in: directory)
     vision.runtimeContextWindow = 16_384
-    XCTAssertEqual(LocalFileRuntime.contextWindow(for: vision), 16_384)
+    XCTAssertEqual(vision.contextWindow, 16_384)
     XCTAssertNoThrow(try LocalFileRuntime.validateBudget(promptTokens: 20_000, maximumTokens: 4_096,
-                                                         contextWindow: LocalFileRuntime.contextWindow(for: text)))
-  }
-
-  func testEmbeddedEngineGetsChosenWindow() {
-    var model = LocalModel(id: "text", displayName: "Text", fileURL: URL(fileURLWithPath: "/tmp/t.gguf"),
-                           catalogDescriptor: LocalModelManifest.bundled.models.first)
-    XCTAssertEqual(LlamaCPPModelEngine.requestedContext(nil, model: model), 8_192)
-    model.runtimeContextWindow = 16_384
-    XCTAssertEqual(LlamaCPPModelEngine.requestedContext(nil, model: model), 16_384)
-    XCTAssertEqual(LlamaCPPModelEngine.requestedContext(4_096, model: model), 4_096, "A test's fixed size wins")
+                                                         contextWindow: text.contextWindow))
   }
 
   func testBudgetsUseChosenWindow() throws {
@@ -161,10 +152,8 @@ final class LocalVisionTests: XCTestCase {
     defaults.set(LocalContextWindowPreference.larger.rawValue, forKey: LocalContextWindowPreference.key)
     let changed = try XCTUnwrap(store.installedModel())
     XCTAssertEqual(changed.contextWindow, 16_384)
-    // The server starts again for a model that isn't the one it runs; the embedded engine for a new size.
+    // The server starts again for a model that isn't the one it runs.
     XCTAssertNotEqual(changed, installed)
-    XCTAssertNotEqual(LlamaCPPModelEngine.requestedContext(nil, model: changed),
-                      LlamaCPPModelEngine.requestedContext(nil, model: installed))
     XCTAssertEqual(try LlamaServerVisionEngine.arguments(model: changed, port: 1, alias: "a").drop { $0 != "--ctx-size" }.dropFirst().first, "16384")
   }
 
@@ -729,7 +718,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = LocalModelInstallationStore(modelsDirectory: directory)
     try Data("{".utf8).write(to: directory.appending(path: "installed-model.json"))
-    let engine = LlamaCPPModelEngine(installationStore: store)
+    let engine = LocalModelLibrary(installationStore: store)
     let chat = await LocalChatViewModel(engine: engine,
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory.appending(path: "sessions")))
     await chat.refreshInstalledModel()
@@ -975,7 +964,7 @@ final class LocalVisionTests: XCTestCase {
   func testGuidedDownloadViewShowsChoicesWithoutFilePickers() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let chat = LocalChatViewModel(engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: directory)))
+    let chat = LocalChatViewModel(engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: directory)))
     // The ranked list excludes unsuitable models; use the same Mac profile
     // on CI and locally so these assertions verify layout, not host resources.
     let profile = LocalHardwareProfile(physicalMemory: 24 * LocalHardwareProfile.gib,
@@ -1038,7 +1027,7 @@ final class LocalVisionTests: XCTestCase {
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     _ = try store.install(LocalModel(id: descriptor.id, displayName: "SmolVLM 2.2B", fileURL: source.fileURL,
       visionConfiguration: source.visionConfiguration))
-    let chat = LocalChatViewModel(engine: LlamaCPPModelEngine(installationStore: store),
+    let chat = LocalChatViewModel(engine: LocalModelLibrary(installationStore: store),
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
     await chat.refreshInstalledModel()
     let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, trust: nil, detect: { _ in profile })
@@ -1117,6 +1106,85 @@ final class LocalVisionTests: XCTestCase {
     let imagePrepared = try await runtime.prepare(messages: messages, image: image, model: model)
     XCTAssertEqual(imagePrepared.inputTokenCount, prepared.inputTokenCount + 4_096)
     await runtime.unload()
+  }
+
+  // MARK: Imported text models
+
+  /// A text-only import runs on the installed engine, which here hands over to the stub server.
+  private func importedRuntimeModel(in directory: URL, file: Data = GGUFFixture.chat) throws -> LocalModel {
+    let source = try controlledRuntimeModel(in: directory)
+    try file.write(to: source.fileURL)
+    let engine = LocalFileRuntimeSetup.executable
+    try FileManager.default.createDirectory(at: engine.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\nexec '\(directory.appending(path: "controlled-server").path)' \"$@\"\n".utf8).write(to: engine)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+    addTeardownBlock { try? FileManager.default.removeItem(at: LocalFileRuntimeSetup.directory) }
+    return LocalModel(id: "import:mine", displayName: "Mine", fileURL: source.fileURL)
+  }
+
+  func testAnImportedTextModelAnswersOnTheServerWithoutAnImageFile() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try importedRuntimeModel(in: directory)
+    let runtime = LlamaServerVisionEngine()
+    let messages = [ChatMessage(role: .user, content: "Hello")]
+    let prepared = try await runtime.prepare(messages: messages, image: nil, model: model)
+    XCTAssertEqual(prepared.budget.contextWindow, 8_192)
+    let reply = try await ScreenSearchContext.collect(runtime.stream(messages: prepared.messages, image: nil, model: model), maximumBytes: 100)
+    XCTAssertEqual(reply, "fixture answer")
+    let launches = try String(contentsOf: directory.appending(path: "launches"), encoding: .utf8)
+    XCTAssertEqual(launches, "x", "Preparing and answering share one server")
+    let arguments = try LlamaServerVisionEngine.arguments(model: model, port: 1, alias: "a")
+    XCTAssertFalse(arguments.contains("--mmproj"))
+    XCTAssertEqual(arguments.drop { $0 != "--ctx-size" }.dropFirst().first, "8192")
+    let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
+    do {
+      _ = try await runtime.prepare(messages: messages, image: image, model: model)
+      XCTFail("A text-only model can't take an image")
+    } catch { XCTAssertEqual(error as? ScreenRequestError, .textOnlyModel) }
+    await runtime.unload()
+  }
+
+  /// A model trained on less than Enigma asks for gets only that from the server.
+  func testAnImportedModelsChatFitsTheWindowTheServerGaveIt() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try importedRuntimeModel(in: directory)
+    let long = [ChatMessage(role: .user, content: String(repeating: "word ", count: 3_600))]
+    for (window, expected) in [("2048", 2_048), ("32768", 8_192), ("", 8_192)] {
+      try Data(window.utf8).write(to: directory.appending(path: "window"))
+      let runtime = LlamaServerVisionEngine()
+      let prepared = try await runtime.prepare(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model)
+      XCTAssertEqual(prepared.budget.contextWindow, expected, window)
+      do {
+        _ = try await runtime.prepare(messages: long, image: nil, model: model)
+        XCTAssertEqual(expected, 8_192, "Too long for the model's own window")
+      } catch { XCTAssertEqual(expected, 2_048, "\(error)") }
+      await runtime.unload()
+    }
+  }
+
+  func testAModelWithoutAChatTemplateNeverStarts() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try importedRuntimeModel(in: directory, file: GGUFFixture.header + Data(repeating: 0, count: 24))
+    let runtime = LlamaServerVisionEngine()
+    do {
+      _ = try await runtime.prepare(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model)
+      XCTFail("It has no format to chat in")
+    } catch { XCTAssertEqual(error.localizedDescription, "This model has no chat template. Choose a GGUF instruct/chat model.") }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "launches").path))
+  }
+
+  func testAnImportedModelWithoutTheEngineSaysWhereToGetIt() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try importedRuntimeModel(in: directory)
+    try FileManager.default.removeItem(at: LocalFileRuntimeSetup.directory)
+    do {
+      _ = try await LlamaServerVisionEngine().prepare(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model)
+      XCTFail("Nothing can run it")
+    } catch { XCTAssertEqual(error.localizedDescription, LocalFileToolsInstallation.neededText) }
   }
 
   // MARK: Failures
@@ -1451,6 +1519,9 @@ final class LocalVisionTests: XCTestCase {
         def log_message(self, *args): pass
         def do_GET(self):
             self.send_response(200); self.end_headers()
+            window = (root / 'window').read_text() if (root / 'window').exists() else ''
+            if self.path == '/props' and window:
+                self.wfile.write(json.dumps({'default_generation_settings': {'n_ctx': int(window)}}).encode()); return
             self.wfile.write(json.dumps({'data': [{'id': alias}]} if self.path == '/v1/models' else {'status': 'ok'}).encode())
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -1598,7 +1669,7 @@ private final class VisionDownloadProtocol: URLProtocol, @unchecked Sendable {
   override func stopLoading() { }
 }
 
-private actor VisionDownloadEngineFixture: LocalModelEngine {
+private actor VisionDownloadEngineFixture: ScriptedLocalEngine {
   let model: LocalModel
   var calls = 0
   private var started: XCTestExpectation?

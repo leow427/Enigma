@@ -224,7 +224,7 @@ final class CloudStreamingTransportTests: XCTestCase {
       defer { try? FileManager.default.removeItem(at: root) }
       let store = ChatSessionStore(applicationSupportDirectory: root)
       let viewModel = LocalChatViewModel(
-        engine: LlamaCPPModelEngine(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+        engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
         cloudProviders: CloudProviderRegistry(credentialStore: StreamingTestCredentials(), transport: fixture.transport),
         sessionStore: store
       )
