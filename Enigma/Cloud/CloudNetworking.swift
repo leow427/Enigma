@@ -1,15 +1,51 @@
 import Foundation
+import Synchronization
 
 final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable {
   /// API-key requests carry prompts, replies and the key, so nothing about them may reach the disk.
   static let shared = URLSessionCloudTransport(privateConfiguration: .ephemeral)
 
   private let session: URLSession
+  private let ownsSession: Bool
+  /// Cancels each request under way. Nil once closed.
+  private let running = Mutex<[UUID: @Sendable () -> Void]?>([:])
   /// The settings the session runs with, for tests.
   var configuration: URLSessionConfiguration { session.configuration }
 
-  init(session: URLSession) {
+  init(session: URLSession, ownsSession: Bool = false) {
     self.session = session
+    self.ownsSession = ownsSession
+  }
+
+  /// Ends the requests in flight and refuses new ones. The session stays valid until no request holds this
+  /// transport: starting one on an invalidated session raises an exception that quits the app.
+  func close() {
+    let cancels = running.withLock { running in
+      defer { running = nil }
+      return running
+    }
+    cancels?.values.forEach { $0() }
+  }
+
+  deinit { if ownsSession { session.invalidateAndCancel() } }
+
+  /// Runs a whole request so `close()` can end it, even one with no URLSession task yet.
+  private func tracked<T: Sendable>(_ request: @escaping @Sendable () async throws -> T) async throws -> T {
+    let id = UUID()
+    let task = Task {
+      try Task.checkCancellation()
+      return try await request()
+    }
+    let isOpen = running.withLock { running in
+      running?[id] = { task.cancel() }
+      return running != nil
+    }
+    guard isOpen else {
+      task.cancel()
+      throw CancellationError()
+    }
+    defer { running.withLock { $0?[id] = nil } }
+    return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
   }
 
   /// A session with no cache, cookies, stored credentials or redirects. A redirect would forward
@@ -26,7 +62,7 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
   }
 
   func data(for request: URLRequest) async throws -> CloudDataResponse {
-    let (data, response) = try await session.data(for: request)
+    let (data, response) = try await tracked { try await self.session.data(for: request) }
     guard let httpResponse = response as? HTTPURLResponse else {
       throw CloudProviderError.invalidResponse
     }
@@ -37,31 +73,33 @@ final class URLSessionCloudTransport: CloudNetworkTransport, @unchecked Sendable
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
-          let (bytes, response) = try await session.bytes(for: request)
-          guard let httpResponse = response as? HTTPURLResponse else {
-            throw CloudProviderError.invalidResponse
-          }
-          continuation.yield(.response(
-            statusCode: httpResponse.statusCode,
-            // A date instead of seconds counts as too long to wait.
-            retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After").map { TimeInterval($0) ?? .infinity },
-            shouldRetry: httpResponse.value(forHTTPHeaderField: "x-should-retry").flatMap(Bool.init)
-          ))
-
-          var buffer = [UInt8]()
-          buffer.reserveCapacity(4_096)
-          for try await byte in bytes {
-            try Task.checkCancellation()
-            buffer.append(byte)
-            // Forward complete SSE lines promptly, even while the connection stays open.
-            // Keep long lines bounded here; the parser joins raw bytes before UTF-8 decoding.
-            if byte == 0x0A || buffer.count == 4_096 {
-              continuation.yield(.data(Data(buffer)))
-              buffer.removeAll(keepingCapacity: true)
+          try await self.tracked {
+            let (bytes, response) = try await self.session.bytes(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+              throw CloudProviderError.invalidResponse
             }
-          }
-          if !buffer.isEmpty {
-            continuation.yield(.data(Data(buffer)))
+            continuation.yield(.response(
+              statusCode: httpResponse.statusCode,
+              // A date instead of seconds counts as too long to wait.
+              retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After").map { TimeInterval($0) ?? .infinity },
+              shouldRetry: httpResponse.value(forHTTPHeaderField: "x-should-retry").flatMap(Bool.init)
+            ))
+
+            var buffer = [UInt8]()
+            buffer.reserveCapacity(4_096)
+            for try await byte in bytes {
+              try Task.checkCancellation()
+              buffer.append(byte)
+              // Forward complete SSE lines promptly, even while the connection stays open.
+              // Keep long lines bounded here; the parser joins raw bytes before UTF-8 decoding.
+              if byte == 0x0A || buffer.count == 4_096 {
+                continuation.yield(.data(Data(buffer)))
+                buffer.removeAll(keepingCapacity: true)
+              }
+            }
+            if !buffer.isEmpty {
+              continuation.yield(.data(Data(buffer)))
+            }
           }
           continuation.finish()
         } catch {
