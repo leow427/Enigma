@@ -251,10 +251,6 @@ extension PassageRanker {
     Set(lemmas(text)).subtracting(stopWords)
   }
 
-  static func score(_ pages: [[Passage]], question: String) -> [[Passage]] {
-    scoreWithLemmas(pages, lemmas: pages.map { passageLemmas($0) }, question: question).pages
-  }
-
   /// Each passage's lemmas. Stops after `wordLimit` words: later passages get none.
   static func passageLemmas(_ passages: [Passage], wordLimit: Int = .max) -> [[String]] {
     let tagger = NLTagger(tagSchemes: [.lemma])

@@ -43,8 +43,6 @@ struct ConversationTranscript: Equatable {
     /// an earlier reply drops every message after it.
     var regeneratesFrom: UUID? = nil
 
-    var canRegenerate: Bool { regeneratesFrom != nil }
-
     /// Only a plain chat turn, with or without /search or /think, is replayed. A reopened chat
     /// has no turn kind, so its saved text decides: no attachments and no /edit or /translate.
     static func canRegenerate(from question: ChatMessage) -> Bool {
@@ -158,16 +156,8 @@ struct ConversationTranscript: Equatable {
     editsKeepActions = keepsActions
   }
 
-  /// The slot of the reply the character sits beside, if the chat has one.
-  var latestReplySlot: EnigmaCharacterSlotID? {
-    for row in rows.reversed() {
-      if case .reply(let reply) = row { return reply.slot }
-    }
-    return nil
-  }
-
-  /// The same slot as `latestReplySlot`, without building the rows, for the
-  /// window to check on every update.
+  /// The slot of the reply the character sits beside, if the chat has one. It is found without
+  /// building the rows, for the window to check on every update.
   static func latestReplySlot(messages: [ChatMessage], activity: AssistantActivity?) -> EnigmaCharacterSlotID? {
     if let activity, messages.last?.role != .assistant { return slot(forReply: activity.id) }
     guard let reply = messages.last(where: { $0.role == .assistant }) else { return nil }

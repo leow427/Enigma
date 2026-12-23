@@ -235,8 +235,8 @@ struct SourceQuality: Sendable {
   }
 }
 
-/// What the checks after reading decided about a page (spec §3.4). CP5 adds off-topic.
-enum PageVerdict: Equatable, Sendable { case keep, notArticle, wall, wrongLanguage, offTopic, duplicate }
+/// What the checks after reading decided about a page (spec §3.4).
+enum PageVerdict: Equatable, Sendable { case keep, notArticle, wall, wrongLanguage }
 
 /// The checks after reading (spec §3.4). Every value is a starting value for CP7 to tune.
 enum PageChecks {

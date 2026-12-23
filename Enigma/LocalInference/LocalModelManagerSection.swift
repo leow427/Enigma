@@ -116,10 +116,7 @@ struct LocalModelManagerSection: View {
       line(LocalModelSettingsLogic.hardwareSummary(hardware))
         .enigmaTestMarker("This Mac")
       Button("Check again") {
-        Task {
-          await advisor.detectHardware(remeasureBandwidth: true)
-          await advisor.refreshCatalog(force: true)
-        }
+        Task { await advisor.detectHardware(remeasureBandwidth: true) }
       }
       .enigmaButtonStyle(.text)
       .disabled(!chat.canChangeModels || advisor.isDetecting)
@@ -148,7 +145,6 @@ struct LocalModelManagerSection: View {
                                                                                      accepted: contextAccepted, hardware: $0) }
             })
             line("Estimated memory \(model.estimatedRuntimeMemory.formatted(.byteCount(style: .memory))) · Minimum Mac memory \(model.minimumMemory.formatted(.byteCount(style: .memory)))")
-            if let range = model.advertisedMemoryRange { line("~\(range) GB RAM planning estimate") }
             if model.modelSupportsAudio == true { line("Vision + Audio model · Audio is not yet available in Enigma.") }
             line("\(model.maker) · \(model.license)")
             Link("Model card and license", destination: model.downloadURL

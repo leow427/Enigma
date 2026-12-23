@@ -428,7 +428,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     let profile = hardware(memory: 32)
     let root = FileManager.default.temporaryDirectory.appending(path: "EnigmaWelcomeTests-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
-    let slow = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: fixture.defaults, trust: nil,
+    let slow = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: fixture.defaults,
                                  detect: { _ in release.wait(); return profile })
     let launch = Task { await slow.detectHardware() }
     try await waitForUI("launch's check") { slow.isDetecting }
@@ -575,7 +575,7 @@ final class EnigmaWelcomeTests: XCTestCase {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       defaults = try test.defaults()
       let profile = test.hardware(memory: memory)
-      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
+      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
                                   detect: { _ in profile }, measureBandwidth: measureBandwidth)
       await advisor.detectHardware()
       let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))

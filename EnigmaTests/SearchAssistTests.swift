@@ -505,7 +505,6 @@ final class SearchAssistTests: XCTestCase {
 /// Answers each query from a table of page names; anything else finds nothing.
 final class ScriptedEngine: SearchEngine, @unchecked Sendable {
   let id = SearchEngineID.duckDuckGo
-  let weight = 1.0
   private let table: [String: [String]]
   private let lock = NSLock()
   private var recorded: [String] = []

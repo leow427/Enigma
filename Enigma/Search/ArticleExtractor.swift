@@ -12,8 +12,6 @@ struct ArticleBlock: Equatable, Sendable {
 struct ExtractedArticle: Equatable, Sendable {
   let title: String
   let siteName: String?
-  let byline: String?
-  let language: String?
   let published: Date?
   /// The page's own last-modified date, when it gives one (D62). The stale check uses `published`.
   let modified: Date?
@@ -22,12 +20,10 @@ struct ExtractedArticle: Equatable, Sendable {
   /// Words in the blocks, by the system's word boundaries, so Japanese and Chinese count properly (D66).
   let wordCount: Int
 
-  init(title: String, siteName: String?, byline: String?, language: String?, published: Date?, modified: Date? = nil,
+  init(title: String, siteName: String?, published: Date?, modified: Date? = nil,
        blocks: [ArticleBlock], isReaderable: Bool) {
     self.title = title
     self.siteName = siteName
-    self.byline = byline
-    self.language = language
     self.published = published
     self.modified = modified
     self.blocks = blocks
@@ -417,8 +413,6 @@ enum ArticleExtractorError: Error, Equatable {
     }
     let title: String
     let siteName: String?
-    let byline: String?
-    let lang: String?
     let publishedTimes: [String]
     let modifiedTimes: [String]
     let readerable: Bool
@@ -432,7 +426,7 @@ enum ArticleExtractorError: Error, Equatable {
     }
     let now = Date()
     return ExtractedArticle(
-      title: payload.title, siteName: payload.siteName, byline: payload.byline, language: payload.lang,
+      title: payload.title, siteName: payload.siteName,
       published: ArticleDates.first(of: payload.publishedTimes, now: now) ?? ArticleDates.fromURLPath(url, now: now),
       modified: ArticleDates.first(of: payload.modifiedTimes, now: now),
       blocks: payload.blocks.map { ArticleBlock(kind: $0.kind, text: $0.text) }, isReaderable: payload.readerable)

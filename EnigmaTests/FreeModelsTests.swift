@@ -590,7 +590,7 @@ final class FreeModelsTests: XCTestCase {
 
   // Repointed in Task 6: the Settings row now ships, so Free models is offered.
   func testFreeModelsIsOfferedInTheProviderMenu() {
-    XCTAssertTrue(CloudProviderID.selectableProviders.contains(.free))
+    XCTAssertTrue(CloudProviderID.allCases.contains(.free))
   }
 
   // MARK: - Task 6: Settings, welcome setup and ⌘K

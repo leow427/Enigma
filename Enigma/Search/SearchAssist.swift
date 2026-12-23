@@ -30,8 +30,6 @@ enum SearchAssistTuning {
 struct SearchQueryPlan: Equatable, Sendable {
   var queries: [String]
   var entity: String?
-  /// "model", "fallback", "timeout", "junk", "failed" or "asWritten", for the trace.
-  var outcome: String
 }
 
 /// The typed question as keyword queries (D107): the local model's, or a code-only clean-up.

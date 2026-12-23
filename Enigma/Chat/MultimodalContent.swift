@@ -48,7 +48,7 @@ enum ScreenRequestGuard {
 }
 
 enum MultimodalSerialization {
-  enum Format { case openAIChat, openAIResponses, anthropic, gemini, ollama }
+  enum Format { case openAIChat, openAIResponses, anthropic, gemini }
 
   static func parts(text: String, image: PreparedScreenImage?) throws -> [MessageContentPart] {
     var parts = [MessageContentPart.text(text)]
@@ -78,8 +78,6 @@ enum MultimodalSerialization {
           return ["type": "image", "source": ["type": "base64", "media_type": image.mimeType, "data": image.base64Data]]
         case .gemini:
           return ["inlineData": ["mimeType": image.mimeType, "data": image.base64Data]]
-        case .ollama:
-          return [:] // Native Ollama images belong in the message's images array below.
         }
       }
     }
@@ -92,13 +90,6 @@ enum MultimodalSerialization {
       switch format {
       case .gemini:
         return ["role": message.role == .assistant ? "model" : "user", "parts": content(parts, format: format)]
-      case .ollama:
-        var result: [String: Any] = ["role": message.role.rawValue, "content": message.content]
-        let images = parts.compactMap { part -> String? in
-          if case .image(let image) = part { return image.base64Data }; return nil
-        }
-        if !images.isEmpty { result["images"] = images }
-        return result
       default:
         // Keep the existing text-only wire format and place images only on the current turn.
         return ["role": message.role.rawValue, "content": attached == nil ? message.content as Any : content(parts, format: format)]

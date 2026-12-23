@@ -198,6 +198,6 @@ struct GeminiToolStreamAssembler: ToolStreamAssembler {
     guard let finishReason else { throw CloudProviderError.streamEndedUnexpectedly }
     var candidate: [String: Any] = ["finishReason": finishReason]
     candidate["content"] = modelContent
-    return try GeminiContentClient.toolTurn(["candidates": [candidate]]).0
+    return GeminiContentClient.toolTurn(candidate)
   }
 }

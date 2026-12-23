@@ -320,7 +320,6 @@ struct ApproximateLocation: Equatable, Sendable {
   /// The area when reverse geocoding found no city.
   static let unknownArea = "current area"
   let area: String
-  let coordinates: String
   /// Rounded to 2 decimals, about 1 km: what Apple Maps, Open-Meteo and reverse geocoding get.
   let latitude: Double
   let longitude: Double
@@ -357,7 +356,6 @@ struct ApproximateLocation: Equatable, Sendable {
     let longitude = (longitude * 100).rounded() / 100
     self.latitude = latitude
     self.longitude = longitude
-    coordinates = String(format: "%.2f, %.2f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
     self.city = city
     self.region = region
     self.countryCode = countryCode

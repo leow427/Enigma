@@ -219,3 +219,14 @@ final class LockedProposals: @unchecked Sendable {
   func append(_ value: SelectionProposal) { lock.withLock { storage.append(value) } }
   var values: [SelectionProposal] { lock.withLock { storage } }
 }
+
+extension WebSearchTool {
+  /// A search that sizes its own results, with no turn budget.
+  init(search: @escaping @Sendable (_ query: String, _ recency: SearchRecency?) async throws -> [WebSearchResult],
+       mayQuery: @escaping @Sendable (String) async -> Bool,
+       onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
+       today: Date = Date(), timeZone: TimeZone = .current) {
+    self.init(search: { query, recency, _ in try await search(query, recency) }, evidenceCap: WebSearchLimits.evidenceTokens,
+              stepBudget: nil, mayQuery: mayQuery, onSources: onSources, today: today, timeZone: timeZone)
+  }
+}

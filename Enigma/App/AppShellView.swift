@@ -610,7 +610,6 @@ struct AppShellView: View {
     commandObservedShell
     .onReceive(NotificationCenter.default.publisher(for: .panelPresented)) { _ in
       selectionAccess.refresh()
-      Task { await modelAdvisor.refreshCatalog() }
       shell.isComposerFocused = true
     }
     .onReceive(NotificationCenter.default.publisher(for: .panelHidden)) { _ in

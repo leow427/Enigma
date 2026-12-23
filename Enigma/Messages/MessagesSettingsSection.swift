@@ -12,8 +12,6 @@ struct MessagesSettingsSection: View {
   @State private var asked: Set<MacPermission> = []
   @ObservedObject var grants: ToolGrantStore = .shared
 
-  static let alwaysAllowedHeading = "Always allowed"
-
   /// One Always grant's row in the list.
   static func rowText(for grant: ToolAlwaysGrant) -> String {
     let destination = grant.destination?.displayName ?? ""

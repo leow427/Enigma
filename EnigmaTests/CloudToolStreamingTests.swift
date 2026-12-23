@@ -383,9 +383,8 @@ final class GeminiToolStreamAssemblerTests: XCTestCase {
       ["text": "Let me check the weather in Paris."],
       ["functionCall": ["name": "get_weather", "args": ["city": "Paris"]], "thoughtSignature": signature],
     ]]
-    let (wholeTurn, wholeContent) = try GeminiContentClient.toolTurn(["candidates": [["content": content, "finishReason": "STOP"]]])
-    XCTAssertEqual(turn, wholeTurn)
-    assertEqualJSON(assembler.modelContent, wholeContent)
+    XCTAssertEqual(turn, GeminiContentClient.toolTurn(["content": content, "finishReason": "STOP"]))
+    assertEqualJSON(assembler.modelContent, content)
   }
 
   func testThoughtSignatureOnAFinalEmptyPartIsKept() throws {

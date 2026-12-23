@@ -65,8 +65,7 @@ The page is the one place to choose and manage local models. From the top:
    (see [File-Mode.md](File-Mode.md)), then **Advanced: Import text GGUF…**, which
    offers that engine (13 MB) first when nothing on this Mac can run the file.
 5. **This Mac in one line**: chip, memory for models and free disk space.
-   **Check again** checks the Mac again, measures its memory bandwidth again,
-   and re-reads the catalogue.
+   **Check again** checks the Mac again and measures its memory bandwidth again.
 6. **› Advanced** (closed until opened) holds **Context size** (see below), the
    CPU count, Metal support, Metal's working set, the memory bandwidth, and the
    catalogue version (currently 10).
@@ -332,8 +331,8 @@ SHA-256 and each GGUF's largest tensor are in `BundledLocalModels.swift`.
 
 `LocalModelSelector.select` assesses every package, then follows three steps.
 With one package each, today's three models only use steps 1 and 3. The rest of
-this section also covers families with several sizes, which a signed catalogue
-update may bring back; its examples are from the catalogue before 2026-12-22.
+this section also covers families with several sizes, which a later catalogue
+may bring back; its examples are from the catalogue before 2026-12-22.
 
 1. **Gates.** A package must fit the memory budget, pass the disk, runtime and
    Metal-buffer checks, and be fast (or, as a fallback, usable at 8 tokens per
@@ -672,20 +671,6 @@ The engine is pinned:
   `llama-prism-b12387-38ae4ab-bin-macos-arm64.tar.gz` or `-x64.tar.gz`, with size
   and SHA-256 in `LocalVisionRuntime.bundled`.
 
-### Signed catalogue updates
-
-`LocalCatalogUpdater` can replace the bundled catalogue with a newer signed one,
-but only when `LocalModelCatalogURL` (HTTPS) and a base64 Ed25519
-`LocalModelCatalogPublicKey` are set in `Info.plist`. They are not set, so the
-app uses the bundled catalogue, and new models ship with app releases. When
-configured, it checks at most every 30 days (**Check again** forces a check),
-limits responses to 1 MB, verifies the signature, rejects older versions, and
-falls back to the cached or bundled catalogue when offline. A signed catalogue
-cannot add architectures, runtime builds, contexts or Hugging Face accounts
-the app hasn't reviewed. A signed catalogue without `allowsSensitiveTools` still
-verifies, and the models it adds may not change files or send messages; a package
-Enigma ships goes by the app's own review. Never bundle the private key.
-
 ### Key files
 
 Key files are in `Enigma/LocalInference/`.
@@ -697,7 +682,7 @@ Key files are in `Enigma/LocalInference/`.
 | Package metadata, download and verification | `LocalModelDescriptor`, `LocalModelManifest`, `LocalModelCatalog`, `VerifiedModelArtifact`, `ResumableArtifactTransfer`, `DownloadActivity` | `LocalModelManifest.swift`, `ResumableArtifactTransfer.swift` |
 | Fit, speed and roles | `LocalModelSelector`, `LocalModelAssessment`, `LocalModelRecommendations`, `LocalModelRole`, `LocalModelCompatibility` | `LocalModelSelection.swift` |
 | Hardware, budget and bandwidth | `LocalHardwareProfile`, `LocalBandwidthProbe` | `LocalHardwareProfile.swift`, `LocalBandwidthProbe.swift` |
-| State, benchmarks, signed updates | `LocalModelAdvisor`, `LocalModelBenchmark`, `LocalCatalogUpdater` | `LocalModelAdvisor.swift`, `LocalModelBenchmark.swift`, `LocalCatalogUpdates.swift` |
+| State and benchmarks | `LocalModelAdvisor`, `LocalModelBenchmark` | `LocalModelAdvisor.swift`, `LocalModelBenchmark.swift` |
 | Model library on disk | `LocalModelInstallationStore`, `LocalModelLibrary` | `LocalModelInstallationStore.swift`, `LocalModelLibrary.swift` |
 | Runtime | `LlamaServerVisionEngine`, `LocalVisionRuntime`, `LocalFileRuntimeSetup` | `LlamaServerVisionEngine.swift`, `LocalFileRuntimeSetup.swift` |
 | Settings UI and the model sheet | `LocalModelManagerSection`, `LocalModelSettingsLogic`, `LocalModelOnboardingView` | `LocalModelManagerSection.swift`, `LocalModelSettingsLogic.swift`, `LocalModelViews.swift` |
@@ -759,7 +744,7 @@ unloads the engine, just before the atomic install in `LocalModelCatalog`.
   images only.
 - Macs with a Metal GPU that isn't Apple unified memory can't run catalogue
   packages.
-- Remote catalogue updates are built but not configured.
+- The catalogue is part of the app, so new models arrive only with app updates.
 - A crash in the moment between an install's last file move and saving the library
   can leave an unused `model-*` file, which Enigma doesn't remove by itself.
 - Imported GGUFs are text-only.

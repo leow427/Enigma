@@ -112,7 +112,7 @@ final class ChatContextTests: XCTestCase {
       for id in ["gpt-5.6-luna", "my-manual-model"] {
         let model = CloudModel(id: id, displayName: id, provider: provider)
         let cloud = AutoRouter.CloudConfiguration(provider: provider, modelID: id)
-        XCTAssertEqual(cloud.capabilities.maximumContextTokens, model.contextBudget.contextWindow)
+        XCTAssertEqual(cloud.capabilities.maximumContextTokens, ModelContextPolicy.cloud(provider: provider, modelID: model.id).contextWindow)
       }
       // Every cloud model is assumed to have at least 256K (owner, 2026-11-03).
       XCTAssertEqual(ModelContextPolicy.cloud(provider: provider, modelID: "manual").contextWindow, 262_144)
@@ -209,8 +209,6 @@ final class ChatContextTests: XCTestCase {
     let plain = ContextEstimate.tokens(messages.map(\.content).joined())
     for provider in CloudProviderID.allCases {
       XCTAssertGreaterThan(try ContextEstimate.cloudTokens(messages, provider: provider), plain, "\(provider)")
-      XCTAssertEqual(try CloudContext.inputTokenCount(messages, provider: provider),
-                     try ContextEstimate.cloudTokens(messages, provider: provider))
     }
   }
 
@@ -350,7 +348,7 @@ final class ChatContextTests: XCTestCase {
     let request = request(longChat(), provider: .chatGPT, model: "gpt-5.6-luna")
     let withTools = try CloudContext.prepare(request, toolbox: SampleToolbox())
     XCTAssertLessThan(withTools.messages.count, try CloudContext.prepare(request).messages.count, "The tools take a turn's room")
-    let turn = try CodexSubscriptionClient.turnParameters(threadID: "t", request: request, isolatedTools: true, toolbox: SampleToolbox())
+    let turn = try CodexSubscriptionClient.turnParameters(threadID: "t", request: request, toolbox: SampleToolbox())
     XCTAssertEqual(turn["input"], .array([.object(["type": .string("text"), "text": .string(try CloudContext.codexPrompt(withTools.messages))])]))
   }
 

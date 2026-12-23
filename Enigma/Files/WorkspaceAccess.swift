@@ -133,8 +133,6 @@ struct LocalFileCapabilities: Sendable {
   func access(for model: LocalModel) -> FileAccessLevel { model.allowsSensitiveTools ? accessLevel : .readOnly }
 }
 
-/// Scoped descriptors are retained for a task. Every descendant is opened relative to a verified
-/// directory descriptor with O_NOFOLLOW, so swapping a path for a symlink cannot redirect I/O.
 struct WorkspaceFilePermissions: Codable, Equatable, Sendable {
   let owner: UInt32
   let group: UInt32
@@ -142,6 +140,8 @@ struct WorkspaceFilePermissions: Codable, Equatable, Sendable {
   static var newFile: Self { Self(owner: getuid(), group: getgid(), acl: nil) }
 }
 
+/// Scoped descriptors are retained for a task. Every descendant is opened relative to a verified
+/// directory descriptor with O_NOFOLLOW, so swapping a path for a symlink cannot redirect I/O.
 final class WorkspaceAccess: @unchecked Sendable {
   struct Mount {
     let attachment: WorkspaceAttachment

@@ -709,7 +709,7 @@ final class LocalChatViewModel: ObservableObject {
 
   /// Importing copies and commits in one step, so it holds chat like a commit. `installsEngine`
   /// downloads the engine first, while chat goes on; without it, nothing is imported.
-  func installModel(from sourceURL: URL, vision: LocalVisionConfiguration? = nil, installsEngine: Bool = false) {
+  func installModel(from sourceURL: URL, installsEngine: Bool = false) {
     guard canChangeModels else { return }
     clearModelFailure()
     let engineBytes = LocalVisionRuntime.bundled.archive.expectedByteCount
@@ -718,17 +718,15 @@ final class LocalChatViewModel: ObservableObject {
       : .installing
     let didAccessSecurityScope = sourceURL.startAccessingSecurityScopedResource()
     let modelName = sourceURL.deletingPathExtension().lastPathComponent
-    let accessedProjector = vision?.projectorURL.startAccessingSecurityScopedResource() ?? false
-    let model = LocalModel(id: Self.importID(for: modelName, vision: vision != nil, installed: installedModels), displayName: modelName, fileURL: sourceURL, visionConfiguration: vision)
+    let model = LocalModel(id: Self.importID(for: modelName, vision: false, installed: installedModels), displayName: modelName, fileURL: sourceURL)
 
     installationTask = Task { [weak self, engine] in
       defer {
         if didAccessSecurityScope { sourceURL.stopAccessingSecurityScopedResource() }
-        if accessedProjector { vision?.projectorURL.stopAccessingSecurityScopedResource() }
       }
       do {
         try LocalVisionModelValidation.validateGGUF(sourceURL)
-        if vision == nil { try await Task.detached { try LocalVisionModelValidation.validateChatTemplate(sourceURL) }.value }
+        try await Task.detached { try LocalVisionModelValidation.validateChatTemplate(sourceURL) }.value
         try await engine.checkLibrary()
         if installsEngine {
           guard await self?.allowsDownload(LocalFileToolsInstallation.name, engineBytes) == true else { throw CancellationError() }
@@ -741,7 +739,7 @@ final class LocalChatViewModel: ObservableObject {
         guard let self else { return }
         await self.refreshInstalledModel()
         try Task.checkCancellation()
-        if vision == nil { await self.benchmarkInstalledModel(prediction: nil) }
+        await self.benchmarkInstalledModel(prediction: nil)
         self.finishInstallation()
       } catch is CancellationError {
         self?.finishInstallation()

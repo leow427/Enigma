@@ -44,17 +44,18 @@ struct LocalModelBenchmark: Codable, Sendable, Equatable {
 
   /// `build` is the runtime a model runs on, today's when not given.
   func isApplicable(to hardware: LocalHardwareProfile, build: Int? = nil, now: Date = .now) -> Bool {
-    version == Self.version && llamaBuild == build ?? LocalVisionRuntime.build
-      && hardwareFingerprint == hardware.fingerprint && lowPowerMode == hardware.lowPowerMode
-      && recordedAt <= now && now.timeIntervalSince(recordedAt) < 90 * 86_400 && metrics.isValid
+    llamaBuild == build ?? LocalVisionRuntime.build && isCurrent(for: hardware, now: now)
   }
 
   /// Efficiency belongs to the Mac, so calibration ignores the runtime build.
   /// Imported models (no size or parameters) never calibrate.
   func isApplicableForCalibration(to hardware: LocalHardwareProfile, now: Date = .now) -> Bool {
+    isCurrent(for: hardware, now: now) && modelByteCount > 0 && parameterBillions > 0
+  }
+
+  private func isCurrent(for hardware: LocalHardwareProfile, now: Date) -> Bool {
     version == Self.version && hardwareFingerprint == hardware.fingerprint && lowPowerMode == hardware.lowPowerMode
       && recordedAt <= now && now.timeIntervalSince(recordedAt) < 90 * 86_400 && metrics.isValid
-      && modelByteCount > 0 && parameterBillions > 0
   }
 
   /// The bundled package's profile, else the profile with the same architecture

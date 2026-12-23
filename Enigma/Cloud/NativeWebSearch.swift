@@ -1,7 +1,7 @@
 import Foundation
 
 /// A cloud model's own web search, offered instead of Enigma's `web_search` where privacy
-/// allows (F30). The four provider routes share these rules.
+/// allows (F30). The two plan routes share these rules.
 enum NativeWebSearch {
   static let maximumSearches = 5
   static let maximumSources = 8
@@ -14,13 +14,11 @@ enum NativeWebSearch {
     provider != .gemini && enabledProviders.contains(provider) && availability.isAvailable(provider, modelID: modelID)
   }
 
-  /// The sources a reply shows and saves (spec §5): the cited pages, then the answer's other
-  /// links, or the results the model saw when neither gives one. Only safe web links, one per
-  /// page (fragments ignored), the site name for a missing title, at most `maximumSources`.
-  static func selectSources(cited: [WebSearchSource], linked: [URL],
-                            discovered: [WebSearchSource]) -> [WebSearchSource] {
-    let known = cited + discovered
-    let chosen = tidy(cited + linked.map { source(for: $0, known: known) })
+  /// The sources a reply shows and saves (spec §5): the answer's links, or the results the model
+  /// saw when it gives none. Only safe web links, one per page (fragments ignored), the site name
+  /// for a missing title, at most `maximumSources`.
+  static func selectSources(linked: [URL], discovered: [WebSearchSource]) -> [WebSearchSource] {
+    let chosen = tidy(linked.map { source(for: $0, known: discovered) })
     return chosen.isEmpty ? tidy(discovered) : chosen
   }
 
@@ -81,8 +79,8 @@ enum NativeWebSearch {
     return components.string ?? url.absoluteString
   }
 
-  /// A link as a source, titled by the search result or citation it came from.
-  fileprivate static func source(for url: URL, known: [WebSearchSource]) -> WebSearchSource {
+  /// A link as a source, titled by the search result it came from.
+  private static func source(for url: URL, known: [WebSearchSource]) -> WebSearchSource {
     let key = pageKey(url)
     let title = known.first {
       pageKey($0.url) == key && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -120,13 +118,12 @@ struct NativeWebSearchAvailability: Equatable, Sendable {
   }
 }
 
-/// One request's search bookkeeping, shared by the four clients: what the searches found, what
-/// the answer cites, and the answer's text for its links.
+/// One request's search bookkeeping, shared by the two clients: what the searches found, and
+/// the answer's text for its links.
 struct NativeWebSearchSources: Sendable {
   private var discoveredSources: [WebSearchSource] = []
-  private var citedSources: [WebSearchSource] = []
   private var answer = ""
-  /// A search returned results, or the answer cited one.
+  /// A search returned results.
   private(set) var searched = false
 
   mutating func discovered(_ sources: [WebSearchSource]) {
@@ -134,25 +131,14 @@ struct NativeWebSearchSources: Sendable {
     discoveredSources += sources
   }
 
-  mutating func cited(_ source: WebSearchSource) {
-    searched = true
-    citedSources.append(source)
-  }
-
   mutating func answered(_ text: String) {
     answer += text
   }
 
-  /// `selectSources` over what was collected. `linksAreCitations` for Codex and Claude Code,
-  /// whose answers' links are their citations, in the order the answer gives them.
-  func selection(linksAreCitations: Bool) -> [WebSearchSource] {
-    let links = NativeWebSearch.links(in: answer)
-    guard linksAreCitations else {
-      return NativeWebSearch.selectSources(cited: citedSources, linked: links, discovered: discoveredSources)
-    }
-    let known = citedSources + discoveredSources
-    return NativeWebSearch.selectSources(cited: links.map { NativeWebSearch.source(for: $0, known: known) } + citedSources,
-                                         linked: [], discovered: discoveredSources)
+  /// `selectSources` over what was collected: the answer's links are its citations, in the order
+  /// the answer gives them.
+  func selection() -> [WebSearchSource] {
+    NativeWebSearch.selectSources(linked: NativeWebSearch.links(in: answer), discovered: discoveredSources)
   }
 }
 

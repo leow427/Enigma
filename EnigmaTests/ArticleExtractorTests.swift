@@ -93,8 +93,6 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertEqual(article.siteName, "The Harbor Ledger")
     XCTAssertEqual(article.published, ISO8601DateFormatter().date(from: "2026-10-28T09:15:00Z"))
     XCTAssertEqual(article.modified, ISO8601DateFormatter().date(from: "2026-10-29T16:40:00Z"))
-    XCTAssertEqual(article.language, "en-US")
-    XCTAssertEqual(article.byline, "Mara Quillfeather")
     XCTAssertTrue(article.isReaderable)
     XCTAssertGreaterThan(article.wordCount, 300)
     let paragraphs = article.blocks.filter { $0.kind == .paragraph }.map(\.text)
@@ -433,7 +431,6 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertEqual(article.published, ISO8601DateFormatter().date(from: "2026-09-14T05:30:00Z"))
     XCTAssertEqual(article.modified, ISO8601DateFormatter().date(from: "2026-09-15T08:00:00Z"))
     XCTAssertEqual(article.siteName, "Northwind Gazette")
-    XCTAssertEqual(article.byline, "Ivo Brannagh")
   }
 
   func testTimeElementAndURLDates() async throws {

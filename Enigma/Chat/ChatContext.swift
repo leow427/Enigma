@@ -117,12 +117,6 @@ enum ModelContextPolicy {
   }
 }
 
-extension CloudModel {
-  var contextBudget: ContextBudget {
-    ModelContextPolicy.cloud(provider: provider, modelID: id)
-  }
-}
-
 enum ChatContextError: LocalizedError, Equatable {
   case missingCurrentPrompt
   case oversizedPrompt(inputLimit: Int)
@@ -328,10 +322,6 @@ enum CloudContext {
     return "Continue this conversation:\n" + String(decoding: try encodedMessages(messages), as: UTF8.self)
   }
 
-  static func inputTokenCount(_ messages: [ChatMessage], provider: CloudProviderID) throws -> Int {
-    try ContextEstimate.cloudTokens(messages, provider: provider)
-  }
-
   /// The system prompt and tool definitions the provider's client sends with `toolbox` (or
   /// without tools). Claude Code's prompts hold every line of Codex's, so they bound both CLIs;
   /// text the CLIs add themselves is the policy's reserve.
@@ -368,7 +358,7 @@ enum CloudContext {
     let budget = ModelContextPolicy.cloud(provider: provider, modelID: request.route.modelID,
                                           promptTokens: fileMode.map { promptTokens(fileMode: $0) }
                                             ?? promptTokens(provider: provider, toolbox: toolbox))
-    let count = { (messages: [ChatMessage]) in try inputTokenCount(messages, provider: provider) + (request.image == nil ? 0 : 4096) }
+    let count = { (messages: [ChatMessage]) in try ContextEstimate.cloudTokens(messages, provider: provider) + (request.image == nil ? 0 : 4096) }
     // A tool turn keeps room for one full-size search result (F35).
     guard toolbox != nil else { return try ChatContextPreparer.prepare(request.messages, budget: budget, countTokens: count) }
     return try ChatContextPreparer.prepare(request.messages, budget: budget,

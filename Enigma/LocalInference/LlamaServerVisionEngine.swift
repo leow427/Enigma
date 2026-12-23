@@ -355,7 +355,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     let budget = try Self.preparationBudget(messages: messages, image: image, model: model, window: session.contextWindow,
                                             outputTokens: outputTokens)
     let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-      api: .openAICompatible, transport: session.transport, apiKey: session.key)
+      transport: session.transport, apiKey: session.key)
     let runtimeModel = Self.runtimeModel(model, session: session)
     if !tokenizerUnavailable {
       do {
@@ -434,7 +434,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         guard activeID == id else { throw CancellationError() }
         let runtimeModel = Self.runtimeModel(model, session: session)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-          api: .openAICompatible, transport: session.transport, apiKey: session.key)
+          transport: session.transport, apiKey: session.key)
         streamingID = id
         let wasCutOff = Mutex(false)
         // The next turn repeats this one, so only what's new is read. Images are read afresh.
@@ -491,7 +491,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let prompt = "Write a detailed numbered list of twenty practical ways to organize a home office. Explain each suggestion in a full sentence, covering the desk, lighting, documents, cables, storage and daily routines."
         let runtimeModel = Self.runtimeModel(model, session: session)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-          api: .openAICompatible, transport: session.transport, apiKey: session.key)
+          transport: session.transport, apiKey: session.key)
         let start = ProcessInfo.processInfo.systemUptime
         var firstTokenSeconds: Double?
         for try await fragment in client.stream(messages: [ChatMessage(role: .user, content: prompt)], image: nil,
@@ -762,7 +762,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let prepared = try await prepare(messages: messages, image: nil, model: model, session: session, outputTokens: nil)
         try beginReading(id: id)
         let client = LocalMultimodalClient(endpoint: session.base.appendingPathComponent("v1/chat/completions"),
-          api: .openAICompatible, transport: session.transport, apiKey: session.key)
+          transport: session.transport, apiKey: session.key)
         let runtimeModel = Self.runtimeModel(model, session: session)
         for try await _ in client.stream(messages: prepared.messages, image: nil, model: runtimeModel,
                                          maximumTokens: 1, cachePrompt: true) { }
@@ -926,10 +926,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     let descriptor = socket(AF_INET, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw ScreenRequestError.invalidLocalEndpoint }
     defer { close(descriptor) }
-    var address = sockaddr_in()
-    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    var address = LocalOnlyNetworking.loopbackAddress()
     let bound = withUnsafePointer(to: &address) { pointer in
       pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
     }
@@ -1016,6 +1013,16 @@ final class LocalOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendabl
 }
 
 enum LocalOnlyNetworking {
+  /// Port 0 lets macOS choose a free one.
+  static func loopbackAddress(port: UInt16 = 0) -> sockaddr_in {
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    address.sin_port = port.bigEndian
+    return address
+  }
+
   static func isListening(on port: UInt16) -> Bool {
     let descriptor = socket(AF_INET, SOCK_STREAM, 0)
     guard descriptor >= 0 else { return false }
@@ -1023,11 +1030,7 @@ enum LocalOnlyNetworking {
     // Even loopback connect can wait for TCP retries. Keep readiness polling
     // bounded so startup and cancellation cannot stall on a half-open listener.
     guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 else { return false }
-    var address = sockaddr_in()
-    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    address.sin_port = port.bigEndian
+    var address = loopbackAddress(port: port)
     let connected = withUnsafePointer(to: &address) { pointer in
       pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
         Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))

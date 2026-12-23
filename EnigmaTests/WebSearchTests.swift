@@ -25,7 +25,7 @@ final class WebSearchTests: XCTestCase {
 
   func testLocationIsRoundedAndDisabledServiceDoesNotRequestPermission() async throws {
     let location = ApproximateLocation(latitude: 41.8781136, longitude: -87.6297982, area: "Chicago")
-    XCTAssertEqual(location.coordinates, "41.88, -87.63")
+    XCTAssertEqual(location.coordinate, SearchCoordinate(latitude: 41.88, longitude: -87.63))
     let defaults = makeDefaults()
     let service = LocationService(defaults: defaults)
     service.isEnabled = false
@@ -344,7 +344,6 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(location.longitude, -87.63)
     XCTAssertEqual(location.coordinate, SearchCoordinate(latitude: 41.88, longitude: -87.63))
     XCTAssertEqual(location.searchCity, "Chicago")
-    XCTAssertEqual(location.coordinates, "41.88, -87.63")
     XCTAssertNotEqual(location.exactCoordinate, location.coordinate, "The exact coordinate is kept for the model")
   }
 
@@ -1939,7 +1938,7 @@ final class WebSearchTests: XCTestCase {
     let entries = (0..<12).map { ["url": "https://example.com/\($0)", "snippets": ["Evidence"]] as [String: Any] }
     let transport = SearchTransport(data: try JSONSerialization.data(withJSONObject: ["grounding": ["generic": entries]]))
     let results = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
-      .search("A question", maximumTokens: BraveSearchClient.evidenceTokens)
+      .search("A question", maximumTokens: WebSearchLimits.evidenceTokens)
     XCTAssertEqual(results.count, 10)
     let requests = await transport.requests
     let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(requests.first?.httpBody)) as? [String: Any])
@@ -2144,7 +2143,7 @@ final class WebSearchTests: XCTestCase {
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, settings: settings)
     await model.refreshInstalledModel()
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: model.installedModels, presentOnboarding: false)
     let cloud = CloudSettingsModel(credentialStore: ComposerCloudCredentials(),
       catalog: CloudModelCatalog(credentialStore: ComposerCloudCredentials(), transport: SearchTransport(), cacheDirectory: directory),

@@ -172,10 +172,6 @@ enum CloudModelCapabilities {
     return newest.entry
   }
 
-  /// Reviewed models whose provider documents no function calling (F32 CP0). They
-  /// keep today's chips and rules, like a model nobody reviewed.
-  static let modelsWithoutFunctionCalling: [CloudProviderID: Set<String>] = [:]
-
   /// Every model with a reviewed entry. Mirrors the per-provider rules in
   /// `metadata(provider:modelID:)`; keep the two in step.
   static func reviewedModelIDs(for provider: CloudProviderID) -> [String] {
@@ -199,10 +195,9 @@ enum CloudModelCapabilities {
   /// reviewed entry; Anthropic and Gemini go by family (owner, 2026-10-28), so the models
   /// each provider lists first are covered: every Claude model, and Gemini text models
   /// since 2.5. Gemma and other open models on the Gemini API stay on today's path.
-  static func supportsNativeTools(provider: CloudProviderID, modelID: String,
-                                  lacking: [CloudProviderID: Set<String>] = modelsWithoutFunctionCalling) -> Bool {
+  static func supportsNativeTools(provider: CloudProviderID, modelID: String) -> Bool {
     let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !id.isEmpty, lacking[provider]?.contains(id) != true else { return false }
+    guard !id.isEmpty else { return false }
     switch provider {
     case .openAI, .chatGPT, .claudeCode:
       return metadata(provider: provider, modelID: id) != nil
@@ -210,7 +205,7 @@ enum CloudModelCapabilities {
       return isCurrentFamily(provider: provider, id: id)
     case .free:
       return FreeModelCatalog.ranked.contains(id)
-        && (FreeModelCatalog.underlyingProvider(id) == nil || supportsNativeTools(provider: .gemini, modelID: id, lacking: lacking))
+        && (FreeModelCatalog.underlyingProvider(id) == nil || supportsNativeTools(provider: .gemini, modelID: id))
     }
   }
 
