@@ -1016,6 +1016,10 @@ only.
   the message queue draining in order, holding on failure and Stop, returning
   an unaccepted message to its head, Send now, clearing on a new or other chat,
   never being saved, and counting as unsent work.
+- `EnigmaTests/SendPathTests.swift`: one table over every way a message is sent
+  (files, Messages, native tools, cloud, screenshots and local): accepted once,
+  what Stop, a failure and an unasked cancellation leave of the draft, question
+  and reply, and that a reply lands only in the chat that asked.
 - `EnigmaTests/MessageQueueTests.swift`: the queue's order, cap, hold, resume,
   Send now, cancel and clear, and which drafts can be queued.
 - `EnigmaTests/EnigmaConversationTests.swift`: transcript rows, the character's
