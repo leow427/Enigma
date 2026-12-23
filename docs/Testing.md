@@ -5,6 +5,20 @@ shared `Enigma` scheme has two test plans: `EnigmaHeadless`, the default, leaves
 the tests that show windows, and `Enigma`, which CI runs, has every test. The
 suite is offline and needs no accounts, models, or macOS permissions.
 
+## Adding a file
+
+The Xcode project follows the `Enigma/` and `EnigmaTests/` folders, so add, move or delete
+a file there and don't edit `project.pbxproj`:
+
+- Every Swift file in `Enigma/` is compiled into the app, and every one in `EnigmaTests/` into
+  the tests, committed or not. Keep drafts and scratch files out of both.
+- Almost any other file in `Enigma/`, even a `.md` or `.json`, is copied into the built app. To
+  keep one out, clear its target in Xcode's File inspector, which adds it to the folder's
+  `membershipExceptions`. `AppBundleTests` fails if a stray file is bundled.
+- `EnigmaTests/Fixtures` is left out of the test target as a whole, and
+  `Enigma/Resources/SearchData` is copied into the app as one folder. New files in either need
+  nothing more.
+
 ## The check
 
 `scripts/check.sh` decides whether the code passes, for CI, for Claude Code's Stop hooks and
@@ -164,7 +178,8 @@ runs on `main` always finish. These jobs do the checking:
 - **scripts**, on Linux, runs `scripts/check.sh`: the [script tests](#script-tests)
   and `shellcheck`.
 
-A pull request that changes only docs or Markdown files skips the first two, which
+A pull request that changes only docs, or Markdown files outside `Enigma/` and
+`EnigmaTests/`, skips the first two, which
 the **changes** job decides. **all-checks** reports on every pull request, and passes
 only if every job that should have run passed, so it's the one to require on `main`.
 

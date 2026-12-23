@@ -98,6 +98,21 @@ final class AppBundleTests: XCTestCase {
     XCTAssertNotNil(Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt"))
   }
 
+  // Xcode copies almost any file left in Enigma/ into the app, so a stray note would ship unnoticed.
+  func testNothingUnexpectedShipsInTheApp() throws {
+    let expected: Set = [
+      "AppIcon.icns", "Assets.car", "LICENSE", "SearchData", "ThirdPartyNotices.txt", "release-notes"
+    ]
+    let resources = try XCTUnwrap(Bundle.main.resourceURL)
+    let bundled = try FileManager.default.contentsOfDirectory(atPath: resources.path)
+    let unexpected = Set(bundled).subtracting(expected).sorted()
+    XCTAssertTrue(unexpected.isEmpty, """
+      The app would ship \(unexpected.joined(separator: ", ")). Move it out of Enigma/, or clear its target in \
+      Xcode's File inspector, which adds it to membershipExceptions in project.pbxproj. If it belongs in the \
+      app, add it to this test's list.
+      """)
+  }
+
   private func inspect(_ arguments: [String]) throws -> String {
     let process = Process()
     let output = Pipe()

@@ -1,7 +1,8 @@
 name: CI
 
-# A pull request that touches only docs or Markdown files skips the Mac jobs. It still reports
-# `all-checks`, because GitHub would wait forever for a required check that never starts.
+# A pull request that touches only docs, or Markdown outside Enigma/ and EnigmaTests/, skips the
+# Mac jobs. It still reports `all-checks`, because GitHub would wait forever for a required check
+# that never starts.
 on:
   push:
     branches: [main]
@@ -30,13 +31,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       # A pull request is checked out merged into main, so its first parent is main. Anything
-      # unexpected counts as code. Without --no-renames, code moved into docs/ would look like docs.
+      # unexpected counts as code, and so does any file in Enigma/ or EnigmaTests/, because Xcode
+      # follows those folders. Without --no-renames, code moved into docs/ would look like docs.
       - name: See whether anything but docs changed
         id: look
         run: |
           code=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
             changed=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$changed" ] &&
+            ! grep -qE '^Enigma(Tests)?/' <<< "$changed" &&
             ! grep -qvE '\.md$|^docs/' <<< "$changed"; then
             code=false
           fi

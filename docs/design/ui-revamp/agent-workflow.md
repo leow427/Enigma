@@ -84,17 +84,8 @@ Phases never run in parallel. Read this file, the phase brief, and the spec
 
 ## Project mechanics
 
-- **Register new files by hand.** The Xcode project has no synchronized
-  groups. Each new Swift file needs four entries in
-  `AI-Spotlight.xcodeproj/project.pbxproj`:
-  - a `PBXBuildFile`;
-  - a `PBXFileReference`, with its path relative to `SOURCE_ROOT`;
-  - an entry in the main group `A70000000000000000000001`;
-  - an entry in the right target's Sources phase. App files go next to
-    `MessagesControls.swift in Sources`, and test files next to
-    `MessagesToolCallingTests.swift in Sources`.
-
-  Use new unique 24-character hex IDs. Check the result with `plutil -lint`.
+- **New files need no registration.** The Xcode project follows the `Enigma/`
+  and `EnigmaTests/` folders: see [Adding a file](../../Testing.md#adding-a-file).
 - **Verify** with `scripts/verify-xcode.sh build`, `test`, and `analyze`. Save
   the logs outside the repository and report the results:
   - the build result;
@@ -146,7 +137,8 @@ End every report with:
      control per view, and the accessibility rules.
   6. **Tests:** they are meaningful, deterministic, and offline, and none was
      weakened.
-  7. **The Xcode project:** files are registered in the right targets.
+  7. **The Xcode project:** new files are in the right folder, `Enigma/` or
+     `EnigmaTests/`, and nothing is bundled by accident.
   8. **No unrelated changes:** no strays, private paths, or attribution lines.
 - **Run** `scripts/verify-xcode.sh test`, and `build` or `analyze` if you doubt
   the worker's results. Look at the phase's screenshots and compare them with
