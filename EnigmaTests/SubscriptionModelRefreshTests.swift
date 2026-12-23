@@ -142,12 +142,12 @@ final class SubscriptionModelRefreshTests: XCTestCase {
                                     codex: client, codexListedModels: CodexListedModels())
     let settings = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
       preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true })
-    var isPossible = await settings.mayUseChatGPT()
+    var isPossible = await settings.mayUse(.chatGPT)
     XCTAssertFalse(isPossible, "The built-in default provider alone is not a sign")
 
     settings.preferredProvider = .openAI
     settings.preferredProvider = .chatGPT
-    isPossible = await settings.mayUseChatGPT()
+    isPossible = await settings.mayUse(.chatGPT)
     XCTAssertTrue(isPossible, "Choosing ChatGPT is")
 
     let other = try temporaryDefaults()
@@ -155,17 +155,17 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     other.set("openai", forKey: "aiSpotlight.cloud.preferredProvider")
     let chosen = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
       preferences: CloudPreferencesStore(defaults: other), codex: client, codexAvailable: { true })
-    isPossible = await chosen.mayUseChatGPT()
+    isPossible = await chosen.mayUse(.chatGPT)
     XCTAssertTrue(isPossible, "So is a chosen ChatGPT model")
 
     let cachedOnly = try temporaryDefaults()
     cachedOnly.set("openai", forKey: "aiSpotlight.cloud.preferredProvider")
     let cached = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
       preferences: CloudPreferencesStore(defaults: cachedOnly), codex: client, codexAvailable: { true })
-    isPossible = await cached.mayUseChatGPT()
+    isPossible = await cached.mayUse(.chatGPT)
     XCTAssertFalse(isPossible)
     _ = try await catalog.models(for: .chatGPT, forceRefresh: true)
-    isPossible = await cached.mayUseChatGPT()
+    isPossible = await cached.mayUse(.chatGPT)
     XCTAssertTrue(isPossible, "And a cached ChatGPT list")
   }
 
@@ -211,13 +211,13 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     _ = await settings.refreshModelsQuietly(for: .chatGPT)
     let shown = settings.models, model = settings.preferredModelID
 
-    var isPossible = await settings.mayUseClaudeCode()
+    var isPossible = await settings.mayUse(.claudeCode)
     XCTAssertFalse(isPossible, "Nothing yet says this person uses Claude Code")
     let succeeded = await settings.refreshModelsQuietly(for: .claudeCode)
     XCTAssertTrue(succeeded)
     XCTAssertEqual(settings.models, shown, "Another route's refresh leaves the ChatGPT list alone")
     XCTAssertEqual(settings.preferredModelID, model)
-    isPossible = await settings.mayUseClaudeCode()
+    isPossible = await settings.mayUse(.claudeCode)
     XCTAssertTrue(isPossible, "A cached Claude Code list is a sign of use")
   }
 
@@ -226,10 +226,10 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     let root = try temporaryDirectory()
     let claude = try claudeCode(in: root, status: "Usage: claude [options]", exitStatus: 1)
     let settings = try settingsModel(root: root, claudeCode: claude)
-    var isPossible = await settings.mayUseClaudeCode()
+    var isPossible = await settings.mayUse(.claudeCode)
     XCTAssertFalse(isPossible)
     settings.preferredProvider = .claudeCode
-    isPossible = await settings.mayUseClaudeCode()
+    isPossible = await settings.mayUse(.claudeCode)
     XCTAssertTrue(isPossible, "Choosing Claude Code is a sign of use")
     let succeeded = await settings.refreshModelsQuietly(for: .claudeCode)
     XCTAssertTrue(succeeded, "Output that isn't auth status JSON won't improve in an hour")
@@ -303,11 +303,15 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   func testADailyInstallWaitsForAQuietInstallAlreadyRunning() async throws {
     let installs = try temporaryDirectory().appending(path: "Codex Runtime")
     let defaults = try temporaryDefaults()
-    XCTAssertTrue(CodexRuntime.quietInstall.begin(), "The launch upgrade is downloading")
+    let wasRunning = CodexRuntime.quietInstall.withLock { isRunning in
+      defer { isRunning = true }
+      return isRunning
+    }
+    XCTAssertFalse(wasRunning, "The launch upgrade is downloading")
     let skipped = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/opt/homebrew/bin/codex"), systemVersion: { _ in [0, 153, 4] },
       systemSignedByOpenAI: { _ in true }, upgrade: { _ in XCTFail("Only one quiet install at a time") })
-    CodexRuntime.quietInstall.end()
+    CodexRuntime.quietInstall.withLock { $0 = false }
     XCTAssertEqual(skipped.step, .replaceOlderSystemCodex)
     XCTAssertFalse(skipped.installed)
     XCTAssertNil(defaults.string(forKey: "aiSpotlight.codexRuntime.lastFailedUpgradeVersion"), "Skipping is not a failure")

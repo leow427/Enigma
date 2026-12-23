@@ -887,6 +887,192 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
                    "Full model names typed in stay text-only")
   }
 
+  // MARK: - Plain chat: no tools, no control messages
+
+  /// Tool turns hold back outer whitespace, split paragraphs at a search and collect its sources.
+  /// Plain chat shows exactly what Claude Code sent, even when the request allows provider search.
+  func testPlainChatShowsEachTokenAsItIsAndCollectsNoSources() async throws {
+    let tokens = ["\n  See ", "https://example.com/a", " ", "\n\n", "then more \n"]
+    let search = [
+      #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"WebSearch","input":{}}}}"#,
+      #"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"…"}]},"tool_use_result":{"query":"q","results":[{"tool_use_id":"s1","content":[{"title":"Found","url":"https://example.com/found"}]}]}}"#,
+      #"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t2","name":"mcp__enigma__lookup","input":{}}}}"#,
+    ]
+    let lines = [#"{"type":"system","subtype":"init","tools":[]}"#] + tokens.prefix(2).map(textLine) + search
+      + tokens.dropFirst(2).map(textLine) + [#"{"type":"result","subtype":"success","is_error":false,"result":"The whole text"}"#]
+    let client = try plainClient(printing: lines, then: "exec /bin/sleep 10")
+    for request in [request(), searchRequest()] {
+      let received = try await events(client.stream(request))
+      XCTAssertEqual(received, tokens.map(ChatEvent.token) + [.completed])
+    }
+  }
+
+  func testPlainChatShowsAWholeResultAsItIs() async throws {
+    let client = try plainClient(printing: [#"{"type":"result","subtype":"success","is_error":false,"result":"\n Whole answer \n"}"#])
+    let received = try await events(client.stream(request()))
+    XCTAssertEqual(received, [.token("\n Whole answer \n"), .completed])
+  }
+
+  func testPlainChatLaunchArgumentsAndStandardInputAreExact() async throws {
+    let root = try temporaryDirectory()
+    let client = try client(root: root, effort: .medium, script: """
+      #!/bin/sh
+      for argument in "$@"; do /usr/bin/printf '%s\\n' "[$argument]"; done > '\(root.path)/arguments'
+      echo "${MCP_TOOL_TIMEOUT-unset}" > '\(root.path)/tool-timeout'
+      while [ "$1" != "--system-prompt-file" ]; do shift; done
+      /bin/cat "$2" > '\(root.path)/system-prompt'
+      /bin/cat > '\(root.path)/input'
+      /usr/bin/printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Hi"}'
+      """)
+    func read(_ name: String) throws -> String { try String(contentsOf: root.appending(path: name), encoding: .utf8) }
+    func arguments() throws -> [String] {
+      var arguments = try read("arguments").split(separator: "\n").map { String($0.dropFirst().dropLast()) }
+      let file = try XCTUnwrap(arguments.firstIndex(of: "--system-prompt-file")) + 1
+      XCTAssertTrue(arguments[file].hasPrefix(client.runtime.directory.path + "/prompts/"), arguments[file])
+      arguments[file] = "FILE"
+      return arguments
+    }
+    let shared = ["--output-format", "stream-json", "--verbose", "--include-partial-messages", "--safe-mode", "--tools", "",
+                  "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--model", "opus",
+                  "--system-prompt-file", "FILE", "--effort", "medium"]
+
+    let text = request(modelID: "opus")
+    _ = try await events(client.stream(text))
+    XCTAssertEqual(try arguments(), ["-p"] + shared)
+    XCTAssertEqual(try read("input"), try ClaudeCodeSubscriptionClient.prompt(for: text))
+    XCTAssertTrue(try read("input").hasPrefix("Continue this conversation:\n"))
+    XCTAssertEqual(try read("system-prompt"), ClaudeCodeRuntime.systemPrompt)
+    XCTAssertEqual(try read("tool-timeout"), "unset\n", "Only tool turns wait for the person")
+
+    let screenshot = ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: "What is this?")],
+      route: text.route, image: PreparedScreenImage(data: Data([0xFF, 0xD8, 0xFF]), mimeType: "image/jpeg", pixelWidth: 2, pixelHeight: 2),
+      allowsCloudImages: true)
+    _ = try await events(client.stream(screenshot))
+    XCTAssertEqual(try arguments(), ["-p", "--input-format", "stream-json"] + shared)
+    XCTAssertEqual(try read("input"), #"{"message":{"content":[{"source":{"data":"/9j/","media_type":"image/jpeg","type":"base64"},"type":"image"},{"text":"What is this?","type":"text"}],"role":"user"},"parent_tool_use_id":null,"session_id":"","type":"user"}"# + "\n")
+    XCTAssertEqual(try read("system-prompt"), ClaudeCodeRuntime.systemPrompt)
+    XCTAssertEqual(try read("tool-timeout"), "unset\n")
+  }
+
+  /// Without tools there is nothing to initialize or answer: the prompt is all that is ever written.
+  func testPlainChatSendsNoControlMessageAndIgnoresAControlRequest() async throws {
+    let root = try temporaryDirectory()
+    let call = #"{"type":"control_request","request_id":"req-1","request":{"subtype":"mcp_message","server_name":"enigma","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup","arguments":{}}}}}"#
+    let permission = #"{"type":"control_request","request_id":"req-2","request":{"subtype":"can_use_tool","tool_name":"Bash"}}"#
+    let client = try client(root: root, script: """
+      #!/bin/sh
+      /usr/bin/printf '%s\\n' '\(call)' '\(textLine("One"))' '\(permission)' '\(textLine(" two"))'
+      /bin/cat > '\(root.path)/input'
+      /usr/bin/printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"One two"}'
+      """)
+    let request = request()
+    let received = try await events(client.stream(request))
+    XCTAssertEqual(received, [.token("One"), .token(" two"), .completed])
+    XCTAssertEqual(try String(contentsOf: root.appending(path: "input"), encoding: .utf8),
+                   try ClaudeCodeSubscriptionClient.prompt(for: request))
+  }
+
+  func testStoppingPlainChatHalfwayEndsAProcessThatIgnoresIt() async throws {
+    let root = try temporaryDirectory()
+    let pidFile = root.appending(path: "pid")
+    let client = try client(root: root, script: """
+      #!/bin/sh
+      trap '' TERM
+      echo $$ > '\(pidFile.path)'
+      /usr/bin/printf '%s\\n' '\(textLine("Partial"))'
+      i=0; while [ $i -lt 200 ]; do /bin/sleep 0.1; i=$((i + 1)); done
+      """)
+    let stream = client.stream(request())
+    let first = expectation(description: "the first words")
+    let task = Task {
+      var received: [ChatEvent] = []
+      for try await event in stream {
+        received.append(event)
+        if event == .token("Partial") { first.fulfill() }
+      }
+      return received
+    }
+    await fulfillment(of: [first], timeout: 10)
+    let pid = try await waitForPID(at: pidFile)
+    XCTAssertEqual(kill(pid, 0), 0)
+    task.cancel()
+    do {
+      let received = try await task.value
+      XCTAssertEqual(received, [.token("Partial")])
+    } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+    while kill(pid, 0) == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertNotEqual(kill(pid, 0), 0, "Claude Code kept running after Stop")
+  }
+
+  func testPlainChatThatEndsWithoutAResultReportsHowItEnded() async throws {
+    let died = try plainClient(printing: [textLine("Partial")], then: "echo 'out of memory' >&2; exit 7")
+    let quiet = try plainClient(printing: [textLine("Partial")])
+    // Its output closes, but it goes on running.
+    let stuck = try plainClient(printing: [textLine("Partial")], then: "trap '' TERM; exec 1>&-; /bin/sleep 4")
+    for (client, expected) in [(died, ClaudeCodeError.exited(7, "out of memory")), (quiet, .exited(0, nil)), (stuck, .exited(-1, nil))] {
+      var received: [ChatEvent] = []
+      await assertThrows(expected) {
+        for try await event in client.stream(self.request()) { received.append(event) }
+      }
+      XCTAssertEqual(received, [.token("Partial")], "The text so far, and not completed")
+    }
+  }
+
+  func testPlainChatFailuresKeepTheirMessageOrSaySignInIsNeeded() async throws {
+    func failure(_ message: String) -> String { #"{"type":"result","subtype":"success","is_error":true,"result":"\#(message)"}"# }
+    // A failure ends the process too, so Claude Code can't go on unseen.
+    let root = try temporaryDirectory()
+    let pidFile = root.appending(path: "pid")
+    for (message, expected) in [("Error: NOT LOGGED IN", ClaudeCodeError.notSignedIn), ("Usage limit reached", .server("Usage limit reached"))] {
+      let client = try client(root: root, script: """
+        #!/bin/sh
+        echo $$ > '\(pidFile.path)'
+        /usr/bin/printf '%s\\n' '\(textLine("Partial"))' '\(failure(message))'
+        exec /bin/sleep 20
+        """)
+      var received: [ChatEvent] = []
+      await assertThrows(expected) {
+        for try await event in client.stream(self.request()) { received.append(event) }
+      }
+      XCTAssertEqual(received, [.token("Partial")])
+      let pid = try await waitForPID(at: pidFile)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      while kill(pid, 0) == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+      XCTAssertNotEqual(kill(pid, 0), 0, "Claude Code kept running after \(message)")
+    }
+  }
+
+  func testPlainChatShowsARetryUntilTheReplyGoesOn() async throws {
+    let retry = #"{"type":"system","subtype":"api_retry","attempt":1}"#
+    let start = #"{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}"#
+    let client = try plainClient(printing: [
+      start, textLine("One"), retry, textLine(" two"), textLine(" three"), retry, start, textLine(" four"),
+      #"{"type":"result","subtype":"success","is_error":false,"result":"One two three four"}"#,
+    ])
+    let received = try await events(client.stream(request()))
+    XCTAssertEqual(received, [
+      .token("One"), .activity(.phase(.reconnecting)), .activity(.phase(.generating)), .token(" two"), .token(" three"),
+      .activity(.phase(.reconnecting)), .activity(.phase(.thinking)), .token(" four"), .completed,
+    ])
+  }
+
+  /// The line Claude Code prints for one piece of text.
+  private func textLine(_ text: String) -> String {
+    let text = text.replacingOccurrences(of: "\n", with: "\\n")
+    return #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\#(text)"}}}"#
+  }
+
+  /// A Claude Code that prints `lines` once it has read its input, then runs `command`.
+  private func plainClient(printing lines: [String], then command: String = "") throws -> ClaudeCodeSubscriptionClient {
+    try client(root: try temporaryDirectory(), script: """
+      #!/bin/sh
+      /bin/cat > /dev/null
+      \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
+      \(command)
+      """)
+  }
+
   // MARK: - Helpers
 
   private func client(

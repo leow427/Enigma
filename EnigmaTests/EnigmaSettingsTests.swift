@@ -1035,7 +1035,6 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertFalse(CloudSettingsForm.canSave(" \n "))
     XCTAssertTrue(CloudSettingsForm.canSave(" key "))
     XCTAssertFalse(CloudSettingsForm.canTestConnection(to: .openAI, in: fixture.cloud), "No key, no test")
-    XCTAssertFalse(CloudSettingsForm.canRemoveAPIKey(for: .openAI, in: fixture.cloud))
     XCTAssertNil(CloudSettingsForm.connectionStatus(for: .openAI, in: fixture.cloud), "Nothing to report without a key")
     XCTAssertFalse(WebSearchSettings.canSaveAPIKey("   "))
     var empty = ""

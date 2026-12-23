@@ -598,6 +598,44 @@ final class CloudToolInstallTests: XCTestCase {
     }
   }
 
+  func testASetupToolsOutputEnvironmentAndTimeLimit() async throws {
+    let directory = try temporaryDirectory()
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    // Removing the file shows that the tool runs in the folder it was given.
+    try Data().write(to: directory.appending(path: "marker"))
+    let script = "echo \"$PATH $LC_ALL ${HOME-none}\"; rm marker && echo removed; echo problem >&2; /bin/cat; exit 3"
+    let result = try await CodexRuntime.run(shell, ["-c", script], in: directory)
+    XCTAssertEqual(result.status, 3, "The caller says what a failure means")
+    XCTAssertEqual(result.output, "/usr/bin:/bin en_US.UTF-8 none\nremoved\nproblem\n")
+    let custom = try await CodexRuntime.run(shell, ["-c", "echo $HOME"], in: directory, environment: ["HOME": "/x"])
+    XCTAssertEqual(custom.output, "/x\n")
+
+    let started = ContinuousClock.now
+    do {
+      _ = try await CodexRuntime.run(shell, ["-c", "trap '' TERM; while :; do :; done"], in: directory,
+                                     timeout: .milliseconds(300), grace: .milliseconds(200))
+      XCTFail("Expected a timeout")
+    } catch { XCTAssertEqual(error as? CodexRuntimeError, .timedOut) }
+    XCTAssertLessThan(ContinuousClock.now - started, .seconds(10))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [], "The output file goes too")
+  }
+
+  func testCancellingASetupToolIsNotATimeout() async throws {
+    let directory = try temporaryDirectory()
+    let ready = directory.appending(path: "ready")
+    let check = Task {
+      try await CodexRuntime.run(URL(fileURLWithPath: "/bin/sh"),
+                                 ["-c", "trap '' TERM; echo > '\(ready.path)'; while :; do :; done"], in: directory,
+                                 grace: .milliseconds(200))
+    }
+    for _ in 0..<1_000 where !FileManager.default.fileExists(atPath: ready.path) { try await Task.sleep(for: .milliseconds(5)) }
+    let cancelled = ContinuousClock.now
+    check.cancel()
+    let result = await check.result
+    XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    XCTAssertLessThan(ContinuousClock.now - cancelled, .seconds(4))
+  }
+
   func testAbsoluteLinksAreRejectedEvenWhenTheyPointInsideTheStagedFolder() async throws {
     let root = try temporaryDirectory()
     let installs = root.appending(path: "installs")

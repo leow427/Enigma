@@ -100,22 +100,12 @@ struct CloudModel: Codable, Equatable, Identifiable, Sendable {
   var thinkingLevels: [CodexThinkingCapacity]? = nil
   var defaultThinkingLevel: CodexThinkingCapacity? = nil
 
-  init(id: String, displayName: String, provider: CloudProviderID,
-       inputModalities: [String]? = nil, isDefault: Bool = false,
-       thinkingLevels: [CodexThinkingCapacity]? = nil, defaultThinkingLevel: CodexThinkingCapacity? = nil) {
-    self.id = id
-    self.displayName = displayName
-    self.provider = provider
-    self.inputModalities = inputModalities
-    self.isDefault = isDefault
-    self.thinkingLevels = thinkingLevels
-    self.defaultThinkingLevel = defaultThinkingLevel
-  }
-
   private enum CodingKeys: String, CodingKey {
     case id, displayName, provider, inputModalities, isDefault, thinkingLevels, defaultThinkingLevel
   }
+}
 
+extension CloudModel {
   /// Caches written before these fields existed decode as unknown modalities and not default.
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)

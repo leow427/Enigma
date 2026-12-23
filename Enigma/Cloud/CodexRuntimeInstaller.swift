@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Synchronization
 
 enum CodexRuntimeError: LocalizedError, Equatable {
   case invalidArchive
@@ -19,6 +20,32 @@ enum CodexRuntimeError: LocalizedError, Equatable {
     case .timedOut: "Installing Codex took too long."
     case .installFailed(let message): message
     }
+  }
+}
+
+/// Getting Codex failed; Sign in can try again.
+struct CodexInstallFailure: LocalizedError, Equatable {
+  enum Stage: Equatable { case download, install, start }
+
+  let stage: Stage
+  let message: String
+
+  init(_ error: Error) {
+    switch error as? CodexRuntimeError {
+    case .cannotStart?: stage = .start
+    case .some: stage = .install
+    case nil: stage = .download
+    }
+    message = error.localizedDescription
+  }
+
+  var errorDescription: String? {
+    let what = switch stage {
+    case .download: "Codex could not be downloaded from OpenAI."
+    case .install: "Codex was downloaded but could not be installed."
+    case .start: "Codex was downloaded but could not be started."
+    }
+    return "\(what) \(message) Choose Sign in to try again."
   }
 }
 
@@ -155,7 +182,7 @@ struct CodexRuntime: Sendable {
 
   /// One quiet install at a time in this process: the launch upgrade may still be
   /// downloading when the first daily check runs, and that check then skips.
-  static let quietInstall = QuietInstallFlag()
+  static let quietInstall = Mutex(false)
 
   /// A quiet upgrade of the same version that failed less than a day ago waits,
   /// so a persistent failure doesn't download the package (about 136 MB) every time.
@@ -186,19 +213,32 @@ struct CodexRuntime: Sendable {
     case .cleanUp(let folders):
       for folder in folders { FileManager.default.removeItemIfPresent(at: directory.appending(path: folder)) }
     case .upgrade:
-      guard shouldRetryUpgrade(lastFailedVersion: defaults.string(forKey: FailureKey.version),
-                               lastFailedAt: defaults.object(forKey: FailureKey.date) as? Date, now: now),
-            quietInstall.begin() else { break }
-      defer { quietInstall.end() }
-      do {
-        try await upgrade(directory)
-        defaults.removeObject(forKey: FailureKey.version)
-        defaults.removeObject(forKey: FailureKey.date)
-      } catch {
-        recordFailure(error, defaults: defaults, now: now)
-      }
+      await quietUpgrade(in: directory, defaults: defaults, now: now, upgrade: upgrade)
     }
     return step
+  }
+
+  /// Installs the pinned Codex, unless that failed less than a day ago or another quiet install is
+  /// running. Returns whether it succeeded.
+  @discardableResult
+  private static func quietUpgrade(in directory: URL, defaults: UserDefaults, now: Date,
+                                   upgrade: @Sendable (URL) async throws -> Void) async -> Bool {
+    guard shouldRetryUpgrade(lastFailedVersion: defaults.string(forKey: FailureKey.version),
+                             lastFailedAt: defaults.object(forKey: FailureKey.date) as? Date, now: now),
+          quietInstall.withLock({ isRunning in
+            defer { isRunning = true }
+            return !isRunning
+          }) else { return false }
+    defer { quietInstall.withLock { $0 = false } }
+    do {
+      try await upgrade(directory)
+      defaults.removeObject(forKey: FailureKey.version)
+      defaults.removeObject(forKey: FailureKey.date)
+      return true
+    } catch {
+      recordFailure(error, defaults: defaults, now: now)
+      return false
+    }
   }
 
   enum DailyStep: Equatable {
@@ -338,22 +378,8 @@ struct CodexRuntime: Sendable {
     let step = dailyStep(pinnedInstalled: pinnedInstalled, hasUsableOther: hasUsableOther,
                          hasUsableNewer: hasUsableNewerVersion(in: directory),
                          usesChatGPT: usesChatGPT, systemVersion: systemNumbers, systemSignedByOpenAI: signed)
-    guard step != .nothing,
-          shouldRetryUpgrade(lastFailedVersion: defaults.string(forKey: FailureKey.version),
-                             lastFailedAt: defaults.object(forKey: FailureKey.date) as? Date, now: now),
-          quietInstall.begin() else {
-      return (step, false)
-    }
-    defer { quietInstall.end() }
-    do {
-      try await upgrade(directory)
-      defaults.removeObject(forKey: FailureKey.version)
-      defaults.removeObject(forKey: FailureKey.date)
-      return (step, true)
-    } catch {
-      recordFailure(error, defaults: defaults, now: now)
-      return (step, false)
-    }
+    guard step != .nothing else { return (step, false) }
+    return (step, await quietUpgrade(in: directory, defaults: defaults, now: now, upgrade: upgrade))
   }
 
   /// Being offline isn't the package's fault, so it doesn't use up the day's try.
@@ -474,84 +500,12 @@ struct CodexRuntime: Sendable {
     }
   }
 
-  private static func run(_ executable: URL, _ arguments: [String], in directory: URL,
-                          environment: [String: String] = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"])
+  static func run(_ executable: URL, _ arguments: [String], in directory: URL,
+                  environment: [String: String] = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"],
+                  timeout limit: Duration = .seconds(60), grace: Duration = .seconds(2))
     async throws -> (status: Int32, output: String) {
-    let output = directory.appending(path: "runtime-output-\(UUID().uuidString)")
-    FileManager.default.createFile(atPath: output.path, contents: nil)
-    let file = try FileHandle(forWritingTo: output)
-    defer { try? file.close(); try? FileManager.default.removeItem(at: output) }
-    let process = Process()
-    process.executableURL = executable
-    process.arguments = arguments
-    process.environment = environment
-    process.currentDirectoryURL = directory
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = file
-    process.standardError = file
-    let timedOut = TimeoutFlag()
-    let timeout = Task {
-      try await Task.sleep(for: .seconds(60))
-      if process.isRunning { timedOut.set(); process.terminateThenKill() }
-    }
-    defer { timeout.cancel() }
-    try await withTaskCancellationHandler {
-      try Task.checkCancellation()
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        process.terminationHandler = { _ in continuation.resume() }
-        do {
-          try process.run()
-          if Task.isCancelled { process.terminateThenKill() }
-        } catch { continuation.resume(throwing: error) }
-      }
-      try Task.checkCancellation()
-    } onCancel: { process.terminateThenKill() }
-    if timedOut.isSet { throw CodexRuntimeError.timedOut }
-    return (process.terminationStatus, String(decoding: try Data(contentsOf: output), as: UTF8.self))
-  }
-}
-
-final class QuietInstallFlag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var running = false
-
-  /// False when an install is already running.
-  func begin() -> Bool {
-    lock.withLock {
-      guard !running else { return false }
-      running = true
-      return true
-    }
-  }
-
-  func end() { lock.withLock { running = false } }
-}
-
-private final class TimeoutFlag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value = false
-  var isSet: Bool { lock.withLock { value } }
-  func set() { lock.withLock { value = true } }
-}
-
-extension DownloadActivity {
-  /// For work the person didn't start, such as a quiet upgrade: it lets the Mac sleep.
-  static let background = DownloadActivity { reason in
-    let token = BackgroundActivityToken(ProcessInfo.processInfo.beginActivity(options: .background, reason: reason))
-    return { token.end() }
-  }
-}
-
-private final class BackgroundActivityToken: @unchecked Sendable {
-  private let lock = NSLock()
-  private var token: (any NSObjectProtocol)?
-  init(_ token: any NSObjectProtocol) { self.token = token }
-  deinit { end() }
-  func end() {
-    let active: (any NSObjectProtocol)? = lock.withLock {
-      defer { token = nil }
-      return token
-    }
-    if let active { ProcessInfo.processInfo.endActivity(active) }
+    try await Process.runTool(
+      executable, arguments, output: directory, currentDirectory: directory, environment: environment,
+      limit: limit, grace: grace, failure: { _, timedOut in timedOut ? CodexRuntimeError.timedOut : nil })
   }
 }

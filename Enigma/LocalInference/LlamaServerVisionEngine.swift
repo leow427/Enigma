@@ -1047,40 +1047,12 @@ struct LocalVisionRuntime: Sendable {
 
   static func run(_ executable: URL, _ arguments: [String], in directory: URL,
                   timeout limit: Duration = .seconds(30), grace: Duration = .seconds(3)) async throws -> String {
-    let output = directory.appending(path: "runtime-output-\(UUID().uuidString)")
-    FileManager.default.createFile(atPath: output.path, contents: nil)
-    let file = try FileHandle(forWritingTo: output)
-    defer { try? file.close(); try? FileManager.default.removeItem(at: output) }
-    let process = Process()
-    process.executableURL = executable
-    process.arguments = arguments
-    process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"]
-    process.standardOutput = file
-    process.standardError = file
-    let timeout = Task {
-      try await Task.sleep(for: limit)
-      guard process.isRunning else { return }
-      process.terminate()
-      // A process may ignore that; without this the install would wait for it forever.
-      try await Task.sleep(for: grace)
-      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-    }
-    defer { timeout.cancel() }
-    try await withTaskCancellationHandler {
-      try Task.checkCancellation()
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        process.terminationHandler = { _ in continuation.resume() }
-        do {
-          try process.run()
-          if Task.isCancelled && process.isRunning { process.terminate() }
-        } catch { continuation.resume(throwing: error) }
-      }
-      try Task.checkCancellation()
-      guard process.terminationStatus == 0 else {
-        throw LocalInferenceError.bridgeFailure("The local engine could not be installed. Try downloading again.")
-      }
-    } onCancel: { if process.isRunning { process.terminate() } }
-    return String(decoding: try Data(contentsOf: output), as: UTF8.self)
+    try await Process.runTool(
+      executable, arguments, output: directory, environment: ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"],
+      limit: limit, grace: grace,
+      failure: { status, _ in
+        status == 0 ? nil : LocalInferenceError.bridgeFailure("The local engine could not be installed. Try downloading again.")
+      }).output
   }
 }
 
