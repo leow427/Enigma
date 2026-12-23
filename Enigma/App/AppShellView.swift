@@ -87,9 +87,7 @@ struct AppShellView: View {
   /// The accounts, models and saved settings have no defaults, so a test cannot reach the app's own
   /// by leaving one out.
   init(
-    localEngine: (any LocalModelEngine)? = nil,
     cloudSettings: CloudSettingsModel,
-    cloudProviders: CloudProviderRegistry = .live,
     localChat: LocalChatViewModel? = nil,
     screen: ScreenComposerCoordinator = ScreenComposerCoordinator(),
     screenSettings: ScreenSettings = .shared,
@@ -118,7 +116,7 @@ struct AppShellView: View {
     _shell = State(initialValue: ShellPresentation(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar))
     _character = State(initialValue: character ?? EnigmaCharacterController())
     _screen = StateObject(wrappedValue: screen)
-    let chat = localChat ?? localEngine.map { LocalChatViewModel(engine: $0, cloudProviders: cloudProviders) } ?? .shared
+    let chat = localChat ?? .shared
     _localChat = StateObject(wrappedValue: chat)
     self.files = chat.files
     self.messages = chat.appleMessages
@@ -491,7 +489,7 @@ struct AppShellView: View {
       ZStack {
         if welcomeSetup.isPresented {
           WelcomeSetupView(setup: welcomeSetup, character: character, advisor: modelAdvisor, chat: localChat,
-            cloud: cloudSettings, search: searchSettings)
+            cloud: cloudSettings)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -12)))
         }
       }
@@ -577,7 +575,7 @@ struct AppShellView: View {
     .onReceive(NotificationCenter.default.publisher(for: .selectionContextRequested)) { notification in
       guard !welcomeSetup.isPresented else { return }
       setDraftAside()
-      shell.beginSelectionComposer(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
+      shell.beginSelectionComposer(mode: startPreferences.mode)
       localChat.startTemporaryChat(context: notification.object as? ConversationContext)
     }
     .onReceive(NotificationCenter.default.publisher(for: .questionPanelRequested)) { notification in
@@ -1060,7 +1058,7 @@ struct AppShellView: View {
     let isGhostChat = localChat.isTemporaryChat && !localChat.isSelectionChat
     if leavingChat { setDraftAside() }
     shell.beginSelectionComposer(mode: leavingChat ? startPreferences.mode : shell.selectedMode,
-                                 showsSidebar: startPreferences.showsSidebar, asksNewQuestion: true)
+                                 asksNewQuestion: true)
     if leavingChat || !isGhostChat { localChat.newChat() }
   }
 

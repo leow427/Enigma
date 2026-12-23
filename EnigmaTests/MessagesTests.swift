@@ -1525,7 +1525,6 @@ final class MessagesCoordinatorTests: XCTestCase {
     XCTAssertTrue(commands.messages)
     XCTAssertEqual(commands.prompt, "who texted me last?")
     XCTAssertFalse(ComposerCommands("see ~/messages folder").messages)
-    XCTAssertNotNil(NSImage(named: "MessagesTool"))
   }
 }
 

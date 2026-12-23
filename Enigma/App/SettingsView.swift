@@ -30,28 +30,25 @@ extension SettingsWindowContent where Settings == SettingsView {
 
 /// Settings. The window it sits in applies the theme.
 struct SettingsView: View {
-  /// A Settings page. `.settingsDestinationRequested` with one of these opens it.
   /// A page with its "› Advanced" already open, like the model menu's Manage models… in Cloud.
   struct SettingsRequest {
     let destination: SettingsDestination
     let opensAdvanced: Bool
   }
 
+  /// A Settings page. `.settingsDestinationRequested` with one of these opens it.
   enum SettingsDestination: String, CaseIterable, Identifiable {
     // Grouped as Enigma, Models, Abilities, Privacy, then About.
-    // The first four raw values are the old pages', so deep links still work.
     case general, shortcuts, local, cloud, search, selection, screen, files, messages, permissions, approvals, about
 
     var id: Self { self }
 
     static func opensAdvanced(_ object: Any?) -> Bool { (object as? SettingsRequest)?.opensAdvanced == true }
 
-    /// A destination, a request, its raw value, or "discover" (removed; opens .local). Anything else is nil.
+    /// A destination, or a request's. Anything else is nil.
     static func requested(_ object: Any?) -> SettingsDestination? {
       if let destination = object as? SettingsDestination { return destination }
-      if let request = object as? SettingsRequest { return request.destination }
-      guard let name = object as? String else { return nil }
-      return name == "discover" ? .local : SettingsDestination(rawValue: name)
+      return (object as? SettingsRequest)?.destination
     }
 
     /// The sidebar's groups, in order. About stands alone at the bottom.

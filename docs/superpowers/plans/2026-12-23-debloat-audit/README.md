@@ -45,7 +45,7 @@ One at a time, since many share files. Each follows `docs/Agent-Workflow.md`. ID
 | 1 | Turn off test-coverage code in shipped builds, and make the release script refuse it | J-1 | Low |
 | 2 | Delete saved pages and probes nothing uses; share the Python helpers | J-2, J-12, J-13, J-14 (the seven fixtures) | Low |
 | 3 | Let Xcode follow the folders | J-3 | Medium |
-| 4 | Dead code in the window, controls, Settings and tour | B-2, C-3, C-5, D-1, D-5, D-6, C-6 | Low |
+| 4 | Dead code in the window, controls, Settings and tour | B-2, C-3, C-5, D-1, D-6, C-6 | Low |
 | 5 | Dead code in the chat, models, cloud, search and files | E-1 (same as F-1), E-6, F-5 (small step only), F-8, G-1, G-2, G-4, G-9, G-10, H-1, H-4, I-1, I-3, I-8, F-11 | Low |
 | 6 | Chat controller: remove routing and search decisions only tests reach | A-1, A-2, A-3 | Low |
 | 7 | Chat controller: one place for routes and repeated steps | A-4, A-5, A-7 | Low |
@@ -80,6 +80,7 @@ These can't be tested automatically, so the owner tries them in a signed copy:
 ## Left out on purpose
 
 - **Splitting `LocalChatViewModel` into many types.** Its parts call each other, so it would mostly move lines and add wiring (A).
+- **D-5**, the tour's old history target: it isn't dead code. See the tour bug below.
 - **D-8**, sharing the relaunch script: saves 3 lines, and a mistake leaves the app closed after it moves itself.
 - **F-5 in full**: it changes download code and two test expectations. PR 5 takes only the safe part.
 - **F-9**, profiles no release offered: 20 lines, against the risk of an older development install losing its model.
@@ -94,6 +95,9 @@ Fixes change behaviour, so they stay out of the pull requests above.
 
 - **The bug report window shares the Settings window's size rules.** It takes Settings' minimum size, and resizing it saves its height as
   Settings' (`AI_SpotlightApp.swift`:99-112, `ApplicationDelegate.swift`:200-222). Confirmed by reading, not tried.
+- **The tour's "Start fresh anytime" stop may have no ring when the sidebar shows** (`EnigmaSidebar.swift`). The old `.tourTarget(.history)`
+  mark replaces the New chat button's own mark inside it. Removing it (D-5) should bring the ring back and move the card, which people
+  would see. Shown with a small probe, not in the tour itself.
 - **An edited question may never search by itself** on a model without native tools (A). From reading only.
 - **Cancelling a file question cancels whichever one is open** (`FileModeCoordinator.swift`:355). At worst an unwanted "no". From reading only.
 - **Cancelling an engine install can wait up to 30 seconds** if its helper tool ignores the polite stop (F). F-7 fixes it.

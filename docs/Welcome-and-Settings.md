@@ -247,9 +247,6 @@ Rarely needed settings are under a page's **› Advanced**.
 
 ![Settings, Permissions](design/ui-revamp/screenshots/f14/settings-permissions-paper.png)
 
-Old links to the former pages still work: `general`, `local`, `cloud`,
-`selection`, and `discover` (which opens On this Mac).
-
 ## Location
 
 When you ask about local weather or nearby places, and the question doesn't

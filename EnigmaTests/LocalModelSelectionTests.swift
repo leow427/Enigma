@@ -1249,29 +1249,6 @@ extension LocalModelSelectionTests {
   }
 
   @MainActor
-  func testWelcomeNextRequiresVerifiedSelectedInstallationOrExplicitSkip() throws {
-    let recommendations = LocalModelSelector.select(manifest: catalog, hardware: hardware(memory: 32))
-    let selected = try XCTUnwrap(WelcomeSetup.choices(recommendations).first)
-    let descriptor = selected.model
-    let file = URL(fileURLWithPath: "/tmp/welcome-fixture.gguf")
-    let installed = LocalModel(id: selected.id, displayName: descriptor.displayName, fileURL: file,
-      catalogDescriptor: descriptor, visionConfiguration: LocalVisionConfiguration(projectorURL: file,
-        serverExecutableURL: URL(fileURLWithPath: "/bin/echo"), contextWindow: descriptor.recommendedContextSize,
-        packageRevision: descriptor.packageRevision))
-    XCTAssertTrue(WelcomeSetup.canContinue(selected: selected, installed: [installed], activeID: selected.id, skipLocal: false, busy: false))
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [installed], activeID: "other", skipLocal: false, busy: false))
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [], activeID: selected.id, skipLocal: false, busy: false))
-    var stale = installed
-    stale.visionConfiguration?.packageRevision = "old"
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [stale], activeID: selected.id, skipLocal: false, busy: false))
-    for busy in [false, true] {
-      XCTAssertEqual(WelcomeSetup.canContinue(selected: nil, installed: [], activeID: nil, skipLocal: true, busy: busy), !busy)
-    }
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [installed], activeID: selected.id, skipLocal: false, busy: true))
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: nil, installed: [], activeID: nil, skipLocal: false, busy: false))
-  }
-
-  @MainActor
   func testWelcomeSuppressesLegacyAutomaticModelSheet() async throws {
     let root = try temporaryDirectory()
     let defaults = try welcomeDefaults()
@@ -1359,8 +1336,8 @@ extension LocalModelSelectionTests {
       setup.step = step
       for size in [NSSize(width: 640, height: 420), NSSize(width: 1000, height: 780)] {
         let character = EnigmaCharacterController(seed: 3)
-        try render(WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud,
-                                    search: search).enigmaCharacterStage(character).enigmaTheme(.paper),
+        try render(WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud)
+                     .enigmaCharacterStage(character).enigmaTheme(.paper),
                    size: size, name: "welcome-\(step)-\(Int(size.width))", roundedWindow: true)
       }
     }

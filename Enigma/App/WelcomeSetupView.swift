@@ -12,15 +12,11 @@ struct WelcomeSetupView: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
   @ObservedObject var cloud: CloudSettingsModel
-  @ObservedObject var search: WebSearchSettings
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.enigmaAppearance) private var appearance
   @ShortcutKeys(.summon) private var summonKeys
   @State private var selectedID: String?
   @State private var skipLocal = false
-  /// Matches the window's corners, so the welcome covers the whole window.
-  static let windowRadius: CGFloat = EnigmaWindowChrome.cornerRadius
   private static let columnWidth: CGFloat = 560
 
   // MARK: State
@@ -45,7 +41,7 @@ struct WelcomeSetupView: View {
     WelcomeSetup.characterState(for: setup.step, WelcomeSetup.Activity(
       isDetectingHardware: advisor.isDetecting,
       isInstalling: WelcomeSetup.isInstalling(chat.modelOperation),
-      installFailed: WelcomeSetup.installFailed(chat.modelFailure),
+      installFailed: chat.modelFailure != nil,
       connectionFailed: cloud.accountError != nil || cloud.claudeCodeError != nil))
   }
 
@@ -56,7 +52,8 @@ struct WelcomeSetupView: View {
   // MARK: Body
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Self.windowRadius, style: .continuous)
+    // Matches the window's corners, so the welcome covers the whole window.
+    let shape = RoundedRectangle(cornerRadius: EnigmaWindowChrome.cornerRadius, style: .continuous)
     GeometryReader { proxy in
       ZStack {
         if setup.step == .welcome {
