@@ -178,7 +178,8 @@ runs on `main` always finish. These jobs do the checking:
 - **scripts**, on Linux, runs `scripts/check.sh`: the [script tests](#script-tests)
   and `shellcheck`.
 
-A pull request that changes only docs or Markdown files skips the first two, which
+A pull request that changes only docs, or Markdown files outside `Enigma/` and
+`EnigmaTests/`, skips the first two, which
 the **changes** job decides. **all-checks** reports on every pull request, and passes
 only if every job that should have run passed, so it's the one to require on `main`.
 
