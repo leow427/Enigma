@@ -123,8 +123,10 @@ enum WeatherSky {
 
     let top = height * 0.24, span = height - top + 24, crowd = min(1.4, width / 560)
     let intensity = WeatherCardModel.intensity(forCode: model.code)
-    let drops = (0..<150).map { _ in (x: random.unit(), y: random.unit(), length: 7 + random.unit() * 6,
-                                      speed: 0.85 + random.unit() * 0.4) }
+    // Snow's flakes continue this sequence, so a snowy sky makes the drops too.
+    let drops = (0..<(sky == .rain || sky == .storm || sky == .snow ? 150 : 0)).map { _ in
+      (x: random.unit(), y: random.unit(), length: 7 + random.unit() * 6, speed: 0.85 + random.unit() * 0.4)
+    }
     if sky == .rain || sky == .storm {
       var full = Path(), faint = Path()
       for drop in drops.prefix(min(150, Int(60 * intensity * crowd))) {
@@ -139,9 +141,9 @@ enum WeatherSky {
       g.stroke(full, with: .color(colors.drop.color.opacity(0.75)), style: style)
       g.stroke(faint, with: .color(colors.drop.color.opacity(0.3)), style: style)
     }
-    let flakes = (0..<130).map { _ in (x: random.unit(), y: random.unit(), r: 1.1 + random.unit() * 1.7,
-                                       speed: 0.6 + random.unit() * 0.7, phase: random.unit() * 6.28) }
     if sky == .snow {
+      let flakes = (0..<130).map { _ in (x: random.unit(), y: random.unit(), r: 1.1 + random.unit() * 1.7,
+                                         speed: 0.6 + random.unit() * 0.7, phase: random.unit() * 6.28) }
       for flake in flakes.prefix(min(130, Int(48 * intensity * crowd))) {
         let y = top - 6 + (flake.y * span + flake.speed * 16 * t).truncatingRemainder(dividingBy: span)
         let x = flake.x * width + sin(t * 0.9 + flake.phase) * 5

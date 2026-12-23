@@ -180,7 +180,7 @@ struct EnigmaComposer: View {
       Image(systemName: controls.isResponding ? "stop.fill" : "arrow.up")
         .font(EnigmaTypography.symbol(controls.isResponding ? 12 : 15))
     }
-    .modifier(EnigmaSendButtonFocus())
+    .enigmaFocusableStyle(EnigmaSendButtonStyle())
     .disabled(!controls.isResponding && !controls.canSend)
     .accessibilityLabel(controls.isResponding ? "Stop response" : "Send message")
     .enigmaTestMarker(controls.isResponding ? "Stop response" : "Send message")
@@ -206,19 +206,8 @@ struct ComposerNotice: View {
 
 /// The composer's one `accent` control: a 30 pt rounded square, with the
 /// `accent` focus ring outside it.
-private struct EnigmaSendButtonFocus: ViewModifier {
-  @FocusState private var isFocused: Bool
-
-  func body(content: Content) -> some View {
-    content
-      .buttonStyle(EnigmaSendButtonStyle(isFocused: isFocused))
-      .focused($isFocused)
-      .focusEffectDisabled()
-  }
-}
-
-private struct EnigmaSendButtonStyle: ButtonStyle {
-  let isFocused: Bool
+private struct EnigmaSendButtonStyle: EnigmaFocusableStyle {
+  var isFocused = false
 
   func makeBody(configuration: Configuration) -> some View {
     EnigmaSendButtonBody(isFocused: isFocused, configuration: configuration)

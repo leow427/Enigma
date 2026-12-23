@@ -84,27 +84,19 @@ enum ModelContextPolicy {
 
   static func cloud(provider: CloudProviderID, modelID: String, promptTokens: Int = 0) -> ContextBudget {
     let metadata = CloudModelCapabilities.metadata(provider: provider, modelID: modelID)
-    if provider == .chatGPT {
-      return ContextBudget(
-        contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-        outputTokens: metadata?.maximumOutputTokens ?? 16_384,
-        overheadTokens: codexReserve,
-        inputLimit: cloudInputLimit, promptTokens: promptTokens
-      )
-    }
-    if provider == .claudeCode {
+    let output, overhead: Int
+    switch provider {
+    case .chatGPT:
+      (output, overhead) = (metadata?.maximumOutputTokens ?? 16_384, codexReserve)
+    case .claudeCode:
       // Claude Code adds its own protocol text even with a replacement system prompt.
-      return ContextBudget(
-        contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-        outputTokens: metadata?.maximumOutputTokens ?? 8_192,
-        overheadTokens: claudeCodeReserve,
-        inputLimit: cloudInputLimit, promptTokens: promptTokens
-      )
+      (output, overhead) = (metadata?.maximumOutputTokens ?? 8_192, claudeCodeReserve)
+    default:
+      (output, overhead) = (min(cloudReplyReserve, metadata?.maximumOutputTokens ?? cloudReplyReserve), 512)
     }
     return ContextBudget(
       contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-      outputTokens: min(cloudReplyReserve, metadata?.maximumOutputTokens ?? cloudReplyReserve),
-      overheadTokens: 512,
+      outputTokens: output, overheadTokens: overhead,
       inputLimit: cloudInputLimit, promptTokens: promptTokens
     )
   }

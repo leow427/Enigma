@@ -737,16 +737,10 @@ struct GuidedTourPlacement: Equatable {
 /// tour, so the page keeps its own.
 struct GuidedTourRail: View {
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.displayScale) private var displayScale
 
   var body: some View {
     palette.sidebar.color
-      .overlay(alignment: .leading) {
-        Rectangle()
-          .fill(EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased).color)
-          .frame(width: 1 / displayScale)
-      }
+      .overlay(alignment: .leading) { EnigmaVerticalHairline(edge: .border) }
       .accessibilityHidden(true)
   }
 }
@@ -849,12 +843,10 @@ struct GuidedTourCard: View {
         // VoiceOver moves to each new stop's title, so the stop is announced.
         .accessibilityFocused($titleFocused)
         .task(id: stop) { titleFocused = true }
-      if !stop.detail.isEmpty {
-        Text(stop.detail)
-          .font(EnigmaTypography.ui(13.5))
-          .foregroundStyle(palette.textSecondary.color)
-          .fixedSize(horizontal: false, vertical: true)
-      }
+      Text(stop.detail)
+        .font(EnigmaTypography.ui(13.5))
+        .foregroundStyle(palette.textSecondary.color)
+        .fixedSize(horizontal: false, vertical: true)
       if stop.steps.count > 1 { checklist }
       if stop == .keys { GuidedTourKeys() }
       if !stop.expectations.isEmpty {
@@ -925,9 +917,7 @@ struct GuidedTourCard: View {
             .enigmaTestMarker("Show me more")
         }
         Spacer(minLength: 0)
-        Button { onFinish() } label: { HStack(spacing: 10) { Text(Self.advanceLabel(at: .done)); EnigmaKeycap("↵") } }
-          .enigmaButtonStyle(.primary)
-          .keyboardShortcut(.defaultAction)
+        EnigmaReturnButton(Self.advanceLabel(at: .done), action: onFinish)
       } else {
         Button("End tour") { onFinish() }
           .enigmaButtonStyle(.text)
@@ -937,10 +927,8 @@ struct GuidedTourCard: View {
           Button("Back") { tour.back() }.enigmaButtonStyle(.text)
             .disabled(tour.beat == .playing)
         }
-        Button { onAdvance() } label: { HStack(spacing: 10) { Text(Self.advanceLabel(at: stop)); EnigmaKeycap("↵") } }
-          .enigmaButtonStyle(.primary)
-          // Return here too when the composer isn't focused; the tour takes one beat per press.
-          .keyboardShortcut(.defaultAction)
+        // Return here too when the composer isn't focused; the tour takes one beat per press.
+        EnigmaReturnButton(Self.advanceLabel(at: stop), action: onAdvance)
           .disabled(tour.beat == .playing)
           .enigmaTestMarker("Tour next")
       }

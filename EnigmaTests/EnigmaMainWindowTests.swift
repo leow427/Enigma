@@ -1994,7 +1994,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let character = EnigmaCharacterController(seed: 2)
     // A frame with no slots: nothing is drawn, and the timeline comes to rest.
     _ = character.frame(at: 1, slots: [:], targets: ["field": CGPoint(x: 10, y: 10)], reduceMotion: false)
-    try await waitForUI("the hidden character's timeline to rest") { character.activity == .rest }
+    try await waitForUI("the hidden character's timeline to rest") { character.activity == .paused }
     var publishes = 0
     let token = character.$activity.dropFirst().sink { _ in publishes += 1 }
     defer { token.cancel() }
@@ -2004,7 +2004,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       character.attention = index.isMultiple(of: 2) ? "field" : nil
     }
     await Task.yield()
-    XCTAssertEqual(character.activity, .rest)
+    XCTAssertEqual(character.activity, .paused)
     XCTAssertEqual(publishes, 0, "Keys, pointer moves, and attention don't redraw a character that isn't drawn")
   }
 

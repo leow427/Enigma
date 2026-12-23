@@ -114,29 +114,26 @@ struct WeatherCardView: View {
   @ViewBuilder private var details: some View {
     switch model.content {
     case let .now(_, feelsLike, _, _, rainChance, wind, hours):
-      VStack(spacing: 10) {
-        stats([("Feels like", model.degrees(feelsLike)), (model.precipitationWord, model.percent(rainChance)),
-               ("Wind", model.speed(wind))])
-        if !hours.isEmpty { hourly(hours) }
-      }
-      .padding(.horizontal, 16)
-      .padding(.top, 11)
-      .padding(.bottom, 12)
+      figures([("Feels like", model.degrees(feelsLike)), (model.precipitationWord, model.percent(rainChance)),
+               ("Wind", model.speed(wind))], hours)
     case let .day(_, _, rainChance, amount, wind, sunset, hours):
-      VStack(spacing: 10) {
-        let fall = model.percent(rainChance) + (amount.map { $0 > 0 ? " · " + model.amount($0) : "" } ?? "")
-        stats([(model.precipitationWord, fall), ("Wind", model.speed(wind))]
-              + (sunset.map { [("Sunset", $0)] } ?? []))
-        if !hours.isEmpty { hourly(hours) }
-      }
-      .padding(.horizontal, 16)
-      .padding(.top, 11)
-      .padding(.bottom, 12)
+      let fall = model.percent(rainChance) + (amount.map { $0 > 0 ? " · " + model.amount($0) : "" } ?? "")
+      figures([(model.precipitationWord, fall), ("Wind", model.speed(wind))] + (sunset.map { [("Sunset", $0)] } ?? []), hours)
     case let .days(days):
       daily(days)
         .padding(.horizontal, 6)
         .padding(.vertical, 11)
     }
+  }
+
+  private func figures(_ items: [(String, String)], _ hours: [WeatherCardModel.Hour]) -> some View {
+    VStack(spacing: 10) {
+      stats(items)
+      if !hours.isEmpty { hourly(hours) }
+    }
+    .padding(.horizontal, 16)
+    .padding(.top, 11)
+    .padding(.bottom, 12)
   }
 
   private func stats(_ items: [(String, String)]) -> some View {

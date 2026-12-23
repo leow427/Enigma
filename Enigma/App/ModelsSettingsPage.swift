@@ -71,7 +71,6 @@ private struct WhoAnswersChoice: View {
   let isSelected: Bool
   let choose: () -> Void
   @Environment(\.enigmaPalette) private var palette
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
@@ -91,10 +90,7 @@ private struct WhoAnswersChoice: View {
       .overlay { EnigmaEdgeStroke(shape: shape, edge: isSelected ? .control : .border) }
       .contentShape(shape)
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 19, outset: 2)
+    .enigmaPlainButtonStyle(cornerRadius: 19, outset: 2, ringsWhileDisabled: true)
     .onHover { isHovered = $0 }
     .accessibilityLabel(mode.displayName)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

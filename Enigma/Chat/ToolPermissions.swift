@@ -117,15 +117,9 @@ struct ToolAlwaysGrant: Codable, Hashable, Identifiable, Sendable {
   }
 
   var key: Key { Key(kind: kind, chatGUID: chatGUID, destination: destination, provider: provider) }
+}
 
-  init(kind: Kind, chatGUID: String?, chatName: String?, destination: ToolDestination?, provider: CloudProviderID? = nil) {
-    self.kind = kind
-    self.chatGUID = chatGUID
-    self.chatName = chatName
-    self.destination = destination
-    self.provider = provider
-  }
-
+extension ToolAlwaysGrant {
   init(_ permission: ToolPermission, destination: ToolDestination) {
     switch permission {
     case .readChat(let guid, let name, _):

@@ -509,22 +509,6 @@ struct EnigmaReplyView<Revision: View>: View {
   @State private var isHovered = false
   @State private var sourcesExpanded = false
 
-  init(reply: ConversationTranscript.Reply, expandedActivity: Binding<Bool>? = nil,
-       regenerate: ((UUID) -> Void)? = nil, canRegenerate: Bool = false,
-       runsIn: ChatMode? = nil, keyboardCopies: Int = 0, failure: EnigmaFailureCard? = nil,
-       saving: ChatSaving? = nil, isUndoDisabled: Bool = false, @ViewBuilder revision: @escaping () -> Revision) {
-    self.reply = reply
-    self.expandedActivity = expandedActivity
-    self.regenerate = regenerate
-    self.canRegenerate = canRegenerate
-    self.runsIn = runsIn
-    self.keyboardCopies = keyboardCopies
-    self.failure = failure
-    self.saving = saving
-    self.isUndoDisabled = isUndoDisabled
-    self.revision = revision
-  }
-
   var body: some View {
     HStack(alignment: .top, spacing: 10) {
       // The slot's column; the slot itself rides in the overlay, which spans the reply's height.
@@ -661,7 +645,7 @@ struct ChatIconButton: View {
     .focused($isFocused)
     .focusEffectDisabled()
     .opacity(isHiddenAtRest && !isEmphasized && !isFocused ? Self.hidden
-             : ChatCopyButton.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: false))
+             : ChatCopyButton.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: isActive))
     .animation(reduceMotion ? nil : EnigmaMotion.menu.animation, value: isEmphasized)
     .help(label)
     .accessibilityLabel(label)

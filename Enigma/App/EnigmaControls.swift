@@ -138,7 +138,7 @@ enum EnigmaButtonKind: Sendable {
 /// Primary, secondary, and text buttons. Apply with `.enigmaButtonStyle(_:)`,
 /// which tracks keyboard focus and replaces the system focus ring with the
 /// `accent` one.
-struct EnigmaButtonStyle: ButtonStyle {
+struct EnigmaButtonStyle: EnigmaFocusableStyle {
   let kind: EnigmaButtonKind
   /// Whether the button has keyboard focus, from the `@FocusState` that
   /// `.enigmaButtonStyle(_:)` binds to it.
@@ -187,7 +187,7 @@ private struct EnigmaButtonBody: View {
 extension View {
   /// Styles a `Button` or `Link` as one of the shared buttons.
   func enigmaButtonStyle(_ kind: EnigmaButtonKind) -> some View {
-    modifier(EnigmaButtonStyleModifier(kind: kind))
+    enigmaFocusableStyle(EnigmaButtonStyle(kind: kind))
   }
 
   /// A noninteractive native marker named `name` behind this view, which hosted
@@ -297,18 +297,55 @@ private struct EnigmaTestMarkerModifier: ViewModifier {
   }
 }
 
+/// A button style that draws the `accent` ring itself while `isFocused`.
+protocol EnigmaFocusableStyle: ButtonStyle {
+  var isFocused: Bool { get set }
+}
+
+extension View {
+  /// Styles a `Button` or `Link` with `style`, which learns when it has keyboard focus.
+  func enigmaFocusableStyle(_ style: some EnigmaFocusableStyle) -> some View {
+    modifier(EnigmaFocusableStyleModifier(style: style))
+  }
+
+  /// A `Button` or `Link` that draws only its label, with the `accent` ring outside it. The ring
+  /// goes while the button is disabled, unless `ringsWhileDisabled`.
+  func enigmaPlainButtonStyle(cornerRadius: CGFloat, outset: CGFloat = 3, ringsWhileDisabled: Bool = false) -> some View {
+    modifier(EnigmaPlainButtonStyleModifier(cornerRadius: cornerRadius, outset: outset, ringsWhileDisabled: ringsWhileDisabled))
+  }
+}
+
 /// Focus comes from `@FocusState` bound to the button itself, the documented
 /// way to read a control's keyboard focus, rather than from the environment
 /// inside the style.
-private struct EnigmaButtonStyleModifier: ViewModifier {
-  let kind: EnigmaButtonKind
+private struct EnigmaFocusableStyleModifier<Style: EnigmaFocusableStyle>: ViewModifier {
+  let style: Style
+  @FocusState private var isFocused: Bool
+
+  func body(content: Content) -> some View {
+    var style = style
+    style.isFocused = isFocused
+    return content
+      .buttonStyle(style)
+      .focused($isFocused)
+      .focusEffectDisabled()
+  }
+}
+
+private struct EnigmaPlainButtonStyleModifier: ViewModifier {
+  let cornerRadius: CGFloat
+  let outset: CGFloat
+  let ringsWhileDisabled: Bool
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.isEnabled) private var isEnabled
   @FocusState private var isFocused: Bool
 
   func body(content: Content) -> some View {
     content
-      .buttonStyle(EnigmaButtonStyle(kind: kind, isFocused: isFocused))
+      .buttonStyle(.plain)
       .focused($isFocused)
       .focusEffectDisabled()
+      .enigmaFocusRing(isFocused && (isEnabled || ringsWhileDisabled), palette: palette, cornerRadius: cornerRadius, outset: outset)
   }
 }
 
@@ -406,7 +443,6 @@ struct EnigmaNavigationRow<Leading: View>: View {
   @ViewBuilder let leading: () -> Leading
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   init(_ title: String, hint: String? = nil, isSelected: Bool = false, marker: String? = nil,
@@ -447,10 +483,7 @@ struct EnigmaNavigationRow<Leading: View>: View {
       .padding(.horizontal, 6)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 8, outset: 0)
+    .enigmaPlainButtonStyle(cornerRadius: 8, outset: 0)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { isHovered = $0 }
     .accessibilityLabel(title)
@@ -472,6 +505,31 @@ struct EnigmaKeycap: View {
       .font(EnigmaTypography.mono(12))
       .opacity(0.8)
       .accessibilityHidden(true)
+  }
+}
+
+/// A view's one `accent` button, with `↵` on it because Return presses it. Unless `isDefault`,
+/// Return doesn't and the key isn't shown.
+struct EnigmaReturnButton: View {
+  let title: String
+  var isDefault = true
+  let action: () -> Void
+
+  init(_ title: String, isDefault: Bool = true, action: @escaping () -> Void) {
+    self.title = title
+    self.isDefault = isDefault
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 10) {
+        Text(title)
+        if isDefault { EnigmaKeycap("↵") }
+      }
+    }
+    .enigmaButtonStyle(.primary)
+    .keyboardShortcut(isDefault ? .defaultAction : nil)
   }
 }
 
@@ -673,6 +731,21 @@ struct EnigmaHairline: View {
     Rectangle()
       .fill(EnigmaEdge.hairline.color(in: palette, increasedContrast: contrast == .increased).color)
       .frame(height: 1 / displayScale)
+      .accessibilityHidden(true)
+  }
+}
+
+/// A one-pixel line down the side of something, like the sidebar or the activity's open list.
+struct EnigmaVerticalHairline: View {
+  var edge = EnigmaEdge.hairline
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.displayScale) private var displayScale
+
+  var body: some View {
+    Rectangle()
+      .fill(edge.color(in: palette, increasedContrast: contrast == .increased).color)
+      .frame(width: 1 / displayScale)
       .accessibilityHidden(true)
   }
 }
@@ -1038,7 +1111,6 @@ struct EnigmaSwitch: View {
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
-  @FocusState private var isFocused: Bool
 
   init(_ label: String, isOn: Binding<Bool>) {
     self.label = label
@@ -1092,10 +1164,7 @@ struct EnigmaSwitch: View {
         .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: isOn)
         .contentShape(Capsule(style: .circular))
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: Self.trackSize.height / 2)
+    .enigmaPlainButtonStyle(cornerRadius: Self.trackSize.height / 2)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .accessibilityRepresentation {
       Toggle(label, isOn: $isOn).toggleStyle(.switch)
@@ -1160,7 +1229,6 @@ private struct EnigmaSegment: View {
   let action: () -> Void
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
@@ -1180,10 +1248,7 @@ private struct EnigmaSegment: View {
         }
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 3)
+    .enigmaPlainButtonStyle(cornerRadius: 3)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { isHovered = $0 }
   }
@@ -1779,8 +1844,8 @@ enum EnigmaMenuTriggerStyle: Equatable, Sendable {
 }
 
 /// A trigger that opens an opaque menu from itself, springing with
-/// `EnigmaMotion.menu`. Inside `.enigmaMenuHost()` the menu draws above the
-/// whole window; without a host it opens in place. Build a picker with
+/// `EnigmaMotion.menu`. The menu draws above the whole window, in the
+/// `.enigmaMenuHost()` every window with a menu needs. Build a picker with
 /// `init(_:selection:options:)`, or pass sections of items for any other menu.
 struct EnigmaMenu<Label: View>: View {
   let title: String
@@ -1803,11 +1868,6 @@ struct EnigmaMenu<Label: View>: View {
   @Environment(\.isEnabled) private var isEnabled
   @State private var id = UUID()
   @State private var anchor: CGRect = .zero
-  @State private var isOpenInPlace = false
-  /// The in-place list was closed from inside, so it hands focus back once it's gone.
-  @State private var returnsFocusWhenListLeaves = false
-  /// Counts the times the in-place list was asked to take keyboard focus again.
-  @State private var inPlaceListFocusRequest = 0
   /// Counts the times a closed menu asked for focus back.
   @State private var focusReturnRequest = 0
   @FocusState private var isFocused: Bool
@@ -1857,7 +1917,7 @@ struct EnigmaMenu<Label: View>: View {
     // has asked for focus. While the menu is open, focus belongs to the list.
     .onChange(of: isFocused) { _, focused in
       guard focused, isOpen else { return }
-      if let presenter { presenter.refocusList(id) } else { inPlaceListFocusRequest += 1 }
+      presenter?.refocusList(id)
     }
     .onKeyPress(.space) { Task { toggle() }; return .handled }
     .onKeyPress(.return) { Task { toggle() }; return .handled }
@@ -1867,22 +1927,6 @@ struct EnigmaMenu<Label: View>: View {
     .onGeometryChange(for: CGRect.self) { proxy in
       proxy.frame(in: .named(EnigmaMenuPresenter.coordinateSpace))
     } action: { anchor = $0 }
-    .overlay(alignment: .topLeading) {
-      if isOpenInPlace {
-        EnigmaMenuList(presentation: presentation, maximumHeight: 320, focusRequest: inPlaceListFocusRequest) {
-          returnsFocusWhenListLeaves = true
-          isOpenInPlace = false
-          closeAction()
-        }
-        .onDisappear {
-          guard returnsFocusWhenListLeaves else { return }
-          returnsFocusWhenListLeaves = false
-          focusReturnAction()
-        }
-        .offset(y: anchor.height + EnigmaMenuPlacement.gap)
-      }
-    }
-    .zIndex(isOpenInPlace ? 1 : 0)
     // An open menu follows its trigger and shows its current rows.
     .onChange(of: anchor) { _, _ in presenter?.update(id, anchor: menuAnchor) }
     .onChange(of: anchorBounds) { _, _ in presenter?.update(id, anchor: menuAnchor) }
@@ -1893,7 +1937,6 @@ struct EnigmaMenu<Label: View>: View {
     .onAppear { if isPresented?.wrappedValue == true { setOpen(true) } }
     // The host draws the list outside the trigger's views, so a trigger that
     // turns disabled, as when the welcome covers the window, closes its menu.
-    // A list open in place is disabled with its trigger.
     .onChange(of: isEnabled) { _, enabled in
       guard !enabled, let presenter, presenter.presentation?.id == id else { return }
       presenter.dismiss(id, restoringFocus: false)
@@ -1943,10 +1986,7 @@ struct EnigmaMenu<Label: View>: View {
     return { request.wrappedValue += 1 }
   }
 
-  private var isOpen: Bool {
-    guard let presenter else { return isOpenInPlace }
-    return presenter.presentation?.id == id
-  }
+  private var isOpen: Bool { presenter?.presentation?.id == id }
 
   private func setOpen(_ open: Bool) {
     guard open != isOpen else { return }
@@ -1961,11 +2001,7 @@ struct EnigmaMenu<Label: View>: View {
 
   private func toggle(isInstant: Bool) {
     guard isEnabled else { return }
-    guard let presenter else {
-      isOpenInPlace.toggle()
-      if isPresented?.wrappedValue != isOpenInPlace { isPresented?.wrappedValue = isOpenInPlace }
-      return
-    }
+    guard let presenter else { return assertionFailure("\(title) needs .enigmaMenuHost() around it") }
     if presenter.presentation?.id == id {
       presenter.dismiss(id)
     } else {

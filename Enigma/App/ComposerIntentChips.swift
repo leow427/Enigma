@@ -17,7 +17,7 @@ struct ComposerIntentChips: View {
             Image(systemName: "xmark").font(EnigmaTypography.symbol(8))
           }
         }
-        .modifier(ComposerIntentChipFocus())
+        .enigmaFocusableStyle(ComposerIntentChipStyle())
         .accessibilityLabel("Recognized command: \(command.rawValue)")
         .accessibilityHint("Turns it off for this message")
         .help("Recognized from your wording · click to turn off \(command.token) for this message")
@@ -28,20 +28,8 @@ struct ComposerIntentChips: View {
   }
 }
 
-/// Keyboard focus shows the `accent` ring, as on the composer's other buttons.
-private struct ComposerIntentChipFocus: ViewModifier {
-  @FocusState private var isFocused: Bool
-
-  func body(content: Content) -> some View {
-    content
-      .buttonStyle(ComposerIntentChipStyle(isFocused: isFocused))
-      .focused($isFocused)
-      .focusEffectDisabled()
-  }
-}
-
-private struct ComposerIntentChipStyle: ButtonStyle {
-  let isFocused: Bool
+private struct ComposerIntentChipStyle: EnigmaFocusableStyle {
+  var isFocused = false
 
   func makeBody(configuration: Configuration) -> some View {
     ComposerIntentChipBody(isFocused: isFocused, configuration: configuration)

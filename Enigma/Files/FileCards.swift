@@ -201,15 +201,8 @@ struct FileChangesReview: View {
           .enigmaButtonStyle(.secondary)
           .disabled(isWorking)
           .enigmaTestMarker("Undo Changes")
-        Button { dismiss() } label: {
-          HStack(spacing: 10) {
-            Text("Done")
-            EnigmaKeycap("↵")
-          }
-        }
-        .enigmaButtonStyle(.primary)
-        .keyboardShortcut(.defaultAction)
-        .enigmaTestMarker("Done reviewing")
+        EnigmaReturnButton("Done") { dismiss() }
+          .enigmaTestMarker("Done reviewing")
       }
     }
     .padding(24)

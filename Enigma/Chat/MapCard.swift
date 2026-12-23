@@ -266,7 +266,6 @@ private struct MapPinButton: View {
   let label: String
   let action: () -> Void
   @Environment(\.enigmaPalette) private var palette
-  @FocusState private var isFocused: Bool
 
   var body: some View {
     Button(action: action) {
@@ -279,10 +278,7 @@ private struct MapPinButton: View {
         .overlay(Circle().strokeBorder(palette.surface.color, lineWidth: 1.5))
         .contentShape(Circle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 11, outset: 2)
+    .enigmaPlainButtonStyle(cornerRadius: 11, outset: 2, ringsWhileDisabled: true)
     .help(pin.place.name)
     .accessibilityLabel(label)
     .enigmaTestMarker(label)
