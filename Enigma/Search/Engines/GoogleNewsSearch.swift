@@ -31,8 +31,7 @@ struct GoogleNewsSearch: Sendable {
   static func request(query: String, region: SearchRegion) -> URLRequest {
     let country = region.country.uppercased(), language = region.language
     let items = [("q", query), ("hl", "\(language)-\(country)"), ("gl", country), ("ceid", "\(country):\(language)")]
-      .map { "\($0.0)=\(SearchFormEncoding.percentEncode($0.1))" }
-    var request = URLRequest(url: URL(string: "https://news.google.com/rss/search?" + items.joined(separator: "&"))!)
+    var request = URLRequest(url: URL(string: "https://news.google.com/rss/search?" + SearchFormEncoding.query(items))!)
     request.httpMethod = "GET"
     request.setValue(WikipediaSearch.userAgent, forHTTPHeaderField: "User-Agent")
     request.setValue("application/rss+xml, application/xml;q=0.9", forHTTPHeaderField: "Accept")
@@ -45,19 +44,9 @@ struct GoogleNewsSearch: Sendable {
   /// `DateFormatter` formats and parses safely from any thread once set up (D124).
   nonisolated(unsafe) private static let feedDates: [DateFormatter] =
     ["EEE, dd MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm:ss zzz", "dd MMM yyyy HH:mm:ss zzz"].map { format in
-      let formatter = DateFormatter()
-      formatter.locale = Locale(identifier: "en_US_POSIX")
-      formatter.timeZone = TimeZone(identifier: "GMT")
-      formatter.dateFormat = format
-      return formatter
+      DateFormatter.fixed(format, .gmt)
     }
-  nonisolated(unsafe) private static let dayFormatter: DateFormatter = {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(identifier: "GMT")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter
-  }()
+  nonisolated(unsafe) private static let dayFormatter = DateFormatter.fixed("yyyy-MM-dd", .gmt)
 
   func search(_ query: String, region: SearchRegion, using client: any SearchHTTPClient) async -> [NewsHeadline]? {
     var request = Self.request(query: query, region: region)

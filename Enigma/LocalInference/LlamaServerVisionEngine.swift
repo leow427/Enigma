@@ -707,9 +707,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("Bearer \(session.key)", forHTTPHeaderField: "Authorization")
     // Stable schema/property order keeps native chat templates consistent across launches.
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    if method == "POST" { request.httpBody = try encoder.encode(payload) }
+    if method == "POST" { request.httpBody = try JSONEncoder(.sortedKeys).encode(payload) }
     guard (request.httpBody?.count ?? 0) <= 2 * 1_024 * 1_024 else { throw FileModeError.tooLarge }
     return request
   }

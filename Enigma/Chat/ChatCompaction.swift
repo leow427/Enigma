@@ -217,9 +217,8 @@ struct ChatCompactor: Sendable {
   /// attached context it carries.
   static func rendered(_ summary: ChatSummary) -> String {
     var text = summary.text
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    if let recent = summary.recentMessages, !recent.isEmpty, let data = try? encoder.encode(recent) {
+    if let recent = summary.recentMessages, !recent.isEmpty,
+       let data = try? JSONEncoder(.withoutEscapingSlashes).encode(recent) {
       text += "\n\n" + recentHeading + "\n" + String(decoding: data, as: UTF8.self)
     }
     if let attached = summary.attached, !attached.isEmpty {

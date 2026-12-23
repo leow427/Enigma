@@ -614,9 +614,13 @@ The files:
 - `Enigma/Search/PageReader.swift`: downloads result pages and refuses local
   addresses. `ArticleExtractor.swift`: Readability in a sealed WebKit view.
 - `Enigma/Search/PassageRanker.swift`: splits and scores passages.
-- `Enigma/Search/PlaceSearch.swift` and `WeatherLookup.swift`: Apple Maps places,
-  and Open-Meteo's forecast and geocoder. `WeatherLookup.swift` also builds the
-  weather card's model (`WeatherCardModel`) and its days (`WeatherDays`).
+- `Enigma/Search/PlaceSearch.swift`: Apple Maps places.
+- `Enigma/Search/WeatherForecast.swift` and `OpenMeteoGeocoder.swift`: Open-Meteo's
+  forecast and geocoder. `WeatherLookup.swift` words the forecast for the model.
+- `Enigma/Search/WeatherCardModel.swift`: the weather card's model and its days
+  (`WeatherDays`).
+- `Enigma/Search/LookupTimeLimit.swift` and `FixedDates.swift`: the time limits
+  and fixed-format dates the searches share.
 - `Enigma/Chat/WeatherCard.swift` and `WeatherSky.swift`: the weather card and its
   flat animated sky. `Enigma/App/EnigmaCharacterCostume.swift`: the character's
   weather costumes, drawn by the stage.
@@ -629,9 +633,10 @@ The files:
 - `Enigma/Search/WebSearchContext.swift`: `WebSearchContext.prepare` fits the
   evidence into the selected model's context with the model's own token
   counting. The question is never cut.
-- `Enigma/Search/LocationService.swift`: `LocationIntent` decides when a question
-  is about nearby places; `LocationService` makes one bounded, cancellable
-  location request.
+- `Enigma/Search/LocationIntent.swift`: decides when a question is about nearby
+  places or the weather, and which place it names.
+- `Enigma/Search/LocationService.swift`: `LocationService` makes one bounded,
+  cancellable location request.
 - `Enigma/Screen/ScreenPromptContext.swift`: `ScreenSearchContext` holds the one
   query-writing prompt for screenshots and attached text, and checks the query
   it writes.

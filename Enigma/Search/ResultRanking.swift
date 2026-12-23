@@ -13,8 +13,6 @@ enum RankingTuning {
   static let generallyUnreliableFactor = 0.5
   /// `unreadable.txt`: sites that can contribute only their snippet.
   static let unreadableFactor = 0.5
-  /// Candidates scoring below this share of the top score are dropped.
-  static let cutoff = 0.15
 }
 
 /// Cleans result links and computes the key duplicates merge on (spec §3.1).
@@ -188,7 +186,7 @@ enum ResultRanking {
     var candidates = order.compactMap { merged[$0] }
     for index in candidates.indices {
       let hits = candidates[index].positions.map { engine, position in
-        (weight: weights[engine] ?? RankingTuning.engineWeights[engine] ?? 1.0, position: position)
+        (weight: weights[engine] ?? 1.0, position: position)
       }
       candidates[index].score = agreementScore(hits)
     }
@@ -208,8 +206,7 @@ enum ResultRanking {
   /// Drops blocked candidates, applies trust factors, drops anything under `cutoff` × the top
   /// score, then splits the rest into pages to read and snippets. Ties go to the more trusted
   /// source, then the better position (decision D53).
-  static func select(_ candidates: [RankedCandidate], quality: SourceQuality,
-                     cutoff: Double = RankingTuning.cutoff) -> Selection {
+  static func select(_ candidates: [RankedCandidate], quality: SourceQuality, cutoff: Double) -> Selection {
     let scored = candidates.filter { !quality.isBlocked($0.url) }.map { candidate in
       let trust = quality.trustFactor(for: candidate.url)
       var adjusted = candidate

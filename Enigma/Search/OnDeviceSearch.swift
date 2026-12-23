@@ -18,7 +18,7 @@ enum OnDeviceSearchTiming {
   static let factsGrace: Duration = .milliseconds(700)
   /// One page's extraction (spec 500 ms; 1 MB pages missed it in CP4's live check).
   static let extractionTimeout: Duration = .milliseconds(800)
-  /// Candidates under this share of the top score are dropped (spec and `RankingTuning.cutoff` 0.15).
+  /// Candidates under this share of the top score are dropped (spec 0.15).
   static let rankingCutoff = 0.08
   /// The snippet fallback's total, read pages and Wikipedia included (spec §3.5).
   static let snippetFallbackSources = 4
@@ -278,7 +278,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
           guard let outcome = await wikipediaTask?.value, let article = usable(outcome), !Task.isCancelled else { return nil }
           title = article.title
         }
-        return await Self.withTimeout(extras.factsTimeout, clock: clock) { [title] in
+        return await LookupTimeLimit.value(within: extras.factsTimeout, clock: clock) { [title] in
           await extras.facts.lookup(entity: plan.entity, wikipediaTitle: title, preferredLanguages: languages,
                                     using: extras.client)
         } ?? nil
@@ -293,7 +293,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       }
       let query = plan.queries[0]
       return Task { [clock] in
-        await Self.withTimeout(extras.newsTimeout, clock: clock) {
+        await LookupTimeLimit.value(within: extras.newsTimeout, clock: clock) {
           await extras.news.search(query, region: region, using: extras.client)
         } ?? nil
       }
@@ -352,10 +352,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let outcomes = await read(toRead, allowedLanguages: allowed, window: OnDeviceSearchTiming.readingWindow)
     try Task.checkCancellation()
 
-    var sources: [Source] = toRead.indices.compactMap { index in
-      guard case .passed(let page)? = outcomes[index] else { return nil }
-      return Source(kind: .article, candidate: toRead[index], page: page)
-    }
+    var sources = Self.articles(toRead, outcomes: outcomes)
 
     // Wikipedia's lane, when it shares a content word with the question.
     var wikipedia: WikipediaArticle?
@@ -385,7 +382,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     if let factsTask {
       // With no page read, the facts matter more and get their whole time.
       let facts = !sources.contains(where: { $0.kind == .article }) ? await Self.value(of: factsTask)
-        : await Self.withTimeout(OnDeviceSearchTiming.factsGrace, clock: clock) { await Self.value(of: factsTask) } ?? nil
+        : await LookupTimeLimit.value(within: OnDeviceSearchTiming.factsGrace, clock: clock) { await Self.value(of: factsTask) } ?? nil
       siteOutcomes["wikidata"] = facts.map { "results:\($0.facts.count)" } ?? "noResults"
       if let facts, !quality.isBlocked(facts.url),
          !PassageRanker.contentLemmas(facts.label).isDisjoint(with: questionLemmas) {
@@ -424,10 +421,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
           await onActivity(.sourcesDiscovered(fresh.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)))
           let freshOutcomes = await read(fresh, allowedLanguages: allowed, window: SearchAssistTuning.retryReadingWindow)
           try Task.checkCancellation()
-          let added: [Source] = fresh.indices.compactMap { index in
-            guard case .passed(let page)? = freshOutcomes[index] else { return nil }
-            return Source(kind: .article, candidate: fresh[index], page: page)
-          }
+          let added = Self.articles(fresh, outcomes: freshOutcomes)
           if !added.isEmpty {
             assembled = assemble(sources + added, toRead: toRead, outcomes: outcomes,
                                  snippetOnly: selection.snippetOnly, request: request, questionLemmas: questionLemmas,
@@ -478,23 +472,18 @@ struct OnDeviceSearchProvider: WebSearchProvider {
                                            maximumTokens: SearchAssistTuning.rewriteTokens,
                                            timeout: SearchAssistTuning.rewriteTimeout, clock: clock)
     let milliseconds = Self.milliseconds(since: started)
+    var parsed: (queries: [String], entity: String?)?
+    let outcome: String
     switch reply {
     case .value(let output):
-      guard let parsed = SearchQueryRewrite.parse(output, question: siteText) else {
-        trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "junk")
-        return SearchQueryPlan(queries: [fallback], entity: nil)
-      }
-      trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "model")
-      let queries = parsed.queries.prefix(maximumSiteQueries).map(Self.siteQuery)
-        .filter { !$0.isEmpty }
-      return SearchQueryPlan(queries: queries.isEmpty ? [fallback] : Array(queries), entity: parsed.entity)
-    case .timeout:
-      trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "timeout")
-      return SearchQueryPlan(queries: [fallback], entity: nil)
-    case .failed:
-      trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "failed")
-      return SearchQueryPlan(queries: [fallback], entity: nil)
+      parsed = SearchQueryRewrite.parse(output, question: siteText)
+      outcome = parsed == nil ? "junk" : "model"
+    case .timeout: outcome = "timeout"
+    case .failed: outcome = "failed"
     }
+    trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: outcome)
+    let queries = (parsed?.queries ?? []).prefix(maximumSiteQueries).map(Self.siteQuery).filter { !$0.isEmpty }
+    return SearchQueryPlan(queries: queries.isEmpty ? [fallback] : queries, entity: parsed?.entity)
   }
 
   /// The missing words when the model says the passages don't answer the question; nil otherwise.
@@ -515,26 +504,20 @@ struct OnDeviceSearchProvider: WebSearchProvider {
                                            maximumTokens: SearchAssistTuning.checkTokens,
                                            timeout: SearchAssistTuning.checkTimeout, clock: clock)
     let milliseconds = Self.milliseconds(since: started)
+    var missing: String?
+    let outcome: String
     switch reply {
     case .value(let output):
       switch SearchSufficiencyCheck.parse(output, question: question) {
-      case .enough?:
-        trace?.recordStep("check", milliseconds: milliseconds, outcome: "yes")
-        return nil
-      case .missing(let words)?:
-        trace?.recordStep("check", milliseconds: milliseconds, outcome: "no")
-        return words
-      case nil:
-        trace?.recordStep("check", milliseconds: milliseconds, outcome: "junk")
-        return nil
+      case .enough?: outcome = "yes"
+      case .missing(let words)?: (outcome, missing) = ("no", words)
+      case nil: outcome = "junk"
       }
-    case .timeout:
-      trace?.recordStep("check", milliseconds: milliseconds, outcome: "timeout")
-      return nil
-    case .failed:
-      trace?.recordStep("check", milliseconds: milliseconds, outcome: "failed")
-      return nil
+    case .timeout: outcome = "timeout"
+    case .failed: outcome = "failed"
     }
+    trace?.recordStep("check", milliseconds: milliseconds, outcome: outcome)
+    return missing
   }
 
   /// Steps 7–9 over the read sources: near-duplicates, passages and order, and snippets when fewer
@@ -611,21 +594,6 @@ struct OnDeviceSearchProvider: WebSearchProvider {
   private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
     let elapsed = start.duration(to: .now).components
     return Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
-  }
-
-  /// The operation's value, or nil once `timeout` passes; the loser is cancelled.
-  private static func withTimeout<T: Sendable>(_ timeout: Duration, clock: any Clock<Duration>,
-                                               _ operation: @escaping @Sendable () async -> T) async -> T? {
-    await withTaskGroup(of: T?.self) { group in
-      group.addTask { await operation() }
-      group.addTask {
-        try? await clock.sleep(for: timeout)
-        return nil
-      }
-      let first = await group.next() ?? nil
-      group.cancelAll()
-      return first
-    }
   }
 
   // MARK: Steps
@@ -763,6 +731,14 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     }
   }
 
+  /// The candidates whose page passed, as sources.
+  private static func articles(_ candidates: [RankedCandidate], outcomes: [Int: ReadOutcome]) -> [Source] {
+    candidates.indices.compactMap { index in
+      guard case .passed(let page)? = outcomes[index] else { return nil }
+      return Source(kind: .article, candidate: candidates[index], page: page)
+    }
+  }
+
   private func readPage(_ candidate: RankedCandidate, allowedLanguages: Set<String>) async -> ReadOutcome {
     let fetched: FetchedPage
     switch await reader.fetch(candidate.url) {
@@ -781,8 +757,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     }
     let verdict = PageChecks.basic(article, isWikipedia: false, allowedLanguages: allowedLanguages)
     guard verdict == .keep else { return .rejected(verdict) }
-    let passages = fetched.format == .html ? PassageRanker.passages(from: article.blocks)
-      : PassageRanker.passages(fromPlainText: fetched.content)
+    let passages = PassageRanker.passages(from: article.blocks)
     guard !Task.isCancelled else { return .unread }
     return .passed(ReadPage(url: fetched.finalURL, article: article, passages: passages))
   }

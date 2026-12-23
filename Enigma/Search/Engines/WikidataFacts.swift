@@ -68,12 +68,7 @@ struct WikidataFacts: Sendable {
   }
 
   private static func request(_ query: [(String, String)]) -> URLRequest {
-    let items = query.map { "\(SearchFormEncoding.percentEncode($0.0))=\(SearchFormEncoding.percentEncode($0.1))" }
-    var request = URLRequest(url: URL(string: endpoint + "?" + items.joined(separator: "&"))!)
-    request.httpMethod = "GET"
-    request.setValue(WikipediaSearch.userAgent, forHTTPHeaderField: "User-Agent")
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    return request
+    WikipediaSearch.request(endpoint, query: query)
   }
 
   // MARK: Lookup
@@ -365,9 +360,6 @@ struct WikidataFacts: Sendable {
   }
 
   private static func json(_ request: URLRequest, client: any SearchHTTPClient) async -> [String: Any]? {
-    // A cancelled search stops between requests (D124).
-    guard !Task.isCancelled, let response = try? await client.send(request, maximumBytes: maximumBytes), response.statusCode == 200,
-          !response.truncated else { return nil }
-    return (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]
+    await WikipediaSearch.json(request, client: client, maximumBytes: maximumBytes)
   }
 }

@@ -10,9 +10,7 @@ enum PlacesAndWeatherTools {
 
   /// JSON with sorted keys, as every tool result.
   static func json(_ value: some Encodable) -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    (try? JSONEncoder([.sortedKeys, .withoutEscapingSlashes]).encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
   }
 
   /// An optional text argument: `.some(nil)` when absent or blank, nil when it isn't a string.

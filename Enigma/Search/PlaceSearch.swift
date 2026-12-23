@@ -10,11 +10,11 @@ struct MapPlace: Equatable, Sendable, Identifiable {
   let name: String
   let coordinate: SearchCoordinate
   /// From the user's exact location, computed on the Mac; nil for a named area.
-  let distanceMeters: Double?
+  var distanceMeters: Double?
 }
 
 struct PlaceResult: Equatable, Sendable {
-  let place: MapPlace
+  var place: MapPlace
   let category: String?
   let address: String?
   let phone: String?
@@ -78,21 +78,13 @@ struct MapKitPlaceSearch: PlaceSearching {
   /// The nearest places to `origin` (the exact location), measured on this Mac; in Apple Maps' order
   /// without one.
   static func nearest(_ results: [PlaceResult], from origin: SearchCoordinate?) -> [PlaceResult] {
-    guard origin != nil else { return Array(results.prefix(maximumResults)) }
-    return Array(results.map { measured($0, from: origin) }
-      .sorted { ($0.place.distanceMeters ?? .infinity) < ($1.place.distanceMeters ?? .infinity) }
+    guard let origin else { return Array(results.prefix(maximumResults)) }
+    var measured = results
+    for index in measured.indices {
+      measured[index].place.distanceMeters = distance(from: origin, to: measured[index].place.coordinate)
+    }
+    return Array(measured.sorted { ($0.place.distanceMeters ?? .infinity) < ($1.place.distanceMeters ?? .infinity) }
       .prefix(maximumResults))
-  }
-
-  /// The result with its distance measured from `origin` (the exact location) on this Mac; unchanged
-  /// without one.
-  static func measured(_ result: PlaceResult, from origin: SearchCoordinate?) -> PlaceResult {
-    guard let origin else { return result }
-    var place = result.place
-    place = MapPlace(id: place.id, name: place.name, coordinate: place.coordinate,
-                     distanceMeters: distance(from: origin, to: place.coordinate))
-    return PlaceResult(place: place, category: result.category, address: result.address, phone: result.phone,
-                       website: result.website)
   }
 
   static func distance(from origin: SearchCoordinate, to destination: SearchCoordinate) -> Double {

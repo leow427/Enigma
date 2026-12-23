@@ -59,6 +59,77 @@ final class FileAgentTests: XCTestCase {
     XCTAssertEqual(text, "After")
   }
 
+  /// File Mode's budget holds its instructions and the granted tools, and the chat gets half of what's
+  /// left, so older turns go first and the files the model reads still fit.
+  func testPrepareTrimsTheChatToHalfTheRoomBesideTheInstructions() async throws {
+    let inference = ScriptedFileInference([AgentInferenceMessage(role: "assistant", content: "Hello")])
+    try await LocalFileAgent(inference: inference).run(messages: [], model: model, tools: AgentFileTools(workspace: workspace)) { _ in }
+    let histories = await inference.histories
+    let system = try XCTUnwrap(histories.first?.first?.content)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let tools = String(decoding: try encoder.encode(CodexValue.array(AgentFileTools.definitions(access: .readWrite).map(\.llama))), as: UTF8.self)
+    let overhead = ((system + tools).utf8.count + 2) / 3 + 64
+
+    // 308 tokens each with the template's wrapper: 900 bytes in 3s, and 8.
+    let turns = (0..<20).map { ChatMessage(role: $0.isMultiple(of: 2) ? .user : .assistant, content: String(repeating: "x", count: 900)) }
+    var question = ChatMessage(role: .user, content: "Update it.")
+    let prepared = try LocalFileAgent.prepare(turns + [question], model: model, workspace: workspace)
+    XCTAssertEqual(prepared.budget, ContextBudget(contextWindow: 8_192, outputTokens: 1_024, overheadTokens: overhead))
+    let room = prepared.budget.availableInputTokens - prepared.budget.availableInputTokens / 2
+    XCTAssertEqual(prepared.historyLimitTokens, room)
+    let kept = (room - 12) / 616
+    XCTAssertTrue((1..<10).contains(kept), "Some turns stay and some go")
+    XCTAssertEqual(prepared.messages, Array(turns.suffix(kept * 2)) + [question])
+    XCTAssertEqual(prepared.inputTokenCount, kept * 616 + 12)
+
+    question.extendedThinking = true
+    let thinking = try LocalFileAgent.prepare([question], model: model, workspace: workspace)
+    XCTAssertEqual(thinking.budget, ContextBudget(contextWindow: 8_192, outputTokens: 2_048, overheadTokens: overhead),
+                   "The guidance is on the message, not in the instructions")
+
+    let readOnly = try WorkspaceService(selection: workspace.selection, accessLevel: .readOnly,
+      journalDirectory: root.appendingPathComponent("ReadOnlyRecovery"))
+    XCTAssertLessThan(try LocalFileAgent.prepare([question], model: model, workspace: readOnly).budget.overheadTokens, overhead,
+                      "Only the granted tools count")
+  }
+
+  func testFileToolResultErrorAndLocations() async throws {
+    let files = ["one.txt", "two.txt", "three.txt"].map { root.appending(path: $0) }
+    for file in files { try Data("Before/after\nand more".utf8).write(to: file) }
+    let selection = WorkspaceSelection(attachments: try files.map { try .select($0) })
+    XCTAssertTrue(selection.context.hasSuffix(
+      #"[{"path":"1-one.txt","type":"file"},{"path":"2-two.txt","type":"file"},{"path":"3-three.txt","type":"file"}]"#), selection.context)
+
+    let tools = AgentFileTools(workspace: try WorkspaceService(selection: selection, accessLevel: .readWrite,
+                                                               journalDirectory: root.appending(path: "Recovery")))
+    let refused = await tools.execute(name: "apply_patch", arguments: .object(["path": .string("1-one.txt"),
+      "old_text": .string("Before/after"), "new_text": .string("After")]), requireObservedPatch: true)
+    XCTAssertFalse(refused.success)
+    try assertFormatted(try XCTUnwrap(refused.text.components(separatedBy: "\n").last), .sortedKeys)
+    let read = await tools.execute(name: "read_file", arguments: .object(["path": .string("2-two.txt")]))
+    XCTAssertTrue(read.success, read.text)
+    try assertFormatted(read.text, .sortedKeys)
+  }
+
+  /// A tool's result reaches the model as JSON inside JSON, with its keys sorted and slashes escaped.
+  func testToolResultsReachTheModelAsSortedJSON() async throws {
+    try Data("a/b".utf8).write(to: root.appendingPathComponent("Project/file.txt"))
+    let inference = ScriptedFileInference([
+      call("1", "read_file", #"{"path":"file.txt"}"#), call("2", "write_file", #"{"path":"no/file.txt","content":"x"}"#),
+      AgentInferenceMessage(role: "assistant", content: "Done")])
+    let readOnly = try WorkspaceService(selection: workspace.selection, accessLevel: .readOnly,
+      journalDirectory: root.appendingPathComponent("ReadOnlyRecovery"))
+    try await LocalFileAgent(inference: inference).run(messages: [], model: model, tools: AgentFileTools(workspace: readOnly)) { _ in }
+    let histories = await inference.histories
+    let results = try XCTUnwrap(histories.last).filter { $0.role == "tool" }.compactMap(\.content)
+    XCTAssertEqual(results.count, 2)
+    XCTAssertTrue(results[0].hasPrefix(#"{"result":{"#) && results[0].contains(#"a\/b"#), results[0])
+    XCTAssertTrue(results[0].hasSuffix(#"},"success":true}"#), results[0])
+    XCTAssertTrue(results[1].hasPrefix(#"{"result":""#), results[1])
+    XCTAssertTrue(results[1].hasSuffix(#"","success":false}"#), results[1])
+  }
+
   func testDuplicateIDsWithinOneResponseFailBeforeAnyMutation() async throws {
     let first = call("0", "write_file", #"{"path":"file.txt","content":"Wrong"}"#)
     let inference = ScriptedFileInference([AgentInferenceMessage(role: "assistant", content: nil,
@@ -91,13 +162,13 @@ final class FileAgentTests: XCTestCase {
   /// F27: only catalogue families reviewed to act get the write tools; imports and small models read.
   func testProductionLocalAccessFollowsTheModelReview() throws {
     XCTAssertNil(model.catalogDescriptor)
-    XCTAssertEqual(LocalFileCapabilities.production.access(for: model), .readOnly, "Imported models never edit")
+    XCTAssertEqual(model.fileAccess, .readOnly, "Imported models never edit")
     let small = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Qwen3.5 4B" })
-    XCTAssertEqual(LocalFileCapabilities.production.access(for: LocalModel(id: small.id, displayName: small.displayName,
-      fileURL: model.fileURL, catalogDescriptor: small)), .readOnly)
+    XCTAssertEqual(LocalModel(id: small.id, displayName: small.displayName,
+      fileURL: model.fileURL, catalogDescriptor: small).fileAccess, .readOnly)
     let large = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
-    let access = LocalFileCapabilities.production.access(for: LocalModel(id: large.id, displayName: large.displayName,
-      fileURL: model.fileURL, catalogDescriptor: large))
+    let access = LocalModel(id: large.id, displayName: large.displayName,
+      fileURL: model.fileURL, catalogDescriptor: large).fileAccess
     XCTAssertEqual(access, .readWrite)
     XCTAssertEqual(Set(AgentFileTools.definitions(access: access).map(\.name)),
       Set(["list_files", "read_file", "search_files", "get_file_metadata", "apply_patch", "write_file", "append_file", "create_file", "move_file", "delete_file"]))

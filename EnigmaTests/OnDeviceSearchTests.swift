@@ -179,6 +179,24 @@ final class OnDeviceSearchTests: XCTestCase {
     XCTAssertEqual(harness.extractor.warmUps, 1, "The web view warms up when a search starts")
   }
 
+  /// A `text/plain` page skips the extractor: its paragraphs end at blank lines, and the line breaks
+  /// inside one fold into spaces.
+  func testPlainTextPageIsReadAsParagraphs() async throws {
+    let harness = Harness([("notes", .fail(.scriptFailed))])
+    let paragraphs = Self.prose("notes", paragraphs: 5).map(\.text)
+    let wrapped = paragraphs.map { $0.replacingOccurrences(of: ". Writer", with: ".\nWriter") }.joined(separator: "\n\n")
+    XCTAssertEqual(wrapped.components(separatedBy: "\n").count, 5 * 3 + 4, "Hard-wrapped, with blank lines between")
+    harness.client.stub(where: { $0.url?.host == Self.host("notes") },
+                        .response(status: 200, headers: ["Content-Type": "text/plain"], body: Data(wrapped.utf8)))
+    let results = try await harness.search()
+    XCTAssertEqual(results.map(\.kind), [.article])
+    XCTAssertEqual(results[0].source.title, "Title notes", "A text page has no title of its own")
+    let passages = results[0].snippets[0].components(separatedBy: "\n…\n")
+    XCTAssertEqual(passages.count, 3, "Two paragraphs of 66 words fit a passage")
+    XCTAssertEqual(passages.flatMap { $0.components(separatedBy: "\n") }.sorted(), paragraphs.sorted())
+    XCTAssertEqual(harness.extractor.extractions, 0)
+  }
+
   func testResultsCarrySiteDateKind() async throws {
     let published = Self.now.addingTimeInterval(-86_400)
     let harness = Harness([("alpha", .article(Self.article("alpha", siteName: "Alpha News", published: published))),

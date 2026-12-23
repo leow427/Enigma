@@ -65,10 +65,11 @@ final class ManualClock: Clock, @unchecked Sendable {
   }
 
   /// Waits, the same way, until a task that just started sleeping has all of `duration` left.
-  func waitForSleep(of duration: Duration) async {
-    for _ in 0..<5_000 where !lock.withLock({ sleepers.contains { $0.deadline == current.advanced(by: duration) } }) {
-      try? await Task.sleep(for: .milliseconds(1))
-    }
+  /// Returns whether one did.
+  @discardableResult func waitForSleep(of duration: Duration) async -> Bool {
+    func started() -> Bool { lock.withLock { sleepers.contains { $0.deadline == current.advanced(by: duration) } } }
+    for _ in 0..<5_000 where !started() { try? await Task.sleep(for: .milliseconds(1)) }
+    return started()
   }
 }
 

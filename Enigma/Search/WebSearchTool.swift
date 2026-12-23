@@ -36,11 +36,7 @@ struct WebSearchTool: AgentToolbox {
 
   /// The user's date, as the search instructions give it.
   static func formattedDate(_ date: Date, timeZone: TimeZone) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
-    formatter.dateFormat = "EEEE, d MMMM yyyy"
-    return formatter.string(from: date)
+    DateFormatter.fixed("EEEE, d MMMM yyyy", timeZone).string(from: date)
   }
 
   var instructions: String {

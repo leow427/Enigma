@@ -38,10 +38,6 @@ enum MessagesIntentPolicy {
     !text.isEmpty && matches(followUpCue, text) && !matches(followUpNearMiss, text)
   }
 
-  private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
-    pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
-  }
-
   private static func expression(_ pattern: String) -> NSRegularExpression {
     // All patterns are fixed, tested source literals, never user-provided regexes.
     try! NSRegularExpression(pattern: pattern)

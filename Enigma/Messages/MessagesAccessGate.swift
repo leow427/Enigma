@@ -26,12 +26,6 @@ struct CoordinatorMessagesGate: MessagesAccessGate {
   let destination: ToolDestination
   let session: UUID
 
-  init(coordinator: ToolPermissionCoordinator, destination: ToolDestination, session: UUID) {
-    self.coordinator = coordinator
-    self.destination = destination
-    self.session = session
-  }
-
   func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool {
     await coordinator.authorize(.readChat(chatGUID: chatGUID, name: name, participants: participants),
                                 destination: destination, session: session)

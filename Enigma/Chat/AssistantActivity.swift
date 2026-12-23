@@ -176,18 +176,13 @@ extension WebSearchSource {
 /// What a source row's "Never use this site" does (spec §8). The shell sets it for the main window
 /// and the compact panel; without it, rows offer no action.
 struct SourceBlocking {
+  let settings: WebSearchSettings
+
   /// The registrable domain, by the same rule as `WebSearchSettings.block(_:)`.
-  var domain: @MainActor (URL) -> String
-  var block: @MainActor (URL) -> Void
-  var unblock: @MainActor (String) -> Void
+  @MainActor func domain(_ url: URL) -> String { settings.domain(of: url) ?? WebSearchSource(title: "", url: url).siteName }
+  @MainActor func block(_ url: URL) { settings.block(url) }
+  @MainActor func unblock(_ domain: String) { settings.unblock(domain) }
 
   /// The context-menu item and accessibility action, such as "Never use bbc.co.uk".
   @MainActor func neverUseLabel(for url: URL) -> String { "Never use \(domain(url))" }
-}
-
-extension SourceBlocking {
-  @MainActor init(settings: WebSearchSettings) {
-    self.init(domain: { settings.domain(of: $0) ?? WebSearchSource(title: "", url: $0).siteName },
-              block: { settings.block($0) }, unblock: { settings.unblock($0) })
-  }
 }

@@ -19,10 +19,7 @@ enum WebSearchExcerpts {
 
   /// `id` counts from 1; `text` is the result's snippets, one per line.
   static func excerpts(_ results: [WebSearchResult], timeZone: TimeZone) -> [Excerpt] {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
-    formatter.dateFormat = "yyyy-MM-dd"
+    let formatter = DateFormatter.fixed("yyyy-MM-dd", timeZone)
     return results.enumerated().map { index, result in
       Excerpt(id: index + 1, title: result.source.title, site: result.site ?? result.source.siteName,
               url: result.source.url.absoluteString, published: result.published.map(formatter.string(from:)),
@@ -32,9 +29,7 @@ enum WebSearchExcerpts {
   }
 
   static func encode(_ excerpts: [Excerpt]) throws -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    return String(decoding: try encoder.encode(excerpts), as: UTF8.self)
+    String(decoding: try JSONEncoder([.sortedKeys, .withoutEscapingSlashes]).encode(excerpts), as: UTF8.self)
   }
 
   /// Sorted keys; a missing date leaves `published` out.

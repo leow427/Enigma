@@ -634,7 +634,8 @@ their own paths.
   key. It uses a plain `VStack` so the chat's
   height is exact: a lazy stack estimates rows it hasn't drawn, which can leave
   empty space below the messages for following to scroll into. Its
-  `ConversationScrollObserver` watches the native scroll view: it follows only
+  `ConversationScrollObserver` (`Enigma/Chat/ConversationScrollObserver.swift`)
+  watches the native scroll view: it follows only
   while within 2 pt of the bottom, or once the list's send revision (the id of
   the latest message you sent) changes to a message it hasn't shown, stops on
   live scrolling, wheel or key navigation, coalesces scroll corrections for

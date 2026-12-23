@@ -125,6 +125,20 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(templates[1], streamed)
   }
 
+  /// The server's chat template and prompt cache see the bytes: sorted keys, with slashes escaped.
+  func testRequestIsSentAsSortedJSON() async throws {
+    let runtime = LlamaServerVisionEngine()
+    _ = try await runtime.completeTools(messages: [AgentInferenceMessage(role: "user", content: "a/b")], tools: [weather],
+                                        model: try stubModel(serving: "call"))
+    await runtime.unload()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let request = try XCTUnwrap(requestLog().first { $0["path"].string == "/v1/chat/completions" })
+    let raw = try XCTUnwrap(request["raw"].string)
+    XCTAssertTrue(raw.contains(#"a\/b"#))
+    XCTAssertEqual(raw, String(decoding: try encoder.encode(request["body"]), as: UTF8.self))
+  }
+
   func testThinkingLimitAndTemperatureReachTheRequest() async throws {
     let model = try stubModel(serving: "text")
     let runtime = LlamaServerVisionEngine()
@@ -1008,9 +1022,10 @@ final class LocalToolStreamingTests: XCTestCase {
             self.send_response(200); self.end_headers()
             self.wfile.write(json.dumps({'data': [{'id': alias}]} if self.path == '/v1/models' else {'status': 'ok'}).encode())
         def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            raw = self.rfile.read(int(self.headers['Content-Length'])).decode()
+            body = json.loads(raw)
             with (root / 'requests.jsonl').open('a') as log:
-                log.write(json.dumps({'path': self.path, 'body': body}) + '\n')
+                log.write(json.dumps({'path': self.path, 'body': body, 'raw': raw}) + '\n')
             if self.path in ['/apply-template', '/tokenize']:
                 if self.path == '/tokenize' and mode() == 'hold-tokenizer':
                     (root / 'tokenizer-started').write_text('ready')

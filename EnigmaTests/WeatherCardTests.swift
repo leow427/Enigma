@@ -68,6 +68,13 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(card.accessibilityLabel, "Chicago, 63 degrees, overcast, high 64, low 53")
   }
 
+  func testAnEmptyListInTheForecastIsLeftOut() throws {
+    let card = try card { Self.set(&$0, "daily", "precipitation_probability_max", [Double]()) }
+    guard case let .now(_, _, high, _, rainChance, _, _) = card.content else { return XCTFail("Today shows now") }
+    XCTAssertNil(rainChance)
+    XCTAssertEqual(high, 63.7)
+  }
+
   func testNightComesFromIsDayAndTwilightFromTheSun() throws {
     let night = try card(now: Self.fixtureNow + 5 * Self.hour) {
       Self.set(&$0, "current", "is_day", 0)

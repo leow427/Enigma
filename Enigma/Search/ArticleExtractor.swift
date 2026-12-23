@@ -90,8 +90,7 @@ enum ArticleDates {
             let match = expression.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) else { continue }
       let numbers = (1...3).compactMap { Range(match.range(at: $0), in: path).flatMap { Int(path[$0]) } }
       guard numbers.count == 3 else { continue }
-      var calendar = Calendar(identifier: .gregorian)
-      calendar.timeZone = TimeZone(identifier: "UTC")!
+      let calendar = Calendar.gregorianGMT
       let components = DateComponents(year: numbers[0], month: numbers[1], day: numbers[2])
       guard let date = calendar.date(from: components),
             calendar.dateComponents([.year, .month, .day], from: date) == components,
@@ -103,7 +102,6 @@ enum ArticleDates {
 
   // DateFormatter parsing is thread-safe; these are never mutated after creation.
   nonisolated(unsafe) private static let formatters: [DateFormatter] = {
-    let utc = TimeZone(identifier: "UTC")!
     let formats = [
       "yyyy-MM-dd'T'HH:mm:ssZZZZZ", "yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mmZZZZZ", "yyyy-MM-dd'T'HH:mm:ss",
       "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ssZZZZZ", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd HH:mm:ss",
@@ -112,12 +110,8 @@ enum ArticleDates {
       "MMMM d, yyyy", "MMM d, yyyy", "MMMM d, yyyy h:mm a", "d MMMM yyyy", "d MMM yyyy",
     ]
     return formats.map { format in
-      let formatter = DateFormatter()
-      formatter.locale = Locale(identifier: "en_US_POSIX")
-      formatter.calendar = Calendar(identifier: .gregorian)
-      formatter.timeZone = utc
+      let formatter = DateFormatter.fixed(format, .gmt)
       formatter.isLenient = false
-      formatter.dateFormat = format
       return formatter
     }
   }()

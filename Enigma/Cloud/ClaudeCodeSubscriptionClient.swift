@@ -329,9 +329,7 @@ final class ClaudeCodeProcess: @unchecked Sendable {
   /// Writes one stream-json line in interactive mode. The write waits while the CLI isn't reading;
   /// cancelling ends the CLI, which ends the write.
   func send(_ message: CodexValue) async throws {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    let data = try encoder.encode(message) + Data([0x0a])
+    let data = try JSONEncoder(.withoutEscapingSlashes).encode(message) + Data([0x0a])
     do {
       try await withTaskCancellationHandler {
         try writeLock.withLock {

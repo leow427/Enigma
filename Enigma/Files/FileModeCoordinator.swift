@@ -26,15 +26,8 @@ struct FinderWorkspacePicker: WorkspacePicking {
 
   /// The picked locations, or nil if the panel was cancelled.
   static func choose(with panel: NSOpenPanel) async -> [URL]? {
-    await withCheckedContinuation { continuation in
-      if let window = NSApp.keyWindow {
-        panel.beginSheetModal(for: window) { result in
-          continuation.resume(returning: result == .OK ? panel.urls : nil)
-        }
-      } else {
-        panel.begin { result in continuation.resume(returning: result == .OK ? panel.urls : nil) }
-      }
-    }
+    let result = if let window = NSApp.keyWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+    return result == .OK ? panel.urls : nil
   }
 }
 

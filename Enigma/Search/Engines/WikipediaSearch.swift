@@ -34,9 +34,7 @@ struct WikipediaSearch: Sendable {
 
   /// The first preferred language's base code if Wikipedia has a large edition for it, else `en`.
   static func language(for preferred: [String]) -> String {
-    guard let first = preferred.first,
-          let base = first.split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() else { return "en" }
-    let code = base == "nb" || base == "nn" ? "no" : base
+    let code = preferred.first.map(PageChecks.baseLanguage) ?? "en"
     return editions.contains(code) ? code : "en"
   }
 
@@ -64,8 +62,12 @@ struct WikipediaSearch: Sendable {
   }
 
   private static func request(language: String, query: [(String, String)]) -> URLRequest {
-    let items = query.map { "\(SearchFormEncoding.percentEncode($0.0))=\(SearchFormEncoding.percentEncode($0.1))" }
-    var request = URLRequest(url: URL(string: "https://\(language).wikipedia.org/w/api.php?" + items.joined(separator: "&"))!)
+    request("https://\(language).wikipedia.org/w/api.php", query: query)
+  }
+
+  /// A Wikimedia API request, Wikidata's too.
+  static func request(_ endpoint: String, query: [(String, String)]) -> URLRequest {
+    var request = URLRequest(url: URL(string: endpoint + "?" + SearchFormEncoding.query(query))!)
     request.httpMethod = "GET"
     request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -110,8 +112,10 @@ struct WikipediaSearch: Sendable {
     return path.flatMap { URL(string: "https://\(language).wikipedia.org/wiki/\($0)") }
   }
 
-  private static func json(_ request: URLRequest, client: any SearchHTTPClient) async -> [String: Any]? {
-    guard let response = try? await client.send(request, maximumBytes: maximumBytes), response.statusCode == 200,
+  /// A Wikimedia API's answer, or nil when it isn't whole JSON.
+  static func json(_ request: URLRequest, client: any SearchHTTPClient, maximumBytes: Int = maximumBytes) async -> [String: Any]? {
+    // A cancelled search stops between requests (D124).
+    guard !Task.isCancelled, let response = try? await client.send(request, maximumBytes: maximumBytes), response.statusCode == 200,
           !response.truncated else { return nil }
     return (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]
   }

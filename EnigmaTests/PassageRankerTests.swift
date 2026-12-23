@@ -90,16 +90,16 @@ final class PassageRankerTests: XCTestCase {
 
   func testPlainTextSplitsOnBlankLines() {
     let text = "First paragraph line one\nline two.\n\n\nSecond paragraph.\n  \nThird."
-    let passages = PassageRanker.passages(fromPlainText: text)
+    let passages = PassageRanker.passages(from: PassageRanker.paragraphBlocks(text))
     XCTAssertEqual(passages.count, 1, "Short paragraphs join")
     XCTAssertEqual(passages[0].text, "First paragraph line one line two.\nSecond paragraph.\nThird.")
 
     let long = [sentence(150), sentence(150)].joined(separator: "\n\n")
-    XCTAssertEqual(PassageRanker.passages(fromPlainText: long).count, 2)
+    XCTAssertEqual(PassageRanker.passages(from: PassageRanker.paragraphBlocks(long)).count, 2)
     // Wikipedia's extracts put one paragraph per line.
     let lines = [sentence(150), sentence(150)].joined(separator: "\n")
-    XCTAssertEqual(PassageRanker.passages(fromPlainText: lines, lineBreaks: true).count, 2)
-    XCTAssertTrue(PassageRanker.passages(fromPlainText: " \n\n ").isEmpty)
+    XCTAssertEqual(PassageRanker.passages(from: PassageRanker.paragraphBlocks(lines, lineBreaks: true)).count, 2)
+    XCTAssertTrue(PassageRanker.passages(from: PassageRanker.paragraphBlocks(" \n\n ")).isEmpty)
   }
 
   // MARK: Scoring
