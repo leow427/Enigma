@@ -1,26 +1,21 @@
 import SwiftUI
 
-/// The composer: one rounded, opaque `surface` box holding
-/// the message field, Attach and `/` on the left, the `● local` or `○ cloud`
-/// indicator, chips for commands recognized from the draft, the mode and model menu, and the `accent` Send button, which
-/// becomes Stop while a reply runs. Then, once the field has text, a second Send beside Stop queues it.
-/// `AppShellView` owns every action.
-struct EnigmaComposer: View {
+/// What the window's composer and the compact panel's share: the message field, Attach, the mode and
+/// model menu, Send and Stop. `AppShellView` builds it for both, in one place.
+/// A `DynamicProperty`, so its bindings behave as they would in the composer itself.
+struct ComposerControls: DynamicProperty {
   @Binding var text: String
   @Binding var isFocused: Bool
   var isEnabled: Bool
   var availableCommands: [SlashCommand]
   var insertion: SlashCommandInsertion?
-  /// The command list opens below the field while the composer sits high on
-  /// the main page, and above it once the composer is docked.
-  var opensSuggestionsBelow: Bool
+  /// Return in the field, and the Send buttons.
   var submit: () -> Void
 
-  @ObservedObject var files: FileModeCoordinator
   var isAttachDisabled: Bool
   var attach: () -> Void
-  var beginCommand: () -> Void
 
+  /// Where the next request runs.
   var route: ComposerRouteIndicator?
   var menu: ModeAndModelMenu
   var menuActions: ModeAndModelMenu.Actions
@@ -29,16 +24,29 @@ struct EnigmaComposer: View {
 
   var isResponding: Bool
   var canSend: Bool
-  var send: () -> Void
   var stop: () -> Void
+
+  /// Commands recognized from the draft's wording, shown as chips.
+  var inferredCommands: [SlashCommand]
+  var dismissInferred: (SlashCommand) -> Void
+}
+
+/// The composer: one rounded, opaque `surface` box holding
+/// the message field, Attach and `/` on the left, the `● local` or `○ cloud`
+/// indicator, chips for commands recognized from the draft, the mode and model menu, and the `accent` Send button, which
+/// becomes Stop while a reply runs. Then, once the field has text, a second Send beside Stop queues it.
+/// `AppShellView` owns every action.
+struct EnigmaComposer: View {
+  var controls: ComposerControls
+  @ObservedObject var files: FileModeCoordinator
+  /// The command list opens below the field while the composer sits high on
+  /// the main page, and above it once the composer is docked.
+  var opensSuggestionsBelow: Bool
+  var beginCommand: () -> Void
   /// While a reply runs: the field has text, so Send appears beside Stop to queue it.
   var showsQueueButton = false
   /// Off at the queue's cap, and for a draft that can't be queued.
   var canQueue = false
-
-  /// Commands recognized from the draft's wording, shown as chips after the route.
-  var inferredCommands: [SlashCommand] = []
-  var dismissInferred: (SlashCommand) -> Void = { _ in }
   /// The chat's share of its context, for the ring; nil hides it.
   var contextUsage: ContextUsage?
 
@@ -62,11 +70,11 @@ struct EnigmaComposer: View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
     VStack(alignment: .leading, spacing: 10) {
       SlashCommandComposer(
-        text: $text, isFocused: $isFocused, isEnabled: isEnabled, fontSize: 15,
-        availableCommands: availableCommands,
+        text: controls.$text, isFocused: controls.$isFocused, isEnabled: controls.isEnabled, fontSize: 15,
+        availableCommands: controls.availableCommands,
         placeholder: "Ask anything, or type / for commands",
         suggestionPlacement: opensSuggestionsBelow ? .below(gap: Self.belowGap) : .above(gap: Self.aboveGap),
-        insertion: insertion, submit: submit)
+        insertion: controls.insertion, submit: controls.submit)
         .padding(.trailing, 6)
         .tourTarget(.composer)
       bar
@@ -91,17 +99,17 @@ struct EnigmaComposer: View {
   /// The edge picks up the accent while the field has focus, as in the mockup,
   /// and while files or an image are dragged over the window (F4).
   private var edgeColor: EnigmaColor {
-    if (isFocused && isEnabled) || isDropTargeted { return palette.accent }
+    if (controls.isFocused && controls.isEnabled) || isDropTargeted { return palette.accent }
     return EnigmaEdge.control.color(in: palette, increasedContrast: contrast == .increased)
   }
 
   private var bar: some View {
     HStack(spacing: 2) {
-      Button(action: attach) {
+      Button(action: controls.attach) {
         Image(systemName: "plus").font(EnigmaTypography.iconButtonSymbol)
       }
       .enigmaIconButtonStyle(isActive: files.selection != nil || files.isPicking)
-      .disabled(isAttachDisabled)
+      .disabled(controls.isAttachDisabled)
       .accessibilityLabel("Attach files")
       .accessibilityValue(files.selection == nil ? "Off" : "On")
       .help(ShortcutKeys.tip("Attach a file or folder", attachKeys))
@@ -112,12 +120,12 @@ struct EnigmaComposer: View {
         Text("/").font(EnigmaTypography.mono(15, weight: .medium))
       }
       .enigmaIconButtonStyle()
-      .disabled(!isEnabled)
+      .disabled(!controls.isEnabled)
       .accessibilityLabel("Commands")
       .help("Type / for commands")
       .enigmaTestMarker("Commands")
 
-      if let route {
+      if let route = controls.route {
         Text(route.text)
           .font(EnigmaTypography.mono(11))
           .foregroundStyle(route.color(in: palette).color)
@@ -127,8 +135,8 @@ struct EnigmaComposer: View {
           .enigmaTestMarker("Route \(route.text)")
       }
 
-      if !inferredCommands.isEmpty {
-        ComposerIntentChips(commands: inferredCommands, dismiss: dismissInferred)
+      if !controls.inferredCommands.isEmpty {
+        ComposerIntentChips(commands: controls.inferredCommands, dismiss: controls.dismissInferred)
           .padding(.leading, 6)
       }
 
@@ -136,17 +144,17 @@ struct EnigmaComposer: View {
 
       if let contextUsage { ContextRing(usage: contextUsage) }
 
-      EnigmaMenu("Mode and model", sections: menu.sections(menuActions), style: .plain,
-                 accessibilityValue: menu.label, isPresented: $isMenuPresented, returnFocus: menuClosed,
+      EnigmaMenu("Mode and model", sections: controls.menu.sections(controls.menuActions), style: .plain,
+                 accessibilityValue: controls.menu.label, isPresented: controls.$isMenuPresented, returnFocus: controls.menuClosed,
                  anchorBounds: boxFrame?.insetBy(dx: 0, dy: -(Self.menuGap - EnigmaMenuPlacement.gap)),
-                 picker: menu.header()) {
-        Text(menu.label)
+                 picker: controls.menu.header()) {
+        Text(controls.menu.label)
           .lineLimit(1)
           .truncationMode(.middle)
       }
       .tourTarget(.model)
 
-      if isResponding && showsQueueButton {
+      if controls.isResponding && showsQueueButton {
         queueButton.padding(.leading, 6)
       }
       sendButton.padding(.leading, 6)
@@ -154,7 +162,7 @@ struct EnigmaComposer: View {
   }
 
   private var queueButton: some View {
-    Button(action: send) {
+    Button(action: controls.submit) {
       Image(systemName: "arrow.up").font(EnigmaTypography.iconButtonSymbol)
     }
     // Outlined: Stop stays the composer's one `accent` control.
@@ -167,15 +175,15 @@ struct EnigmaComposer: View {
 
   private var sendButton: some View {
     Button {
-      if isResponding { stop() } else { send() }
+      if controls.isResponding { controls.stop() } else { controls.submit() }
     } label: {
-      Image(systemName: isResponding ? "stop.fill" : "arrow.up")
-        .font(EnigmaTypography.symbol(isResponding ? 12 : 15))
+      Image(systemName: controls.isResponding ? "stop.fill" : "arrow.up")
+        .font(EnigmaTypography.symbol(controls.isResponding ? 12 : 15))
     }
     .modifier(EnigmaSendButtonFocus())
-    .disabled(!isResponding && !canSend)
-    .accessibilityLabel(isResponding ? "Stop response" : "Send message")
-    .enigmaTestMarker(isResponding ? "Stop response" : "Send message")
+    .disabled(!controls.isResponding && !controls.canSend)
+    .accessibilityLabel(controls.isResponding ? "Stop response" : "Send message")
+    .enigmaTestMarker(controls.isResponding ? "Stop response" : "Send message")
   }
 }
 

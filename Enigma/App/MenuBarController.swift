@@ -29,6 +29,7 @@ final class MenuBarController: NSObject {
   private let shortcuts: ShortcutStore
   private var statusObservation: AnyCancellable?
 
+  private static let restartToUpdate = "Restart to Update"
   private static let pendingUpdateID = NSUserInterfaceItemIdentifier("pendingUpdate")
   static let secureInputID = NSUserInterfaceItemIdentifier("secureInput")
   private static let checkForUpdatesID = NSUserInterfaceItemIdentifier("checkForUpdates")
@@ -110,18 +111,18 @@ final class MenuBarController: NSObject {
     secureInput.identifier = Self.secureInputID
     secureInput.isEnabled = false
     menu.addItem(secureInput)
-    menu.addItem(makeItem(.open, id: Self.openID, action: #selector(openApp)))
-    menu.addItem(makeItem(.newChat, id: Self.newChatID, action: #selector(startNewChat)))
-    menu.addItem(makeItem(.privacyHide, action: #selector(hideApp)))
+    menu.addItem(makeItem("Open", id: Self.openID, action: #selector(openApp)))
+    menu.addItem(makeItem("New Chat", id: Self.newChatID, action: #selector(startNewChat)))
+    menu.addItem(makeItem("Privacy Hide", action: #selector(hideApp)))
     menu.addItem(.separator())
-    let pendingUpdate = makeItem(.restartToUpdate, id: Self.pendingUpdateID, action: #selector(performPendingUpdate))
+    let pendingUpdate = makeItem(Self.restartToUpdate, id: Self.pendingUpdateID, action: #selector(performPendingUpdate))
     pendingUpdate.isHidden = true
     menu.addItem(pendingUpdate)
-    menu.addItem(makeItem(.checkForUpdates, id: Self.checkForUpdatesID, action: #selector(checkForUpdates)))
-    menu.addItem(makeItem(.reportBug, action: #selector(reportBug)))
-    menu.addItem(makeItem(.settings, id: Self.settingsID, action: #selector(openSettings)))
+    menu.addItem(makeItem("Check for Updates…", id: Self.checkForUpdatesID, action: #selector(checkForUpdates)))
+    menu.addItem(makeItem("Report a Bug…", action: #selector(reportBug)))
+    menu.addItem(makeItem("Settings", id: Self.settingsID, action: #selector(openSettings)))
     menu.addItem(.separator())
-    menu.addItem(makeItem(.quit, action: #selector(quitApp)))
+    menu.addItem(makeItem("Quit", action: #selector(quitApp)))
     menuNeedsUpdate(menu)
     return menu
   }
@@ -136,8 +137,8 @@ final class MenuBarController: NSObject {
     return logo
   }
 
-  private func makeItem(_ command: AppCommand, id: NSUserInterfaceItemIdentifier? = nil, action: Selector) -> NSMenuItem {
-    let item = NSMenuItem(title: command.rawValue, action: action, keyEquivalent: "")
+  private func makeItem(_ title: String, id: NSUserInterfaceItemIdentifier? = nil, action: Selector) -> NSMenuItem {
+    let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
     item.identifier = id
     item.target = self
     return item
@@ -192,7 +193,7 @@ extension MenuBarController: NSMenuDelegate {
         item.isHidden = !isSecureInputOn()
       case Self.pendingUpdateID:
         item.isHidden = updater.pendingUpdate == nil
-        item.title = updater.pendingUpdate?.menuTitle ?? AppCommand.restartToUpdate.rawValue
+        item.title = updater.pendingUpdate?.menuTitle ?? Self.restartToUpdate
       case Self.checkForUpdatesID:
         item.isEnabled = updater.canCheckForUpdates
       case Self.openID:

@@ -82,13 +82,6 @@ final class AppCommandTests: XCTestCase {
     XCTAssertTrue(chord.flagsChanged(modifiers: []))
   }
 
-  func testMenuCommandsHaveExpectedOrderAndTitles() {
-    XCTAssertEqual(
-      AppCommand.allCases.map(\.rawValue),
-      ["Open", "New Chat", "Privacy Hide", "Restart to Update", "Check for Updates…", "Report a Bug…", "Settings", "Quit"]
-    )
-  }
-
   @MainActor
   func testStartupPreferencesPersistAndRecoverInvalidValues() {
     let name = "StartPreferencesTests-\(UUID())"
@@ -872,4 +865,45 @@ final class AppCommandTests: XCTestCase {
     XCTAssertEqual(ShortcutEditor.failureNote, "Couldn’t set this shortcut. Another app may be using it.")
   }
 
+}
+
+/// The menu bar's menu as it is made, without a status item or a window.
+@MainActor
+final class MenuBarTests: XCTestCase {
+  func testMenuCommandsHaveExpectedOrderAndTitles() throws {
+    let suite = "MenuBarTests-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let updater = AppUpdater(backend: FakeUpdaterBackend())
+    let controller = MenuBarController(panelController: SpotlightPanelController(contentView: NSView()), updater: updater,
+                                       shortcuts: ShortcutStore(defaults: defaults), isSecureInputOn: { false })
+    let menu = controller.makeMenu()
+    func rows() -> [String] {
+      menu.items.map { item in
+        guard !item.isSeparatorItem else { return "-" }
+        let keys = item.keyEquivalent.isEmpty ? "" : " [\(item.keyEquivalentModifierMask == .command ? "⌘" : "?")\(item.keyEquivalent)]"
+        return item.title + keys + " > " + (item.action.map(NSStringFromSelector) ?? "none") + (item.isHidden ? " (hidden)" : "")
+      }
+    }
+    let expected = [
+      "Shortcuts paused: an app is using secure input > none (hidden)",
+      "Open > openApp", "New Chat [⌘n] > startNewChat", "Privacy Hide > hideApp", "-",
+      "Restart to Update > performPendingUpdate (hidden)", "Check for Updates… > checkForUpdates", "Report a Bug… > reportBug",
+      "Settings [⌘,] > openSettings", "-", "Quit > quitApp",
+    ]
+    XCTAssertEqual(rows(), expected)
+    // AppKit names the items that were given no identifier after their action.
+    XCTAssertEqual(menu.items.map { $0.identifier?.rawValue },
+                   ["secureInput", "open", "newChat", "hideApp", nil, "pendingUpdate", "checkForUpdates", "reportBug", "settings", nil, "quitApp"])
+    for item in menu.items where item.action != nil { XCTAssertTrue(item.target === controller, item.title) }
+    XCTAssertEqual(menu.items[1].badge?.stringValue, "⌃⌥")
+
+    // An update's own title goes with it.
+    updater.backendUpdateAvailable(version: "0.14.0")
+    controller.menuNeedsUpdate(menu)
+    XCTAssertEqual(menu.items[5].title, "Update to 0.14.0 Available…")
+    updater.backendSessionEnded()
+    controller.menuNeedsUpdate(menu)
+    XCTAssertEqual(rows(), expected)
+  }
 }

@@ -200,7 +200,7 @@ struct AppShellView: View {
       }
       if asksAboutUploads {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
-                             openSettings: openScreenPage)
+                             openSettings: { openSettings(.screen) })
       }
       askCards
       if let issue = messages.issue {
@@ -357,12 +357,8 @@ struct AppShellView: View {
       }
     case .openSettings: performRouteAction(.openSettings)
     case .openModelSettings: performRouteAction(.openModelSettings)
-    case .openSearchSettings:
-      shell.prepareForSettings()
-      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.search)
-    case .openPermissions:
-      shell.prepareForSettings()
-      NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.permissions)
+    case .openSearchSettings: openSettings(.search)
+    case .openPermissions: openSettings(.permissions)
     case .chooseModel: performRouteAction(.chooseModel)
     case .newChat: NotificationCenter.default.post(name: .newChatRequested, object: nil)
     case .continueWithLocal:
@@ -443,7 +439,7 @@ struct AppShellView: View {
       : mode == .auto && autoCloudConfiguration != nil
     return .make(mode: mode, hasLocalModel: localChat.installedModel != nil, searches: composerIntent.search,
                  recipient: canUseCloud ? cloudSettings.preferredProvider.recipientName : nil,
-                 sendsPictures: screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission
+                 sendsPictures: screenSettings.sendsPicturesToCloud
                    && (mode == .auto || CloudModelCapabilities.takesImages(provider: cloudSettings.preferredProvider,
                                                                            modelID: cloudSettings.preferredModelID)))
   }
@@ -932,7 +928,7 @@ struct AppShellView: View {
       newChat: { NotificationCenter.default.post(name: .newChatRequested, object: nil) },
       hide: { shell.isSidebarVisible = false },
       openHelp: { shell.isHelpPresented = true },
-      openSettings: openSettings
+      openSettings: { openSettings() }
     ) {
       // Developer Tools is for development only; Settings has the same tools.
       #if DEBUG
@@ -983,8 +979,7 @@ struct AppShellView: View {
           if !permissionsAgain.isEmpty && !guidedTour.isActive && !welcomeSetup.isPresented {
             PermissionsAgainCard(permissions: permissionsAgain, openPermissions: {
               permissionsAgain = []
-              shell.prepareForSettings()
-              NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.permissions)
+              openSettings(.permissions)
             }, dismiss: { permissionsAgain = [] })
             .transition(.opacity)
           }
@@ -1014,7 +1009,7 @@ struct AppShellView: View {
     let sidebarActions = EnigmaTopBar.SidebarActions(
       show: { shell.isSidebarVisible = true },
       openHelp: { shell.isHelpPresented = true },
-      openSettings: openSettings,
+      openSettings: { openSettings() },
       newChat: { NotificationCenter.default.post(name: .newChatRequested, object: nil) })
     // The button fades out as the notes open, or goes at once under Reduce Motion.
     let openWhatsNew: () -> Void = {
@@ -1079,23 +1074,28 @@ struct AppShellView: View {
 
   private func composer(docked: Bool) -> some View {
     EnigmaComposer(
-      text: composerText, isFocused: composerFocus, isEnabled: composerCanType,
-      availableCommands: availableCommands, insertion: composerInsertion, opensSuggestionsBelow: !docked,
-      submit: { submitDraft() },
-      files: files, isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking || asksBeforeSending,
-      attach: { activateFileMode(from: .menu) },
+      controls: composerControls(isEnabled: composerCanType), files: files, opensSuggestionsBelow: !docked,
       beginCommand: {
         shell.isComposerFocused = true
         composerInsertion = SlashCommandInsertion(text: "/")
       },
+      showsQueueButton: !visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canQueue: canQueueDraft,
+      contextUsage: ringUsage)
+  }
+
+  /// What both composers share. Only the window's field takes typing during a reply.
+  private func composerControls(isEnabled: Bool) -> ComposerControls {
+    ComposerControls(
+      text: composerText, isFocused: composerFocus, isEnabled: isEnabled,
+      availableCommands: availableCommands, insertion: composerInsertion, submit: { submitDraft() },
+      isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking || asksBeforeSending,
+      attach: { activateFileMode(from: .menu) },
       route: routeIndicator, menu: modeAndModelMenu, menuActions: modeAndModelActions,
       isMenuPresented: $shell.isModePalettePresented,
       // Closing the menu returns to the message field.
       menuClosed: { shell.isComposerFocused = true },
-      isResponding: localChat.activeRequest != nil, canSend: canSendDraft,
-      send: { submitDraft() }, stop: { localChat.stopStreaming() },
-      showsQueueButton: !visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canQueue: canQueueDraft,
-      inferredCommands: recognizedCommands, dismissInferred: dismissRecognizedCommand, contextUsage: ringUsage)
+      isResponding: localChat.activeRequest != nil, canSend: canSendDraft, stop: { localChat.stopStreaming() },
+      inferredCommands: recognizedCommands, dismissInferred: dismissRecognizedCommand)
   }
 
   /// What the selected route is missing or waiting for, for the main page and above the composer.
@@ -1111,15 +1111,11 @@ struct AppShellView: View {
     if mode != .local, localChat.activeRequest == nil {
       context.cloudProvider = cloudSettings.preferredProvider
       context.autoDecision = localChat.autoRouteDecision
-      if mode == .cloud {
-        context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
-        context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
-        context.cloudCompatibility = cloudSettings.selectedModelCompatibility
-      } else {
+      context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
+      context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
+      context.cloudCompatibility = cloudSettings.selectedModelCompatibility
+      if mode == .auto {
         context.hasAutoCloud = autoCloudConfiguration != nil
-        context.hasCloudAccess = cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
-        context.isCloudConfigured = context.hasCloudAccess && cloudSettings.isConfigured
-        context.cloudCompatibility = cloudSettings.selectedModelCompatibility
         context.autoMayUseFreeGemini = cloudSettings.autoMayUseFreeGemini
       }
     }
@@ -1165,7 +1161,7 @@ struct AppShellView: View {
   private func performRouteAction(_ action: ChatRouteStatus.Action) {
     switch action {
     case .chooseModel: Task { await modelAdvisor.replayOnboarding() }
-    case .openSettings: openConnectionSettings()
+    case .openSettings: openSettings(.cloud)
     case .openModelSettings: openModelSettings()
     }
   }
@@ -1250,22 +1246,11 @@ struct AppShellView: View {
 
   private var compactComposer: some View {
     EnigmaCompactComposer(
-      text: composerText, isFocused: composerFocus, isEnabled: composerIsEnabled,
-      availableCommands: availableCommands,
+      controls: composerControls(isEnabled: composerIsEnabled), files: files,
       placeholder: CompactPanelLayout.placeholder(hasSelection: !localChat.attachedContexts.isEmpty),
       opensSuggestionsAbove: compactOpensOverlaysAbove,
-      insertion: composerInsertion, submit: { submitDraft() },
-      files: files, isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking || asksBeforeSending,
-      attach: { activateFileMode(from: .menu) },
       chip: CompactRouteChip.text(mode: shell.selectedMode, route: routeIndicator,
-                                  modelName: shell.selectedMode == .auto ? nil : compactModelName),
-      route: routeIndicator,
-      menu: modeAndModelMenu, menuActions: modeAndModelActions,
-      isMenuPresented: $shell.isModePalettePresented,
-      menuClosed: { shell.isComposerFocused = true },
-      isResponding: localChat.activeRequest != nil, canSend: canSendDraft,
-      send: { submitDraft() }, stop: { localChat.stopStreaming() },
-      inferredCommands: recognizedCommands, dismissInferred: dismissRecognizedCommand)
+                                  modelName: shell.selectedMode == .auto ? nil : compactModelName))
   }
 
   /// Whether the panel's details would show anything: the cards and notes `composerAccessories` holds.
@@ -1493,8 +1478,7 @@ struct AppShellView: View {
   /// Whether the compact panel's field takes input. A panel send moves to the
   /// window as soon as its request starts, so there's no queue there.
   private var composerIsEnabled: Bool {
-    !(localChat.isBusy || screen.isBusy || files.isWorking || files.isPicking)
-      && !welcomeSetup.isPresented && !asksBeforeSending
+    canAnswerFailure && !welcomeSetup.isPresented
   }
 
   /// Whether the window's field takes typing: during a reply too, including
@@ -1691,7 +1675,7 @@ struct AppShellView: View {
   /// Auto keeps File Mode and Messages on this Mac, so a model that can't change files or send
   /// offers the cloud instead (F27), or its settings while no provider is connected.
   private func switchToCloud() {
-    if cloudSettings.isConfigured { shell.selectedMode = .cloud } else { openConnectionSettings() }
+    if cloudSettings.isConfigured { shell.selectedMode = .cloud } else { openSettings(.cloud) }
   }
 
   private var fileAccess: FileAccessLevel {
@@ -1713,8 +1697,7 @@ struct AppShellView: View {
 
   /// Whether files or an image can be attached now, as with the Attach button.
   private var canAttach: Bool {
-    !localChat.isBusy && !screen.isBusy && !files.isWorking && !files.isPicking && !guidedTour.isActive
-      && !welcomeSetup.isPresented && !asksBeforeSending
+    composerIsEnabled && !guidedTour.isActive
   }
 
   /// Files or an image dropped on the window, the panel or the field, or
@@ -1937,19 +1920,10 @@ struct AppShellView: View {
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .messages(let prompt):
-      if let route = sendPlanner.messagesRoute() {
-        localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt)),
-                               onAccepted: onAccepted)
-        return
-      }
       // The one-time cloud disclosure is answered from the field, never for a message sent unseen.
-      if ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: nil,
-                                                    hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) {
+      if !sendMessages(prompt, onAccepted: onAccepted) {
         messages.report(ComposerSubmission.queuedMessagesDisclosureMessage)
-        return
       }
-      localChat.submitMessages(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
-                               cloudModelID: cloudSettings.preferredModelID, onAccepted: onAccepted)
     case .chat(let prompt, let searchEnabled):
       submitChat(prompt, searchEnabled: searchEnabled, onAccepted: onAccepted)
     }
@@ -1964,23 +1938,26 @@ struct AppShellView: View {
   private func submitMessages(_ prompt: String) {
     defer { finishSendFromPanel() }
     let originalDraft = draft
-    let route = sendPlanner.messagesRoute()
-    if ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: route,
-                                                  hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) {
+    if !sendMessages(prompt, onAccepted: { acceptDraft(originalDraft) }) {
       messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt)
-      return
     }
+  }
+
+  /// Sends a Messages request on the selected route. False, with nothing sent, while the one-time
+  /// notice about the cloud provider is still to be answered.
+  private func sendMessages(_ prompt: String, onAccepted: @escaping @MainActor () -> Void) -> Bool {
+    let route = sendPlanner.messagesRoute()
+    guard !ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: route,
+                                                      hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) else { return false }
     if let route {
       // The permission card asks before any chat is read, so the one-time notice isn't needed.
-      localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt))) {
-        acceptDraft(originalDraft)
-      }
-      return
+      localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt)),
+                             onAccepted: onAccepted)
+    } else {
+      localChat.submitMessages(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
+                               cloudModelID: cloudSettings.preferredModelID, onAccepted: onAccepted)
     }
-    localChat.submitMessages(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
-      cloudModelID: cloudSettings.preferredModelID) {
-        acceptDraft(originalDraft)
-      }
+    return true
   }
 
   private func submitScreenAttachment(_ attachment: ScreenAttachment, recognizesCommands: Bool) {
@@ -2011,7 +1988,7 @@ struct AppShellView: View {
       if let notice { localChat.nextReplyNotice = notice }
       localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
         searchEnabled: searchEnabled,
-        cloudUploadAllowed: { screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission }) {
+        cloudUploadAllowed: { screenSettings.sendsPicturesToCloud }) {
           acceptDraft(originalDraft)
           if screen.attachment?.id == attachment.id { screen.removeAttachment() }
           shell.isComposerFocused = true
@@ -2022,7 +1999,7 @@ struct AppShellView: View {
 
   /// A screenshot stays here in Local, or may go to a provider.
   private var screenshotsMayGo: Bool {
-    shell.selectedMode == .local || (screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission)
+    shell.selectedMode == .local || screenSettings.sendsPicturesToCloud
   }
 
   /// The decision is the last send's, so not once uploads are on or the picture stays here anyway.
@@ -2057,20 +2034,10 @@ struct AppShellView: View {
 
   private var autoCloudConfiguration: AutoRouter.CloudConfiguration? { cloudSettings.autoCloudConfiguration() }
 
-  private func openConnectionSettings() {
+  /// Enigma's own settings, on `page` or where they were left.
+  private func openSettings(_ page: SettingsView.SettingsDestination? = nil) {
     shell.prepareForSettings()
-    NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.cloud)
-  }
-
-  /// Where screenshots may be sent, in Enigma's own settings.
-  private func openScreenPage() {
-    shell.prepareForSettings()
-    NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.screen)
-  }
-
-  private func openSettings() {
-    shell.prepareForSettings()
-    NotificationCenter.default.post(name: .settingsRequested, object: nil)
+    NotificationCenter.default.post(name: .settingsRequested, object: page)
   }
 
   /// The model picker's Manage models…, on the page for the current mode.

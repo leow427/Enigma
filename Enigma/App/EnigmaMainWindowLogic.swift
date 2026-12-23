@@ -523,28 +523,13 @@ enum KeyboardShortcutsHelp {
   struct Shortcut: Equatable, Hashable {
     let title: String
     let keys: String
+    /// What VoiceOver reads for the keys, where that isn't as they are shown.
+    var spoken: String?
 
-    init(_ title: String, _ keys: String) {
+    init(_ title: String, _ keys: String, spoken: String? = nil) {
       self.title = title
       self.keys = keys
-    }
-
-    /// The keys as the app writes them: modifier symbols run together
-    /// with a single following key, like `⌘N` and `⌥⌃`, while words keep
-    /// their spaces, like `⌃ Tab`.
-    var compactKeys: String {
-      let modifiers: Set<Character> = ["⌘", "⌥", "⌃", "⇧"]
-      let parts = keys.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-      var result = ""
-      for (index, part) in parts.enumerated() {
-        if index > 0 {
-          let previous = parts[index - 1]
-          let joins = previous.count == 1 && previous.first.map(modifiers.contains) == true && part.count == 1
-          result += joins ? "" : " "
-        }
-        result += part
-      }
-      return result
+      self.spoken = spoken
     }
   }
 
@@ -598,12 +583,12 @@ enum KeyboardShortcutsHelp {
   }
 
   static let editing: [Shortcut] = [
-    Shortcut("Select all", "⌘ A"),
-    Shortcut("Copy", "⌘ C"),
-    Shortcut("Cut", "⌘ X"),
-    Shortcut("Paste", "⌘ V"),
-    Shortcut("Undo", "⌘ Z"),
-    Shortcut("Redo", "⇧ ⌘ Z"),
+    Shortcut("Select all", "⌘A", spoken: "⌘ A"),
+    Shortcut("Copy", "⌘C", spoken: "⌘ C"),
+    Shortcut("Cut", "⌘X", spoken: "⌘ X"),
+    Shortcut("Paste", "⌘V", spoken: "⌘ V"),
+    Shortcut("Undo", "⌘Z", spoken: "⌘ Z"),
+    Shortcut("Redo", "⇧⌘Z", spoken: "⇧ ⌘ Z"),
   ]
 
   static let legend = "⌘ Command · ⌥ Option · ⌃ Control · ⇧ Shift"

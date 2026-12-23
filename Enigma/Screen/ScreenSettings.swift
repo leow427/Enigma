@@ -26,6 +26,9 @@ final class ScreenSettings: ObservableObject {
 
   }
 
+  /// Whether a cloud model may see pictures: allowed, and never before the question was answered.
+  var sendsPicturesToCloud: Bool { allowCloudScreenshots && hasExplainedCloudPermission }
+
   func answerCloudPermission(allow: Bool) {
     hasExplainedCloudPermission = true
     allowCloudScreenshots = allow
