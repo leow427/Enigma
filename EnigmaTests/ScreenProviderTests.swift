@@ -7,7 +7,7 @@ final class ScreenProviderTests: XCTestCase {
 
   func testEveryProviderSerializesTheSameNeutralImageOnlyOnCurrentTurn() throws {
     let raw = image.data.base64EncodedString()
-    for format in [MultimodalSerialization.Format.openAIChat, .openAIResponses, .anthropic, .gemini, .ollama] {
+    for format in [MultimodalSerialization.Format.openAIChat, .openAIResponses, .anthropic, .gemini] {
       let encoded = try MultimodalSerialization.messages(messages, image: image, format: format)
       let wire = String(decoding: try JSONSerialization.data(withJSONObject: encoded, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
       XCTAssertEqual(wire.components(separatedBy: raw).count - 1, 1)
@@ -27,9 +27,6 @@ final class ScreenProviderTests: XCTestCase {
         XCTAssertEqual(encoded[1]["role"] as? String, "model")
         let parts = try XCTUnwrap(encoded.last?["parts"] as? [[String: Any]])
         XCTAssertEqual(parts.last?["inlineData"] as? [String: String], ["mimeType": "image/jpeg", "data": raw])
-      case .ollama:
-        XCTAssertEqual(encoded.last?["images"] as? [String], [raw])
-        XCTAssertNil(encoded[0]["images"])
       }
     }
   }
@@ -143,7 +140,7 @@ final class ScreenProviderTests: XCTestCase {
       countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count } })
     XCTAssertTrue(prepared.messages.last!.content.hasPrefix(ThinkCommand.guidance))
     let client = LocalMultimodalClient(endpoint: URL(string: "http://127.0.0.1:8080/v1/chat/completions")!,
-      api: .openAICompatible, transport: ScreenTestTransport())
+      transport: ScreenTestTransport())
     let model = ScreenModel(id: "fixture", provider: "llama.cpp", isLocal: true, capabilities: .textAndVision)
     for enabled in [true, false] {
       let messages = enabled ? prepared.messages : [thinking, ChatMessage(role: .assistant, content: "done"), ThinkCommand.message("next")]
@@ -160,14 +157,16 @@ final class ScreenProviderTests: XCTestCase {
   }
 
   func testLocalAdaptersRejectRemoteEndpointsAndTextOnlyModels() throws {
-    let model = ScreenModel(id: "vision", provider: "ollama", isLocal: true, capabilities: .textAndVision)
+    let model = ScreenModel(id: "vision", provider: "llama.cpp", isLocal: true, capabilities: .textAndVision,
+                            visionProjectorPath: "/models/mmproj.gguf")
     let transport = ScreenTestTransport()
-    let remote = LocalMultimodalClient(endpoint: URL(string: "http://example.com/api/chat")!, api: .ollama, transport: transport)
+    let remote = LocalMultimodalClient(endpoint: URL(string: "http://example.com/v1/chat/completions")!, transport: transport)
     XCTAssertThrowsError(try remote.makeRequest(messages: messages, image: image, model: model))
-    let client = LocalMultimodalClient(endpoint: URL(string: "http://127.0.0.1:11434/api/chat")!, api: .ollama, transport: transport)
+    let client = LocalMultimodalClient(endpoint: URL(string: "http://127.0.0.1:8080/v1/chat/completions")!, transport: transport)
     let request = try client.makeRequest(messages: messages, image: image, model: model)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
-    XCTAssertEqual(((object["messages"] as? [[String: Any]])?.last?["images"] as? [String])?.count, 1)
-    XCTAssertThrowsError(try client.makeRequest(messages: messages, image: image, model: ScreenModel(id: "text", provider: "ollama", isLocal: true, capabilities: .textOnly)))
+    let parts = try XCTUnwrap((object["messages"] as? [[String: Any]])?.last?["content"] as? [[String: Any]])
+    XCTAssertEqual(parts.filter { $0["type"] as? String == "image_url" }.count, 1)
+    XCTAssertThrowsError(try client.makeRequest(messages: messages, image: image, model: ScreenModel(id: "text", provider: "llama.cpp", isLocal: true, capabilities: .textOnly)))
   }
 }

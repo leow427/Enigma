@@ -317,6 +317,21 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertTrue(chat.contextNotice?.contains("could not prepare") == true)
   }
 
+  /// The model that answered was replaced before the repair, which another one mustn't do.
+  func testRecoveryStopsWhenAnotherModelIsInstalledNow() async {
+    let engine = SelectionTestEngine(output: "Here are some options",
+                                     recovery: "{\"operation\":\"replace_selection\",\"text\":\"Recovered text\"}")
+    engine.nextModelID = "another"
+    let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: revisionSettings(automatic: true),
+      replaceSelection: { _, _, _ in XCTFail("Nothing was recovered"); return true },
+      sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Word", text: "original"))
+    await completeRevisionRequest(chat)
+    XCTAssertEqual(chat.messages.last?.content, "Here are some options")
+    XCTAssertTrue(chat.selectionRevisions.isEmpty)
+    XCTAssertEqual(chat.contextNotice, "The revised-text card could not be prepared. Please try again.")
+  }
+
   func testRevisionProtocolSeparatesAcknowledgementAndRejectsPartialOrOrdinaryAnswers() {
     let parsed = SelectionRevisionResponse.parse(revisionOutput)
     XCTAssertEqual(parsed?.text, "Hello team, please send the report today.")
@@ -1374,7 +1389,7 @@ final class SelectionContextTests: XCTestCase {
       await chat.sessionWriter.waitForPendingWrites()
     }
     await chat.refreshInstalledModel()
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: [try XCTUnwrap(chat.installedModel)], presentOnboarding: false)
     let screen = ScreenComposerCoordinator()
     let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat,
@@ -2371,7 +2386,7 @@ final class SelectionContextTests: XCTestCase {
     await completeRevisionRequest(chat, prompt: "Summarize it", cloud: true)
     XCTAssertEqual(chat.sentContextIDs, [context.id])
     XCTAssertTrue(chat.autoRoutingContextMessages.contains { $0.content.contains(passage) }, "The history Auto sizes")
-    let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture", modelDisplayName: "Fixture")
+    let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture")
     let done = expectation(description: "Auto follow-up")
     let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submitAuto("Thanks. Anything else?", cloud: cloud)
@@ -2464,7 +2479,14 @@ private final class SelectionTestEngine: ScriptedLocalEngine, @unchecked Sendabl
   var requestCount: Int { lock.withLock { requests.count } }
   /// Requests other than F35's background summaries.
   var replyCount: Int { lock.withLock { requests.filter { $0.messages.last?.content.hasPrefix(ChatCompactor.instruction) != true }.count } }
-  func installedModel() async -> LocalModel? { LocalModel(id: "selection-fixture", displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf")) }
+  /// The model installed once a reply was asked for, if it changes then.
+  private var nextModelIDStore: String?
+  var nextModelID: String? {
+    get { lock.withLock { nextModelIDStore } }
+    set { lock.withLock { nextModelIDStore = newValue } }
+  }
+  private var modelID: String { lock.withLock { requests.isEmpty ? nil : nextModelIDStore } ?? "selection-fixture" }
+  func installedModel() async -> LocalModel? { LocalModel(id: modelID, displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf")) }
   func installedModels() async -> [LocalModel] { [await installedModel()!] }
   func install(_ model: LocalModel) async throws { }
   func selectModel(id: String) async throws { }

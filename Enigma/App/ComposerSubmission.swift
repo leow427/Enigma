@@ -36,22 +36,6 @@ enum ComposerSubmission: Equatable {
   static let queuedMessagesDisclosureMessage =
     "Using Messages with your cloud model needs your OK first. Send a /messages request from the message field to review it, then choose Send now."
 
-  struct Context: Equatable {
-    var draft: String
-    var hasFileSelection = false
-    /// Screen is on exactly when a screenshot is attached.
-    var hasScreenshot = false
-  }
-
-  /// Plans typed commands only, with nothing recognized from the wording.
-  static func plan(_ context: Context, canSubmit: @autoclosure () -> Bool) -> ComposerSubmission {
-    let intent = ComposerIntent.resolve(ComposerIntent.Context(
-      draft: context.draft, hasFileSelection: context.hasFileSelection, hasScreenshot: context.hasScreenshot,
-      infersCommands: false, searchesAutomatically: false))
-    return plan(intent, hasFileSelection: context.hasFileSelection, hasScreenshot: context.hasScreenshot,
-                canSubmit: canSubmit())
-  }
-
   /// Plans a resolved draft. Only typed commands can conflict; `ComposerIntent` has already
   /// dropped any recognized command that would. `canSubmit` is only evaluated for a plain
   /// chat message, because checking cloud configuration can reach the Keychain.
@@ -79,26 +63,6 @@ enum ComposerSubmission: Equatable {
     guard canSubmit() else { return .none }
     guard intent.hasPrompt else { return isOnlyCommands ? .needsPrompt : .none }
     return .chat(prompt: intent.submissionPrompt, searchEnabled: intent.search)
-  }
-
-  /// The route `submitNative` runs a chat or Messages send on (F32), or nil for today's function.
-  /// Auto picks its route in `submitAuto`, except that Messages in Auto stays on the local model,
-  /// as it does today.
-  static func nativeRoute(for submission: ComposerSubmission, mode: ChatMode, nativeToolsEnabled: Bool,
-                          localModel: LocalModel?, cloudProvider: CloudProviderID, cloudModelID: String) -> Route? {
-    guard nativeToolsEnabled else { return nil }
-    let route: Route?
-    switch (submission, mode) {
-    case (.chat, .local), (.messages, .local), (.messages, .auto):
-      route = localModel.map { Route(mode: .local, providerID: "local", modelID: $0.id, usesNetwork: false) }
-    case (.chat, .cloud), (.messages, .cloud):
-      let modelID = cloudModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-      route = modelID.isEmpty ? nil : Route(mode: .cloud, providerID: cloudProvider.rawValue, modelID: modelID, usesNetwork: true)
-    default:
-      route = nil
-    }
-    guard let route, NativeTools.isCapable(route: route, localModel: localModel) else { return nil }
-    return route
   }
 
   /// Whether a cloud Messages send first asks the one-time notice. On a flagged route the

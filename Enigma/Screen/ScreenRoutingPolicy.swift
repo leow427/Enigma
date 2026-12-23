@@ -43,7 +43,6 @@ struct LocalVisionConfiguration: Codable, Sendable, Equatable {
 extension LocalModel {
   var supportsText: Bool { true }
   var supportsVision: Bool { visionConfiguration != nil }
-  var isLocal: Bool { true }
   var provider: String { supportsVision ? "llama.cpp" : "local" }
   var visionProjectorPath: String? { visionConfiguration?.projectorURL.path }
   var screenModel: ScreenModel {
@@ -54,11 +53,7 @@ extension LocalModel {
 }
 
 extension LocalModelDescriptor {
-  var supportsText: Bool { true }
   var supportsVision: Bool { projector != nil && runtimeBuild == LocalVisionRuntime.build }
-  var isLocal: Bool { true }
-  var provider: String { "local" }
-  var visionProjectorPath: String? { nil }
 }
 
 extension CloudModel {
@@ -69,8 +64,6 @@ extension CloudModel {
     if provider == .chatGPT, let inputModalities { return inputModalities.contains("image") }
     return CloudModelCapabilities.takesImages(provider: provider, modelID: id)
   }
-  var isLocal: Bool { false }
-  var visionProjectorPath: String? { nil }
   var screenModel: ScreenModel {
     ScreenModel(id: id, provider: provider.rawValue, isLocal: false,
                 capabilities: ModelInputCapabilities(supportsText: supportsText, supportsVision: supportsVision))

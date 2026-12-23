@@ -121,8 +121,8 @@ causes the conflict error above: with files or a screenshot attached, or with
 `/search`, `/screen` or `/snapshot` typed, `messages` simply isn't recognized.
 A recognized `messages` keeps every safeguard below: the Full Disk Access check,
 the one-time cloud notice, Auto staying on this Mac, and your approval for each
-send. Recognition only happens with **Settings → Abilities → Understand commands
-from your wording** on, and it's off by default. See [Slash commands](Slash-Commands.md#recognized-commands).
+send. On models that don't choose their own tools, recognition is always on. See
+[Slash commands](Slash-Commands.md#recognized-commands).
 
 ### On models that choose their own tools
 

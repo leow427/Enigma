@@ -22,11 +22,11 @@ final class OnDeviceSearchTests: XCTestCase {
 
   static func article(_ name: String, topic: String = question, paragraphs: Int = 4, siteName: String? = nil,
                       published: Date? = nil, modified: Date? = nil) -> ExtractedArticle {
-    ExtractedArticle(title: "Article \(name)", siteName: siteName, byline: nil, language: "en", published: published,
+    ExtractedArticle(title: "Article \(name)", siteName: siteName, published: published,
                      modified: modified, blocks: prose(name, topic: topic, paragraphs: paragraphs), isReaderable: true)
   }
 
-  static let wall = ExtractedArticle(title: "Subscribe", siteName: nil, byline: nil, language: "en", published: nil,
+  static let wall = ExtractedArticle(title: "Subscribe", siteName: nil, published: nil,
     blocks: [ArticleBlock(kind: .paragraph, text: "Subscribe to continue reading this story about solar panels.")],
     isReaderable: false)
 
@@ -471,7 +471,7 @@ final class OnDeviceSearchTests: XCTestCase {
   }
 
   func testSnippetFallbackLeavesOutWrongLanguagePages() async throws {
-    let french = ExtractedArticle(title: "Barrière", siteName: nil, byline: nil, language: "fr", published: nil,
+    let french = ExtractedArticle(title: "Barrière", siteName: nil, published: nil,
       blocks: (0..<12).map { ArticleBlock(kind: .paragraph, text:
         "Le conseil municipal a voté mardi soir pour le nouveau projet de barrière contre les marées, selon le rapport numéro \($0) publié hier.") },
       isReaderable: true)
@@ -777,7 +777,6 @@ final class FakeExtractor: ArticleExtracting, @unchecked Sendable {
 
 final class RecordingEngine: SearchEngine, @unchecked Sendable {
   let id = SearchEngineID.duckDuckGo
-  let weight = 1.0
   private let outcome: EngineOutcome
   /// The answer to a search with no date filter, when it differs.
   private let undated: EngineOutcome?

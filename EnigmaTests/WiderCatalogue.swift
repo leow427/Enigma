@@ -3,7 +3,7 @@ import Foundation
 
 /// The fourteen families Enigma offered until the catalogue became the three Bonsai models (2026-12-22),
 /// as they were then. People still have them installed, so tests of installed models use them, and the
-/// selection rules, which a signed catalogue update may need again, are tested on this wider list.
+/// selection rules, which a later catalogue may need again, are tested on this wider list.
 enum WiderCatalogue {
   static let retired: [LocalModelFamily] = [
     LocalModelFamily(name: "Qwen3.5 2B", publisher: "Alibaba / Qwen", license: "Apache-2.0", profile: .qwen35_2B,

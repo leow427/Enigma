@@ -1094,7 +1094,7 @@ struct GuidedTourPermissions: View {
 
 /// What a tour stop points at, marked with `tourTarget(_:)` on the control.
 enum TourTarget: Hashable {
-  case history, composer, files, model, help, newChat
+  case composer, files, model, help, newChat
 }
 
 struct TourTargetAnchors: PreferenceKey {
@@ -1105,6 +1105,7 @@ struct TourTargetAnchors: PreferenceKey {
 }
 
 extension View {
+  /// Never mark a view that contains another target: the outer one replaces the inner one.
   func tourTarget(_ target: TourTarget) -> some View {
     anchorPreference(key: TourTargetAnchors.self, value: .bounds) { [target: $0] }
   }

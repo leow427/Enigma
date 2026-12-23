@@ -12,10 +12,6 @@ enum AppleMessageDate {
     return Date(timeIntervalSinceReferenceDate: seconds)
   }
 
-  static func nanoseconds(_ date: Date) -> Int64 {
-    Int64((date.timeIntervalSinceReferenceDate * 1_000_000_000).rounded())
-  }
-
   /// Local ISO 8601 with the UTC offset, so a model can describe times as the user sees them.
   static func string(_ date: Date, timeZone: TimeZone = .current) -> String {
     let formatter = ISO8601DateFormatter()

@@ -13,8 +13,6 @@ struct DuckDuckGoEngine: SearchEngine {
   static let bodyXPath = "./a//text()"
 
   let id = SearchEngineID.duckDuckGo
-  /// Tuned in `RankingTuning`.
-  let weight = RankingTuning.engineWeights[.duckDuckGo] ?? 1.0
 
   func search(_ query: EngineQuery, using client: any SearchHTTPClient) async -> EngineOutcome {
     do {
@@ -25,10 +23,9 @@ struct DuckDuckGoEngine: SearchEngine {
   }
 
   /// ddgs's form, except `kl` for the region, which is the field DuckDuckGo reads (owner, CP0b).
-  /// Page 2 and later add ddgs's `s` offset; nothing asks for them yet (decision D38).
-  static func request(for query: EngineQuery, page: Int = 1) -> URLRequest {
+  /// Only the first page is asked for (decision D38).
+  static func request(for query: EngineQuery) -> URLRequest {
     var fields: [(String, String)] = [("q", query.text), ("b", ""), ("kl", regionCode(for: query.region))]
-    if page > 1 { fields.append(("s", String(10 + (page - 2) * 15))) }
     if let recency = query.recency { fields.append(("df", recency.rawValue)) }
     var request = URLRequest(url: searchURL)
     request.httpMethod = "POST"

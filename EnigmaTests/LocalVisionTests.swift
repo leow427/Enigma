@@ -109,8 +109,11 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertEqual(LocalToolAgent.budget(messages, model: model, toolbox: toolbox).contextWindow, 32_768)
     XCTAssertEqual(try LocalToolAgent.prepare(messages, model: model, toolbox: toolbox).budget.contextWindow, 32_768)
     XCTAssertEqual(try LlamaServerVisionEngine.prepare(messages: messages, image: nil, model: model).budget.contextWindow, 32_768)
-    let request = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: messages, localModel: model, cloud: nil)
-    XCTAssertEqual(request.localCapabilities.maximumContextTokens, 32_768)
+    // About 10,000 tokens: too long for the package's own window, not for the chosen one.
+    let long = String(repeating: "word ", count: 6_000)
+    XCTAssertEqual(autoRoute(long, model: model)?.mode, .local)
+    model.runtimeContextWindow = nil
+    XCTAssertEqual(autoRoute(long, model: model)?.mode, .cloud)
   }
 
   func testChosenWindowDoesNotRequireUpdate() throws {
@@ -184,6 +187,7 @@ final class LocalVisionTests: XCTestCase {
     model.catalogDescriptor = try JSONDecoder().decode(LocalModelDescriptor.self,
       from: JSONSerialization.data(withJSONObject: json))
     XCTAssertEqual(model.catalogDescriptor?.runtimeBuild, 10797)
+    XCTAssertEqual(model.catalogDescriptor?.supportsVision, false, "The descriptor is pinned to the old runtime")
     let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "4096")
     XCTAssertFalse(args.contains("--ubatch-size"))
@@ -282,19 +286,20 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testBundledVisionPackagesPinMatchingPairsAndOfficialRuntime() throws {
-    XCTAssertEqual(LocalVisionModelDescriptor.bundled.count, 3)
-    for model in LocalVisionModelDescriptor.bundled {
+    XCTAssertEqual(BundledLocalModels.models.count, 3)
+    for descriptor in BundledLocalModels.models {
+      let model = try XCTUnwrap(descriptor.visionDescriptor)
       try model.validate()
       XCTAssertEqual(Array(model.model.url.pathComponents.prefix(5)), Array(model.projector.url.pathComponents.prefix(5)))
-      XCTAssertGreaterThan(model.downloadByteCount, model.model.expectedByteCount + model.projector.expectedByteCount)
+      XCTAssertGreaterThan(descriptor.downloadByteCount, model.model.expectedByteCount + model.projector.expectedByteCount)
     }
     try LocalVisionRuntime.bundled.validate()
     XCTAssertTrue(LocalVisionRuntime.bundled.archive.url.absoluteString.hasPrefix(
       "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12387-38ae4ab/llama-prism-b12387-38ae4ab-bin-macos-"))
     XCTAssertEqual(LocalVisionRuntime.directoryName, "llama-prism-b12387-38ae4ab")
-    let input = LocalVisionModelDescriptor.bundled[0]
+    let input = try XCTUnwrap(BundledLocalModels.models[0].visionDescriptor)
     let mismatched = LocalVisionModelDescriptor(id: input.id, displayName: input.displayName, summary: input.summary,
-      model: input.model, projector: try XCTUnwrap(LocalVisionModelDescriptor.bundled.first { $0.projector != input.projector }).projector,
+      model: input.model, projector: try XCTUnwrap(BundledLocalModels.models.compactMap(\.projector).first { $0 != input.projector }),
       estimatedRuntimeMemory: 4 * LocalHardwareProfile.gib)
     XCTAssertThrowsError(try mismatched.validate())
   }
@@ -348,7 +353,6 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertEqual(restored.installedModels().count, 1)
     XCTAssertEqual(replacement.id, original.id, "Keep both the primary selection and persisted Screen model ID valid")
     XCTAssertEqual(replacement.visionConfiguration?.packageRevision, descriptor.packageRevision)
-    XCTAssertFalse(descriptor.requiresUpdate(replacement))
     XCTAssertFalse(FileManager.default.fileExists(atPath: original.fileURL.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: original.visionConfiguration!.projectorURL.path))
   }
@@ -972,7 +976,7 @@ final class LocalVisionTests: XCTestCase {
       chip: "Apple Silicon (24 GB fixture)", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 6,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, detect: { _ in profile })
     await advisor.detectHardware()
     let view = NSHostingView(rootView: localModelsPage(advisor: advisor, chat: chat, height: 950))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 950), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -1033,7 +1037,7 @@ final class LocalVisionTests: XCTestCase {
     let chat = LocalChatViewModel(engine: LocalModelLibrary(installationStore: store),
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
     await chat.refreshInstalledModel()
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, detect: { _ in profile })
     await advisor.detectHardware()
     let view = NSHostingView(rootView: localModelsPage(advisor: advisor, chat: chat, height: 1200))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 1200),
@@ -1178,7 +1182,8 @@ final class LocalVisionTests: XCTestCase {
       XCTAssertEqual(store.installedModels().first { $0.id == installed.id }, installed, "Read the same from the library")
       return installed
     }
-    XCTAssertEqual(try install("large", GGUFFixture.trained(on: 131_072)).contextWindow, 8_192)
+    let large = try install("large", GGUFFixture.trained(on: 131_072))
+    XCTAssertEqual(large.contextWindow, 8_192)
     XCTAssertEqual(try install("unsaid", Data()).contextWindow, 8_192)
     let small = try install("small", GGUFFixture.trained(on: 4_096))
     XCTAssertEqual(small.contextWindow, 4_096)
@@ -1187,8 +1192,16 @@ final class LocalVisionTests: XCTestCase {
     let turns = (0..<13).map { ChatMessage(role: $0 % 2 == 0 ? .user : .assistant, content: String(repeating: "word ", count: 300)) }
     XCTAssertEqual(LocalToolAgent.budget(turns, model: small, toolbox: toolbox).contextWindow, 4_096)
     XCTAssertLessThan(try LocalToolAgent.prepare(turns, model: small, toolbox: toolbox).messages.count, turns.count)
-    let auto = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: turns, localModel: small, cloud: nil)
-    XCTAssertEqual(auto.localCapabilities.maximumContextTokens, 4_096)
+    // About 5,000 tokens: too long for this model's window, not for the usual one.
+    let long = String(repeating: "word ", count: 3_000)
+    XCTAssertEqual(autoRoute(long, model: small)?.mode, .cloud)
+    XCTAssertEqual(autoRoute(long, model: large)?.mode, .local)
+  }
+
+  /// Where Auto sends a message of this size, with a cloud model to fall back on.
+  private func autoRoute(_ text: String, model: LocalModel) -> Route? {
+    AutoRouter.decide(AutoRouter.Request(prompt: text, contextMessages: [], localModel: model,
+                                         cloud: AutoRouter.CloudConfiguration(provider: .openAI, modelID: "cloud-model"))).route
   }
 
   /// Some imported models think whatever they're told, so half of every reply is kept for the answer.
@@ -1634,7 +1647,7 @@ final class LocalVisionTests: XCTestCase {
   private func downloadFixture(in directory: URL, runnable: Bool = true) throws
     -> (descriptor: LocalVisionModelDescriptor, runtime: LocalVisionRuntime, source: LocalModel) {
     let source = try fixture(in: directory)
-    let input = LocalVisionModelDescriptor.bundled[0]
+    let input = try XCTUnwrap(BundledLocalModels.models[0].visionDescriptor)
     func artifact(_ url: URL, _ bytes: Data) -> VerifiedModelArtifact {
       // Unique URLs isolate simultaneous test processes while retaining pinned paths.
       let url = URL(string: url.absoluteString + "?fixture=" + directory.lastPathComponent)!

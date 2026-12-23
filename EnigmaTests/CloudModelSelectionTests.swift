@@ -466,11 +466,9 @@ final class CloudModelSelectionTests: XCTestCase {
       ("gpt-5.4-mini", 400_000), ("gpt-5.6", 1_050_000),
     ] {
       let model = CloudModel(id: id, displayName: id, provider: .openAI)
-      let budget = model.contextBudget
+      let budget = ModelContextPolicy.cloud(provider: model.provider, modelID: model.id)
       // Reviewed windows below the 256K minimum are raised to it (owner, 2026-11-03).
       XCTAssertEqual(budget.contextWindow, max(window, 262_144))
-      XCTAssertEqual(AutoRouter.CloudConfiguration(provider: .openAI, modelID: id).capabilities.maximumContextTokens,
-                     max(window, 262_144))
       XCTAssertEqual(budget.outputTokens, 4_096)
       XCTAssertEqual(budget.overheadTokens, 512)
       // F35: about three serialized bytes a token, after Enigma's own system prompt.

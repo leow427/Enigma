@@ -705,8 +705,8 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     XCTAssertNotNil(settings.claudeCodeCheck, "Choosing a file checks it, like Check again")
     XCTAssertEqual(preferences.chosenClaudeCodePath(), program.path)
     XCTAssertEqual(defaults.dictionaryRepresentation().keys.filter { $0.contains("claudeCodePath") }.count, 1)
-    XCTAssertEqual(ClaudeCodeRuntime.executableURL(environment: [:], home: root.appending(path: "home").path,
-                                                   loginShellPath: nil, chosenPath: program.path), program)
+    XCTAssertEqual(ClaudeCodeRuntime.search(environment: [:], home: root.appending(path: "home").path,
+                                            loginShellPath: nil, chosenPath: program.path).executableURL(), program)
   }
 
   @MainActor

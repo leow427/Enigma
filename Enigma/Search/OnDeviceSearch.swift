@@ -465,13 +465,13 @@ struct OnDeviceSearchProvider: WebSearchProvider {
                          assistant: (any SearchModelAssistant)?) async -> SearchQueryPlan {
     // A query a model wrote, and the places route's "near <city>" query, go as written.
     guard request.isTypedQuestion, request.city == nil else {
-      return SearchQueryPlan(queries: [siteText], entity: nil, outcome: "asWritten")
+      return SearchQueryPlan(queries: [siteText], entity: nil)
     }
     let cleaned = Self.siteQuery(SearchQueryRewrite.keywords(siteText))
     let fallback = cleaned.isEmpty ? siteText : cleaned
     guard let assistant else {
       trace?.recordStep("rewrite", milliseconds: 0, outcome: "fallback")
-      return SearchQueryPlan(queries: [fallback], entity: nil, outcome: "fallback")
+      return SearchQueryPlan(queries: [fallback], entity: nil)
     }
     let started = ContinuousClock.now
     let reply = await SearchAssistCall.run(assistant, prompt: SearchQueryRewrite.prompt(question: siteText, today: now()),
@@ -482,19 +482,18 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     case .value(let output):
       guard let parsed = SearchQueryRewrite.parse(output, question: siteText) else {
         trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "junk")
-        return SearchQueryPlan(queries: [fallback], entity: nil, outcome: "junk")
+        return SearchQueryPlan(queries: [fallback], entity: nil)
       }
       trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "model")
       let queries = parsed.queries.prefix(maximumSiteQueries).map(Self.siteQuery)
         .filter { !$0.isEmpty }
-      return SearchQueryPlan(queries: queries.isEmpty ? [fallback] : Array(queries), entity: parsed.entity,
-                             outcome: "model")
+      return SearchQueryPlan(queries: queries.isEmpty ? [fallback] : Array(queries), entity: parsed.entity)
     case .timeout:
       trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "timeout")
-      return SearchQueryPlan(queries: [fallback], entity: nil, outcome: "timeout")
+      return SearchQueryPlan(queries: [fallback], entity: nil)
     case .failed:
       trace?.recordStep("rewrite", milliseconds: milliseconds, outcome: "failed")
-      return SearchQueryPlan(queries: [fallback], entity: nil, outcome: "failed")
+      return SearchQueryPlan(queries: [fallback], entity: nil)
     }
   }
 
@@ -674,8 +673,6 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     case .notArticle: "notArticle"
     case .wall: "wall"
     case .wrongLanguage: "wrongLanguage"
-    case .offTopic: "offTopic"
-    case .duplicate: "duplicate"
     }
   }
 
@@ -779,7 +776,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     case .html:
       do { article = try await extractor.extract(html: fetched.content, url: fetched.finalURL) } catch { return .unread }
     case .text:
-      article = ExtractedArticle(title: candidate.title, siteName: nil, byline: nil, language: nil, published: nil,
+      article = ExtractedArticle(title: candidate.title, siteName: nil, published: nil,
                                  blocks: PassageRanker.paragraphBlocks(fetched.content), isReaderable: true)
     }
     let verdict = PageChecks.basic(article, isWikipedia: false, allowedLanguages: allowedLanguages)
@@ -792,8 +789,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
 
   private static func wikipediaPage(_ article: WikipediaArticle, allowedLanguages: Set<String>) -> ReadPage? {
     let blocks = PassageRanker.paragraphBlocks(article.text, lineBreaks: true)
-    let extracted = ExtractedArticle(title: article.title, siteName: "Wikipedia", byline: nil, language: nil,
-                                     published: nil, blocks: blocks, isReaderable: true)
+    let extracted = ExtractedArticle(title: article.title, siteName: "Wikipedia", published: nil, blocks: blocks, isReaderable: true)
     guard PageChecks.basic(extracted, isWikipedia: true, allowedLanguages: allowedLanguages) == .keep else { return nil }
     return ReadPage(url: article.url, article: extracted, passages: PassageRanker.passages(from: blocks))
   }

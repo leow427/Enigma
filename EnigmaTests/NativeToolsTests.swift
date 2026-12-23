@@ -44,12 +44,10 @@ final class NativeToolsTests: XCTestCase {
   }
 
   func testCloudModelsAreCapable() {
-    let lacking = CloudModelCapabilities.modelsWithoutFunctionCalling
     var checked = 0
     for provider in CloudProviderID.allCases {
       for id in CloudModelCapabilities.reviewedModelIDs(for: provider) {
-        XCTAssertEqual(CloudModelCapabilities.supportsNativeTools(provider: provider, modelID: id),
-                       !(lacking[provider]?.contains(id) ?? false), "\(provider) \(id)")
+        XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: provider, modelID: id), "\(provider) \(id)")
         checked += 1
       }
     }
@@ -81,14 +79,6 @@ final class NativeToolsTests: XCTestCase {
     XCTAssertFalse(CloudModelCapabilities.supportsNativeTools(provider: .openAI, modelID: "o9-preview"))
     XCTAssertFalse(CloudModelCapabilities.supportsNativeTools(provider: .openAI, modelID: "gpt-image-1"))
     XCTAssertFalse(CloudModelCapabilities.supportsNativeTools(provider: .anthropic, modelID: ""))
-    // A reviewed model listed as lacking function calling keeps today's path, on that provider only.
-    let lackingHaiku: [CloudProviderID: Set<String>] = [.anthropic: ["claude-haiku-4-5"]]
-    XCTAssertFalse(CloudModelCapabilities.supportsNativeTools(provider: .anthropic, modelID: " claude-haiku-4-5 ",
-                                                              lacking: lackingHaiku))
-    XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: .anthropic, modelID: "claude-sonnet-4-5",
-                                                             lacking: lackingHaiku))
-    XCTAssertTrue(CloudModelCapabilities.supportsNativeTools(provider: .claudeCode, modelID: "haiku",
-                                                             lacking: lackingHaiku))
   }
 
   func testRouteCapability() {

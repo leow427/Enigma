@@ -1027,7 +1027,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
       let root = FileManager.default.temporaryDirectory.appending(path: "DownloadCheck-\(UUID().uuidString)")
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-      let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in mac })
+      let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
       await advisor.detectHardware()
       let engine = InstallingEngine()
       let chat = LocalChatViewModel(engine: engine, modelAdvisor: advisor, sessionStore: makeSessionStore())
@@ -1189,7 +1189,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
     let mac = FixtureMac(disk: disk)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in
       LocalHardwareProfile(physicalMemory: 32 << 30, isAppleSilicon: true, hasMetal: true, hasUnifiedMemory: true,
         chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8, availableDiskBytes: mac.readDisk(),
         metalRecommendedWorkingSet: nil, metalMaximumBufferLength: 8 << 30, lowPowerMode: false)

@@ -450,26 +450,6 @@ final class EnigmaSettingsTests: XCTestCase {
   }
 
   @MainActor
-  func testRecognizeCommandsSwitchIsOffByDefaultAndSavesOn() async throws {
-    let fixture = try await Fixture(test: self)
-    let defaults = try emptyAppDefaults()
-    let host = Host(fixture.settings(.search, size: Self.tall).enigmaTheme(.paper),
-                    size: Self.tall, test: self)
-    let control = "\(AbilitiesSettingsPage.inferCommandsTitle) switch"
-    try await waitForUI("the recognize switch", in: host.view) { host.shows(control) }
-    XCTAssertNil(defaults.object(forKey: ComposerIntent.inferCommandsKey), "Off by default, with nothing saved")
-    XCTAssertFalse(ComposerIntent.infersCommandsByDefault)
-    try host.press(control)
-    try await waitForUI("recognition on", in: host.view) {
-      defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == true
-    }
-    try host.press(control)
-    try await waitForUI("recognition off", in: host.view) {
-      defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == false
-    }
-  }
-
-  @MainActor
   func testUpdateSwitchesAndCheckNowReachTheUpdater() async throws {
     let fixture = try await Fixture(test: self)
     let backend = fixture.updaterBackend
@@ -1489,7 +1469,7 @@ final class EnigmaSettingsTests: XCTestCase {
       defaults = try test.makeDefaults()
       let profile = test.hardware(memory: memory, bandwidth: 267)
       let probe = probe
-      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
+      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
                                   detect: { _ in probe.countCheck(); return profile },
                                   measureBandwidth: { probe.measure() })
       await advisor.detectHardware()

@@ -38,8 +38,6 @@
         "ComposerIntentChipsTests\/testMainComposerShowsRecognizedCommandsAndDismissesThem()",
         "ComposerIntentChipsTests\/testMainComposerWithoutRecognizedCommandsShowsNoChip()",
         "ComposerIntentChipsTests\/testShellChipFollowsTheDraftAndDismissingTurnsItOff()",
-        "ComposerIntentChipsTests\/testShellHidesChipsWhenRecognitionIsOff()",
-        "ComposerIntentChipsTests\/testShellRecognizesNothingByDefault()",
         "EnigmaCompactPanelTests",
         "EnigmaConversationTests",
         "EnigmaMainWindowTests",

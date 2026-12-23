@@ -29,15 +29,11 @@ struct ScreenAttachment: Identifiable {
   /// The small picture on the composer's card and in the sent message, made once.
   let messagePreview: Data?
   let previewImage: NSImage
-  let mimeType = "image/png"
-  let pixelWidth: Int
-  let pixelHeight: Int
   var ocrText = ""
   var ocrConfidence: Float = 0
   let source: Source
   var status = Status.captured
   var routingDecision: ScreenRoutingPolicy.Decision?
-  let createdAt = Date()
 
   /// Decodes and scales the preview off the main thread: a capture of several displays is large.
   /// The image itself, which may draw on demand, stays on it.
@@ -54,8 +50,6 @@ struct ScreenAttachment: Identifiable {
     originalImage = image
     messagePreview = preview ?? Self.preview(of: pixels)
     previewImage = messagePreview.flatMap(NSImage.init(data:)) ?? image
-    pixelWidth = pixels.width
-    pixelHeight = pixels.height
   }
 
   /// Refuses files over about 50 MB before decoding them.
@@ -144,19 +138,10 @@ struct ComposerCommands: Equatable {
   var submissionPrompt: String {
     (think ? "/think " : "") + (maps ? "/maps " : "") + (translate ? "/translate " : edit ? "/edit " : "") + prompt
   }
-  var captureDraft: String { (snapshot ? "/snapshot" : "/screen") + (submissionPrompt.isEmpty ? "" : " " + submissionPrompt) }
 }
 
 enum ThinkCommand {
   static let guidance = "Think carefully before answering. Check assumptions, compare possible solutions, and verify the result. Return the answer with a concise explanation."
-
-  static func remainder(in prompt: String, command: String = "/think") -> String? {
-    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard text.lowercased().hasPrefix(command) else { return nil }
-    let rest = text.dropFirst(command.count)
-    guard rest.isEmpty || rest.first?.isWhitespace == true else { return nil }
-    return rest.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
 
   static func message(_ prompt: String) -> ChatMessage {
     let enabled = SlashCommand.tokens(in: prompt).contains { $0.command == .think }
@@ -187,13 +172,9 @@ enum ThinkCommand {
 extension ThinkCommand {
   /// Whether the typed draft asks for careful reasoning ("think hard", "take your
   /// time", "step by step"), so the composer can infer `/think`. Pass the typed
-  /// draft only; quoted and backticked text never matches. Opinions ("what do you
-  /// think", "I think") and "think of a name" don't count.
-  static func isRequested(by prompt: String) -> Bool {
-    isRequested(normalized: WebSearchPolicy.questionText(prompt))
-  }
-
-  /// `isRequested(by:)` for text already normalized by `WebSearchPolicy.questionText`.
+  /// draft only, already normalized by `WebSearchPolicy.questionText`; quoted and
+  /// backticked text never matches. Opinions ("what do you think", "I think") and
+  /// "think of a name" don't count.
   static func isRequested(normalized text: String) -> Bool {
     // Every cue below contains one of these, so most drafts stop after one quick scan.
     guard matches(thinkWord, text), !matches(meaningQuestion, text) else { return false }

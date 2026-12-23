@@ -82,4 +82,5 @@ Buttons that would leave Settings do nothing.
 
 - **Chat memory** is a menu, not a row of buttons, so it can say which sizes this Mac rules out.
 - A key's field opens from **Add key…**, so no page starts with empty password fields.
+- There is no **Without the slash**: Enigma always recognizes commands from your wording now, so that switch is gone.
 - Switches and buttons keep the app's own sizes.

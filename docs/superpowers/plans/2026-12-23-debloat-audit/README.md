@@ -80,7 +80,6 @@ These can't be tested automatically, so the owner tries them in a signed copy:
 ## Left out on purpose
 
 - **Splitting `LocalChatViewModel` into many types.** Its parts call each other, so it would mostly move lines and add wiring (A).
-- **D-5**, the tour's old history target: it isn't dead code. See the tour bug below.
 - **D-8**, sharing the relaunch script: saves 3 lines, and a mistake leaves the app closed after it moves itself.
 - **F-5 in full**: it changes download code and two test expectations. PR 5 takes only the safe part.
 - **F-9**, profiles no release offered: 20 lines, against the risk of an older development install losing its model.
@@ -95,9 +94,8 @@ Fixes change behaviour, so they stay out of the pull requests above.
 
 - **The bug report window shares the Settings window's size rules.** It takes Settings' minimum size, and resizing it saves its height as
   Settings' (`AI_SpotlightApp.swift`:99-112, `ApplicationDelegate.swift`:200-222). Confirmed by reading, not tried.
-- **The tour's "Start fresh anytime" stop may have no ring when the sidebar shows** (`EnigmaSidebar.swift`). The old `.tourTarget(.history)`
-  mark replaces the New chat button's own mark inside it. Removing it (D-5) should bring the ring back and move the card, which people
-  would see. Shown with a small probe, not in the tour itself.
+- **Fixed: the tour's "Start fresh anytime" stop had no ring when the sidebar showed.** D-5 called the old `.tourTarget(.history)` mark dead,
+  but it replaced the New chat button's own mark inside it. It went in a pull request of its own, because people see the difference.
 - **An edited question may never search by itself** on a model without native tools (A). From reading only.
 - **Cancelling a file question cancels whichever one is open** (`FileModeCoordinator.swift`:355). At worst an unwanted "no". From reading only.
 - **Cancelling an engine install can wait up to 30 seconds** if its helper tool ignores the polite stop (F). F-7 fixes it.

@@ -197,3 +197,10 @@ final class SaveServiceTests: XCTestCase {
     XCTAssertFalse(SaveTestFolders.exists(file))
   }
 }
+
+extension SaveName {
+  /// A code block's file name, with its extension. `textAbove` is the reply's text just before the block.
+  static func code(_ code: String, language: String?, textAbove: String?) -> String {
+    codeName(code, language: language, textAbove: textAbove).name
+  }
+}

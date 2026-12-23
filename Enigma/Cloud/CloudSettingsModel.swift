@@ -457,7 +457,7 @@ final class CloudSettingsModel: ObservableObject {
 
   /// Every connected provider with its last known models, always in the same order.
   var pickerModels: [(CloudProviderID, [CloudModel])] {
-    CloudProviderID.selectableProviders.compactMap { provider in
+    CloudProviderID.allCases.compactMap { provider in
       if provider == preferredProvider, !models.isEmpty { return hasCloudAccess(for: provider) ? (provider, models) : nil }
       if let list = otherModels[provider] { return (provider, list) }
       return provider == preferredProvider && hasCloudAccess(for: provider) ? (provider, []) : nil
@@ -469,7 +469,7 @@ final class CloudSettingsModel: ObservableObject {
   func loadPickerModels() async {
     var lists: [CloudProviderID: [CloudModel]] = [:]
     var unchecked: [CloudProviderID] = []
-    for provider in CloudProviderID.selectableProviders {
+    for provider in CloudProviderID.allCases {
       let list = provider == .free
         ? FreeModelCatalog.available(hasGeminiKey: hasAPIKey(for: .gemini), appleAvailable: isApplePCCAvailable)
         : await catalog.lastModels(for: provider)
@@ -590,8 +590,7 @@ final class CloudSettingsModel: ObservableObject {
     guard preferredProvider == .free ? hasCloudAccess(for: .free) : isConfigured else { return nil }
     let modelID = preferredProvider == .free ? autoFreeModelID(now: now, usage: usage) : preferredModelID
     guard let modelID else { return nil }
-    let displayName = models.first(where: { $0.id == modelID })?.displayName ?? modelID
-    return AutoRouter.CloudConfiguration(provider: preferredProvider, modelID: modelID, modelDisplayName: displayName)
+    return AutoRouter.CloudConfiguration(provider: preferredProvider, modelID: modelID)
   }
 
   /// With Free models chosen and every free model out of usage, the notice a reply answered on

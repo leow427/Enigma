@@ -124,7 +124,6 @@ struct SettingsEntry: Equatable, Identifiable {
     .init("Attach, change and save files", .abilities, .files, "documents folder undo codex"),
     .init("Save folder", .abilities, .files, "documents where"),
     .init("Read and send your texts", .abilities, .messages, "messages imessage sms"),
-    .init("Understand commands from your wording", .abilities, nil, "recognize slash"),
 
     .init("What leaves this Mac", .privacy, nil, "cloud data sent"),
     .init("Screen Recording", .privacy, nil, "permission macos screenshot"),

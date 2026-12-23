@@ -1859,3 +1859,9 @@ extension MessagesFixture {
     }
   }
 }
+
+extension AppleMessageDate {
+  static func nanoseconds(_ date: Date) -> Int64 {
+    Int64((date.timeIntervalSinceReferenceDate * 1_000_000_000).rounded())
+  }
+}

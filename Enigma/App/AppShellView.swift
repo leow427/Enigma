@@ -60,7 +60,6 @@ struct AppShellView: View {
   /// The compact panel sits too low on its screen for lists and menus to open
   /// under it, so they open above its input.
   @State private var compactOpensOverlaysAbove = false
-  @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
   /// Recognized commands turned off for the current draft. Cleared when the draft empties.
   @State private var dismissedInferences: Set<SlashCommand> = []
   /// **Sign in…** on the empty page's question was pressed, no provider is connected yet, and nothing
@@ -610,7 +609,6 @@ struct AppShellView: View {
     commandObservedShell
     .onReceive(NotificationCenter.default.publisher(for: .panelPresented)) { _ in
       selectionAccess.refresh()
-      Task { await modelAdvisor.refreshCatalog() }
       shell.isComposerFocused = true
     }
     .onReceive(NotificationCenter.default.publisher(for: .panelHidden)) { _ in
@@ -1796,8 +1794,8 @@ struct AppShellView: View {
     var context = ComposerIntent.Context(
       draft: draft, hasSelection: hasSelectedText,
       hasFileSelection: hasFileSelection, hasScreenshot: hasScreenshot,
-      previousTurnUsedMessages: localChat.previousTurnUsedMessages, infersCommands: infersCommands,
-      searchesAutomatically: searchSettings.canSearchAutomatically, dismissed: dismissed)
+      previousTurnUsedMessages: localChat.previousTurnUsedMessages,
+      searchesAutomatically: searchSettings.automaticallySearch, dismissed: dismissed)
     context.nativeTools = composerChoosesTools
     return context
   }
@@ -1908,19 +1906,19 @@ struct AppShellView: View {
   /// Sends a chat message on the selected route. The resolved draft already
   /// decided search, including a dismissed search chip. `mode` sends this one message there instead.
   private func submitChat(_ prompt: String, searchEnabled: Bool, on mode: ChatMode? = nil, onAccepted accepted: @escaping @MainActor () -> Void) {
-    let plan = sendPlanner(on: mode).chat(prompt: prompt, searchEnabled: searchEnabled)
+    let plan = sendPlanner(on: mode).chat()
     if let notice = plan.notice { localChat.nextReplyNotice = notice }
     switch plan.send {
     case .native(let route):
       let typed = ComposerCommands((searchEnabled ? "/search " : "") + prompt)
       localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: typed), onAccepted: accepted)
     case .local:
-      localChat.submit(prompt, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: accepted)
+      localChat.submit(prompt, searchEnabled: searchEnabled, onAccepted: accepted)
     case .cloud(let provider, let modelID):
       localChat.submitCloud(prompt, provider: provider, modelID: modelID, searchEnabled: searchEnabled,
-                            allowsAutomaticSearch: false, onAccepted: accepted)
+                            onAccepted: accepted)
     case .auto(let cloud):
-      localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: accepted)
+      localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, onAccepted: accepted)
     }
   }
 
@@ -1939,7 +1937,7 @@ struct AppShellView: View {
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .messages(let prompt):
-      if let route = sendPlanner.messagesRoute(prompt: prompt) {
+      if let route = sendPlanner.messagesRoute() {
         localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt)),
                                onAccepted: onAccepted)
         return
@@ -1966,7 +1964,7 @@ struct AppShellView: View {
   private func submitMessages(_ prompt: String) {
     defer { finishSendFromPanel() }
     let originalDraft = draft
-    let route = sendPlanner.messagesRoute(prompt: prompt)
+    let route = sendPlanner.messagesRoute()
     if ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: route,
                                                   hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) {
       messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt)
@@ -1990,7 +1988,7 @@ struct AppShellView: View {
     let intent = composerIntent(recognizesCommands: recognizesCommands)
     guard intent.hasPrompt else { return }
     let prompt = intent.submissionPrompt
-    let searchEnabled = localChat.shouldSearch(prompt, explicitlyEnabled: intent.search, allowsAutomaticSearch: false)
+    let searchEnabled = localChat.shouldSearch(prompt, explicitlyEnabled: intent.search)
     let plan = sendPlanner.screen(SendPlanner.Screenshot(
       prompt: prompt, searchEnabled: searchEnabled,
       ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
@@ -2012,7 +2010,7 @@ struct AppShellView: View {
     case .text, .vision:
       if let notice { localChat.nextReplyNotice = notice }
       localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
-        searchEnabled: searchEnabled, allowsAutomaticSearch: false,
+        searchEnabled: searchEnabled,
         cloudUploadAllowed: { screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission }) {
           acceptDraft(originalDraft)
           if screen.attachment?.id == attachment.id { screen.removeAttachment() }

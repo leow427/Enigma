@@ -181,3 +181,9 @@ final class PassageRankerTests: XCTestCase {
     XCTAssertEqual(PassageRanker.lemmas("ÉCOLE Straße"), ["école", "straße"])
   }
 }
+
+private extension PassageRanker {
+  static func score(_ pages: [[Passage]], question: String) -> [[Passage]] {
+    scoreWithLemmas(pages, lemmas: pages.map { passageLemmas($0) }, question: question).pages
+  }
+}

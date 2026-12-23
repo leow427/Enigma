@@ -78,8 +78,6 @@ enum CloudProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
   /// (CP4) and Claude Code (CP5); never `.gemini`.
   static let nativeWebSearchProviders: Set<CloudProviderID> = [.chatGPT, .claudeCode]
 
-  var supportsNativeWebSearch: Bool { Self.nativeWebSearchProviders.contains(self) }
-
   /// Who receives what is sent, as privacy cards name it: the company, not the pool (F34).
   var recipientName: String {
     self == .free ? "Google (Gemini's free tier)" : displayName
@@ -87,9 +85,6 @@ enum CloudProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
 
   /// Signed in to through its own tool, rather than with an API key.
   var isPlan: Bool { self == .chatGPT || self == .claudeCode }
-
-  /// The providers Settings offers.
-  static let selectableProviders = allCases
 }
 
 struct CloudModel: Codable, Equatable, Identifiable, Sendable {

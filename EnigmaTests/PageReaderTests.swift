@@ -41,7 +41,7 @@ final class PageReaderTests: XCTestCase {
     // Refused by name even when the name would resolve to a public address.
     let networkGuard = NetworkGuard(resolver: FakeHostResolver())
     for name in ["localhost", "printer", "nas.local", "router.lan", "x.internal", "box.home.arpa"] {
-      let allowed = await networkGuard.allows(URL(string: "https://\(name)/page")!)
+      let allowed = await networkGuard.check(URL(string: "https://\(name)/page")!) == .allowed
       XCTAssertFalse(allowed, name)
     }
   }
@@ -64,7 +64,7 @@ final class PageReaderTests: XCTestCase {
     let networkGuard = NetworkGuard(resolver: FakeHostResolver(fallback: ["93.184.216.34"]))
     for url in ["http://10.0.0.1/", "https://192.168.1.1:8443/admin", "http://[::1]/", "http://[fe80::1]:8080/",
                 "http://127.0.0.1/", "http://[::ffff:192.168.0.1]/"] {
-      let allowed = await networkGuard.allows(URL(string: url)!)
+      let allowed = await networkGuard.check(URL(string: url)!) == .allowed
       XCTAssertFalse(allowed, url)
     }
   }
@@ -80,7 +80,7 @@ final class PageReaderTests: XCTestCase {
     // A resolver that always fails proves literals aren't looked up.
     let networkGuard = NetworkGuard(resolver: FakeHostResolver(fallback: nil))
     for url in ["https://93.184.216.34/", "https://[2606:2800:220:1::1]/page"] {
-      let isAllowed = await networkGuard.allows(URL(string: url)!)
+      let isAllowed = await networkGuard.check(URL(string: url)!) == .allowed
       XCTAssertTrue(isAllowed, url)
     }
   }
@@ -94,21 +94,21 @@ final class PageReaderTests: XCTestCase {
       "good.example.com": ["93.184.216.34", "2606:2800:220:1::1"],
     ]))
     for host in ["evil.example", "rebind.example.com", "mixed.example.com", "v6.example.com", "EVIL.EXAMPLE"] {
-      let allowed = await networkGuard.allows(URL(string: "https://\(host)/")!)
+      let allowed = await networkGuard.check(URL(string: "https://\(host)/")!) == .allowed
       XCTAssertFalse(allowed, host)
     }
-    let allowed = await networkGuard.allows(URL(string: "https://good.example.com/a")!)
+    let allowed = await networkGuard.check(URL(string: "https://good.example.com/a")!) == .allowed
     XCTAssertTrue(allowed)
   }
 
   func testUnresolvableHostIsRefused() async {
     let failing = NetworkGuard(resolver: FakeHostResolver(fallback: nil))
-    let failingAllowed = await failing.allows(URL(string: "https://example.com/")!)
+    let failingAllowed = await failing.check(URL(string: "https://example.com/")!) == .allowed
     XCTAssertFalse(failingAllowed)
     let empty = NetworkGuard(resolver: FakeHostResolver(fallback: []))
-    let emptyAllowed = await empty.allows(URL(string: "https://example.com/")!)
+    let emptyAllowed = await empty.check(URL(string: "https://example.com/")!) == .allowed
     XCTAssertFalse(emptyAllowed)
-    let noHost = await NetworkGuard(resolver: FakeHostResolver()).allows(URL(string: "file:///etc/hosts")!)
+    let noHost = await NetworkGuard(resolver: FakeHostResolver()).check(URL(string: "file:///etc/hosts")!) == .allowed
     XCTAssertFalse(noHost)
   }
 
@@ -261,7 +261,6 @@ final class PageReaderTests: XCTestCase {
     client.stub(URL(string: "https://example.com/a?b=1")!, htmlReply())
     let outcome = await reader(client).fetch(URL(string: "http://example.com/a?b=1")!)
     guard case .page(let page) = outcome else { return XCTFail("\(outcome)") }
-    XCTAssertEqual(page.requestedURL, URL(string: "http://example.com/a?b=1"))
     XCTAssertEqual(page.finalURL, URL(string: "https://example.com/a?b=1"))
     XCTAssertEqual(client.requests.map(\.url), [URL(string: "https://example.com/a?b=1")])
 
@@ -391,8 +390,7 @@ final class PageReaderTests: XCTestCase {
     client.stub(URL(string: "https://example.com/notes.txt")!,
                 .response(status: 200, headers: ["Content-Type": "text/plain; charset=utf-8"], body: Data(text.utf8)))
     let outcome = await reader(client).fetch(URL(string: "https://example.com/notes.txt")!)
-    XCTAssertEqual(outcome, .page(FetchedPage(requestedURL: URL(string: "https://example.com/notes.txt")!,
-                                             finalURL: URL(string: "https://example.com/notes.txt")!,
+    XCTAssertEqual(outcome, .page(FetchedPage(finalURL: URL(string: "https://example.com/notes.txt")!,
                                              format: .text, content: text)))
   }
 

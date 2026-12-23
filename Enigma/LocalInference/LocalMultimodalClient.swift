@@ -1,10 +1,8 @@
 import Foundation
 
-/// Both native Ollama and llama-server use the same neutral message/image input.
+/// Sends llama-server the same neutral message/image input as the cloud clients.
 struct LocalMultimodalClient: Sendable {
-  enum API: Sendable { case openAICompatible, ollama }
   let endpoint: URL
-  let api: API
   let transport: any CloudNetworkTransport
   var apiKey: String? = nil
 
@@ -12,21 +10,14 @@ struct LocalMultimodalClient: Sendable {
     guard ["127.0.0.1", "::1", "[::1]"].contains(endpoint.host ?? ""), endpoint.scheme == "http",
           endpoint.user == nil, endpoint.password == nil, model.isLocal else { throw ScreenRequestError.invalidLocalEndpoint }
     if image != nil && !model.canUseVision { throw ScreenRequestError.textOnlyModel }
-    let format: MultimodalSerialization.Format = api == .ollama ? .ollama : .openAIChat
-    var body: [String: Any] = ["model": model.id, "messages": [["role": "system", "content": ChatResponseStyle.instructions]] + (try MultimodalSerialization.messages(messages, image: image, format: format)), "stream": true]
-    if api == .ollama {
-      body["options"] = ["num_predict": maximumTokens, "temperature": temperature]
-      body["think"] = ThinkCommand.enabled(in: messages)
-    }
-    else {
-      body["max_tokens"] = maximumTokens
-      body["temperature"] = temperature
-      body["cache_prompt"] = cachePrompt
-      body["stream_options"] = ["include_usage": true]
-      body["chat_template_kwargs"] = ["enable_thinking": ThinkCommand.enabled(in: messages)]
-      body["reasoning_budget_tokens"] = ThinkCommand.localThinkingLimit(
-        thinks: ThinkCommand.enabled(in: messages), mayAlwaysThink: model.mayAlwaysThink, replyTokens: maximumTokens)
-    }
+    var body: [String: Any] = ["model": model.id, "messages": [["role": "system", "content": ChatResponseStyle.instructions]] + (try MultimodalSerialization.messages(messages, image: image, format: .openAIChat)), "stream": true]
+    body["max_tokens"] = maximumTokens
+    body["temperature"] = temperature
+    body["cache_prompt"] = cachePrompt
+    body["stream_options"] = ["include_usage": true]
+    body["chat_template_kwargs"] = ["enable_thinking": ThinkCommand.enabled(in: messages)]
+    body["reasoning_budget_tokens"] = ThinkCommand.localThinkingLimit(
+      thinks: ThinkCommand.enabled(in: messages), mayAlwaysThink: model.mayAlwaysThink, replyTokens: maximumTokens)
     var request = URLRequest(url: endpoint)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -38,7 +29,6 @@ struct LocalMultimodalClient: Sendable {
   /// Count the same system message, thinking settings, and chat template used for inference.
   /// Images retain a separate conservative reserve; their base64 bytes are never tokenized.
   func countChatTokens(messages: [ChatMessage], model: ScreenModel) async throws -> Int {
-    guard api == .openAICompatible else { throw CloudProviderError.invalidResponse }
     let generation = try makeRequest(messages: messages, image: nil, model: model, maximumTokens: ThinkCommand.localOutputTokens(messages))
     var template = generation
     let base = endpoint.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -78,7 +68,6 @@ struct LocalMultimodalClient: Sendable {
           let request = try makeRequest(messages: messages, image: image, model: model, maximumTokens: maximumTokens, temperature: temperature,
                                         cachePrompt: cachePrompt)
           var parser = ServerSentEventParser()
-          var lineBuffer = Data()
           var status: Int?
           var complete = false
           func consume(_ data: Data) throws {
@@ -86,13 +75,7 @@ struct LocalMultimodalClient: Sendable {
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CloudProviderError.invalidResponse }
             if let values = object["timings"] as? [String: Any] { timings?(values.compactMapValues { ($0 as? NSNumber)?.doubleValue }) }
             if object["error"] != nil { throw LocalInferenceError.serverError(hasImage: image != nil) }
-            if api == .ollama {
-              if let message = object["message"] as? [String: Any], let text = message["content"] as? String { continuation.yield(text) }
-              if object["done"] as? Bool == true {
-                complete = true
-                if object["done_reason"] as? String == "length" { onCutOff?() }
-              }
-            } else if let choices = object["choices"] as? [[String: Any]], let choice = choices.first {
+            if let choices = object["choices"] as? [[String: Any]], let choice = choices.first {
               if let delta = choice["delta"] as? [String: Any], let text = delta["content"] as? String { continuation.yield(text) }
               if let reason = choice["finish_reason"] as? String, reason == "stop" || reason == "length" {
                 complete = true
@@ -106,22 +89,11 @@ struct LocalMultimodalClient: Sendable {
             case .response(let code, _, _): status = code
             case .data(let data):
               guard status == 200 else { throw LocalInferenceError.serverError(hasImage: image != nil) }
-              if api == .openAICompatible {
-                for event in parser.append(data) { try consume(Data(event.data.utf8)) }
-              } else {
-                lineBuffer.append(data)
-                while let newline = lineBuffer.firstIndex(of: 10) {
-                  let line = Data(lineBuffer[..<newline])
-                  lineBuffer.removeSubrange(...newline)
-                  if !line.isEmpty { try consume(line) }
-                }
-              }
+              for event in parser.append(data) { try consume(Data(event.data.utf8)) }
             }
           }
           try Task.checkCancellation()
-          if api == .openAICompatible {
-            for event in parser.finish() { try consume(Data(event.data.utf8)) }
-          } else if !lineBuffer.isEmpty { try consume(lineBuffer) }
+          for event in parser.finish() { try consume(Data(event.data.utf8)) }
           guard complete else { throw CloudProviderError.streamEndedUnexpectedly }
           continuation.finish()
         } catch { continuation.finish(throwing: normalizedCloudError(error)) }

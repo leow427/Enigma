@@ -215,7 +215,6 @@ struct LocalModelManagerSection: View {
         Button("Check again") {
           Task {
             await advisor.detectHardware(remeasureBandwidth: true)
-            await advisor.refreshCatalog(force: true)
           }
         }
         .enigmaButtonStyle(.secondary)

@@ -106,16 +106,6 @@ struct CodexRuntimeConfiguration: Sendable {
     TestHost.isIsolated ? nil : search().executableURL()
   }
 
-  static func executableURL(
-    environment: [String: String] = ProcessInfo.processInfo.environment,
-    home: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    runtimeDirectory: URL = CodexRuntime.directory,
-    loginShellPath: String? = LoginShellToolLookup.shared.cachedPath(for: "codex")
-  ) -> URL? {
-    search(environment: environment, home: home, runtimeDirectory: runtimeDirectory,
-           loginShellPath: loginShellPath).executableURL()
-  }
-
   static func search(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,

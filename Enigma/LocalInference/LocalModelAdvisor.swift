@@ -7,7 +7,7 @@ final class LocalModelAdvisor: ObservableObject {
   nonisolated static let onboardingDismissedKey = "localModelOnboardingDismissed"
 
   @Published private(set) var hardware: LocalHardwareProfile?
-  @Published private(set) var manifest = LocalModelManifest.bundled
+  let manifest = LocalModelManifest.bundled
   @Published private(set) var measurements: [LocalModelBenchmark] = []
   @Published private(set) var notice: String?
   @Published private(set) var isDetecting = false
@@ -15,7 +15,6 @@ final class LocalModelAdvisor: ObservableObject {
   private let directory: URL
   private let modelsDirectory: URL
   private let defaults: UserDefaults
-  private let updater: LocalCatalogUpdater
   private let detect: @Sendable (URL) -> LocalHardwareProfile
   private let measureBandwidth: (@Sendable () -> Double?)?
   private var initialized = false
@@ -33,7 +32,6 @@ final class LocalModelAdvisor: ObservableObject {
       .appending(path: "AI Spotlight/Model Recommendations"),
     modelsDirectory: URL = LocalModelInstallationStore().modelsDirectoryURL,
     defaults: UserDefaults = EnigmaStorage.defaults,
-    trust: LocalCatalogTrust? = .configured,
     detect: @escaping @Sendable (URL) -> LocalHardwareProfile = LocalHardwareProfile.detect,
     measureBandwidth: (@Sendable () -> Double?)? = nil
   ) {
@@ -42,7 +40,6 @@ final class LocalModelAdvisor: ObservableObject {
     self.defaults = defaults
     self.detect = detect
     self.measureBandwidth = measureBandwidth
-    updater = LocalCatalogUpdater(directory: directory, trust: trust)
     if let data = try? Data(contentsOf: directory.appending(path: "benchmarks.json")),
        let saved = try? JSONDecoder().decode([LocalModelBenchmark].self, from: data) {
       measurements = Array(saved.filter { $0.metrics.isValid }.suffix(100))
@@ -58,7 +55,6 @@ final class LocalModelAdvisor: ObservableObject {
     if presentOnboarding && installedModels.isEmpty && !defaults.bool(forKey: Self.onboardingDismissedKey) {
       isOnboardingPresented = true
     }
-    await refreshCatalog()
     return true
   }
 
@@ -116,11 +112,6 @@ final class LocalModelAdvisor: ObservableObject {
 
   nonisolated private static func bandwidthKey(_ profile: LocalHardwareProfile) -> String {
     "\(profile.fingerprint)|\(profile.lowPowerMode)"
-  }
-
-  func refreshCatalog(force: Bool = false) async {
-    let latest = await updater.catalog(force: force)
-    if latest != manifest { manifest = latest }
   }
 
   func recommendations(installedModels: [LocalModel]) -> LocalModelRecommendations {

@@ -8,13 +8,9 @@ struct AbilitiesSettingsPage: View {
   let screen: ScreenSettings
   let files: FileModeCoordinator
   @ObservedObject var permissions: MacPermissionState
-  @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
   @ShortcutKeys(.selection) private var selectionKeys
   @ShortcutKeys(.panel(.fileMode)) private var attachKeys
   @Environment(\.enigmaPalette) private var palette
-
-  static let inferCommandsTitle = "Understand commands from your wording"
-  static let inferCommandsNote = "“Translate this” works like /translate. You see it as a chip and can remove it. Screen always needs its command."
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -39,10 +35,6 @@ struct AbilitiesSettingsPage: View {
       }
       ability(.messages, "Read and send your texts", lead: "/messages") {
         MessagesSettingsRows(permissions: permissions)
-      }
-      SettingsHeading("Without the slash")
-      EnigmaRow(Self.inferCommandsTitle, subtitle: Self.inferCommandsNote) {
-        EnigmaSwitch(Self.inferCommandsTitle, isOn: $infersCommands)
       }
     }
   }
@@ -137,7 +129,7 @@ private struct MessagesSettingsRows: View {
       .onAppear { access = MessagesPermissionStatus.fullDiskAccess() }
     MacPermissionRow(.contacts, subtitle: MessagesPermissionStatus.contactsDetail, permissions: permissions)
     MacPermissionRow(.automation, subtitle: MessagesPermissionStatus.automationDetail, permissions: permissions)
-    EnigmaRow(MessagesSettingsSection.alwaysAllowedHeading, subtitle: grants.alwaysGrants.isEmpty ? "Nothing yet." : "\(grants.alwaysGrants.count) listed on Privacy.") {
+    EnigmaRow("Always allowed", subtitle: grants.alwaysGrants.isEmpty ? "Nothing yet." : "\(grants.alwaysGrants.count) listed on Privacy.") {
       SettingsGoButton(title: "Review…", destination: .approvals, label: "Review what you always allow")
     }
     SettingsNote(MessagesPermissionStatus.privacyNote)

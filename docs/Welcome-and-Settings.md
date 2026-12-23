@@ -127,7 +127,8 @@ replays the tour. **Show me more** there goes on to five more stops:
 - **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
 - **Your Messages, in your own words**: read and search a chat, ask for a
   text, and approve it on the real approval card. Nothing is sent.
-- **Start fresh anytime**: ⌘N or **New chat**.
+- **Start fresh anytime**: ⌘N or **New chat**, which is ringed in the sidebar, or
+  in the top bar when the sidebar is hidden.
 - **Auto is on by default**: the mode menu (⌘K), and what to expect.
 
 Help, at the bottom of the sidebar, opens any of these on its own under **Show
@@ -206,8 +207,6 @@ a moment. Return opens the best match. Esc or the ✕ clears the search.
     changes**. See [File-Mode.md](File-Mode.md) and [Saving-Files.md](Saving-Files.md).
   - **Read and send your texts** (`/messages`): Full Disk Access, Contacts and Automation, and where your texts
     go. See [Messages.md](Messages.md).
-  - Below them, **Understand commands from your wording** (off by default; see
-    [Slash-Commands.md](Slash-Commands.md#recognized-commands)).
 - **Privacy:** see [below](#the-privacy-page).
 - **Shortcuts:** every shortcut, changeable (see [Keyboard
   shortcuts](#keyboard-shortcuts)).
@@ -369,8 +368,7 @@ Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, `location.enabled`, and
-`composer.inferCommands`. Invalid saved values fall back to the defaults.
+`startup.preferredMode`, `startup.showSidebar`, and `location.enabled`. Invalid saved values fall back to the defaults.
 Settings pages can be opened programmatically by posting `.settingsRequested`
 with a `SettingsView.SettingsDestination`, or a `SettingsView.SettingsRequest`
 to open the page's Advanced too.
@@ -399,6 +397,8 @@ to open the page's Advanced too.
   running the real panel over the pretend document, the Messages stop's real
   approval card, tour chats kept out of Recents, first-run versus existing
   install, and the Help shortcut text.
+- `EnigmaTests/GuidedTourTargetTests.swift`: every stop finds the control it points
+  at, with the sidebar shown and hidden, without showing a window.
 - `EnigmaTests/AppCommandTests.swift`: the setup and tour window sizes, leaving
   the tour from every stop, resuming after a restart, saved key names, default
   and changed shortcuts, refused and warned clashes, Help listing a changed

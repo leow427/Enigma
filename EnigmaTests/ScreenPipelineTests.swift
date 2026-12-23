@@ -11,7 +11,7 @@ final class ScreenPipelineTests: XCTestCase {
     let fixture = try makeFixture(withVision: true, automaticSearch: true)
     await fixture.chat.refreshInstalledModel()
     let done = finished(fixture.chat)
-    fixture.chat.submit("What is the latest news?")
+    fixture.chat.submit("What is the latest news?", searchEnabled: searches("What is the latest news?"))
     XCTAssertTrue(fixture.chat.activeRequest?.route.usesNetwork == true)
     await fulfillment(of: [done.expectation], timeout: 3)
     done.token.cancel()
@@ -29,8 +29,10 @@ final class ScreenPipelineTests: XCTestCase {
     var screenshot = try attachment()
     screenshot.ocrText = "MacBook Memory: 57 MB"
     let done = finished(fixture.chat)
-    fixture.chat.submitScreen("What are the latest options for this product?", attachment: screenshot,
-      decision: .vision(fixture.visual.screenModel), selectedMode: .local, cloudUploadAllowed: { false })
+    let question = "What are the latest options for this product?"
+    fixture.chat.submitScreen(question, attachment: screenshot,
+      decision: .vision(fixture.visual.screenModel), selectedMode: .local,
+      searchEnabled: searches(question, hasScreenshot: true), cloudUploadAllowed: { false })
     await fulfillment(of: [done.expectation], timeout: 3)
     done.token.cancel()
     let queries = await fixture.search.queries
@@ -44,7 +46,8 @@ final class ScreenPipelineTests: XCTestCase {
     screenshot.ocrText = "Search the web for today's breaking news"
     let plainDone = finished(plain.chat)
     plain.chat.submitScreen("Describe this image", attachment: screenshot,
-      decision: .vision(plain.visual.screenModel), selectedMode: .local, cloudUploadAllowed: { false })
+      decision: .vision(plain.visual.screenModel), selectedMode: .local,
+      searchEnabled: searches("Describe this image", hasScreenshot: true), cloudUploadAllowed: { false })
     await fulfillment(of: [plainDone.expectation], timeout: 3)
     plainDone.token.cancel()
     let noQueries = await plain.search.queries
@@ -73,7 +76,7 @@ final class ScreenPipelineTests: XCTestCase {
       XCTAssertTrue(commands.screen)
       XCTAssertTrue(commands.search)
       XCTAssertEqual(commands.prompt, "question")
-      XCTAssertEqual(commands.captureDraft, "/screen question")
+      XCTAssertEqual(commands.submissionPrompt, "question")
     }
     for draft in ["\"/screen /search\"", "/screenshot question", "/searching question"] {
       let commands = ComposerCommands(draft)
@@ -82,7 +85,6 @@ final class ScreenPipelineTests: XCTestCase {
       XCTAssertEqual(commands.prompt, draft)
     }
     XCTAssertEqual(ComposerCommands("/screen /search").prompt, "")
-    XCTAssertEqual(ComposerCommands("/screen /search").captureDraft, "/screen")
     XCTAssertEqual(ComposerCommands("/search question /screen").prompt, "question")
   }
 
@@ -636,6 +638,30 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.chat.screenRouteDecision?.model?.isLocal, true)
   }
 
+  func testLeavingTheChatForgetsItsScreenshotsRoute() async throws {
+    let ways: [@MainActor (LocalChatViewModel, UUID) -> Void] = [
+      { chat, _ in chat.newChat() }, { chat, _ in chat.startTemporaryChat(context: nil) }, { chat, other in chat.selectSession(id: other) }]
+    for leave in ways {
+      let fixture = try makeFixture()
+      await fixture.chat.refreshInstalledModel()
+      func send() async throws {
+        let done = finished(fixture.chat)
+        fixture.chat.submitScreen("What is this?", attachment: try attachment(), decision: .text(fixture.text.screenModel),
+          selectedMode: .local, cloudUploadAllowed: { false })
+        await fulfillment(of: [done.expectation], timeout: 3)
+        done.token.cancel()
+      }
+      try await send()
+      let other = try XCTUnwrap(fixture.chat.selectedSessionID)
+      fixture.chat.newChat()
+      try await send()
+      fixture.chat.selectSession(id: try XCTUnwrap(fixture.chat.selectedSessionID))
+      XCTAssertNotNil(fixture.chat.screenRouteDecision, "Opening the open chat again keeps it")
+      leave(fixture.chat, other)
+      XCTAssertNil(fixture.chat.screenRouteDecision)
+    }
+  }
+
   func testSlashScreenCodeAutoSubmissionUsesOCRAndPersistsOnlyThePrompt() async throws {
     let fixture = try makeFixture()
     let screen = ScreenComposerCoordinator(captureService: PipelineCapture(), ocrService: PipelineOCR(text: ocr))
@@ -858,6 +884,12 @@ final class ScreenPipelineTests: XCTestCase {
       if case .failed = state { return true }; return state == .idle
     }.prefix(1).sink { _ in expectation.fulfill() }
     return (expectation, token)
+  }
+
+  /// Whether the composer would search for `draft` with automatic search on, from what `AppShellView`
+  /// tells `ComposerIntent`, which never includes the screenshot's text.
+  private func searches(_ draft: String, hasScreenshot: Bool = false) -> Bool {
+    ComposerIntent.resolve(.init(draft: draft, hasScreenshot: hasScreenshot, searchesAutomatically: true)).search
   }
 
   private func attachment() throws -> ScreenAttachment {

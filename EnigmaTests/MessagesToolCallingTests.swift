@@ -3,6 +3,32 @@ import Synchronization
 import XCTest
 @testable import Enigma
 
+extension CloudToolLoop {
+  /// A loop with no budget, whose steps are never measured or refused tools.
+  static func run(
+    toolbox: any AgentToolbox, emit: (ChatEvent) -> Void,
+    step: (_ isFirst: Bool, _ onText: (String) -> Void) async throws -> Turn,
+    deliver: ([(Call, AgentToolResult)]) throws -> Void
+  ) async throws {
+    try await run(toolbox: toolbox, budget: nil, count: { 0 }, shrink: { _ in }, emit: emit,
+                  step: { isFirst, _, onText in
+                    try await withoutActuallyEscaping(onText) { try await step(isFirst, $0) }
+                  }, deliver: deliver)
+  }
+
+  /// A loop whose steps return their text whole.
+  static func run(
+    toolbox: any AgentToolbox, emit: (ChatEvent) -> Void,
+    step: () async throws -> Turn, deliver: ([(Call, AgentToolResult)]) throws -> Void
+  ) async throws {
+    try await run(toolbox: toolbox, emit: emit, step: { _, onText in
+      let turn = try await step()
+      onText(turn.text)
+      return turn
+    }, deliver: deliver)
+  }
+}
+
 /// A toolbox that records calls, so loops are tested without Messages data.
 final class RecordingToolbox: AgentToolbox, @unchecked Sendable {
   private let lock = NSLock()
@@ -429,7 +455,7 @@ final class CloudToolLoopTests: XCTestCase {
     XCTAssertEqual(thread["sandbox"].string, "read-only")
     XCTAssertEqual(thread["dynamicTools"].array?.first?["name"].string, "lookup")
     XCTAssertEqual(thread["config"]["features.shell_tool"], .bool(false))
-    let turn = try CodexSubscriptionClient.turnParameters(threadID: "t", request: request(.chatGPT, model: "m"), isolatedTools: true)
+    let turn = try CodexSubscriptionClient.turnParameters(threadID: "t", request: request(.chatGPT, model: "m"), toolbox: toolbox)
     XCTAssertEqual(turn["sandboxPolicy"]["type"].string, "readOnly")
     XCTAssertEqual(turn["environments"], .array([]))
   }
@@ -779,6 +805,44 @@ final class MessagesRequestTests: XCTestCase {
       XCTAssertFalse(String(decoding: try JSONEncoder().encode(chat.messages), as: UTF8.self).contains("Alice Smith"), "Never saved")
       await chat.sessionWriter.waitForPendingWrites()
     }
+  }
+
+  /// The receipt of a send stopped by leaving its chat lands there, unannounced: another chat is open.
+  func testAReceiptReachesItsReplyAfterAnotherChatOpens() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let reviewed = try XCTUnwrap(WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
+    let model = LocalModel(id: reviewed.id, displayName: reviewed.displayName, fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
+                           catalogDescriptor: reviewed)
+    let inference = NativeScriptedInference(steps: [
+      .call("send_message", #"{"recipient":"Alice Smith","text":"On my way"}"#), .text("Done.")])
+    let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
+        var tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender { _, _, _ in
+          do { try await Task.sleep(for: .seconds(60)) } catch { throw MessagesError.sendUncertain }
+          return ProcessOutput(status: 0, output: "sent\n", error: "")
+        }, confirmSend: confirm)
+        tools.sendConfirmationTimeout = .zero
+        return tools
+      }, messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: inference,
+      sessionStore: .init(applicationSupportDirectory: root))
+    var spoken: [String] = []
+    SpokenStatus.onAnnounce = { spoken.append($0) }
+    defer { SpokenStatus.onAnnounce = nil }
+    await chat.refreshInstalledModel()
+    chat.submitMessages("Text Alice I'm on my way", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
+    func outcome() -> MessagesReceipt.Outcome? { chat.sessions.first?.messages.last?.messageReceipts?.first?.outcome }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while chat.appleMessages.pendingSend == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    chat.appleMessages.answer(true)
+    while outcome() != .sending, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    let sending = try XCTUnwrap(chat.messages.last?.messageReceipts?.first)
+    XCTAssertTrue(spoken.contains(MessagesReceiptCard.spoken(sending)), "Its chat is open: \(spoken)")
+    spoken = []
+    chat.newChat()
+    XCTAssertNil(chat.selectedSessionID)
+    while outcome() != .uncertain, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(chat.sessions.first?.messages.last?.messageReceipts?.map(\.outcome), [.uncertain])
+    XCTAssertEqual(spoken, [])
+    await chat.sessionWriter.waitForPendingWrites()
   }
 
   /// F27: a model not reviewed to act reads Messages, is never offered send_message, and says why.
