@@ -235,6 +235,7 @@ struct WorkspaceJournalStore: Sendable {
 
   /// Once at launch: rewrites old records, and clears what a crash or a temporary chat left behind,
   /// unless another copy of Enigma is open. Keep the lock for as long as the records are in use.
+  /// `now` is when Enigma launched, since a task can finish before this runs.
   func open(now: Date = Date()) -> WorkspaceJournalLock? {
     try? Self.createFolder(directory)
     guard let lock = WorkspaceJournalLock(in: directory) else { return nil }
@@ -259,7 +260,9 @@ struct WorkspaceJournalStore: Sendable {
           continue
         }
         // One a crash cut short stays, since files may be half changed.
-        if let index = try? index(in: folder(id)), index.finished, index.temporary || index.summary.count == 0 { try? delete(id) }
+        // One made since launch isn't left behind: its chat is still open.
+        if let index = try? index(in: folder(id)), index.finished, index.temporary || index.summary.count == 0,
+           (index.createdAt ?? .distantPast) < now { try? delete(id) }
       case .old(let id):
         autoreleasepool {
           do { try rewrite(id) } catch { EnigmaLog.event("A saved file change couldn't be moved to the new format", error: error) }
