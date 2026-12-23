@@ -2738,8 +2738,8 @@ extension EnigmaMainWindowTests {
          sessions: [ChatSession] = [], messagesAccess: (@Sendable () throws -> Void)? = nil,
          nativeToolsEnabled: Bool = false, toolInference: (any LocalToolInference)? = nil,
          searchKey: String? = nil, cloudProviders: CloudProviderRegistry = .live,
-         capture: any ScreenCapturing = ScreenCaptureService()) async throws {
-      screen = ScreenComposerCoordinator(captureService: capture)
+         capture: any ScreenCapturing = ScreenCaptureService(), ocr: any ScreenOCRReading = ScreenOCRService()) async throws {
+      screen = ScreenComposerCoordinator(captureService: capture, ocrService: ocr)
       let name = "EnigmaMainWindowTests-\(UUID())"
       defaults = try XCTUnwrap(UserDefaults(suiteName: name))
       root = FileManager.default.temporaryDirectory.appending(path: name)

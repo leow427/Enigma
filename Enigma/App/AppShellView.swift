@@ -70,18 +70,7 @@ struct AppShellView: View {
   /// keeps anything typed meanwhile.
   @State private var sentDraft: (text: String, messageID: UUID)?
   /// What the composer last tried to send. A failure's card sends only that again.
-  @State private var lastAttempt: DraftAttempt?
-
-  private struct DraftAttempt: Equatable {
-    let text: String
-    let screenshot: ScreenAttachment?
-    let files: WorkspaceSelection?
-    let contexts: [UUID]
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-      lhs.text == rhs.text && lhs.screenshot?.id == rhs.screenshot?.id && lhs.files == rhs.files && lhs.contexts == rhs.contexts
-    }
-  }
+  @State private var lastAttempt: ComposerSender.DraftAttempt?
 
   /// The accounts, models and saved settings have no defaults, so a test cannot reach the app's own
   /// by leaving one out.
@@ -199,7 +188,7 @@ struct AppShellView: View {
         screenshotAttachment(attachment)
       }
       if asksAboutUploads {
-        ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { reviewScreenPermission() },
+        ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { sender.reviewScreenPermission() },
                              openSettings: { openSettings(.screen) })
       }
       askCards
@@ -280,10 +269,6 @@ struct AppShellView: View {
     return shown
   }
 
-  private var currentAttempt: DraftAttempt {
-    DraftAttempt(text: draft, screenshot: screen.attachment, files: files.selection, contexts: localChat.attachedContexts.map(\.id))
-  }
-
   /// Something else is in the composer than the message that failed, which is put within reach again.
   private func holdFailedDraft() {
     guard localChat.failure?.isDraft == true, !guidedTour.isActive, let lastAttempt, lastAttempt.text != draft else { return }
@@ -294,12 +279,12 @@ struct AppShellView: View {
     switch answer {
     case .onThisMac:
       guard localChat.installedModel != nil, shell.selectedMode != .local, localChat.messageQueue.isEmpty else { return false }
-      return failure.questionID.map(canResend) ?? (failure.isDraft && lastAttempt == currentAttempt && draftChatMessage != nil)
+      return failure.questionID.map(canResend) ?? (failure.isDraft && lastAttempt == sender.currentAttempt && sender.draftChatMessage != nil)
     case .tryAgain:
       if let question = failure.questionID { return canResend(question) && canRegenerate }
       // What failed here isn't sent to the cloud because the mode has changed or the network is back.
-      return failure.isDraft && lastAttempt == currentAttempt && canSendDraft && localChat.messageQueue.isEmpty
-        && (!failure.ranHere || shell.selectedMode == .local || draftChatMessage != nil)
+      return failure.isDraft && lastAttempt == sender.currentAttempt && canSendDraft && localChat.messageQueue.isEmpty
+        && (!failure.ranHere || shell.selectedMode == .local || sender.draftChatMessage != nil)
     case .continueWithLocal: return localChat.installedModel != nil && shell.selectedMode != .local
     // The panel's chat has its own way to start again.
     case .newChat: return !shell.isSelectionComposer
@@ -309,14 +294,6 @@ struct AppShellView: View {
 
   private func canResend(_ question: UUID) -> Bool {
     conversationTranscript.rows.contains { if case .reply(let reply) = $0 { reply.regeneratesFrom == question } else { false } }
-  }
-
-  /// The draft as a plain chat message, or nil when it needs its own route, as files and screenshots do.
-  private var draftChatMessage: (prompt: String, searches: Bool)? {
-    guard files.selection == nil, screen.attachment == nil,
-          case .chat(let prompt, let searches) = ComposerSubmission.plan(composerIntent, hasFileSelection: false,
-            hasScreenshot: false, canSubmit: true) else { return nil }
-    return (prompt, searches)
   }
 
   private var canAnswerFailure: Bool {
@@ -344,14 +321,14 @@ struct AppShellView: View {
       if let question = failure.questionID {
         resend(from: question, text: nil, on: .local)
       } else {
-        sendDraftHere()
+        sender.sendDraftHere()
       }
     case .tryAgain:
       // What failed on this Mac is tried on this Mac, whatever the mode is.
       if let question = failure.questionID {
         resend(from: question, text: nil, on: failure.ranHere ? .local : nil)
-      } else if failure.ranHere, draftChatMessage != nil {
-        sendDraftHere()
+      } else if failure.ranHere, sender.draftChatMessage != nil {
+        sender.sendDraftHere()
       } else {
         submitDraft()
       }
@@ -366,15 +343,6 @@ struct AppShellView: View {
       localChat.dismissFailure()
       shell.isComposerFocused = true
     }
-  }
-
-  private func sendDraftHere() {
-    guard let message = draftChatMessage else { return }
-    let sent = draft
-    lastAttempt = currentAttempt
-    submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
-    rememberSentDraft(sent)
-    finishSendFromPanel()
   }
 
   /// What the open card asks, for its motion and VoiceOver. Nil when nothing waits.
@@ -411,7 +379,7 @@ struct AppShellView: View {
   private func answerDisclosure(_ allowed: Bool, to provider: CloudProviderID) {
     let prompt = messages.answerDisclosure(allow: allowed, to: provider)
     if messages.cloudDisclosure == nil { shell.isComposerFocused = true }
-    if let prompt { submitMessages(prompt) }
+    if let prompt { sender.submitMessages(prompt) }
   }
 
   private func answerCodexConsent(_ allowed: Bool) {
@@ -437,7 +405,7 @@ struct AppShellView: View {
     let mode = shell.selectedMode
     let canUseCloud = mode == .cloud ? cloudSettings.hasCloudAccess(for: cloudSettings.preferredProvider)
       : mode == .auto && autoCloudConfiguration != nil
-    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil, searches: composerIntent.search,
+    return .make(mode: mode, hasLocalModel: localChat.installedModel != nil, searches: sender.composerIntent.search,
                  recipient: canUseCloud ? cloudSettings.preferredProvider.recipientName : nil,
                  sendsPictures: screenSettings.sendsPicturesToCloud
                    && (mode == .auto || CloudModelCapabilities.takesImages(provider: cloudSettings.preferredProvider,
@@ -451,8 +419,8 @@ struct AppShellView: View {
       remove: screen.removeAttachment, retake: captureScreen)
       .sheet(item: $screenUploadConsent, onDismiss: { shell.isComposerFocused = !localChat.isBusy }) { consent in
         ScreenUploadConsentView(consent: consent,
-          allow: { answerScreenPermission(consent, allow: true) },
-          decline: { answerScreenPermission(consent, allow: false) })
+          allow: { sender.answerScreenPermission(consent, allow: true) },
+          decline: { sender.answerScreenPermission(consent, allow: false) })
           .enigmaTheme(appearance.appearance)
       }
   }
@@ -661,7 +629,7 @@ struct AppShellView: View {
     .onChange(of: localChat.modelOperation != nil) { _, _ in choseProvider = false }
     .onChange(of: screenshotsMayGo) { _, may in
       // What these say is no longer so.
-      if may, [ScreenRoutingPolicy.screenshotUploadDisabledMessage, Self.screenshotKeptMessage].contains(screen.error) { screen.error = nil }
+      if may, [ScreenRoutingPolicy.screenshotUploadDisabledMessage, ComposerSender.screenshotKeptMessage].contains(screen.error) { screen.error = nil }
     }
     .onChange(of: screen.error) { _, error in
       SpokenStatus.announce(error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) })
@@ -780,7 +748,10 @@ struct AppShellView: View {
       if !busy { localChat.drainQueue() }
     }
     .onAppear {
-      localChat.queuedMessageSender = { message, accepted in sendQueuedMessage(message, onAccepted: accepted) }
+      localChat.queuedMessageSender = { message, accepted in
+        guard !welcomeSetup.isPresented else { return }
+        sender.sendQueuedMessage(message, onAccepted: accepted)
+      }
       localChat.cloudModelName = { [weak cloudSettings] in cloudSettings?.modelName($0) }
     }
     // The sender holds this view, which holds the chat: let go with the view.
@@ -1079,7 +1050,7 @@ struct AppShellView: View {
         shell.isComposerFocused = true
         composerInsertion = SlashCommandInsertion(text: "/")
       },
-      showsQueueButton: !visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canQueue: canQueueDraft,
+      showsQueueButton: !sender.visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canQueue: sender.canQueueDraft,
       contextUsage: ringUsage)
   }
 
@@ -1280,7 +1251,7 @@ struct AppShellView: View {
   // MARK: Character
 
   private var isTypingInComposer: Bool {
-    shell.isComposerFocused && composerCanType && !visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    shell.isComposerFocused && composerCanType && !sender.visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var mainCharacterState: EnigmaCharacterState {
@@ -1448,26 +1419,11 @@ struct AppShellView: View {
   // MARK: Composer state, shared by the window and the compact panel
 
   private var composerText: Binding<String> {
-    Binding(get: { visibleDraft }, set: {
+    Binding(get: { sender.visibleDraft }, set: {
       // Typing over a sent draft starts a new one: the sent draft's dismissed chips stay with it.
-      if isDraftSent { dismissedInferences = [] }
+      if sender.isDraftSent { dismissedInferences = [] }
       screen.draft = $0
     })
-  }
-
-  /// The field's draft was just sent and its message waits to be accepted.
-  /// Anything typed since replaces it, and stays once the message is accepted.
-  private var isDraftSent: Bool {
-    guard let sentDraft, let pending = localChat.pendingUserMessage else { return false }
-    return pending.id == sentDraft.messageID && sentDraft.text == screen.draft
-  }
-
-  /// The draft the field shows: blank for one already sent.
-  private var visibleDraft: String { isDraftSent ? "" : draft }
-
-  /// Remembers a draft just sent while its message waits to be accepted.
-  private func rememberSentDraft(_ text: String) {
-    sentDraft = localChat.pendingUserMessage.map { (text, $0.id) }
   }
 
   private var composerFocus: Binding<Bool> {
@@ -1489,29 +1445,13 @@ struct AppShellView: View {
       && !welcomeSetup.isPresented && !asksBeforeSending
   }
 
-  /// Send and Return queue the draft instead of sending it: a reply is
-  /// running, or queued messages are on their way. Never in the compact panel.
-  private var queuesDraft: Bool {
-    !shell.isSelectionComposer
-      && (localChat.activeRequest != nil || (!localChat.messageQueue.isEmpty && !localChat.messageQueue.isHeld))
-  }
-
-  /// A draft with a screenshot or files stays in the field with them: only text is queued.
-  private var canQueueDraft: Bool {
-    queuesDraft && composerCanType
-      && ComposerSubmission.canQueue(visibleDraft, in: localChat.messageQueue,
-                                     hasAttachments: screen.attachment != nil || files.selection != nil)
-  }
-
-  private var hasSelectedText: Bool { localChat.attachedContexts.contains { $0.kind == .selectedText } }
-
   private var availableCommands: [SlashCommand] {
-    SlashCommand.available(hasSelection: hasSelectedText, hasChat: !localChat.presentationMessages.isEmpty)
+    SlashCommand.available(hasSelection: sender.hasSelectedText, hasChat: !localChat.presentationMessages.isEmpty)
   }
 
   /// Send is available for a draft the selected route can take.
   private var canSendDraft: Bool {
-    !(!canSubmit || asksBeforeSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !(!sender.canSubmit || asksBeforeSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || SlashCommand.isUnfinished(draft) || screen.isBusy || files.isWorking || files.isPicking)
   }
 
@@ -1612,14 +1552,9 @@ struct AppShellView: View {
     Binding(get: { shell.isActivityExpanded(id) }, set: { shell.setActivity(id, expanded: $0) })
   }
 
-  private var canSubmit: Bool {
-    ComposerSubmission.canSubmit(mode: shell.selectedMode, hasLocalModel: localChat.installedModel != nil,
-      isCloudConfigured: cloudSettings.isConfigured, hasAutoCloud: autoCloudConfiguration != nil, isBusy: localChat.isBusy)
-  }
-
   /// Regenerate waits for the route, a running reply and anything queued (F3).
   private var canRegenerate: Bool {
-    canSubmit && localChat.messageQueue.isEmpty && !screen.isBusy && !files.isWorking && !files.isPicking
+    sender.canSubmit && localChat.messageQueue.isEmpty && !screen.isBusy && !files.isWorking && !files.isPicking
   }
 
   /// ⇧⌘C: the newest finished reply, as its Copy button copies it.
@@ -1664,7 +1599,7 @@ struct AppShellView: View {
   private func resend(from questionID: UUID, text: String?, on mode: ChatMode? = nil) {
     guard mode != nil || canRegenerate else { return }
     localChat.resend(fromUserMessage: questionID, text: text, send: { prompt, searches in
-      submitChat(prompt, searchEnabled: searches, on: mode, onAccepted: {})
+      sender.submitChat(prompt, searchEnabled: searches, on: mode, onAccepted: {})
     }, removed: { shell.expandedActivities.subtract($0) })
   }
 
@@ -1742,80 +1677,24 @@ struct AppShellView: View {
     }
   }
 
-  /// After a send from the selection panel. A question whose request started
-  /// moves its chat to the window's own layout before any reply, as ⌘O does:
-  /// into Recents, or kept temporary when "Keep selection chats private" is
-  /// on. A send that started none stays in the panel, and opens its details
-  /// on whatever stopped it, every time, so a repeated send never looks like
-  /// it did nothing. One waiting on a question opens them on its card.
-  private func finishSendFromPanel() {
-    guard shell.isSelectionComposer else { return }
-    if localChat.activeRequest != nil {
-      NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil)
-      return
-    }
-    guard screenUploadConsent == nil else { return }
-    if messages.cloudDisclosure != nil { shell.revealSelectionProblem(); return }
-    var failed = false
-    if case .failed = localChat.state { failed = true }
-    // A question typed with no model ready sends nothing, so the details say what's missing.
-    let isBlocked = !canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.error != nil
-        || messages.issue != nil {
-      shell.revealSelectionProblem()
-    }
-  }
-
-  /// What the composer's chips and Send both resolve, so they agree.
-  private var composerIntentContext: ComposerIntent.Context {
-    intentContext(draft: draft, hasFileSelection: files.selection != nil, hasScreenshot: screen.isEnabled,
-                  dismissed: dismissedInferences)
-  }
-
-  private func intentContext(draft: String, hasFileSelection: Bool, hasScreenshot: Bool,
-                             dismissed: Set<SlashCommand>) -> ComposerIntent.Context {
-    var context = ComposerIntent.Context(
-      draft: draft, hasSelection: hasSelectedText,
-      hasFileSelection: hasFileSelection, hasScreenshot: hasScreenshot,
-      previousTurnUsedMessages: localChat.previousTurnUsedMessages,
-      searchesAutomatically: searchSettings.automaticallySearch, dismissed: dismissed)
-    context.nativeTools = composerChoosesTools
-    return context
-  }
-
-  /// The selected mode's model chooses its own tools (F32), so the composer recognizes nothing.
-  private var composerChoosesTools: Bool {
-    localChat.nativeToolsEnabled && NativeTools.isCapable(mode: shell.selectedMode, localModel: localChat.installedModel,
-      cloudProvider: cloudSettings.preferredProvider, cloudModelID: cloudSettings.preferredModelID)
-  }
-
-  /// Where a send goes, from what's selected and connected now.
-  private var sendPlanner: SendPlanner { sendPlanner(on: nil) }
-
-  private func sendPlanner(on mode: ChatMode?) -> SendPlanner {
-    SendPlanner(mode: mode ?? shell.selectedMode, localModel: localChat.installedModel, provider: cloudSettings.preferredProvider,
-                modelID: cloudSettings.preferredModelID, isOffline: connectivity.isOffline,
-                nativeToolsEnabled: localChat.nativeToolsEnabled, isCloudConfigured: { cloudSettings.isConfigured },
-                autoCloud: { cloudSettings.autoCloudConfiguration() },
-                freeModelsOutNotice: { cloudSettings.freeModelsOutNotice() }, modelName: { cloudSettings.modelName($0) })
-  }
-
-  private var composerIntent: ComposerIntent { composerIntent(recognizesCommands: true) }
-
-  /// `recognizesCommands` is false for the request a typed `/screen` or `/snapshot`
-  /// sends after its capture: captures run only their typed commands.
-  private func composerIntent(recognizesCommands: Bool) -> ComposerIntent {
-    ComposerIntent.resolve(composerIntentContext.recognizingCommands(recognizesCommands))
-  }
-
   /// The chips for the draft the field shows; none while it shows blank for a sent message.
   private var recognizedCommands: [SlashCommand] {
-    isDraftSent ? [] : composerIntent.inferred
+    sender.isDraftSent ? [] : sender.composerIntent.inferred
   }
 
   private func dismissRecognizedCommand(_ command: SlashCommand) {
     dismissedInferences.insert(command)
     shell.isComposerFocused = true
+  }
+
+  /// Every send is decided and started here. Built each time it's used, it holds the window's objects
+  /// and bindings to its state, so a send that goes on later reads them as they are then.
+  private var sender: ComposerSender {
+    ComposerSender(localChat: localChat, screen: screen, files: files, messages: messages, cloudSettings: cloudSettings,
+                   screenSettings: screenSettings, searchSettings: searchSettings, connectivity: connectivity,
+                   shell: $shell, sentDraft: $sentDraft, lastAttempt: $lastAttempt, dismissedInferences: $dismissedInferences,
+                   screenUploadConsent: $screenUploadConsent, composerCanType: { composerCanType },
+                   submitAgain: { submitDraft(recognizesCommands: $0) })
   }
 
   private func submitDraft(recognizesCommands: Bool = true) {
@@ -1826,175 +1705,7 @@ struct AppShellView: View {
       advanceTour()
       return
     }
-    if queuesDraft {
-      guard canQueueDraft, localChat.queueMessage(visibleDraft, dismissed: dismissedInferences) else { return }
-      draft = ""
-      return
-    }
-    guard !localChat.isBusy, !screen.isBusy, !files.isWorking, !files.isPicking else {
-      // A model being installed holds the panel's question; its details show the progress.
-      if localChat.modelOperation?.blocksChat == true { shell.revealSelectionProblem() }
-      return
-    }
-    // A typed /screen captures first; the send that follows the capture
-    // finishes it, so an earlier problem doesn't reopen the details meanwhile.
-    var finishesSend = true
-    defer { if finishesSend { finishSendFromPanel() } }
-    let originalDraft = draft
-    lastAttempt = currentAttempt
-    let submission = ComposerSubmission.plan(composerIntent(recognizesCommands: recognizesCommands), hasFileSelection: files.selection != nil,
-                                             hasScreenshot: screen.isEnabled, canSubmit: canSubmit)
-    messages.withdraw([ComposerSubmission.needsPromptMessage, ComposerSubmission.nothingToFindMessage,
-                       ComposerSubmission.attachWhileBusyMessage])
-    switch submission {
-    case .none:
-      return
-    case .fileConflict:
-      files.error = ComposerSubmission.fileConflictMessage
-    case .files(let prompt):
-      localChat.submitFiles(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
-        cloudModelID: cloudSettings.preferredModelID) {
-          acceptDraft(originalDraft)
-        }
-    case .messagesConflict:
-      messages.report(ComposerSubmission.messagesConflictMessage)
-    case .nothingToFind:
-      messages.report(ComposerSubmission.nothingToFindMessage)
-    case .needsPrompt:
-      messages.report(ComposerSubmission.needsPromptMessage)
-    case .mapsConflict:
-      messages.report(ComposerSubmission.mapsConflictMessage)
-    case .messages(let prompt):
-      submitMessages(prompt)
-    case .captureScreen:
-      finishesSend = false
-      Task {
-        let automaticPrompt = await screen.capture(submittedCommand: true)
-        shell.isComposerFocused = true
-        if automaticPrompt != nil { submitDraft(recognizesCommands: false) }
-      }
-    case .screenAttachment:
-      if let attachment = screen.attachment { submitScreenAttachment(attachment, recognizesCommands: recognizesCommands) }
-    case .chat(let prompt, let searchEnabled):
-      submitChat(prompt, searchEnabled: searchEnabled) {
-        acceptDraft(originalDraft)
-      }
-      rememberSentDraft(originalDraft)
-    case .compact:
-      draft = ""
-      if let route = sendPlanner.compactRoute() { Task { await localChat.compactNow(route: route) } }
-    }
-  }
-
-  /// Sends a chat message on the selected route. The resolved draft already
-  /// decided search, including a dismissed search chip. `mode` sends this one message there instead.
-  private func submitChat(_ prompt: String, searchEnabled: Bool, on mode: ChatMode? = nil, onAccepted accepted: @escaping @MainActor () -> Void) {
-    let plan = sendPlanner(on: mode).chat()
-    if let notice = plan.notice { localChat.nextReplyNotice = notice }
-    switch plan.send {
-    case .native(let route):
-      let typed = ComposerCommands((searchEnabled ? "/search " : "") + prompt)
-      localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: typed), onAccepted: accepted)
-    case .local:
-      localChat.submit(prompt, searchEnabled: searchEnabled, onAccepted: accepted)
-    case .cloud(let provider, let modelID):
-      localChat.submitCloud(prompt, provider: provider, modelID: modelID, searchEnabled: searchEnabled,
-                            onAccepted: accepted)
-    case .auto(let cloud):
-      localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, onAccepted: accepted)
-    }
-  }
-
-  /// Sends a queued message as Send would have sent it as a draft, on the
-  /// route selected now: its commands resolve now, and it never takes a
-  /// screenshot or files, which belong to the field's draft. Anything that
-  /// starts no request leaves it to the queue, which puts it back in front
-  /// and waits.
-  private func sendQueuedMessage(_ message: QueuedMessage, onAccepted: @escaping @MainActor () -> Void) {
-    guard !welcomeSetup.isPresented, !screen.isBusy, !files.isPicking else { return }
-    let intent = ComposerIntent.resolve(intentContext(draft: message.text, hasFileSelection: false, hasScreenshot: false,
-                                                      dismissed: message.dismissed))
-    switch ComposerSubmission.plan(intent, hasFileSelection: false, hasScreenshot: false, canSubmit: canSubmit) {
-    case .none, .captureScreen, .screenAttachment, .fileConflict, .files, .nothingToFind, .needsPrompt, .mapsConflict, .compact:
-      return
-    case .messagesConflict:
-      messages.report(ComposerSubmission.messagesConflictMessage)
-    case .messages(let prompt):
-      // The one-time cloud disclosure is answered from the field, never for a message sent unseen.
-      if !sendMessages(prompt, onAccepted: onAccepted) {
-        messages.report(ComposerSubmission.queuedMessagesDisclosureMessage)
-      }
-    case .chat(let prompt, let searchEnabled):
-      submitChat(prompt, searchEnabled: searchEnabled, onAccepted: onAccepted)
-    }
-  }
-
-  /// A draft's message reached the chat. A question about a selection leaves a draft set aside for it.
-  private func acceptDraft(_ sent: String) {
-    draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: sent)
-    if !localChat.isSelectionChat { screen.forgetHeldDraft() }
-  }
-
-  private func submitMessages(_ prompt: String) {
-    defer { finishSendFromPanel() }
-    let originalDraft = draft
-    if !sendMessages(prompt, onAccepted: { acceptDraft(originalDraft) }) {
-      messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt)
-    }
-  }
-
-  /// Sends a Messages request on the selected route. False, with nothing sent, while the one-time
-  /// notice about the cloud provider is still to be answered.
-  private func sendMessages(_ prompt: String, onAccepted: @escaping @MainActor () -> Void) -> Bool {
-    let route = sendPlanner.messagesRoute()
-    guard !ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: route,
-                                                      hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) else { return false }
-    if let route {
-      // The permission card asks before any chat is read, so the one-time notice isn't needed.
-      localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt)),
-                             onAccepted: onAccepted)
-    } else {
-      localChat.submitMessages(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
-                               cloudModelID: cloudSettings.preferredModelID, onAccepted: onAccepted)
-    }
-    return true
-  }
-
-  private func submitScreenAttachment(_ attachment: ScreenAttachment, recognizesCommands: Bool) {
-    let originalDraft = draft
-    let intent = composerIntent(recognizesCommands: recognizesCommands)
-    guard intent.hasPrompt else { return }
-    let prompt = intent.submissionPrompt
-    let searchEnabled = localChat.shouldSearch(prompt, explicitlyEnabled: intent.search)
-    let plan = sendPlanner.screen(SendPlanner.Screenshot(
-      prompt: prompt, searchEnabled: searchEnabled,
-      ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
-      contextMessages: localChat.autoRoutingContextMessages, summary: localChat.appliedSummary.map(ChatCompactor.rendered),
-      allowsCloudScreenshots: screenSettings.allowCloudScreenshots,
-      hasExplainedCloudPermission: screenSettings.hasExplainedCloudPermission,
-      autoMayUse: localChat.autoMayUse, filesStay: localChat.localFilesStay))
-    guard case .send(let decision, let mode, let notice) = plan else {
-      if case .refused(let reason) = plan { screen.error = reason }
-      return
-    }
-    screen.updateDecision(decision)
-    screen.error = nil
-    switch decision {
-    case .needsCloudPermission:
-      reviewScreenPermission(recognizesCommands: recognizesCommands)
-    case .blocked(let reason):
-      screen.error = reason
-    case .text, .vision:
-      if let notice { localChat.nextReplyNotice = notice }
-      localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
-        searchEnabled: searchEnabled,
-        cloudUploadAllowed: { screenSettings.sendsPicturesToCloud }) {
-          acceptDraft(originalDraft)
-          if screen.attachment?.id == attachment.id { screen.removeAttachment() }
-          shell.isComposerFocused = true
-        }
-      rememberSentDraft(originalDraft)
-    }
+    sender.submitDraft(recognizesCommands: recognizesCommands)
   }
 
   /// A screenshot stays here in Local, or may go to a provider.
@@ -2006,29 +1717,6 @@ struct AppShellView: View {
   private var asksAboutUploads: Bool {
     guard !screenshotsMayGo, let decision = screen.attachment?.routingDecision else { return false }
     return decision == .needsCloudPermission || decision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage)
-  }
-
-  private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or let cloud models see pictures in Settings → Privacy."
-
-  private func reviewScreenPermission(recognizesCommands: Bool = true) {
-    guard shell.selectedMode != .local, let attachment = screen.attachment else { return }
-    shell.isSelectionDetailsPresented = false
-    screenUploadConsent = ScreenUploadConsent(attachment: attachment, provider: cloudSettings.preferredProvider,
-                                              recognizesCommands: recognizesCommands)
-  }
-
-  private func answerScreenPermission(_ consent: ScreenUploadConsent, allow: Bool) {
-    screenUploadConsent = nil
-    // A replaced draft or destination must not inherit an unseen image's approval.
-    guard screen.attachment?.id == consent.attachment.id,
-          cloudSettings.preferredProvider == consent.provider, shell.selectedMode != .local else { return }
-    screenSettings.answerCloudPermission(allow: allow)
-    if allow {
-      // Recheck the current route and permission before sending pixels.
-      submitDraft(recognizesCommands: consent.recognizesCommands)
-    } else {
-      screen.error = Self.screenshotKeptMessage
-    }
   }
 
 

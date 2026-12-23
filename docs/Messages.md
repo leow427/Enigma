@@ -440,7 +440,7 @@ commands. `LocalChatViewModel.previousTurnUsedMessages` is the in-memory
 follow-up note, set when a Messages request is accepted and cleared by any other
 accepted request, a new chat, or switching chats.
 `ComposerSubmission.plan` (`Enigma/App/ComposerSubmission.swift`) turns a
-resolved draft into a Messages request and rejects conflicting typed commands. `AppShellView` asks for cloud
+resolved draft into a Messages request and rejects conflicting typed commands. `ComposerSender` asks for cloud
 consent, then `LocalChatViewModel.submitMessages`
 (`Enigma/LocalInference/LocalChatViewModel.swift`) checks Full Disk Access and
 the selected route before starting:

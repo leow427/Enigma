@@ -233,7 +233,7 @@ The capture flow runs from the composer to the request:
    part, and one longer than the overlap, such as a path, is split between two. `ScreenOCRResult` orders rows top to bottom, left to right, and puts
    ` | ` between items side by side on a row, such as two windows; it's usable at 40+ non-whitespace
    characters and confidence 0.55 or higher.
-6. `AppShellView.submitScreenAttachment` (`Enigma/App/AppShellView.swift`) asks
+6. `ComposerSender.submitScreenAttachment` (`Enigma/App/ComposerSender.swift`) asks
    `SendPlanner.screen` (`Enigma/App/SendPlanner.swift`), which asks `AutoRouter`
    for Auto's route, then `ScreenRoutingPolicy.decide`
    (`Enigma/Screen/ScreenRoutingPolicy.swift`) returns `.text`, `.vision`,
