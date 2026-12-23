@@ -249,7 +249,9 @@ private struct NativeSmokeVision: LocalVisionServing {
   let log: NativeSmokeLog
   let runtime = LlamaServerVisionEngine()
   func unload() async { await runtime.unload() }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    log.wrap(runtime.stream(messages: messages, image: image, model: model), label: "Selected model")
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
+              onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
+    log.wrap(runtime.stream(messages: messages, image: image, model: model, maximumTokens: maximumTokens, temperature: temperature,
+                            onCutOff: onCutOff), label: "Selected model")
   }
 }

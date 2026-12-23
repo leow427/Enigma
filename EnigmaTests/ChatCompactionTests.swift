@@ -323,6 +323,26 @@ final class ChatCompactionSendTests: XCTestCase {
     return session
   }
 
+  /// Room is kept for the reply each request may get: a summary's own limit, or the turn's.
+  func testASummaryAndATurnArePreparedWithTheirOwnReplyLimits() async throws {
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    for asks in [false, true] {
+      try store.save([longSession()])
+      let engine = SummaryEngine()
+      let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+      chat.selectSession(id: store.load()[0].id)
+      await chat.refreshInstalledModel()
+      if asks { await chat.compactNow(route: engine.model.screenModel.route) } else { chat.submit("Now?") }
+      try await waitUntil { !chat.isBusy }
+      let summaries = engine.prepared.filter { $0.prompt.hasPrefix(ChatCompactor.instruction) }
+      let turns = engine.prepared.filter { ["Now?", "."].contains($0.prompt) && $0.messages.count > 1 }
+      XCTAssertFalse(summaries.isEmpty)
+      XCTAssertFalse(turns.isEmpty)
+      XCTAssertEqual(Set(summaries.map(\.maximumTokenCount)), [ChatCompactor.summaryOutputTokens])
+      XCTAssertEqual(Set(turns.map(\.maximumTokenCount)), [ModelContextPolicy.localOutputTokens])
+    }
+  }
+
   func testLocalSendCompactsInsteadOfDropping() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([longSession()])
@@ -606,6 +626,9 @@ private final class SummaryEngine: ScriptedLocalEngine, @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [LocalModelRequest] = []
   var requests: [LocalModelRequest] { lock.withLock { recorded } }
+  private var preparations: [LocalModelRequest] = []
+  /// What the chat asked to have prepared, with the reply limit each kept room for.
+  var prepared: [LocalModelRequest] { lock.withLock { preparations } }
 
   func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
@@ -614,6 +637,12 @@ private final class SummaryEngine: ScriptedLocalEngine, @unchecked Sendable {
   func download(_ model: LocalModelDescriptor,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     throw LocalInferenceError.noModelInstalled
+  }
+  func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation {
+    lock.withLock { preparations.append(request) }
+    return try ChatContextPreparer.prepare(request.messages,
+      budget: ContextBudget(contextWindow: 4_096, outputTokens: request.maximumTokenCount, overheadTokens: 256),
+      countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count + 32 } })
   }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { recorded.append(request) }

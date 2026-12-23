@@ -2012,7 +2012,7 @@ final class LocalChatViewModel: ObservableObject {
               } else {
                 guard requestImage == nil else { throw ScreenRequestError.textOnlyModel }
               }
-              prepare = { try await owner.visionEngine.prepare(messages: $0, image: $1, model: installedModel) }
+              prepare = { try await owner.visionEngine.prepare(messages: $0, image: $1, model: installedModel, maximumTokens: nil) }
             } else {
               localModel = nil
               guard CloudProviderID(rawValue: target.provider) != nil else { throw CloudProviderError.invalidResponse }
@@ -2030,12 +2030,13 @@ final class LocalChatViewModel: ObservableObject {
               prepare: { try await prepare($0, requestImage) },
               prepareSummary: {
                 guard let localModel else { return try await prepare($0, nil) }
-                return try await owner.visionEngine.prepare(messages: $0, model: localModel, maximumTokens: ChatCompactor.summaryOutputTokens)
+                return try await owner.visionEngine.prepare(messages: $0, image: nil, model: localModel,
+                                                            maximumTokens: ChatCompactor.summaryOutputTokens)
               },
               summary: {
                 if let localModel {
-                  return owner.visionEngine.stream(messages: $0.messages, model: localModel,
-                                                   maximumTokens: ChatCompactor.summaryOutputTokens, temperature: 0.2)
+                  return owner.visionEngine.stream(messages: $0.messages, image: nil, model: localModel,
+                                                   maximumTokens: ChatCompactor.summaryOutputTokens, temperature: 0.2, onCutOff: {})
                 }
                 return try await owner.screenOutput($0, image: nil, target: target, localModel: localModel, activeID: active.id,
                                                     cloudUploadAllowed: cloudUploadAllowed, temperature: 0.2)
@@ -2172,8 +2173,8 @@ final class LocalChatViewModel: ObservableObject {
     try Task.checkCancellation()
     guard activeRequest?.id == activeID else { throw CancellationError() }
     if let localModel {
-      return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, temperature: temperature,
-                                 onCutOff: onCutOff)
+      return visionEngine.stream(messages: prepared.messages, image: image, model: localModel, maximumTokens: nil,
+                                 temperature: temperature, onCutOff: onCutOff)
     }
     guard let providerID = CloudProviderID(rawValue: target.provider) else { throw CloudProviderError.invalidResponse }
     let request = ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: prepared.messages,
@@ -2987,8 +2988,9 @@ final class LocalChatViewModel: ObservableObject {
       guard let model = await engine.installedModel(), !needsSameModel || model.id == route.modelID else {
         throw LocalInferenceError.noModelInstalled
       }
-      let prepared = try await visionEngine.prepare(messages: messages, image: nil, model: model)
-      return visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
+      let prepared = try await visionEngine.prepare(messages: messages, image: nil, model: model, maximumTokens: nil)
+      return visionEngine.stream(messages: prepared.messages, image: nil, model: model, maximumTokens: nil,
+                                 temperature: 0, onCutOff: {})
     }
     guard let providerID = CloudProviderID(rawValue: route.providerID) else { throw CloudProviderError.invalidResponse }
     let prepared = try CloudContext.prepare(ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: messages, route: route))
@@ -3306,9 +3308,11 @@ final class LocalChatViewModel: ObservableObject {
     } else if let model = localModel {
       let limit = ChatCompactor.summaryOutputTokens
       return CompactionSteps(
-        prepare: { try await visionEngine.prepare(messages: $0, image: nil, model: model) },
-        prepareSummary: { try await visionEngine.prepare(messages: $0, model: model, maximumTokens: limit) },
-        summary: { visionEngine.stream(messages: $0.messages, model: model, maximumTokens: limit, temperature: 0.2) })
+        prepare: { try await visionEngine.prepare(messages: $0, image: nil, model: model, maximumTokens: nil) },
+        prepareSummary: { try await visionEngine.prepare(messages: $0, image: nil, model: model, maximumTokens: limit) },
+        summary: {
+          visionEngine.stream(messages: $0.messages, image: nil, model: model, maximumTokens: limit, temperature: 0.2, onCutOff: {})
+        })
     }
     guard let providerID = CloudProviderID(rawValue: route.providerID) else { throw CloudProviderError.invalidResponse }
     let provider = cloudProviders.provider(for: providerID)
@@ -3550,7 +3554,7 @@ final class LocalChatViewModel: ObservableObject {
           // The model runs on the local server the chat's turns use. A streamed step, stopped by a
           // send or once read, keeps that server loaded rather than restarting it.
           let events = fileInference.streamTools(messages: [AgentInferenceMessage(role: "user", content: prompt.content)],
-                                                 tools: [], model: localModel, requiredTool: nil)
+                                                 tools: [], model: localModel, requiredTool: nil, temperature: 0)
           text = try await Self.titleText(events.compactMap { event -> String? in
             if case .text(let fragment) = event { fragment } else { nil }
           })
@@ -3826,7 +3830,8 @@ private struct LocalModelSearchAssistant: SearchModelAssistant {
   func complete(_ prompt: String, maximumTokens: Int) async throws -> String {
     let message = ChatMessage(role: .user, content: prompt)
     var reply = ""
-    for try await fragment in server.stream(messages: [message], model: model, maximumTokens: maximumTokens, temperature: 0) {
+    for try await fragment in server.stream(messages: [message], image: nil, model: model, maximumTokens: maximumTokens,
+                                            temperature: 0, onCutOff: {}) {
       reply += fragment
     }
     try Task.checkCancellation()

@@ -603,7 +603,7 @@ private actor ScriptedToolInference: LocalToolInference {
 
   /// Streams each scripted step's text in two deltas, recording the required tool.
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                               requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+                               requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
@@ -1420,7 +1420,7 @@ private actor StreamingStepsInference: LocalToolInference {
   }
 
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                               requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+                               requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         let (step, first) = await self.next(requiredTool)
@@ -1715,7 +1715,7 @@ private actor SearchingInference: LocalToolInference {
   }
 
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                               requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+                               requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     AsyncThrowingStream { continuation in
       Task {
         await self.recordRequired(requiredTool)

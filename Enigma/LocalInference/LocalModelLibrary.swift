@@ -24,13 +24,6 @@ actor LocalModelLibrary: LocalModelEngine {
 
   func deleteModel(id: String) async throws { try installationStore.deleteModel(id: id) }
 
-  nonisolated func download(
-    _ model: LocalModelDescriptor,
-    progress: @escaping @Sendable (ModelDownloadProgress) async -> Void
-  ) async throws -> LocalModel {
-    try await download(model, beforeCommit: {}, progress: progress)
-  }
-
   /// Downloads don't wait for the actor: the library stays readable while the package arrives.
   nonisolated func download(
     _ model: LocalModelDescriptor,
