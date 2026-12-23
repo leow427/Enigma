@@ -232,7 +232,7 @@ it. Choose **Always Allow**.
 
 ## Releasing
 
-1. Write `docs/release-notes/<version>.md` in Markdown and commit it on `main`.
+1. Write `docs/release-notes/<version>.md` in Markdown and merge it into `main`.
    The app bundles every file there for its What's new? sheet, which shows
    them with the chat's Markdown renderer, so keep to headings, paragraphs
    and lists. The first line must be `# Enigma <version>`; the script checks.
@@ -249,7 +249,8 @@ if it is on `main`. Its DerivedData and copies of the archives stay in
 1. **Preflight.** The version is `X.Y.Z` and newer than the current
    `MARKETING_VERSION`, the release notes exist and start with
    `# Enigma <version>`, the tag `v<version>` doesn't
-   exist locally or on `origin`, `gh` is signed in, and Sparkle's tools resolve.
+   exist locally or on `origin`, no `release/<version>` branch is left on
+   `origin` from an earlier try, `gh` is signed in, and Sparkle's tools resolve.
    It also checks the branch is `main`, the tree is clean, and `HEAD` equals
    `origin/main` after a fetch. The keychain must hold exactly one valid
    Developer ID Application certificate for the project's `DEVELOPMENT_TEAM`,
@@ -258,10 +259,13 @@ if it is on `main`. Its DerivedData and copies of the archives stay in
    more than 60 days ago.
 
    It also looks up the commit's CI run. A failed one stops the release. If
-   there is none (commits that only change documentation don't get one), it
-   starts one. The build goes on meanwhile, and the run must have passed before
-   step 7. `--skip-ci-check` publishes without it, with a warning; it is only
-   for a GitHub outage. A dry run only warns.
+   there is none, it starts one. The build goes on meanwhile, and the run must
+   have passed before step 7. A dry run only warns.
+
+   `--skip-ci-check` waits for no CI run, here or in step 7, and says so. It is
+   only for a GitHub outage. While `main` is protected, GitHub still refuses the
+   last step until the checks have passed, so the release is on GitHub but
+   installed copies aren't offered it yet.
 2. **Bump.** `MARKETING_VERSION` becomes `<version>` and
    `CURRENT_PROJECT_VERSION` goes up by one, in both app configurations.
 3. **Build and verify.** It runs `xcodebuild archive` (Release,
@@ -312,27 +316,39 @@ if it is on `main`. Its DerivedData and copies of the archives stay in
    script then checks the new item's `sparkle:version`,
    `sparkle:shortVersionString`, enclosure URL and `sparkle:edSignature`.
 7. **Publish**, once CI has passed, in an order that never leaves the live
-   feed pointing at a missing file:
+   feed pointing at a missing file. `main` takes changes only through a pull
+   request, so the release commit goes through one too:
    1. commit `Release <version>` and tag `v<version>` in the worktree;
-   2. push the tag;
-   3. `gh release create --prerelease` with the zip, the DMG and the release
+   2. push the commit to `release/<version>`, open a draft pull request, and
+      wait for its checks. It stays a draft, which nobody can merge, until the
+      files are online;
+   3. push the tag;
+   4. `gh release create --prerelease` with the zip, the DMG and the release
       notes;
-   4. download the published zip and check that it is byte for byte the one
+   5. download the published zip and check that it is byte for byte the one
       that was signed;
-   5. push `main`, and check that `origin/main` is the release commit. From
-      this point on, the raw feed serves the new item.
+   6. mark the pull request ready, merge it with a merge commit, and check that
+      `main` has the new feed. From this point on, the raw feed serves the new
+      item.
 
 Every release is published as a GitHub pre-release while Enigma is in early
 development, so the repository has no "Latest" release. Updates don't depend
 on one: the feed is read from `main` and each enclosure URL names its tag. To
 publish full releases later, drop `--prerelease` from `release.sh`.
 
-Just before publishing, the script checks again that `origin/main` hasn't moved.
-A failure before that leaves the repository as it was. If a later step fails,
-the live feed is unchanged, and the script prints the commands that finish or
-undo the release; the tag keeps the release commit. If `main` moved after the
-GitHub release was made, Git refuses the push: delete the GitHub release and
-the tag, pull, and release again.
+The script checks that `origin/main` hasn't moved before it opens the pull
+request, and again once the checks have passed, so don't merge anything else
+during a release. A failure while building leaves the repository as it was. If a
+later step fails, the script prints the commands that finish or undo the
+release; the tag keeps the release commit. The finishing commands compare the
+published zip with the signed one too.
+
+If the checks failed because of a flaky test and nothing was merged into `main`
+meanwhile, re-run them and finish with those commands: the build and its
+notarization needn't be repeated. If the script can't confirm the merge, look at
+the pull request on GitHub before anything else. If it was merged, the release is
+live, and deleting its files would break the update for installed copies. If it
+wasn't, merge it there once its checks pass.
 
 The previous release used for the signature check is the newest one that isn't
 a draft. Pre-releases count, since every release is one.

@@ -7,8 +7,9 @@
 #                                           in a temporary worktree; publish nothing
 #   --accept-new-identity                   allow this one release to change the
 #                                           signing identity (see docs/Updates.md)
-#   --skip-ci-check                         publish without a passing CI run, for a
-#                                           GitHub outage only
+#   --skip-ci-check                         publish without waiting for CI, for a
+#                                           GitHub outage only. A protected main still
+#                                           refuses the last step until CI has passed
 #
 # For the manual end-to-end check, a dry run can build against a test feed:
 # ENIGMA_RELEASE_TEST_FEED_URL=<url> scripts/release.sh --dry-run <version>.
@@ -20,8 +21,9 @@
 # Steps: preflight, find or start the commit's CI run, bump the version, archive, sign with Developer ID and verify
 # the signature, notarize and staple, zip and DMG, sign the zip and add it to appcast.xml
 # with Sparkle's generate_appcast, wait for CI, then publish in an order that never
-# leaves the feed pointing at a missing file: commit and tag, push the tag, create
-# the GitHub release, check its download, push main.
+# leaves the feed pointing at a missing file: commit and tag, open a draft pull request
+# and wait for its checks, push the tag, create the GitHub release, check its download,
+# merge the pull request.
 
 set -eu
 
@@ -119,6 +121,9 @@ if git -C "$repository_root" rev-parse -q --verify "refs/tags/$tag" >/dev/null; 
 fi
 if git -C "$repository_root" ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
   fail "tag $tag already exists on origin"
+fi
+if git -C "$repository_root" ls-remote --exit-code --heads origin "refs/heads/release/$version" >/dev/null 2>&1; then
+  fail "the branch release/$version is left from an earlier try; delete it, which also closes its pull request, with: git push origin --delete release/$version"
 fi
 
 branch=$(git -C "$repository_root" rev-parse --abbrev-ref HEAD)
@@ -439,7 +444,7 @@ if [ -n "$ci_run" ]; then
   say "CI passed"
 fi
 publish_release "$source" "$repository_root" "$release_base" "$version" "$archive_copy" "$dmg_copy" \
-  "$repository_url" "$project"
+  "$repository_url" "$project" "$skip_ci_check"
 keep_app=false
 rm -rf "$work_directory/pending/$version"
 exit 0
