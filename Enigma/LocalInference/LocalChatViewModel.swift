@@ -905,7 +905,7 @@ final class LocalChatViewModel: ObservableObject {
   /// File Mode has its own explicit route. Auto stays local; a write request never causes upload.
   func submitFiles(_ prompt: String, mode: ChatMode, cloudProvider: CloudProviderID,
                    cloudModelID: String, onAccepted: @escaping @MainActor () -> Void = {}) {
-    guard !isBusy, !files.isWorking, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+    guard !isBusy, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           files.selection != nil else { return }
     let local = mode != .cloud
     if local && installedModel == nil {
@@ -972,13 +972,9 @@ final class LocalChatViewModel: ObservableObject {
           let request = ChatRequest(sessionID: sessionID, messages: history.map(ConversationContextPrompt.expand), route: route)
           // As the client prepares it.
           self?.show(try CloudContext.prepare(request, fileMode: fileTools.workspace.selection))
-          for try await event in NewestModelProvider.streamFiles(fileCodex, request, fileTools: fileTools) {
-            try Task.checkCancellation()
-            if case .activity(let update) = event { self?.receiveActivity(update, requestID: active.id) }
-            if case .token(let text) = event {
-              self?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
-            }
-          }
+          try await Self.readReply(NewestModelProvider.streamFiles(fileCodex, request, fileTools: fileTools),
+            onActivity: { self?.receiveActivity($0, requestID: active.id) },
+            onText: { self?.appendFileText($0, messageID: responseID, sessionID: sessionID, requestID: active.id) })
         }
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
@@ -996,8 +992,7 @@ final class LocalChatViewModel: ObservableObject {
   /// Mac; only an explicitly selected cloud model receives what the tools return.
   func submitMessages(_ prompt: String, mode: ChatMode, cloudProvider: CloudProviderID,
                       cloudModelID: String, onAccepted: @escaping @MainActor () -> Void = {}) {
-    guard !isBusy, !files.isWorking,
-          !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    guard !isBusy, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     appleMessages.issue = nil
     do { try messagesAccess() } catch {
       appleMessages.report(error)
@@ -1088,28 +1083,41 @@ final class LocalChatViewModel: ObservableObject {
             summary: { plain.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
           owner.show(compaction.prepared)
           let request = ChatRequest(sessionID: sessionID, messages: compaction.messages, route: route)
-          for try await event in provider.stream(request, toolbox: toolbox) {
-            try Task.checkCancellation()
-            switch event {
-            case .activity(let update): self?.receiveActivity(update, requestID: active.id)
-            case .token(let text): self?.appendFileText(text, messageID: responseID, sessionID: sessionID, requestID: active.id)
-            case .completed: break
-            }
-          }
+          try await Self.readReply(provider.stream(request, toolbox: toolbox),
+            onActivity: { self?.receiveActivity($0, requestID: active.id) },
+            onText: { self?.appendFileText($0, messageID: responseID, sessionID: sessionID, requestID: active.id) })
         }
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
-      // A request that ends while an approval is open never sends. One that was stopped declined
-      // it then, and a card open now belongs to the next.
-      if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
-      // A permission macOS withheld mid-request gets the card with its settings button, which
-      // says everything the status line would; the reply still reads Request failed.
-      let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
-      if let settingsError, self?.activeRequest?.id == active.id { self?.appleMessages.report(settingsError) }
-      await self?.finishGeneration(id: active.id, error: failure, showsProblem: settingsError == nil)
+      await self?.finishMessagesTurn(id: active.id, error: failure)
     }
     messagesFollowUpSessionID = sessionID
     onAccepted()
+  }
+
+  /// Ends a request whose tools could send a message or need macOS's permission.
+  private func finishMessagesTurn(id: UUID, error: (any Error)?) async {
+    // One that ends while a send approval is open never sends. One that was stopped declined it
+    // then, and a card open now belongs to the next.
+    if activeRequest?.id == id { appleMessages.decline() }
+    // A permission macOS withheld mid-request gets the card with its settings button, which
+    // says everything the status line would; the reply still reads Request failed.
+    let settingsError = (error as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
+    if let settingsError, activeRequest?.id == id { appleMessages.report(settingsError) }
+    await finishGeneration(id: id, error: error, showsProblem: settingsError == nil)
+  }
+
+  /// Hands over a cloud reply as it comes. Static, so waiting for it doesn't keep the chat alive.
+  private static func readReply(_ stream: AsyncThrowingStream<ChatEvent, Error>,
+                                onActivity: (AssistantActivityEvent) -> Void, onText: (String) throws -> Void) async throws {
+    for try await event in stream {
+      try Task.checkCancellation()
+      switch event {
+      case .activity(let update): onActivity(update)
+      case .token(let text): try onText(text)
+      case .completed: break
+      }
+    }
   }
 
   // MARK: Native tool calling (F32)
@@ -1142,7 +1150,7 @@ final class LocalChatViewModel: ObservableObject {
       draftDuringWarmUp = (draft, mode, hasScreenshot)
       return false
     }
-    guard mode != .cloud, !hasScreenshot, !isBusy, !files.isWorking, files.selection == nil,
+    guard mode != .cloud, !hasScreenshot, !isBusy, files.selection == nil,
           !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !Self.endsInPartialCommand(draft),
           let model = installedModel, model.id != unwarmableModelID else { return false }
     let typed = ComposerCommands(draft)
@@ -1210,7 +1218,7 @@ final class LocalChatViewModel: ObservableObject {
   func submitNative(_ prompt: String, route: Route, plan: NativeToolPlan,
                     onAccepted: @escaping @MainActor () -> Void = {}) {
     let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !isBusy, !files.isWorking, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    guard !isBusy, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     appleMessages.issue = nil
     screenRouteDecision = nil
     if plan.messagesRequested {
@@ -1452,12 +1460,7 @@ final class LocalChatViewModel: ObservableObject {
         }
         try Task.checkCancellation()
       } catch { failure = ReplyEndingError.reported(error) }
-      // A request that ends while a send approval is open never sends. One that was stopped
-      // declined it then, and a card open now belongs to the next.
-      if self?.activeRequest?.id == active.id { self?.appleMessages.decline() }
-      let settingsError = (failure as? MessagesError).flatMap { $0.privacyPane == nil ? nil : $0 }
-      if let settingsError, self?.activeRequest?.id == active.id { self?.appleMessages.report(settingsError) }
-      await self?.finishGeneration(id: active.id, error: failure, showsProblem: settingsError == nil)
+      await self?.finishMessagesTurn(id: active.id, error: failure)
     }
   }
 
@@ -2272,48 +2275,68 @@ final class LocalChatViewModel: ObservableObject {
       return
     }
     let userMessage = contextualMessage(trimmedPrompt)
+    let history = requestMessages(for: route) + [userMessage]
+    let prepare = { (messages: [ChatMessage]) in
+      try CloudContext.prepare(ChatRequest(sessionID: UUID(), messages: messages, route: route))
+    }
     let prepared: PreparedConversation
     contextNotice = nil
-    do {
-      prepared = try CloudContext.prepare(ChatRequest(
-        sessionID: selectedSessionID ?? UUID(), messages: requestMessages(for: route) + [userMessage], route: route
-      ))
-    } catch {
+    do { prepared = try prepare(history) } catch {
       fail(error)
       return
     }
-    // Searching, a saved summary and a chat compaction could fit need the asynchronous preparation (F35).
-    let history = requestMessages(for: route) + [userMessage]
-    if searchEnabled || selectedSession?.summary != nil
-      || (!ChatCompactor.keepsEveryTurn(prepared, of: history) && ChatCompactor.canCompact(history, existing: nil)) {
-      submitCloudPreparing(userMessage, route: route, searches: searchEnabled, onAccepted: onAccepted)
-      return
-    }
-    let sessionID = ensureSelectedSession()
+    // Searching, a saved summary and a chat compaction could fit need the asynchronous preparation
+    // (F35), and the question joins the chat only after it. Any other joins at once.
+    let preparesFirst = searchEnabled || selectedSession?.summary != nil
+      || (!ChatCompactor.keepsEveryTurn(prepared, of: history) && ChatCompactor.canCompact(history, existing: nil))
+    let compactedSession = selectedSessionID
     let responseID = UUID()
-    let active = beginGeneration(route: route, modelDisplayName: trimmedModelID, userMessage: userMessage)
-    append(userMessage, to: sessionID)
-    append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
-    show(prepared)
-    state = .preparing
     let provider = cloudProviders.provider(for: providerID)
-    let request = ChatRequest(sessionID: sessionID, messages: prepared.messages, route: route)
-    generationTask = Task { [weak self] in
+    let active = beginGeneration(route: route, modelDisplayName: trimmedModelID, userMessage: userMessage)
+    let ready = preparesFirst ? nil : joinChat(userMessage, responseID: responseID, sending: prepared, on: route)
+    if preparesFirst {
+      state = searchEnabled ? .searching : .preparing
+      pendingUserMessage = userMessage
+    }
+    // While it waits for the reply it holds neither the chat nor, if that's called below, `onAccepted`.
+    generationTask = Task { [weak self, onAccepted = preparesFirst ? onAccepted : nil] in
       do {
         try Task.checkCancellation()
         guard self?.activeRequest?.id == active.id else { return }
-        self?.receiveActivity(.phase(.thinking), requestID: active.id)
-        for try await event in provider.stream(request) {
-          try Task.checkCancellation()
-          guard let self, self.activeRequest?.id == active.id else { return }
-          switch event {
-          case .activity(let update):
-            self.receiveActivity(update, requestID: active.id)
-          case .token(let fragment):
-            self.append(fragment, to: responseID, in: sessionID)
-          case .completed:
-            break
+        var request = ready
+        if preparesFirst, let owner = self {
+          let compaction = try await owner.compactedRequest(history, sessionID: compactedSession, requestID: active.id,
+            prepare: prepare,
+            summary: { provider.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
+          var prepared = compaction.prepared
+          var sources: [WebSearchSource]?
+          if searchEnabled {
+            try Task.checkCancellation()
+            guard owner.activeRequest?.id == active.id else { return }
+            owner.state = .searching
+            let results = try await owner.search(userMessage.content, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id)
+            try Task.checkCancellation()
+            guard owner.activeRequest?.id == active.id else { return }
+            let grounded = try await WebSearchContext.prepare(
+              messages: owner.locationGrounded(compaction.messages), results: results) { try prepare($0) }
+            prepared = grounded.prepared
+            sources = grounded.sources
+            owner.addReplyPlaces(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
+            owner.addWeatherCards(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
+            owner.receiveActivity(.sourcesSelected(grounded.sources), requestID: active.id)
           }
+          try Task.checkCancellation()
+          guard owner.activeRequest?.id == active.id else { return }
+          request = owner.joinChat(userMessage, responseID: responseID, sending: prepared, sources: sources, on: route)
+          onAccepted?()
+          try Task.checkCancellation()
+          guard owner.activeRequest?.id == active.id else { return }
+        }
+        guard let request else { return }
+        self?.receiveActivity(.phase(.thinking), requestID: active.id)
+        try await Self.readReply(provider.stream(request), onActivity: { self?.receiveActivity($0, requestID: active.id) }) {
+          guard let self, self.activeRequest?.id == active.id else { throw CancellationError() }
+          self.append($0, to: responseID, in: request.sessionID)
         }
         try Task.checkCancellation()
         await self?.finishGeneration(id: active.id)
@@ -2322,76 +2345,19 @@ final class LocalChatViewModel: ObservableObject {
       }
     }
     // Install the handle before calling out: acceptance may synchronously Stop or start a new chat.
-    messagesFollowUpSessionID = nil
-    onAccepted()
+    if !preparesFirst { onAccepted() }
   }
 
-  /// A cloud send that compacts its chat, and searches, before it's accepted.
-  private func submitCloudPreparing(
-    _ userMessage: ChatMessage, route: Route, searches: Bool, onAccepted: @escaping @MainActor () -> Void
-  ) {
-    let history = requestMessages(for: route) + [userMessage]
-    let compactedSession = selectedSessionID
-    let active = beginGeneration(route: route, modelDisplayName: route.modelID, userMessage: userMessage)
-    state = searches ? .searching : .preparing
-    pendingUserMessage = userMessage
-    generationTask = Task { [weak self] in
-      do {
-        try Task.checkCancellation()
-        guard let owner = self, owner.activeRequest?.id == active.id,
-              let providerID = CloudProviderID(rawValue: route.providerID) else { return }
-        let provider = owner.cloudProviders.provider(for: providerID)
-        let prepare = { (messages: [ChatMessage]) in
-          try CloudContext.prepare(ChatRequest(sessionID: UUID(), messages: messages, route: route))
-        }
-        let compaction = try await owner.compactedRequest(history, sessionID: compactedSession, requestID: active.id,
-          prepare: prepare,
-          summary: { provider.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
-        var prepared = compaction.prepared
-        let responseID = UUID()
-        var sources: [WebSearchSource]?
-        if searches {
-          try Task.checkCancellation()
-          guard owner.activeRequest?.id == active.id else { return }
-          owner.state = .searching
-          let results = try await owner.search(userMessage.content, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id)
-          try Task.checkCancellation()
-          guard owner.activeRequest?.id == active.id else { return }
-          let grounded = try await WebSearchContext.prepare(
-            messages: owner.locationGrounded(compaction.messages), results: results) { try prepare($0) }
-          prepared = grounded.prepared
-          sources = grounded.sources
-          owner.addReplyPlaces(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
-          owner.addWeatherCards(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
-          owner.receiveActivity(.sourcesSelected(grounded.sources), requestID: active.id)
-        }
-        try Task.checkCancellation()
-        guard owner.activeRequest?.id == active.id else { return }
-        let sessionID = owner.ensureSelectedSession()
-        owner.show(prepared)
-        owner.state = .preparing
-        owner.append(userMessage, to: sessionID)
-        owner.append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: sessionID)
-        owner.messagesFollowUpSessionID = nil
-        onAccepted()
-        try Task.checkCancellation()
-        guard owner.activeRequest?.id == active.id else { return }
-        let request = ChatRequest(sessionID: sessionID, messages: prepared.messages, route: route)
-        owner.receiveActivity(.phase(.thinking), requestID: active.id)
-        for try await event in provider.stream(request) {
-          try Task.checkCancellation()
-          guard owner.activeRequest?.id == active.id else { return }
-          if case .activity(let update) = event { owner.receiveActivity(update, requestID: active.id) }
-          if case .token(let fragment) = event {
-            owner.append(fragment, to: responseID, in: sessionID)
-          }
-        }
-        try Task.checkCancellation()
-        await owner.finishGeneration(id: active.id)
-      } catch {
-        await self?.finishGeneration(id: active.id, error: ReplyEndingError.reported(error))
-      }
-    }
+  /// A cloud question and its empty reply join the chat. Returns the request to send.
+  private func joinChat(_ userMessage: ChatMessage, responseID: UUID, sending prepared: PreparedConversation,
+                        sources: [WebSearchSource]? = nil, on route: Route) -> ChatRequest {
+    let sessionID = ensureSelectedSession()
+    show(prepared)
+    state = .preparing
+    append(userMessage, to: sessionID)
+    append(ChatMessage(id: responseID, role: .assistant, content: "", searchSources: sources), to: sessionID)
+    messagesFollowUpSessionID = nil
+    return ChatRequest(sessionID: sessionID, messages: prepared.messages, route: route)
   }
 
   func submitAuto(
