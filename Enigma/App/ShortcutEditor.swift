@@ -106,7 +106,7 @@ final class ShortcutRecorder: ObservableObject {
 struct ShortcutEditor: View {
   @ObservedObject private var store = ShortcutStore.shared
   @StateObject private var recorder: ShortcutRecorder
-  @AppStorage(SelectionShortcutMonitor.intervalKey, store: EnigmaStorage.defaults) private var doubleTapInterval = 0.35
+  @AppStorage(ModifierShortcutMonitor.intervalKey, store: EnigmaStorage.defaults) private var doubleTapInterval = 0.35
   @Environment(\.settingsOpenRow) private var openRow
 
   static let failureNote = "Couldn’t set this shortcut. Another app may be using it."
