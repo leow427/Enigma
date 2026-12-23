@@ -63,7 +63,7 @@ Files can be up to 2 MB.
   file.
 - In an attached folder, a model asks first when the name could change how other software behaves:
   hidden files, agent instructions such as `AGENTS.md`, configuration files, and names with *secret*,
-  *credential* or *password*. The card says **Create config.json in MyProject?** with **Don't Create**
+  *credential* or *password*, and files that could run by themselves, such as one in `LaunchAgents`. The card says **Create config.json in MyProject?** with **Don't Create**
   (Escape) and **Create**. Stopping the reply counts as Don't Create. Your own click on Save doesn't ask.
 - `save_file` can only add a file. It can't list, read, move or delete any, and tells the model only
   the name it saved and the folder's name, never its path.
@@ -89,6 +89,9 @@ Files can be up to 2 MB.
 ## Limitations
 
 - Code isn't checked or run.
+- A local model can write about 1,000 tokens in one step (around 700 words), or 2,000 with `/think`. A longer
+  file ends the reply with an error and saves nothing. Ask for the text in the chat and use **Save
+  reply**, or use a cloud model.
 - Word and PDF files have no images, page numbers or table grids.
 - A saved file can't be edited from the chat, except that a model can write its own again. Attach it to
   edit it with File Mode.

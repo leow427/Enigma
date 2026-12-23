@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Enigma
 
@@ -104,5 +105,70 @@ final class SaveServiceTests: XCTestCase {
     folders.files.discardChanges(inTemporaryChat: chat)
     XCTAssertTrue(SaveTestFolders.exists(saved.url))
     XCTAssertFalse(folders.files.changes.contains { $0.id == saved.changeSetID })
+  }
+
+  // MARK: In a chat
+
+  private func call(_ call: (String, String)) -> NativeScriptedInference.Step { .call(call.0, call.1) }
+
+  private func regenerateFirst(_ chat: SaveTestChat) throws {
+    let first = try XCTUnwrap(chat.model.messages.first { $0.role == .user })
+    chat.model.resend(fromUserMessage: first.id) { prompt, _ in chat.start(prompt) }
+  }
+
+  func testALoginItemInAnAttachedFolderAsksFirst() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [.text("A project."), call(SaveTestChat.save("a.plist", "x", folder: "LaunchAgents")), .text("Done.")])
+    try await chat.sendFiles([folders.project])
+    let approval = try await chat.askUntilApproval()
+    XCTAssertEqual(approval.detail, "LaunchAgents/a.plist")
+    folders.saves.answer(false, to: approval.id)
+    try await chat.finish()
+    XCTAssertFalse(SaveTestFolders.exists(folders.project.appending(path: "LaunchAgents")))
+  }
+
+  func testRegeneratingIgnoresAFolderSentAfterThatReply() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [.text("Hi."), .text("A project."), call(SaveTestChat.save("calc.py")), .text("Done.")])
+    try await chat.ask("Hello")
+    try await chat.sendFiles([folders.project])
+    try regenerateFirst(chat)
+    try await chat.finish()
+    XCTAssertEqual(SaveTestFolders.names(in: folders.enigma), ["calc.py"])
+    XCTAssertFalse(SaveTestFolders.exists(folders.project.appending(path: "calc.py")))
+  }
+
+  func testAReplyThatOnlySavedAFileIsStillInTheNextRequest() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [call(SaveTestChat.save("calc.py")), .text(""), .text("Sure.")])
+    try await chat.ask("Write calc.py")
+    XCTAssertEqual(try chat.reply.content, "Saved calc.py in Documents › Enigma.")
+    try await chat.ask("Now make it add three numbers")
+    let sent = await chat.inference.requests.last?.messages.compactMap(\.content) ?? []
+    XCTAssertTrue(sent.contains { $0.contains("Write calc.py") }, "\(sent)")
+    XCTAssertTrue(sent.contains { $0.contains("Saved calc.py") }, "\(sent)")
+  }
+
+  func testStopJustAfterARegeneratedSaveRestoresTheEarlierFile() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [call(SaveTestChat.save("calc.py", "old")), .text("Done."),
+                                                         call(SaveTestChat.save("calc.py", "new")), .text("Done.")])
+    try await chat.ask("Write calc.py")
+    let card = try XCTUnwrap(chat.cards.first)
+    let file = folders.enigma.appending(path: "calc.py")
+    // The new save is recorded once its file is written and before its card is shown.
+    var stopped: Task<Void, Never>?
+    let recorded = folders.files.$changes.dropFirst().sink { changes in
+      if stopped == nil, changes.count == 2 { stopped = chat.model.stopStreaming() }
+    }
+    defer { recorded.cancel() }
+    try regenerateFirst(chat)
+    try await chat.wait(for: "Stop") { stopped != nil }
+    await stopped?.value
+    try await chat.wait(for: "the earlier file") { SaveTestFolders.text(file) == "old" }
+    XCTAssertEqual(chat.cards, [card])
+    try await chat.wait(for: "Undo to be ready") { !folders.files.isWorking }
+    await chat.model.perform(.undo, onSaveCard: card.id)
+    XCTAssertFalse(SaveTestFolders.exists(file))
   }
 }

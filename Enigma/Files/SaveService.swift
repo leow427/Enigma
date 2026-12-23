@@ -292,10 +292,12 @@ final class SaveService: ObservableObject {
   // MARK: Asking first
 
   /// Whether a model may create this file: asks when its name could change how other software in an
-  /// attached folder behaves (spec §3.3). Stop counts as Don't Create.
+  /// attached folder behaves (spec §3.3), or it could run by itself, as a login item does. Stop counts as Don't Create.
   func mayCreate(_ plan: SavePlan, in destination: SaveDestination) async -> Bool {
     guard case .attached(let attachment) = destination,
-          WorkspaceWriteClassifier.classifyNewFile(path: attachment.url.path + "/" + plan.path) == .protectedWrite else { return true }
+          case let path = attachment.url.path + "/" + plan.path,
+          WorkspaceWriteClassifier.classifyNewFile(path: path) == .protectedWrite
+            || WorkspaceWriteClassifier.canRunCode(path: path) else { return true }
     guard approval == nil, !Task.isCancelled else { return false }
     let asked = SaveApproval(id: UUID(), title: "Create \(plan.name) in \(attachment.name)?", detail: plan.path)
     return await withTaskCancellationHandler {
@@ -350,7 +352,7 @@ extension LocalChatViewModel {
 
   /// `save_file`, for the reply being written.
   func saveForModel(name: String, content: String, folder: String?, reply: UUID, in sessionID: UUID) async -> AgentToolResult {
-    guard let session = sessions.first(where: { $0.id == sessionID }) else { return SaveTools.stopped }
+    guard let session = sessions.first(where: { $0.id == sessionID }).map(withoutReplacedMessages) else { return SaveTools.stopped }
     let request = SaveRequest(name: name, content: .text(content), folder: folder, destination: .resolve(for: reply, in: session),
                               conversationID: sessionID, replacingSaved: true)
     do {
@@ -412,6 +414,12 @@ extension LocalChatViewModel {
       let file = try await saves.save(name: request.name, content: request.content, folder: request.folder,
                                       destination: request.destination, conversationID: request.conversationID,
                                       replacingSaved: request.replacingSaved, isTemporary: isTemporary(request.conversationID))
+      // Stop came after the write and took the reply with it, so the file goes back too: nothing
+      // in the chat would show it.
+      if Task.isCancelled, session(holding: reply) == nil, let change = files.changes.first(where: { $0.id == file.changeSetID }) {
+        await files.undo(change)
+        return .failure(CancellationError())
+      }
       showSaveCard(SaveCard(file), on: reply, replacing: card)
       return .success(file)
     } catch {

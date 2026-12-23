@@ -1749,6 +1749,29 @@ final class LocalChatViewModel: ObservableObject {
 
   func isTemporary(_ sessionID: UUID) -> Bool { temporarySessionID == sessionID }
 
+  /// The chat without what a regenerate or edit is replacing, whose folders the new reply must not use.
+  func withoutReplacedMessages(_ session: ChatSession) -> ChatSession {
+    guard let pendingResend, pendingResend.saved.id == session.id else { return session }
+    var kept = session
+    kept.messages.removeAll { pendingResend.replacedIDs.contains($0.id) }
+    return kept
+  }
+
+  /// Gives a reply that only saved a file its text (F39). Without any, later requests would leave
+  /// the exchange out, and a reopened chat would show nothing.
+  private func nameSavedFiles() {
+    guard let messageID = activityMessageID else { return }
+    for index in sessions.indices {
+      guard let place = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+      let message = sessions[index].messages[place]
+      let files = (message.saveCards ?? []).compactMap(\.file)
+      guard !files.isEmpty, message.content.allSatisfy(\.isWhitespace) else { return }
+      sessions[index].messages[place].content = files.map { "Saved \($0.name) in \($0.folderName)." }.joined(separator: " ")
+      persistSessions(changed: sessions[index].id)
+      return
+    }
+  }
+
   /// Puts a saved-file card on its reply, or in the place of an earlier card (F39). Not only while the
   /// reply's request runs: a button works later, and Stop can come after the file is written.
   func showSaveCard(_ card: SaveCard, on messageID: UUID, replacing earlier: UUID? = nil) {
@@ -3274,6 +3297,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     selectionEditRequest = nil
     attachReplyPlaces()
+    if error == nil, !Task.isCancelled { nameSavedFiles() }
     // The one check for every route: a reply with nothing in it isn't an answer.
     if error == nil, needsReply, !Task.isCancelled, isReplyEmpty, approvedSendRequestID != id { error = ReplyEndingError.empty }
     receiveActivity(.phase(error == nil ? .completed : .failed), requestID: id)
