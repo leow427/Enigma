@@ -446,7 +446,7 @@ selection may shape the query.
   `SelectionPanelPlacement`, resizes it from `SelectionComposerReport`s, and moves
   its chat into the window through `openSelectionChatInWindow()`: a question
   whose request has started (`finishSendFromPanel()` after
-  `AppShellView`'s submit paths), **⌘O** and the **Open in window** button all
+  `ComposerSender`'s submit paths), **⌘O** and the **Open in window** button all
   post `.selectionChatOpenInWindowRequested`. The controller posts
   `.selectionChatOpenedInWindow`, which switches the shell to the window layout
   and calls `LocalChatViewModel.openTemporaryChatInWindow()`, then moves the

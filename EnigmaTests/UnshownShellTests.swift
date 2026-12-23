@@ -349,29 +349,6 @@ final class UnshownShellTests: XCTestCase {
 
   // MARK: Helpers
 
-  private func makeShell(_ fixture: EnigmaMainWindowTests.Fixture, isPanel: Bool = false,
-                         screenSettings: ScreenSettings? = nil) async throws -> UnshownWindow {
-    let shell = UnshownWindow(AnyView(AppShellView(cloudSettings: fixture.cloud, localChat: fixture.chat, screen: fixture.screen,
-      screenSettings: screenSettings ?? ScreenSettings(defaults: fixture.defaults), modelAdvisor: fixture.advisor,
-      searchSettings: fixture.search, startPreferences: fixture.start, welcomeSetup: fixture.setup, whatsNew: fixture.whatsNew,
-      updater: fixture.updater, appearance: fixture.appearance, character: fixture.character,
-      selectionAccess: fixture.selectionAccess, selectionContext: fixture.selectionContext)
-      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
-      .enigmaTestReduceMotion(true)
-      .transaction { $0.disablesAnimations = true }), fixture: fixture, test: self)
-    try await waitForUI("the composer", in: shell.view) {
-      composerEditor(in: shell.view)?.isEditable == true && fixture.chat.queuedMessageSender != nil && shell.find("Send message") != nil
-    }
-    if isPanel {
-      NotificationCenter.default.post(name: .selectionContextRequested,
-                                      object: ConversationContext(kind: .selectedText, sourceName: "Notes", text: "The boat leaves at two."))
-      try await waitForUI("the panel", in: shell.view) {
-        shell.find("Remove selected text") != nil && composerEditor(in: shell.view)?.isEditable == true
-      }
-    }
-    return shell
-  }
-
   /// A shell on a cloud or local model that does or doesn't get Enigma's tools, whose Messages access is allowed.
   private func messagesShell(mode: ChatMode, isNative: Bool, provider: MessagesRouteProvider) async throws -> UnshownWindow {
     let fixture = try await EnigmaMainWindowTests.Fixture(
@@ -400,9 +377,35 @@ final class UnshownShellTests: XCTestCase {
     try await waitForUI("the draft", in: shell.view) { composerEditor(in: shell.view)?.string == text }
     composerEditor(in: shell.view)?.submit?()
   }
+}
+
+extension XCTestCase {
+  /// The app's shell over `fixture`, laid out as the window or as the panel over a selection.
+  @MainActor func makeShell(_ fixture: EnigmaMainWindowTests.Fixture, isPanel: Bool = false,
+                            screenSettings: ScreenSettings? = nil) async throws -> UnshownWindow {
+    let shell = UnshownWindow(AnyView(AppShellView(cloudSettings: fixture.cloud, localChat: fixture.chat, screen: fixture.screen,
+      screenSettings: screenSettings ?? ScreenSettings(defaults: fixture.defaults), modelAdvisor: fixture.advisor,
+      searchSettings: fixture.search, startPreferences: fixture.start, welcomeSetup: fixture.setup, whatsNew: fixture.whatsNew,
+      updater: fixture.updater, appearance: fixture.appearance, character: fixture.character,
+      selectionAccess: fixture.selectionAccess, selectionContext: fixture.selectionContext)
+      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
+      .enigmaTestReduceMotion(true)
+      .transaction { $0.disablesAnimations = true }), fixture: fixture, test: self)
+    try await waitForUI("the composer", in: shell.view) {
+      composerEditor(in: shell.view)?.isEditable == true && fixture.chat.queuedMessageSender != nil && shell.find("Send message") != nil
+    }
+    if isPanel {
+      NotificationCenter.default.post(name: .selectionContextRequested,
+                                      object: ConversationContext(kind: .selectedText, sourceName: "Notes", text: "The boat leaves at two."))
+      try await waitForUI("the panel", in: shell.view) {
+        shell.find("Remove selected text") != nil && composerEditor(in: shell.view)?.isEditable == true
+      }
+    }
+    return shell
+  }
 
   /// Long enough for a request that shouldn't start to have started.
-  private func letItSettle(_ shell: UnshownWindow) async throws {
+  @MainActor func letItSettle(_ shell: UnshownWindow) async throws {
     for _ in 0..<10 {
       try await Task.sleep(for: .milliseconds(20))
       shell.view.layoutSubtreeIfNeeded()
@@ -412,7 +415,7 @@ final class UnshownShellTests: XCTestCase {
 
 /// A view in a window that is never shown, with its controls as VoiceOver finds them.
 @MainActor
-private final class UnshownWindow {
+final class UnshownWindow {
   struct Element {
     let label: String
     let value: String
@@ -422,6 +425,9 @@ private final class UnshownWindow {
 
   let view: NSView
   let window: NSWindow
+  /// The sheet over the window, held without being shown. Only a window told to hold them gets any.
+  var sheet: NSWindow? { (window as? SheetHoldingWindow)?.held.last }
+  func holdSheets() { (window as? SheetHoldingWindow)?.holdsSheets = true }
   private let owner: EnigmaMainWindowTests.Fixture?
   var fixture: EnigmaMainWindowTests.Fixture { owner! }
 
@@ -431,7 +437,7 @@ private final class UnshownWindow {
     let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
     NSApplication.shared.accessibilitySetValue(true, forAttribute: enhanced)
     view = NSHostingView(rootView: root)
-    window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+    window = SheetHoldingWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = view
     view.layoutSubtreeIfNeeded()
@@ -442,7 +448,7 @@ private final class UnshownWindow {
   }
 
   /// SwiftUI's elements answer these without conforming to NSAccessibilityProtocol.
-  func elements() -> [Element] {
+  func elements(in root: NSView? = nil) -> [Element] {
     func walk(_ element: Any) -> [Element] {
       // Selectable text's own view crashes when it's asked outside a window on screen.
       guard !"\(type(of: element))".contains("TextInteraction") else { return [] }
@@ -452,7 +458,7 @@ private final class UnshownWindow {
       return [Element(label: object.accessibilityLabel?() ?? "", value: value as? String ?? "", role: object.accessibilityRole?(), object: object)]
         + children.flatMap(walk)
     }
-    return walk(view)
+    return walk(root ?? view)
   }
 
   func find(_ label: String, role: NSAccessibility.Role? = nil) -> Element? {
@@ -472,6 +478,28 @@ private final class UnshownWindow {
     try? await waitForUI(label, in: view, timeout: .seconds(3)) { find(label, role: role) != nil }
     guard let element = find(label, role: role) else { return XCTFail("No \(label)", file: file, line: line) }
     XCTAssertEqual(element.object.accessibilityPerformPress?(), true, label, file: file, line: line)
+  }
+}
+
+/// Holds the sheets it's given without showing them.
+private final class SheetHoldingWindow: NSWindow {
+  private(set) var held: [NSWindow] = []
+  /// SwiftUI only puts a sheet over a window that says it's visible, so SwiftUI alone is told it is.
+  /// Everyone else, `WindowGuard` included, hears the truth.
+  var holdsSheets = false
+  private var ends: [ObjectIdentifier: (NSApplication.ModalResponse) -> Void] = [:]
+  override var isVisible: Bool {
+    super.isVisible || holdsSheets && Thread.callStackSymbols.dropFirst().prefix(3).contains { $0.contains(" SwiftUI ") }
+  }
+
+  override func beginSheet(_ sheet: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+    held.append(sheet)
+    ends[ObjectIdentifier(sheet)] = handler
+  }
+  override func endSheet(_ sheet: NSWindow) { endSheet(sheet, returnCode: .stop) }
+  override func endSheet(_ sheet: NSWindow, returnCode: NSApplication.ModalResponse) {
+    held.removeAll { $0 === sheet }
+    ends.removeValue(forKey: ObjectIdentifier(sheet))?(returnCode)
   }
 }
 

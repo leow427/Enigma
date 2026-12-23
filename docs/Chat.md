@@ -473,7 +473,8 @@ settings. See [Messages](Messages.md#permission-cards).
 sessions, the selected chat, and the running request for every route. Despite its
 name it also drives cloud, Auto, Screen, File Mode and Messages requests.
 
-- `AppShellView` (`Enigma/App/AppShellView.swift`) turns a Send into a
+- `AppShellView` (`Enigma/App/AppShellView.swift`) checks that nothing holds Send, then
+  `ComposerSender` (`Enigma/App/ComposerSender.swift`) turns it into a
   `ComposerSubmission` (`Enigma/App/ComposerSubmission.swift`): plain chat,
   files, Messages, screen capture, or a conflict message.
 - `beginGeneration` creates an `ActiveRequest` and a fresh `AssistantActivity`.
@@ -488,7 +489,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   visible draft, so a second Return never queues the message already sent.
 - `LocalChatViewModel.messageQueue` holds the open chat's queued messages, a
   `MessageQueue` (`Enigma/Chat/MessageQueue.swift`): order, the cap of 5, and
-  whether it's held. AppShellView installs `queuedMessageSender`, which plans
+  whether it's held. AppShellView installs `queuedMessageSender`, whose `ComposerSender` plans
   a queued message like a typed draft with no screenshot or files on the
   current route. The view model remembers the message in flight and whether
   its `onAccepted` ran. It drains the next message on a fresh turn whenever
@@ -509,7 +510,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   `PendingResend` (the chat as it was, the ids of that message and everything
   after it, and whether that question's own reply searched), so `messages`, and with it
   `presentationMessages` and the request history, leave them out. Then
-  AppShellView's `submitChat` runs the normal route. The first non-empty
+  `ComposerSender.submitChat` runs the normal route. The first non-empty
   fragment (`commitResend`) removes them, with their `selectionRevisions` and
   any summary that covered one of them, and
   reports their ids so `shell.expandedActivities` drops them;
@@ -523,7 +524,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
 
 A route whose model has the native tools flag (`NativeTools.isCapable`) goes to
 `submitNative` instead of `submit`, `submitCloud` or `submitMessages`: from
-`AppShellView` for Local and Cloud, from `submitAuto` once Auto has picked a
+`ComposerSender` for Local and Cloud, from `submitAuto` once Auto has picked a
 flagged route, and from the queue. Requests with files or a screenshot keep
 their own paths.
 
