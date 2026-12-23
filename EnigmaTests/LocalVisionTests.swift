@@ -1342,7 +1342,7 @@ final class LocalVisionTests: XCTestCase {
       let runtime = LlamaServerVisionEngine()
       let cutOffs = Mutex(0)
       let output = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
-        image: nil, model: model, temperature: 0, onCutOff: { cutOffs.withLock { $0 += 1 } }), maximumBytes: 100)
+        image: nil, model: model, maximumTokens: nil, temperature: 0, onCutOff: { cutOffs.withLock { $0 += 1 } }), maximumBytes: 100)
       XCTAssertEqual(output, "fixture answer")
       XCTAssertEqual(cutOffs.withLock { $0 }, mode == "length" ? 1 : 0)
       await runtime.unload()

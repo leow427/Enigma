@@ -1007,9 +1007,9 @@ private final class PipelineVision: LocalVisionServing, @unchecked Sendable {
   }
   /// Ends every reply at its length limit.
   var cutsOff = false
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float,
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
               onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
-    let stream = stream(messages: messages, image: image, model: model)
+    let stream = reply(messages: messages, image: image, model: model)
     guard cutsOff else { return stream }
     return AsyncThrowingStream { continuation in
       Task {
@@ -1021,7 +1021,7 @@ private final class PipelineVision: LocalVisionServing, @unchecked Sendable {
   }
   var requests: [[ChatMessage]] { lock.withLock { captured } }
   var imageCount: Int { lock.withLock { count } }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
+  private func reply(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
     let index = lock.withLock { captured.append(messages); images.append(image != nil); models.append(model.id); return captured.count - 1 }
     if image != nil { lock.withLock { count += 1 } }
     started?(index)

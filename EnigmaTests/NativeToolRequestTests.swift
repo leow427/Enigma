@@ -2979,12 +2979,7 @@ actor NativeScriptedInference: LocalToolInference {
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
                                requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     temperatures.withLock { $0.append(temperature) }
-    return streamTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool)
-  }
-
-  nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                               requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
-    AsyncThrowingStream { continuation in
+    return AsyncThrowingStream { continuation in
       let task = Task {
         do {
           if await self.hangsNext() {
@@ -3183,7 +3178,8 @@ private actor WarmingVision: LocalVisionServing {
   private let succeeds: Bool
   init(succeeds: Bool = true) { self.succeeds = succeeds }
   func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { warms.append(messages); return succeeds }
-  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
+  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
+                          onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield("Hello."); $0.finish() }
   }
 }

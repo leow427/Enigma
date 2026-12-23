@@ -16,9 +16,22 @@ protocol ScriptedLocalEngine: LocalModelEngine, LocalVisionServing {
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error>
   func unload() async
   func benchmark() async throws -> LocalBenchmarkMetrics?
+  /// A download that installs with no word to the chat first.
+  func download(_ model: LocalModelDescriptor,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel
 }
 
 extension ScriptedLocalEngine {
+  func checkLibrary() async throws {}
+  func startNewLibrary() async throws {}
+  func deleteModel(id: String) async throws {
+    throw LocalInferenceError.bridgeFailure("This model cannot be deleted by the current local engine.")
+  }
+  func download(_ model: LocalModelDescriptor, beforeCommit: @escaping @Sendable () async throws -> Void,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    try await download(model, progress: progress)
+  }
+
   /// Counts bytes, in the installed model's window.
   func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation {
     let contextWindow = await installedModel()?.contextWindow ?? ModelContextPolicy.localContextWindow
@@ -29,23 +42,64 @@ extension ScriptedLocalEngine {
   }
   func benchmark() async throws -> LocalBenchmarkMetrics? { nil }
 
-  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
-    try await prepare(LocalModelRequest(messages: messages, maximumTokenCount: ThinkCommand.localOutputTokens(messages)))
+  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
+               maximumTokens: Int?) async throws -> PreparedConversation {
+    try await prepare(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens ?? ThinkCommand.localOutputTokens(messages)))
   }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    stream(messages: messages, image: image, model: model, temperature: 0.7)
-  }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
-              temperature: Float) -> AsyncThrowingStream<String, Error> {
-    stream(LocalModelRequest(messages: messages, maximumTokenCount: ThinkCommand.localOutputTokens(messages), temperature: temperature))
-  }
-  func prepare(messages: [ChatMessage], model: LocalModel, maximumTokens: Int) async throws -> PreparedConversation {
-    try await prepare(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens))
-  }
-  func stream(messages: [ChatMessage], model: LocalModel, maximumTokens: Int, temperature: Float) -> AsyncThrowingStream<String, Error> {
-    stream(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens, temperature: temperature))
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
+              onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
+    stream(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens ?? ThinkCommand.localOutputTokens(messages),
+                             temperature: temperature))
   }
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { try await benchmark() }
+}
+
+extension LocalVisionServing {
+  /// Counts bytes, as the real engine does when its server has no tokenizer.
+  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
+               maximumTokens: Int?) async throws -> PreparedConversation {
+    try LlamaServerVisionEngine.prepare(messages: messages, image: image, model: model, outputTokens: maximumTokens)
+  }
+  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { true }
+  func unload() async {}
+  func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { nil }
+}
+
+extension LocalToolInference {
+  func unload() async {}
+  /// With no prompt cache there is nothing to warm.
+  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool { true }
+  /// A script that doesn't stream answers its step whole.
+  func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
+                   requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          let message = try await completeTools(messages: messages, tools: tools, model: model)
+          if let content = message.content, !content.isEmpty { continuation.yield(.text(content)) }
+          continuation.yield(.message(message))
+          continuation.finish()
+        } catch { continuation.finish(throwing: error) }
+      }
+      continuation.onTermination = { @Sendable _ in task.cancel() }
+    }
+  }
+}
+
+/// Short forms for the tests of the engine itself. They belong to it and not to its protocols, so a
+/// script can't answer one by mistake and miss what the app asks for.
+extension LlamaServerVisionEngine {
+  nonisolated func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
+    try await prepare(messages: messages, image: image, model: model, maximumTokens: nil)
+  }
+  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage? = nil, model: LocalModel, maximumTokens: Int? = nil,
+                          temperature: Float = 0.7) -> AsyncThrowingStream<String, Error> {
+    stream(messages: messages, image: image, model: model, maximumTokens: maximumTokens, temperature: temperature, onCutOff: {})
+  }
+  nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
+                               requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    streamTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool, temperature: 0)
+  }
 }
 
 /// The start of a GGUF file, which is all the app reads itself.

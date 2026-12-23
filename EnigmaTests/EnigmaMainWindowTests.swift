@@ -3005,11 +3005,9 @@ final class MainWindowTestEngine: ScriptedLocalEngine, @unchecked Sendable {
     return AsyncThrowingStream { continuation in self.lock.withLock { self.replies.append(continuation) } }
   }
 
-  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
-    try await prepare(LocalModelRequest(messages: messages))
-  }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    stream(LocalModelRequest(messages: messages))
+  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
+               maximumTokens: Int?) async throws -> PreparedConversation {
+    try await prepare(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens ?? ModelContextPolicy.localOutputTokens))
   }
 
   /// Streams `text` into the latest reply.

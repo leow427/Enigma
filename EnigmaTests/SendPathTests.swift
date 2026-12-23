@@ -777,7 +777,7 @@ private final class ScriptedModels: ScriptedLocalEngine, LocalToolInference, Cha
     return AgentInferenceMessage(role: "assistant", content: text)
   }
   func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                   requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+                   requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     reply.stream(ending: .message(AgentInferenceMessage(role: "assistant", content: "Done"))) { .text($0) }
   }
 

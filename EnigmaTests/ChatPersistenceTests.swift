@@ -592,10 +592,11 @@ private final class TitleEngine: ScriptedLocalEngine, LocalToolInference, @unche
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
     throw LocalInferenceError.noModelInstalled
   }
-  /// A title is a greedy step on the server, with no tools.
+  /// A title is a step on the server, with no tools.
   func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                   requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
-    let fragments = stream(LocalModelRequest(messages: messages.map { ChatMessage(role: .user, content: $0.content ?? "") }, temperature: 0))
+                   requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    let fragments = stream(LocalModelRequest(messages: messages.map { ChatMessage(role: .user, content: $0.content ?? "") },
+                                             temperature: Float(temperature)))
     return AsyncThrowingStream { continuation in
       let task = Task {
         do {
