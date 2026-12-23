@@ -117,7 +117,7 @@ struct SettingsView: View {
       switch self {
       // Old page names stay as keywords, so they still find the new pages.
       case .general: ["appearance", "theme", "dark mode", "light", "start mode", "auto", "sidebar", "welcome", "replay",
-                      "tour", "commands", "wording"]
+                      "tour"]
       case .shortcuts: ["keyboard", "keybinds", "double-tap", "option", "control", "hotkey", "summon", "interval", "speed"]
       case .local: ["local models", "download", "install", "gguf", "memory", "performance", "import", "context size"]
       case .cloud: ["cloud and search", "chatgpt", "gpt", "claude", "codex", "openai", "anthropic", "gemini", "api key", "keychain",
@@ -142,7 +142,7 @@ struct SettingsView: View {
       }
       return switch self {
       case .general:
-        rows(["Appearance", "Start mode", "Show sidebar", "Recognize commands from your wording", "Welcome and tour"])
+        rows(["Appearance", "Start mode", "Show sidebar", "Welcome and tour"])
       case .shortcuts:
         rows([ShortcutAction.summon.title, ShortcutAction.selection.title, "Same as summon", "Backup for selected text",
               "Double-tap speed"] + ShortcutAction.window.map(\.title))

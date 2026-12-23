@@ -132,7 +132,7 @@ final class ComposerIntentResolveTests: XCTestCase {
     XCTAssertFalse(intent.messages)
   }
 
-  func testSettingOffInfersOnlySearch() {
+  func testWithoutRecognitionOnlySearchIsInferred() {
     for draft in ["what did Sam text me", "think hard about this", "make it shorter", "translate this"] {
       let intent = resolve(draft, hasSelection: true, infersCommands: false)
       XCTAssertEqual(intent.inferred, [], draft)
@@ -398,7 +398,6 @@ final class ComposerIntentChipsTests: XCTestCase {
 
   func testShellChipFollowsTheDraftAndDismissingTurnsItOff() async throws {
     let fixture = try await Fixture(test: self)
-    try emptyAppDefaults().set(true, forKey: ComposerIntent.inferCommandsKey)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { host.shows("Send message") }
     XCTAssertFalse(host.shows("Recognized messages"))
@@ -417,24 +416,48 @@ final class ComposerIntentChipsTests: XCTestCase {
     try await waitForUI("no chip for a typed command", in: host.view) { !host.shows("Recognized messages") }
   }
 
-  func testShellRecognizesNothingByDefault() async throws {
+  /// Earlier versions had a switch for recognition, saved under this key. Its "off" counts for nothing now.
+  func testWordingIsRecognizedWhateverTheOldSwitchSaved() async throws {
     let fixture = try await Fixture(test: self)
-    XCTAssertNil(try emptyAppDefaults().object(forKey: ComposerIntent.inferCommandsKey))
-    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
-    try await waitForUI("the composer", in: host.view) { host.shows("Send message") }
-    fixture.screen.draft = "what did Sam text me"
-    try await waitForUI("the draft in the editor", in: host.view) { composerEditor(in: host.view)?.string == fixture.screen.draft }
-    XCTAssertFalse(host.shows("Recognized messages"), "Off until the person turns it on")
+    try emptyAppDefaults().set(false, forKey: "composer.inferCommands")
+    let (view, window) = layOut(fixture.shell(), size: CGSize(width: 1000, height: 660))
+    defer { window.contentView = nil }
+    fixture.screen.draft = "think hard about the trade-offs"
+    try await waitForUI("the think chip", in: view) { Host.marker("Recognized think", in: view) != nil }
+    let editor = try XCTUnwrap(composerEditor(in: view))
+    try await waitForUI("the draft in the editor", in: view) { editor.string == fixture.screen.draft }
+    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
+      windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+      isARepeat: false, keyCode: 36)))
+    try await waitForUI("the question sent", in: view) { fixture.engine.requestCount == 1 }
+    XCTAssertTrue(ThinkCommand.enabled(in: try XCTUnwrap(fixture.engine.lastRequest).messages), "Send runs what the chip showed")
   }
 
-  func testShellHidesChipsWhenRecognitionIsOff() async throws {
+  func testGeneralSettingsHaveNoCommandsSection() async throws {
     let fixture = try await Fixture(test: self)
-    try emptyAppDefaults().set(false, forKey: ComposerIntent.inferCommandsKey)
-    let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
-    try await waitForUI("the composer", in: host.view) { host.shows("Send message") }
-    fixture.screen.draft = "what did Sam text me"
-    try await waitForUI("the draft in the editor", in: host.view) { composerEditor(in: host.view)?.string == fixture.screen.draft }
-    XCTAssertFalse(host.shows("Recognized messages"))
+    let page = GeneralSettingsPage(appearance: fixture.appearance, startPreferences: fixture.start, chat: fixture.chat)
+      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
+      .enigmaTheme(.paper)
+    let (view, window) = layOut(page, size: CGSize(width: 640, height: 900))
+    defer { window.contentView = nil }
+    try await waitForUI("the page's sections", in: view) {
+      ["Look", "New chats", "Welcome"].allSatisfy { Host.marker($0, in: view) != nil }
+    }
+    XCTAssertNil(Host.marker("Commands", in: view))
+    XCTAssertEqual(SettingsView.SettingsDestination.general.rows.map(\.title),
+                   ["Appearance", "Start mode", "Show sidebar", "Welcome and tour"], "Search offers only rows the page has")
+    XCTAssertFalse(SettingsView.SettingsDestination.general.matches("commands"))
+  }
+
+  /// `view` in a window that is never shown, so these tests run everywhere.
+  private func layOut(_ view: some View, size: CGSize) -> (view: NSView, window: NSWindow) {
+    let host = NSHostingView(rootView: view)
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    return (host, window)
   }
 }
 

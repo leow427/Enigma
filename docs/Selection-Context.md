@@ -102,10 +102,9 @@ reply fails, or is stopped before any text arrives, the next message carries the
 selection again.
 
 Highlighting text never authorizes an edit. A plain question gets a read-only
-answer, and asking for a rewrite without **/edit** gets a hint to use **/edit**.
-With **Recognize commands from your wording** on (**Settings → General**), a
-rewrite request such as "make this more formal" turns on **/edit** for you,
-shown as a chip you can remove before sending. See
+answer. A rewrite request such as "make this more formal" turns on **/edit** for
+you, shown as a chip you can remove before sending; one that Enigma doesn't
+recognize gets a hint to use **/edit**. See
 [Slash commands](Slash-Commands.md#recognized-commands).
 
 **On models that choose their own tools** (local models of about 9B and up, both

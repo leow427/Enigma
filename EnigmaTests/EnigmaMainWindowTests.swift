@@ -1398,7 +1398,6 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testTypingOverASentDraftBringsBackItsRecognizedCommands() async throws {
     let fixture = try await Fixture(test: self, messagesAccess: {})
-    try emptyAppDefaults().set(true, forKey: ComposerIntent.inferCommandsKey)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     let editor = try XCTUnwrap(composerEditor(in: host.view))
@@ -1452,7 +1451,6 @@ final class EnigmaMainWindowTests: XCTestCase {
   func testADismissedRecognizedCommandStaysOffForTheQueuedMessage() async throws {
     let accessed = MainWindowTestFlag()
     let fixture = try await Fixture(test: self, messagesAccess: { accessed.set() })
-    try emptyAppDefaults().set(true, forKey: ComposerIntent.inferCommandsKey)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     let editor = try XCTUnwrap(composerEditor(in: host.view))

@@ -2244,7 +2244,7 @@ final class WebSearchTests: XCTestCase {
                         dismissed: Set<SlashCommand> = []) -> Bool {
     ComposerIntent.resolve(.init(
       draft: draft, hasSelection: model.attachedContexts.contains { $0.kind == .selectedText },
-      previousTurnUsedMessages: model.previousTurnUsedMessages, infersCommands: ComposerIntent.infersCommandsByDefault,
+      previousTurnUsedMessages: model.previousTurnUsedMessages,
       searchesAutomatically: automatically, dismissed: dismissed)).search
   }
 
