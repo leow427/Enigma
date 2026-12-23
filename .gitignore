@@ -11,8 +11,13 @@ xcuserdata/
 *.app
 *.dmg
 
-# Local agent and editor state
-.claude/
+# Local agent and editor state, except what every Claude Code session here should share
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/verify/
 CLAUDE.md
 
 # Secrets

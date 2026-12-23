@@ -21,6 +21,20 @@ The fast check builds in `build/check.noindex` and keeps the downloaded Swift pa
 `~/Library/Caches/Enigma-Check`. The sandbox can't download them, so run it once in Terminal
 on a new Mac and after a package update.
 
+### Claude Code's Stop hooks
+
+`.claude/settings.json` runs two hooks when Claude is about to finish:
+
+- `on-stop-local.sh`, on a Mac. If the code changed in the session and hasn't passed
+  `scripts/check.sh --fast`, it sends Claude back to run it, at most three times for each
+  message you send, then tells you the work isn't verified. It never runs the project's
+  code itself. Passes are kept in `~/.claude/enigma-check`, which sandboxed commands can't
+  write to. Docs and Markdown don't count as code.
+- `on-stop.sh`, in cloud sessions, which are Linux. It runs `scripts/check.sh` itself.
+
+It can't see a change that a shell command makes in another worktree. Start the session in
+the worktree you want checked.
+
 ## The verification helper
 
 Use `scripts/verify-xcode.sh` for local builds and test runs:
