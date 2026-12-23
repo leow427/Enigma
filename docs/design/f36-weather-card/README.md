@@ -32,7 +32,7 @@ Design prototypes for F36 in `to-do.md`. Nothing here is built into the app.
 ## Re-rendering
 
 The renders came from a hosted test. To make them again, copy `swift/` back
-for one run, add the files to `Enigma.xcodeproj` (`WeatherCard.swift` and
+for one run, put the files in the source folders (`WeatherCard.swift` and
 `WeatherSky.swift` beside `Enigma/Chat/MapCard.swift`,
 `EnigmaCharacterCostume.swift` in `Enigma/App/`, the test in `EnigmaTests/`),
 then run:
