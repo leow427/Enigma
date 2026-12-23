@@ -90,7 +90,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertNil(ChatRouteStatus.make(context))
     context.autoDecision = AutoRouter.Decision(
       route: Route(mode: .local, providerID: "local", modelID: "qwen", usesNetwork: false),
-      modelDisplayName: "Qwen3 8B", reason: .cloudUnavailable, limitation: nil)
+      reason: .cloudUnavailable, limitation: nil)
     XCTAssertNil(ChatRouteStatus.make(context), "The reply says where Auto went")
     context.autoDecision = AutoRouter.localFallback(localModel: nil)
     XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .limit)
@@ -3046,7 +3046,7 @@ extension EnigmaMainWindowTests {
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     let editor = try XCTUnwrap(composerEditor(in: host.view))
-    XCTAssertTrue(fixture.search.canSearchAutomatically, "A draft like this one shows a search chip on other models")
+    XCTAssertTrue(fixture.search.automaticallySearch, "A draft like this one shows a search chip on other models")
     XCTAssertTrue(ComposerIntent.resolve(.init(draft: "What's the latest news today?", searchesAutomatically: true)).search)
     fixture.screen.draft = "What's the latest news today?"
     try await waitForUI("the draft", in: host.view) { editor.string == "What's the latest news today?" }
@@ -3250,8 +3250,12 @@ extension EnigmaMainWindowTests {
                  "Offered only on its own")
     XCTAssertEqual(SlashCommand.tokens(in: " /compact ").map(\.command), [.compact])
     XCTAssertTrue(SlashCommand.tokens(in: "/compact this chat").isEmpty, "With other text it isn't a command")
-    XCTAssertEqual(ComposerSubmission.plan(.init(draft: "/compact"), canSubmit: true), .compact)
-    XCTAssertEqual(ComposerSubmission.plan(.init(draft: "/compact this chat"), canSubmit: true),
+    func plan(_ draft: String) -> ComposerSubmission {
+      ComposerSubmission.plan(.resolve(.init(draft: draft, infersCommands: false)), hasFileSelection: false, hasScreenshot: false,
+                              canSubmit: true)
+    }
+    XCTAssertEqual(plan("/compact"), .compact)
+    XCTAssertEqual(plan("/compact this chat"),
                    .chat(prompt: "/compact this chat", searchEnabled: false))
     let example = SlashCommandExample.example(for: .compact)
     XCTAssertNil(example.argument, "The example line is just /compact")

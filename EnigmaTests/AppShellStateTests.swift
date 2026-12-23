@@ -232,9 +232,11 @@ final class ShellPresentationTests: XCTestCase {
 }
 
 final class ComposerSubmissionTests: XCTestCase {
-  private func plan(_ draft: String, files: Bool = false, screenshot: Bool = false, canSubmit: Bool = true) -> ComposerSubmission {
-    ComposerSubmission.plan(
-      ComposerSubmission.Context(draft: draft, hasFileSelection: files, hasScreenshot: screenshot), canSubmit: canSubmit)
+  /// Plans typed commands only, with nothing recognized from the wording.
+  private func plan(_ draft: String, files: Bool = false, screenshot: Bool = false,
+                    canSubmit: @autoclosure () -> Bool = true) -> ComposerSubmission {
+    let intent = ComposerIntent.resolve(.init(draft: draft, hasFileSelection: files, hasScreenshot: screenshot, infersCommands: false))
+    return ComposerSubmission.plan(intent, hasFileSelection: files, hasScreenshot: screenshot, canSubmit: canSubmit())
   }
 
   func testPlainDraftsBecomeChatMessages() {
@@ -258,11 +260,10 @@ final class ComposerSubmissionTests: XCTestCase {
       ("Summarize", true, false), ("/messages Sam", false, false), ("/screen why", false, false), ("Explain", false, true),
     ]
     for (draft, files, screenshot) in cases {
-      _ = ComposerSubmission.plan(
-        ComposerSubmission.Context(draft: draft, hasFileSelection: files, hasScreenshot: screenshot), canSubmit: ready())
+      _ = plan(draft, files: files, screenshot: screenshot, canSubmit: ready())
     }
     XCTAssertEqual(checks, 0)
-    _ = ComposerSubmission.plan(ComposerSubmission.Context(draft: "Hello"), canSubmit: ready())
+    _ = plan("Hello", canSubmit: ready())
     XCTAssertEqual(checks, 1)
   }
 

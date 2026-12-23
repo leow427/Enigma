@@ -36,22 +36,6 @@ enum ComposerSubmission: Equatable {
   static let queuedMessagesDisclosureMessage =
     "Using Messages with your cloud model needs your OK first. Send a /messages request from the message field to review it, then choose Send now."
 
-  struct Context: Equatable {
-    var draft: String
-    var hasFileSelection = false
-    /// Screen is on exactly when a screenshot is attached.
-    var hasScreenshot = false
-  }
-
-  /// Plans typed commands only, with nothing recognized from the wording.
-  static func plan(_ context: Context, canSubmit: @autoclosure () -> Bool) -> ComposerSubmission {
-    let intent = ComposerIntent.resolve(ComposerIntent.Context(
-      draft: context.draft, hasFileSelection: context.hasFileSelection, hasScreenshot: context.hasScreenshot,
-      infersCommands: false, searchesAutomatically: false))
-    return plan(intent, hasFileSelection: context.hasFileSelection, hasScreenshot: context.hasScreenshot,
-                canSubmit: canSubmit())
-  }
-
   /// Plans a resolved draft. Only typed commands can conflict; `ComposerIntent` has already
   /// dropped any recognized command that would. `canSubmit` is only evaluated for a plain
   /// chat message, because checking cloud configuration can reach the Keychain.

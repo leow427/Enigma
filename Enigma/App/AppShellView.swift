@@ -1796,7 +1796,7 @@ struct AppShellView: View {
       draft: draft, hasSelection: hasSelectedText,
       hasFileSelection: hasFileSelection, hasScreenshot: hasScreenshot,
       previousTurnUsedMessages: localChat.previousTurnUsedMessages, infersCommands: infersCommands,
-      searchesAutomatically: searchSettings.canSearchAutomatically, dismissed: dismissed)
+      searchesAutomatically: searchSettings.automaticallySearch, dismissed: dismissed)
     context.nativeTools = composerChoosesTools
     return context
   }
@@ -1914,12 +1914,12 @@ struct AppShellView: View {
       let typed = ComposerCommands((searchEnabled ? "/search " : "") + prompt)
       localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: typed), onAccepted: accepted)
     case .local:
-      localChat.submit(prompt, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: accepted)
+      localChat.submit(prompt, searchEnabled: searchEnabled, onAccepted: accepted)
     case .cloud(let provider, let modelID):
       localChat.submitCloud(prompt, provider: provider, modelID: modelID, searchEnabled: searchEnabled,
-                            allowsAutomaticSearch: false, onAccepted: accepted)
+                            onAccepted: accepted)
     case .auto(let cloud):
-      localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: accepted)
+      localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, onAccepted: accepted)
     }
   }
 
@@ -1989,7 +1989,7 @@ struct AppShellView: View {
     let intent = composerIntent(recognizesCommands: recognizesCommands)
     guard intent.hasPrompt else { return }
     let prompt = intent.submissionPrompt
-    let searchEnabled = localChat.shouldSearch(prompt, explicitlyEnabled: intent.search, allowsAutomaticSearch: false)
+    let searchEnabled = localChat.shouldSearch(prompt, explicitlyEnabled: intent.search)
     let plan = sendPlanner.screen(SendPlanner.Screenshot(
       prompt: prompt, searchEnabled: searchEnabled,
       ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
@@ -2011,7 +2011,7 @@ struct AppShellView: View {
     case .text, .vision:
       if let notice { localChat.nextReplyNotice = notice }
       localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
-        searchEnabled: searchEnabled, allowsAutomaticSearch: false,
+        searchEnabled: searchEnabled,
         cloudUploadAllowed: { screenSettings.allowCloudScreenshots && screenSettings.hasExplainedCloudPermission }) {
           acceptDraft(originalDraft)
           if screen.attachment?.id == attachment.id { screen.removeAttachment() }

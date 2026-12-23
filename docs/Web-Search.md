@@ -583,7 +583,7 @@ The files:
   the typed draft for the `search` chip, and drops it for dismissals, attached
   files and Messages requests.
 - `Enigma/LocalInference/LocalChatViewModel.swift`: `shouldSearch` combines
-  `/search`, `/maps` and the policy. The Local, Cloud, Auto and Screen paths call
+  the composer's decision and a typed `/maps`. The Local, Cloud, Auto and Screen paths call
   `search`, which removes slash commands, refines the query when text is
   attached, builds a `WebSearchRequest`, and picks Brave for web routes while a
   key is saved, on-device search otherwise. It also filters Brave's results by

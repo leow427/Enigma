@@ -589,8 +589,7 @@ final class CloudSettingsModel: ObservableObject {
     guard preferredProvider == .free ? hasCloudAccess(for: .free) : isConfigured else { return nil }
     let modelID = preferredProvider == .free ? autoFreeModelID(now: now, usage: usage) : preferredModelID
     guard let modelID else { return nil }
-    let displayName = models.first(where: { $0.id == modelID })?.displayName ?? modelID
-    return AutoRouter.CloudConfiguration(provider: preferredProvider, modelID: modelID, modelDisplayName: displayName)
+    return AutoRouter.CloudConfiguration(provider: preferredProvider, modelID: modelID)
   }
 
   /// With Free models chosen and every free model out of usage, the notice a reply answered on
