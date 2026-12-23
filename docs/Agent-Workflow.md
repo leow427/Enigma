@@ -19,7 +19,9 @@ per chat. `AGENTS.md` has the rules for the code itself.
 6. Get it reviewed, as below.
 7. Run `scripts/check.sh` once, then make one commit and open a pull request, with no attribution
    lines. If the sandbox won't start the app's tests, run it with `--fast` and let CI do the rest.
-   Fix any CI failure you caused. Don't merge it.
+   Fix any CI failure you caused. Merge it yourself only if every check passed, and never bypass
+   a failed or missing one. Ask the owner first if it touches releases, deploys, secrets, deleting
+   data or the checks themselves.
 8. Report to the owner: the pull request and its CI result, the reviews, anything outside the
    task, and anything left for them.
 
@@ -28,7 +30,7 @@ With a draft pull request, make one commit before the review and one per round o
 isn't committed, including another agent's. Change branches with `git switch`, and undo your own
 edits by editing.
 
-`.claude/settings.json` refuses most of those, along with merging, publishing, deleting the app's
+`.claude/settings.json` refuses most of those, along with publishing, deleting the app's
 data, and changing the checks themselves. If it refuses something the task needs, tell the owner
 what and why. Don't look for another way to do it.
 
