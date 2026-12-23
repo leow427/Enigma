@@ -98,15 +98,6 @@ struct ClaudeCodeRuntime: Sendable {
     TestHost.isIsolated ? nil : search().executableURL()
   }
 
-  static func executableURL(
-    environment: [String: String] = ProcessInfo.processInfo.environment,
-    home: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    loginShellPath: String? = LoginShellToolLookup.shared.cachedPath(for: "claude"),
-    chosenPath: String? = EnigmaStorage.defaults.string(forKey: chosenPathKey)
-  ) -> URL? {
-    search(environment: environment, home: home, loginShellPath: loginShellPath, chosenPath: chosenPath).executableURL()
-  }
-
   static func search(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,

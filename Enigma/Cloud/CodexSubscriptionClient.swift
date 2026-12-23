@@ -168,12 +168,8 @@ struct CodexSubscriptionClient: ChatProvider {
     stream(request, fileTools: nil)
   }
 
-  func stream(_ request: ChatRequest, fileTools: AgentFileTools?) -> AsyncThrowingStream<ChatEvent, Error> {
-    stream(request, fileTools: fileTools, toolbox: nil)
-  }
-
   func stream(_ request: ChatRequest, fileTools: AgentFileTools?,
-              toolbox: (any AgentToolbox)?) -> AsyncThrowingStream<ChatEvent, Error> {
+              toolbox: (any AgentToolbox)? = nil) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         var threadID: String?
@@ -274,7 +270,7 @@ struct CodexSubscriptionClient: ChatProvider {
                 thinkingCapacity: CodexThinkingCapacity.level(
                   saved: thinkingCapacity(), isThinking: ThinkCommand.enabled(in: request.messages),
                   model: CodexListedModels.shared.model(id: request.route.modelID)),
-                workspace: selection, isolatedTools: toolbox != nil, toolbox: toolbox
+                workspace: selection, toolbox: toolbox
               )
             )
           }.value
@@ -335,7 +331,7 @@ struct CodexSubscriptionClient: ChatProvider {
           guard completed else { throw CodexError.disconnected }
           if let fileTools { await fileTools.workspace.revoke() }
           if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection(linksAreCitations: true))))
+            continuation.yield(.activity(.sourcesSelected(sources.selection())))
           }
           continuation.yield(.completed)
           continuation.finish()
@@ -343,7 +339,7 @@ struct CodexSubscriptionClient: ChatProvider {
           if let fileTools { await fileTools.workspace.revoke() }
           // The sources so far are saved with the partial reply (spec §6).
           if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection(linksAreCitations: true))))
+            continuation.yield(.activity(.sourcesSelected(sources.selection())))
           }
           continuation.finish(throwing: toolStop.error ?? error)
         }
@@ -415,7 +411,6 @@ struct CodexSubscriptionClient: ChatProvider {
     request: ChatRequest,
     thinkingCapacity: CodexThinkingCapacity? = nil,
     workspace: WorkspaceSelection? = nil,
-    isolatedTools: Bool = false,
     toolbox: (any AgentToolbox)? = nil
   ) throws -> CodexValue {
     var params: [String: CodexValue] = [
@@ -428,7 +423,7 @@ struct CodexSubscriptionClient: ChatProvider {
       params["cwd"] = .string(workspace.cwd.path)
       params["environments"] = .array([])
       params["sandboxPolicy"] = CodexFileMode.sandboxPolicy(selection: workspace)
-    } else if isolatedTools {
+    } else if toolbox != nil {
       params["cwd"] = .string(CodexToolMode.workspace.path)
       params["environments"] = .array([])
       params["sandboxPolicy"] = .object(["type": .string("readOnly"), "networkAccess": .bool(false)])

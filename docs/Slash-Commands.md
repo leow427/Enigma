@@ -269,7 +269,7 @@ in a tool result can't answer a card. `/search` sends a query to the search site
   place the field in the main window and the compact panel.
 - `Enigma/Screen/ScreenAttachment.swift`: `ComposerCommands` resolves the
   typed commands in a draft. `ThinkCommand` handles `/think`, and
-  `ThinkCommand.isRequested(by:)` recognizes a request to think harder.
+  `ThinkCommand.isRequested(normalized:)` recognizes a request to think harder.
 - `Enigma/App/ComposerIntent.swift`: `ComposerIntent.resolve` combines the typed
   commands with the recognized ones, applies the setting, dismissals and
   conflicts, and gives the chips (`inferred`) and the prompt to send. Matchers

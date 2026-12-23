@@ -2799,7 +2799,7 @@ extension EnigmaMainWindowTests {
         catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),
         preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false },
         claudeCode: ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: { nil })))
-      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil)
+      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults)
       setup = WelcomeSetup(defaults: defaults)
       start = StartPreferences(defaults: defaults)
       appearance = EnigmaAppearancePreference(defaults: defaults)

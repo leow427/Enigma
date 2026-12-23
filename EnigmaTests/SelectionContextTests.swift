@@ -1374,7 +1374,7 @@ final class SelectionContextTests: XCTestCase {
       await chat.sessionWriter.waitForPendingWrites()
     }
     await chat.refreshInstalledModel()
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: [try XCTUnwrap(chat.installedModel)], presentOnboarding: false)
     let screen = ScreenComposerCoordinator()
     let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat,

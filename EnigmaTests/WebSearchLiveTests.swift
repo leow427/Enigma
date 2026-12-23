@@ -172,7 +172,7 @@ final class WebSearchLiveTests: XCTestCase {
         print("LIVE page \(index) format=\(page.format) chars=\(page.content.count) fetch=\(fetchTime)",
               "extract=\(extractTime) words=\(article.wordCount) readerable=\(article.isReaderable)",
               "verdict=\(verdict) published=\(article.published != nil) modified=\(article.modified != nil)",
-              "site=\(article.siteName != nil) lang=\(article.language ?? "-") blocks=\(kinds.sorted { $0.key < $1.key })")
+              "site=\(article.siteName != nil) blocks=\(kinds.sorted { $0.key < $1.key })")
       } catch {
         print("LIVE page \(index) format=\(page.format) chars=\(page.content.count) fetch=\(fetchTime)",
               "extract-error=\(error) after \(ContinuousClock.now - extractStart)")

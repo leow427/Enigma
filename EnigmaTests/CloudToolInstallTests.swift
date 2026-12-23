@@ -359,8 +359,8 @@ final class CloudToolInstallTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: installs.appending(path: "codex-\(CodexRuntime.version)/codex-path/rg").path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: old.deletingLastPathComponent().path),
                   "A running app server may still use an older folder, so install leaves it")
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), codex)
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), codex)
 
     // An installed runtime is used without downloading again.
     let reused = try await CodexRuntime.install(into: installs, session: noNetworkSession(),
@@ -405,11 +405,11 @@ final class CloudToolInstallTests: XCTestCase {
     ])
     XCTAssertEqual(search.executableURL(), newer)
     let pinned = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex"))
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), newer, "Without its helper it isn't used")
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), newer, "Without its helper it isn't used")
     _ = try executable(at: pinned.deletingLastPathComponent().appending(path: "codex-code-mode-host"))
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), pinned)
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), pinned)
     XCTAssertEqual(CodexRuntime.versionNumbers(ofFolder: "codex-0.163.0"), [0, 163, 0])
     XCTAssertNil(CodexRuntime.versionNumbers(ofFolder: "codex-"))
     XCTAssertNil(CodexRuntime.versionNumbers(ofFolder: "codex-1..2"))
@@ -501,8 +501,8 @@ final class CloudToolInstallTests: XCTestCase {
       XCTFail("Another build's newer copy is already in use")
     }
     XCTAssertEqual(step, .nothing)
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), newer)
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), newer)
   }
 
   func testInstallRemovesOnlyStaleStagingBeforeDownloading() async throws {

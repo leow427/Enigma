@@ -73,7 +73,7 @@ final class ScreenPipelineTests: XCTestCase {
       XCTAssertTrue(commands.screen)
       XCTAssertTrue(commands.search)
       XCTAssertEqual(commands.prompt, "question")
-      XCTAssertEqual(commands.captureDraft, "/screen question")
+      XCTAssertEqual(commands.submissionPrompt, "question")
     }
     for draft in ["\"/screen /search\"", "/screenshot question", "/searching question"] {
       let commands = ComposerCommands(draft)
@@ -82,7 +82,6 @@ final class ScreenPipelineTests: XCTestCase {
       XCTAssertEqual(commands.prompt, draft)
     }
     XCTAssertEqual(ComposerCommands("/screen /search").prompt, "")
-    XCTAssertEqual(ComposerCommands("/screen /search").captureDraft, "/screen")
     XCTAssertEqual(ComposerCommands("/search question /screen").prompt, "question")
   }
 

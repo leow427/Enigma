@@ -565,6 +565,5 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertEqual(rows, ["Read your chat with Mom · Anthropic", "Read your chat with Mom · this Mac",
                           "Search all your messages · Google", "Search the web after reading messages",
                           "Find places after reading messages", "Check the weather after reading messages"])
-    XCTAssertEqual(MessagesSettingsSection.alwaysAllowedHeading, "Always allowed")
   }
 }

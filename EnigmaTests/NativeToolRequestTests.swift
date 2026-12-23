@@ -802,7 +802,7 @@ final class NativeToolRequestTests: XCTestCase {
     let cloud = makeChat(cloud: provider, search: cloudSearch)
     await cloud.refreshInstalledModel()
     try await send("Tide times?", to: cloud, route: Self.cloudRoute)
-    XCTAssertEqual(cloudSearch.requests.map(\.maximumTokens), [BraveSearchClient.evidenceTokens])
+    XCTAssertEqual(cloudSearch.requests.map(\.maximumTokens), [WebSearchLimits.evidenceTokens])
     XCTAssertEqual(cloudSearch.requests.map(\.route), [.web])
     XCTAssertEqual(cloudSearch.requests.map(\.isTypedQuestion), [false])
   }

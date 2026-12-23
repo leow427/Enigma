@@ -1478,7 +1478,7 @@ final class EnigmaSettingsTests: XCTestCase {
       defaults = try test.makeDefaults()
       let profile = test.hardware(memory: memory, bandwidth: 267)
       let probe = probe
-      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
+      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
                                   detect: { _ in probe.countCheck(); return profile },
                                   measureBandwidth: { probe.measure() })
       await advisor.detectHardware()

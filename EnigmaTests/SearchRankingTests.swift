@@ -122,7 +122,6 @@ final class SearchRankingTests: XCTestCase {
   }
 
   func testMergeUsesTheTunedEngineWeight() {
-    XCTAssertEqual(DuckDuckGoEngine().weight, RankingTuning.engineWeights[.duckDuckGo])
     let merged = ResultRanking.merge([result("https://example.com/a", position: 2)], weights: [.duckDuckGo: 0.5],
                                      quality: SourceQualityFixture.quality())
     XCTAssertEqual(merged[0].score, 0.25, accuracy: 1e-9)

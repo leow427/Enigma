@@ -3,6 +3,32 @@ import Synchronization
 import XCTest
 @testable import Enigma
 
+extension CloudToolLoop {
+  /// A loop with no budget, whose steps are never measured or refused tools.
+  static func run(
+    toolbox: any AgentToolbox, emit: (ChatEvent) -> Void,
+    step: (_ isFirst: Bool, _ onText: (String) -> Void) async throws -> Turn,
+    deliver: ([(Call, AgentToolResult)]) throws -> Void
+  ) async throws {
+    try await run(toolbox: toolbox, budget: nil, count: { 0 }, shrink: { _ in }, emit: emit,
+                  step: { isFirst, _, onText in
+                    try await withoutActuallyEscaping(onText) { try await step(isFirst, $0) }
+                  }, deliver: deliver)
+  }
+
+  /// A loop whose steps return their text whole.
+  static func run(
+    toolbox: any AgentToolbox, emit: (ChatEvent) -> Void,
+    step: () async throws -> Turn, deliver: ([(Call, AgentToolResult)]) throws -> Void
+  ) async throws {
+    try await run(toolbox: toolbox, emit: emit, step: { _, onText in
+      let turn = try await step()
+      onText(turn.text)
+      return turn
+    }, deliver: deliver)
+  }
+}
+
 /// A toolbox that records calls, so loops are tested without Messages data.
 final class RecordingToolbox: AgentToolbox, @unchecked Sendable {
   private let lock = NSLock()
@@ -429,7 +455,7 @@ final class CloudToolLoopTests: XCTestCase {
     XCTAssertEqual(thread["sandbox"].string, "read-only")
     XCTAssertEqual(thread["dynamicTools"].array?.first?["name"].string, "lookup")
     XCTAssertEqual(thread["config"]["features.shell_tool"], .bool(false))
-    let turn = try CodexSubscriptionClient.turnParameters(threadID: "t", request: request(.chatGPT, model: "m"), isolatedTools: true)
+    let turn = try CodexSubscriptionClient.turnParameters(threadID: "t", request: request(.chatGPT, model: "m"), toolbox: toolbox)
     XCTAssertEqual(turn["sandboxPolicy"]["type"].string, "readOnly")
     XCTAssertEqual(turn["environments"], .array([]))
   }

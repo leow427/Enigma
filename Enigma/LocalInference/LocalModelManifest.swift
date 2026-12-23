@@ -22,13 +22,12 @@ struct LocalModelDescriptor: Codable, Sendable, Equatable, Identifiable {
   let parameterBillions: Double
   let minimumMemory: Int64
   let recommendedMemory: Int64
-  // Optional for decoding existing text-only installations and old signed catalogs.
+  // Optional for decoding existing text-only installations.
   var projector: VerifiedModelArtifact? = nil
   var runtimeBuild: Int? = nil
   var publisher: String? = nil
   var modelSummary: String? = nil
   var inferenceProfile: LocalMultimodalProfile? = nil
-  var advertisedMemoryRange: String? = nil
   var modelSupportsAudio: Bool? = nil
   /// Parameters read per token; nil in records saved before 0.11, meaning dense.
   var activeParameterBillions: Double? = nil
@@ -123,13 +122,6 @@ struct LocalModelDescriptor: Codable, Sendable, Equatable, Identifiable {
         throw LocalModelCatalogError.invalidManifest(id)
       }
     } else if runtimeBuild != nil { throw LocalModelCatalogError.invalidManifest(id) }
-  }
-  static func multimodalMemory(weights: Int64, projector: Int64, parameters: Double, context: Int) -> Int64 {
-    // Qwen3-VL dense: 36 layers (4/8B), 64 (32B), 8 KV heads, 128 head dim.
-    // Full F16 K + V cache; 20% weight overhead plus 2 GiB for vision/compute/runtime.
-    let layers: Int64 = parameters > 8 ? 64 : 36
-    let kv = layers * 8 * 128 * 4 * Int64(context)
-    return Int64(Double(weights + projector) * 1.2) + kv + 2 * LocalHardwareProfile.gib
   }
 }
 
@@ -541,17 +533,7 @@ struct LocalVisionModelDescriptor: Sendable, Equatable, Identifiable {
   let model: VerifiedModelArtifact
   let projector: VerifiedModelArtifact
   let estimatedRuntimeMemory: Int64
-  var downloadByteCount: Int64 {
-    model.expectedByteCount + projector.expectedByteCount + LocalVisionRuntime.bundled.archive.expectedByteCount
-  }
-
   var packageRevision: String { model.url.deletingLastPathComponent().lastPathComponent }
-
-  func requiresUpdate(_ installed: LocalModel) -> Bool {
-    guard installed.id == id, let configuration = installed.visionConfiguration else { return false }
-    if let revision = configuration.packageRevision { return revision != packageRevision }
-    return true
-  }
 
   func validate() throws {
     try model.validate()
@@ -559,7 +541,6 @@ struct LocalVisionModelDescriptor: Sendable, Equatable, Identifiable {
     guard !id.isEmpty, !displayName.isEmpty, estimatedRuntimeMemory > model.expectedByteCount + projector.expectedByteCount,
           model.url != projector.url else { throw LocalModelCatalogError.invalidManifest(id) }
     for artifact in [model, projector] {
-      try artifact.validate()
       let path = artifact.url.pathComponents
       guard artifact.url.host == "huggingface.co", (path.count == 6 || (path.count == 7 && path[5] == "vision")), ["ggml-org", "Qwen", "google", "mistralai", "openbmb", "unsloth", "bartowski", "prism-ml"].contains(path[1]),
             path[3] == "resolve", path[4].range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil,
@@ -569,7 +550,4 @@ struct LocalVisionModelDescriptor: Sendable, Equatable, Identifiable {
       }
     }
   }
-
-  // Internal package adapter; the ordinary catalog is the only recommendation source.
-  static var bundled: [LocalVisionModelDescriptor] { BundledLocalModels.models.compactMap(\.visionDescriptor) }
 }

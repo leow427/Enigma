@@ -271,7 +271,7 @@ struct AutoRouter: Sendable {
       // A long saved transcript is trimmable; reject only when the latest prompt
       // cannot fit. Final preparation applies the same shared policy before send.
       let prepared = try? ChatContextPreparer.prepare(candidateMessages, budget: cloudBudget) {
-        try CloudContext.inputTokenCount($0, provider: cloud.provider)
+        try ContextEstimate.cloudTokens($0, provider: cloud.provider)
       }
       guard prepared != nil else {
         return Decision(

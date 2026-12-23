@@ -227,7 +227,7 @@ final class FileModeUITests: XCTestCase {
       hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
                                     detect: { _ in mac })
     let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat, screen: screen, modelAdvisor: advisor, searchSettings: .offline(defaults: defaults),
       startPreferences: StartPreferences(defaults: defaults), welcomeSetup: WelcomeSetup(defaults: defaults),
@@ -592,7 +592,7 @@ final class FileModeUITests: XCTestCase {
       hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in mac })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in mac })
     let screen = ScreenComposerCoordinator()
     let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat, screen: screen,
       modelAdvisor: advisor, searchSettings: .offline(defaults: defaults), startPreferences: StartPreferences(defaults: defaults),

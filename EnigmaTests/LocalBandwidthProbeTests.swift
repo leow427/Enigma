@@ -24,14 +24,14 @@ final class LocalBandwidthProbeTests: XCTestCase {
     let profile = LockedBox(mac())
     let probe = LockedBox(0)
     let measure: @Sendable () -> Double? = { probe.update { $0 += 1 }; return 267 }
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile.value }, measureBandwidth: measure)
     await advisor.detectHardware()
     await advisor.detectHardware()
     XCTAssertEqual(probe.value, 1)
     XCTAssertEqual(advisor.hardware?.measuredBandwidth, 267)
 
-    let restored = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let restored = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile.value }, measureBandwidth: measure)
     await restored.detectHardware()
     XCTAssertEqual(probe.value, 1)
@@ -50,7 +50,7 @@ final class LocalBandwidthProbeTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     let probe = LockedBox(0)
     let profile = mac()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile }, measureBandwidth: { probe.update { $0 += 1 }; return nil })
     await advisor.detectHardware()
     XCTAssertNotNil(advisor.hardware)
@@ -62,7 +62,7 @@ final class LocalBandwidthProbeTests: XCTestCase {
     await advisor.detectHardware(remeasureBandwidth: true)
     XCTAssertEqual(probe.value, 2)
     XCTAssertFalse(advisor.isDetecting)
-    let relaunched = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let relaunched = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile }, measureBandwidth: { probe.update { $0 += 1 }; return nil })
     await relaunched.detectHardware()
     XCTAssertEqual(probe.value, 3, "A new launch tries again")
@@ -73,7 +73,7 @@ final class LocalBandwidthProbeTests: XCTestCase {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let profile = mac()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     XCTAssertNotNil(advisor.hardware)
     XCTAssertNil(advisor.hardware?.measuredBandwidth)

@@ -92,18 +92,18 @@ final class SelectionIntentPolicyTests: XCTestCase {
               "fix the grammar", "fix the typos", "reword this", "proofread it", "tighten this up",
               "shorten this", "Please rewrite this", "fix the spelling", "make it longer",
               "can you make this a bit more casual", "polish this", "polish it up", "polish my intro"] {
-      XCTAssertEqual(SelectionIntentPolicy.command(for: p), .edit, p)
+      XCTAssertEqual(SelectionIntentPolicy.command(normalized: WebSearchPolicy.questionText(p)), .edit, p)
     }
     for p in ["translate this", "translate it to Spanish", "translate into Japanese",
               "please translate this and fix the grammar", "Translate", "can you translate this to Spanish",
               "help me translate it into French"] {
-      XCTAssertEqual(SelectionIntentPolicy.command(for: p), .translate, p)
+      XCTAssertEqual(SelectionIntentPolicy.command(normalized: WebSearchPolicy.questionText(p)), .translate, p)
     }
     for p in ["what does this mean?", "who wrote this?", "summarize it", #"what does "rewrite this" mean"#,
               "is the grammar right?", "how would you translate idioms in general?",
               "Polish translation of this", "what's the Polish word for this?", "is it hard to translate this idiom?",
               "why is this hard to translate?"] {
-      XCTAssertNil(SelectionIntentPolicy.command(for: p), p)
+      XCTAssertNil(SelectionIntentPolicy.command(normalized: WebSearchPolicy.questionText(p)), p)
     }
   }
 }
@@ -464,5 +464,27 @@ extension ComposerIntentResolveTests {
     var messages = ComposerIntent.Context(draft: "/messages who texted?")
     messages.nativeTools = true
     XCTAssertTrue(ComposerIntent.resolve(messages).messages)
+  }
+}
+
+/// The matchers over a draft as typed. The app normalizes it once, in `ComposerIntent.resolve`.
+private extension MessagesIntentPolicy {
+  /// A read or send request aimed at Messages.
+  static func isRequested(_ prompt: String) -> Bool {
+    isRequested(normalized: WebSearchPolicy.questionText(prompt))
+  }
+
+  /// A looser cue that carries Messages into a follow-up after a request that
+  /// used it: send, reply, text, message, tell her/him/them, "what about …" or
+  /// "what else did …".
+  static func isFollowUp(_ prompt: String) -> Bool {
+    let text = WebSearchPolicy.questionText(prompt)
+    return isRequested(normalized: text) || isFollowUpCue(normalized: text)
+  }
+}
+
+private extension ThinkCommand {
+  static func isRequested(by prompt: String) -> Bool {
+    isRequested(normalized: WebSearchPolicy.questionText(prompt))
   }
 }

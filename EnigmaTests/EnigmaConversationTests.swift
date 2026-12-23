@@ -2337,3 +2337,14 @@ private final class CardHost {
 private final class ConversationKeyableWindow: NSPanel {
   override var canBecomeKey: Bool { true }
 }
+
+extension ConversationTranscript {
+  /// The slot of the reply the character sits beside, found from the rows. The app's static function
+  /// finds the same one without building them.
+  var latestReplySlot: EnigmaCharacterSlotID? {
+    for row in rows.reversed() {
+      if case .reply(let reply) = row { return reply.slot }
+    }
+    return nil
+  }
+}

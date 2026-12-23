@@ -60,9 +60,7 @@ final class SearchEngineTests: XCTestCase {
 
   func testDuckDuckGoPagePayload() {
     let query = EngineQuery(text: "swift actors", region: usEnglish, recency: nil)
-    XCTAssertNil(formFields(DuckDuckGoEngine.request(for: query, page: 1).httpBody)["s"])
-    XCTAssertEqual(formFields(DuckDuckGoEngine.request(for: query, page: 2).httpBody)["s"], "10")
-    XCTAssertEqual(formFields(DuckDuckGoEngine.request(for: query, page: 3).httpBody)["s"], "25")
+    XCTAssertNil(formFields(DuckDuckGoEngine.request(for: query).httpBody)["s"], "Only the first page is asked for")
   }
 
   func testDuckDuckGoRegionCodes() {
@@ -89,10 +87,10 @@ final class SearchEngineTests: XCTestCase {
   }
 
   func testSearchRegionFromLocale() {
-    XCTAssertEqual(SearchRegion.current(Locale(identifier: "en_US")).code, "us-en")
-    XCTAssertEqual(SearchRegion.current(Locale(identifier: "fr_CA")).code, "ca-fr")
-    XCTAssertEqual(SearchRegion.current(Locale(identifier: "zh-Hant_TW")).code, "tw-zh")
-    XCTAssertEqual(SearchRegion.current(Locale(identifier: "en")).code, "us-en")
+    XCTAssertEqual(SearchRegion.current(Locale(identifier: "en_US")), SearchRegion(country: "us", language: "en"))
+    XCTAssertEqual(SearchRegion.current(Locale(identifier: "fr_CA")), SearchRegion(country: "ca", language: "fr"))
+    XCTAssertEqual(SearchRegion.current(Locale(identifier: "zh-Hant_TW")), SearchRegion(country: "tw", language: "zh"))
+    XCTAssertEqual(SearchRegion.current(Locale(identifier: "en")), SearchRegion(country: "us", language: "en"))
   }
 
   // MARK: DuckDuckGo parsing
@@ -199,7 +197,6 @@ final class SearchEngineTests: XCTestCase {
                                                   using: client)
     XCTAssertEqual(results(outcome).count, 10)
     XCTAssertEqual(client.maximumBytes, [2_097_152])
-    XCTAssertEqual(DuckDuckGoEngine().weight, 1.0)
 
     let failing = FakeSearchHTTPClient()
     let failed = await DuckDuckGoEngine().search(EngineQuery(text: "x", region: usEnglish, recency: nil), using: failing)
