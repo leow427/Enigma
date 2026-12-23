@@ -34,10 +34,6 @@ enum CloudSettingsForm {
     }
   }
 
-  static func canRemoveAPIKey(for provider: CloudProviderID, in settings: CloudSettingsModel) -> Bool {
-    settings.hasAPIKey(for: provider)
-  }
-
   /// A test needs a stored key and no test already running.
   static func canTestConnection(to provider: CloudProviderID, in settings: CloudSettingsModel) -> Bool {
     settings.hasAPIKey(for: provider) && settings.connectionState(for: provider) != .testing

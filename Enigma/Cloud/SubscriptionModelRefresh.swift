@@ -97,7 +97,7 @@ struct SubscriptionModelRefresh: Sendable {
   static func live(settings: CloudSettingsModel = .shared) -> SubscriptionModelRefresh {
     SubscriptionModelRefresh(
       codexIsInstalled: { CodexRuntimeConfiguration.executableURL() != nil },
-      mayUseChatGPT: { await settings.mayUseChatGPT() },
+      mayUseChatGPT: { await settings.mayUse(.chatGPT) },
       codexIsSignedIn: {
         do { return try await CodexSubscriptionClient.live.account() != nil }
         catch CodexError.notSignedIn, CodexError.notInstalled { return false }
@@ -114,7 +114,7 @@ struct SubscriptionModelRefresh: Sendable {
       // The list is read through the shared server; File Mode lists models on its own.
       codexIsCurrent: { await CodexAppServer.shared.usesCurrentExecutable() },
       claudeCodeIsInstalled: { ClaudeCodeSubscriptionClient.live.isInstalled },
-      mayUseClaudeCode: { await settings.mayUseClaudeCode() },
+      mayUseClaudeCode: { await settings.mayUse(.claudeCode) },
       refreshModels: { provider in await settings.refreshModelsQuietly(for: provider) },
       providersWithKeys: { await settings.providersWithKeys },
       checkFreeModels: { await settings.checkFreeModels() },

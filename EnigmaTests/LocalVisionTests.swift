@@ -755,6 +755,44 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertLessThan(started.duration(to: .now), .seconds(10))
   }
 
+  /// The setup tool's limit is 30 seconds; cancelling must not wait for it.
+  func testCancellingTheInstallKillsAToolThatIgnoresBeingStopped() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let script = directory.appending(path: "stubborn")
+    let ready = directory.appending(path: "ready")
+    try Data("#!/bin/sh\ntrap '' TERM\necho $$ > '\(ready.path)'\nwhile :; do :; done\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    let install = Task {
+      try await LocalVisionRuntime.run(script, [], in: directory, timeout: .seconds(8), grace: .milliseconds(200))
+    }
+    for _ in 0..<1_000 where !FileManager.default.fileExists(atPath: ready.path) { try await Task.sleep(for: .milliseconds(5)) }
+    let cancelled = ContinuousClock.now
+    install.cancel()
+    let result = await install.result
+    XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    XCTAssertLessThan(cancelled.duration(to: .now), .seconds(4))
+  }
+
+  /// One message for a tool that failed and for one that ran out of time.
+  func testASetupToolsOutputEnvironmentAndFailures() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    let output = try await LocalVisionRuntime.run(shell, ["-c", "echo \"$PATH $LC_ALL ${HOME-none}\"; echo problem >&2; /bin/cat"], in: directory)
+    XCTAssertEqual(output, "/usr/bin:/bin en_US.UTF-8 none\nproblem\n")
+    for (script, limit) in [("exit 3", Duration.seconds(30)), ("exec /bin/sleep 20", .milliseconds(200))] {
+      do {
+        _ = try await LocalVisionRuntime.run(shell, ["-c", script], in: directory, timeout: limit)
+        XCTFail("Expected a failure")
+      } catch {
+        XCTAssertEqual(error.localizedDescription,
+          LocalInferenceError.bridgeFailure("The local engine could not be installed. Try downloading again.").localizedDescription)
+      }
+    }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [], "The output file goes too")
+  }
+
   private static let fixtureMac = LocalHardwareProfile(physicalMemory: 64 * LocalHardwareProfile.gib, isAppleSilicon: true,
     hasMetal: true, hasUnifiedMemory: true, chip: "Fixture", device: "Fixture", cpuCount: 12, performanceCPUCount: 8,
     availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,

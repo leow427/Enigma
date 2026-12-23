@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Enigma
 
@@ -193,6 +194,72 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertTrue(settings.hasAPIKey(for: .openAI))
     center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
     XCTAssertFalse(settings.hasAPIKey(for: .openAI), "Removed in Keychain Access")
+  }
+
+  /// Whether there is a key isn't published itself, so views learn of a change from what is.
+  func testSavingAndRemovingAKeyRedrawsEvenForAProviderNotInUse() throws {
+    let credentials = ScreenTestCredentialStore()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: temporaryDirectory()),
+      preferences: makeSettings(ids: []).1, codexAvailable: { false })
+    XCTAssertEqual(settings.preferredProvider, .openAI)
+    var redraws = 0
+    let observer = settings.objectWillChange.sink { redraws += 1 }
+    defer { observer.cancel() }
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
+      redraws = 0
+      try settings.saveAPIKey("test-only-key", for: provider)
+      XCTAssertGreaterThan(redraws, 0, "Saving \(provider)")
+      redraws = 0
+      try settings.removeAPIKey(for: provider)
+      XCTAssertGreaterThan(redraws, 0, "Removing \(provider)")
+    }
+  }
+
+  /// Every row that can remove a key, drawn without and then with one. The window is never shown.
+  func testRemoveIsOfferedOnlyForASavedKey() async throws {
+    let suite = "CloudModelSelectionTests.\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+    let credentials = ScreenTestCredentialStore()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: temporaryDirectory()),
+      preferences: makeSettings(ids: []).1, codexAvailable: { false })
+    let search = WebSearchSettings(credentials: SearchKey(), defaults: defaults)
+    let rows = VStack {
+      ForEach([CloudProviderID.openAI, .anthropic, .gemini]) { APIKeyRow(settings: settings, provider: $0) }
+      FreeModelsConnectionControls(settings: settings)
+      FreeModelsConnectionControls(settings: settings).environment(\.enigmaSettingsStyle, true)
+        .environment(\.settingsOpenRow, .constant(.freeModels))
+      WebSearchSettingsSection(settings: search)
+    }
+    let view = NSHostingView(rootView: rows.enigmaTheme(.paper)
+      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
+      .transaction { $0.disablesAnimations = true })
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 2_000), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    func shown(_ prefix: String) -> [String] {
+      func search(_ node: NSView) -> [String] {
+        if node is TestControlMarker.Marker { return [node.identifier?.rawValue ?? ""] }
+        return node.subviews.flatMap(search)
+      }
+      return search(view).filter { $0.hasPrefix(prefix) }.sorted()
+    }
+    let names = [CloudProviderID.openAI, .anthropic, .gemini].map(\.displayName)
+    let adds = (["Add Brave key"] + names.map { "Add \($0) API key" }).sorted()
+    let removes = (["Remove Brave key", "Remove Gemini key", "Remove Gemini key"] + names.map { "Remove \($0) API key" }).sorted()
+
+    try await waitForUI("the rows", in: view) { shown("Add ") == adds }
+    XCTAssertEqual(shown("Remove "), [], "Nothing to remove")
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] { try settings.saveAPIKey("test-only-key", for: provider) }
+    try search.saveAPIKey("test-only-key")
+    try await waitForUI("a Remove for each key", in: view) { shown("Remove ") == removes }
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] { try settings.removeAPIKey(for: provider) }
+    try search.removeAPIKey()
+    try await waitForUI("no Remove again", in: view) { shown("Remove ").isEmpty }
   }
 
   /// The picker lists every connected provider from the lists on this Mac, and a pick moves to it.
@@ -911,4 +978,12 @@ private final class CountingCredentials: CloudCredentialStore, @unchecked Sendab
   func apiKey(for provider: CloudProviderID) throws -> String? { key }
   func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws { key = apiKey }
   func removeAPIKey(for provider: CloudProviderID) throws { key = nil }
+}
+
+private final class SearchKey: WebSearchCredentialStore, @unchecked Sendable {
+  private let lock = NSLock()
+  private var key: String?
+  func apiKey() throws -> String? { lock.withLock { key } }
+  func setAPIKey(_ value: String) throws { lock.withLock { key = value } }
+  func removeAPIKey() throws { lock.withLock { key = nil } }
 }

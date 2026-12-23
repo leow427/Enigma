@@ -811,26 +811,41 @@ enum ClaudeCodeToolMode {
 
 extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
   func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> {
+    reply(to: request, toolbox: toolbox)
+  }
+
+  /// One turn, with or without tools. Without them (`toolbox` is nil) Claude Code reads the prompt and
+  /// nothing more: no control message is sent or answered, and its text is shown exactly as it arrives.
+  func reply(to request: ChatRequest, toolbox: (any AgentToolbox)?) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         var process: ClaudeCodeProcess?
         // F30: Claude Code's own WebSearch on a turn the plan gave provider search.
-        let providerSearch = request.providerSearch
+        let providerSearch = toolbox == nil ? nil : request.providerSearch
         var sources = NativeWebSearchSources()
         do {
           guard request.route.providerID == CloudProviderID.claudeCode.rawValue else { throw ClaudeCodeError.invalidResponse }
           let prompt = try Self.prompt(for: request, toolbox: toolbox)
           let selectedEffort = ThinkCommand.enabled(in: request.messages) ? effort().forExtendedThinking : effort()
-          let running = try runtime.launch(arguments: ClaudeCodeRuntime.toolArguments(
-            model: request.route.modelID, effort: selectedEffort, toolbox: toolbox, providerSearch: providerSearch),
-            input: nil, interactive: true)
-          process = running
-          try await running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
-            "request": .object(["subtype": .string("initialize"), "hooks": .null,
-              "sdkMcpServers": .array([.string(ClaudeCodeToolMode.server)])])]))
-          try await running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
-            "message": .object(["role": .string("user"), "content": .array([
-              .object(["type": .string("text"), "text": .string(prompt)])])])]))
+          let running: ClaudeCodeProcess
+          if let toolbox {
+            running = try runtime.launch(arguments: ClaudeCodeRuntime.toolArguments(
+              model: request.route.modelID, effort: selectedEffort, toolbox: toolbox, providerSearch: providerSearch),
+              input: nil, interactive: true)
+            process = running
+            try await running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
+              "request": .object(["subtype": .string("initialize"), "hooks": .null,
+                "sdkMcpServers": .array([.string(ClaudeCodeToolMode.server)])])]))
+            try await running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
+              "message": .object(["role": .string("user"), "content": .array([
+                .object(["type": .string("text"), "text": .string(prompt)])])])]))
+          } else {
+            running = try runtime.launch(
+              arguments: ClaudeCodeRuntime.chatArguments(model: request.route.modelID, effort: selectedEffort,
+                                                         streamsInput: request.image != nil),
+              input: try Self.standardInput(prompt: prompt, image: request.image))
+            process = running
+          }
           var parser = ClaudeCodeStreamParser()
           var completed = false
           var streamedText = false
@@ -857,7 +872,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
               case .token(let text):
                 streamedText = true
                 if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
-                if let text = step.append(text) { show(text) }
+                if toolbox == nil { show(text) } else if let text = step.append(text) { show(text) }
               case .retrying:
                 reconnecting = true
                 continuation.yield(.activity(.phase(.reconnecting)))
@@ -879,6 +894,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
                 sources.discovered(found)
                 if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
               case .controlRequest(let id, let controlRequest):
+                guard let toolbox else { continue }
                 let response = try await ClaudeCodeToolMode.controlResponse(
                   id: id, request: controlRequest, toolbox: toolbox,
                   onCall: { continuation.yield(.activity(.phase(toolbox.phase(for: $0)))) },
@@ -920,6 +936,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
           }
           continuation.finish(throwing: Task.isCancelled ? CancellationError() : error)
         }
+        // Stop and failures both end the child so generation does not continue unseen.
         process?.closeInput()
         process?.terminate()
       }

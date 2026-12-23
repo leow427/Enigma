@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Finds a command-line tool such as `codex` or `claude`. An app opened from
 /// Finder gets a minimal `PATH`, so after a file the person chose and the tool's
@@ -226,5 +227,45 @@ extension Process {
       try? await Task.sleep(for: delay)
       if self.isRunning { Darwin.kill(self.processIdentifier, SIGKILL) }
     }
+  }
+
+  /// Runs a setup tool to its end and returns its exit status and what it printed, errors included.
+  /// A tool still running at `limit`, or when the install is cancelled, is stopped and, after `grace`,
+  /// killed. `output` holds the file it prints to; `failure` turns an ending into the installer's error.
+  static func runTool(_ executable: URL, _ arguments: [String], output directory: URL, currentDirectory: URL? = nil,
+                      environment: [String: String], limit: Duration, grace: Duration,
+                      failure: (_ status: Int32, _ timedOut: Bool) -> (any Error)?)
+    async throws -> (status: Int32, output: String) {
+    let output = directory.appending(path: "runtime-output-\(UUID().uuidString)")
+    FileManager.default.createFile(atPath: output.path, contents: nil)
+    let file = try FileHandle(forWritingTo: output)
+    defer { try? file.close(); try? FileManager.default.removeItem(at: output) }
+    let process = Process()
+    process.executableURL = executable
+    process.arguments = arguments
+    process.environment = environment
+    if let currentDirectory { process.currentDirectoryURL = currentDirectory }
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = file
+    process.standardError = file
+    let timedOut = Mutex(false)
+    let timeout = Task {
+      try await Task.sleep(for: limit)
+      if process.isRunning { timedOut.withLock { $0 = true }; process.terminateThenKill(after: grace) }
+    }
+    defer { timeout.cancel() }
+    try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        process.terminationHandler = { _ in continuation.resume() }
+        do {
+          try process.run()
+          if Task.isCancelled { process.terminateThenKill(after: grace) }
+        } catch { continuation.resume(throwing: error) }
+      }
+      try Task.checkCancellation()
+    } onCancel: { process.terminateThenKill(after: grace) }
+    if let error = failure(process.terminationStatus, timedOut.withLock { $0 }) { throw error }
+    return (process.terminationStatus, String(decoding: try Data(contentsOf: output), as: UTF8.self))
   }
 }
