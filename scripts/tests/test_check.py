@@ -59,7 +59,6 @@ class CheckTests(unittest.TestCase):
             self.assertIn("pass  test_sample", result.stdout)
             self.assertIn("skip  app: not built or tested", result.stdout)
         self.assertFalse((self.checkout / "built").exists())
-        self.assertEqual(self.check("--app-only", system="Linux").returncode, 1)
 
     def test_a_failing_script_test_or_shell_script_fails_the_check(self):
         self.write("scripts/tests/test_sample.py", "import unittest\nclass T(unittest.TestCase):\n"
@@ -73,9 +72,6 @@ class CheckTests(unittest.TestCase):
     def test_a_mac_runs_the_whole_suite_unless_asked_for_the_fast_check(self):
         self.assertEqual(self.check().returncode, 0)
         self.assertEqual((self.checkout / "verified").read_text(), "test\n")
-        result = self.check("--app-only", "--windows")
-        self.assertEqual((self.checkout / "verified").read_text(), "test --windows\n")
-        self.assertNotIn("test_sample", result.stdout)
         self.write("scripts/verify-xcode.sh", "#!/bin/sh\necho 'A.swift:1: error: wrong'; exit 65\n")
         result = self.check()
         self.assertEqual(result.returncode, 1)

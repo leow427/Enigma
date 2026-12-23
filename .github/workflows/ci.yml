@@ -1,12 +1,11 @@
 name: CI
 
-# Changes that touch only docs or Markdown files skip CI.
+# A pull request that touches only docs or Markdown files skips the Mac jobs. It still reports
+# `all-checks`, because GitHub would wait forever for a required check that never starts.
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**']
   pull_request:
-    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -19,7 +18,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # A pull request is checked out merged into main, so its first parent is main. Anything
+      # unexpected counts as code. Without --no-renames, code moved into docs/ would look like docs.
+      - name: See whether anything but docs changed
+        id: look
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$changed" ] &&
+            ! grep -qvE '\.md$|^docs/' <<< "$changed"; then
+            code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-26
     # A normal run takes about 8 minutes. A hung test fails on its own time
     # allowance (below) long before this; the job limit is the last resort.
@@ -64,6 +89,8 @@ jobs:
   # and with the code inside `#if !DEBUG`. This job only compiles that: the tests
   # stay on macos-26, because the screen, panel and Vision tests fail on this image.
   release-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -92,7 +119,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Script tests
-        run: python3 -I -B -m unittest discover -s scripts/tests
-      - name: Check the shell scripts
-        run: shellcheck -s sh scripts/*.sh
+      # On Linux this is the scripts and hooks; the jobs above are the app's part.
+      - name: Run the check
+        run: scripts/check.sh
+
+  # The one check to require before merging. GitHub counts a skipped job as passed, so this always
+  # runs, and fails unless every other job passed or was left out for a docs-only change.
+  all-checks:
+    if: always()
+    needs: [changes, build-and-test, release-build, scripts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed, or only docs changed
+        env:
+          RESULTS: >-
+            code=${{ needs.changes.outputs.code }}
+            changes=${{ needs.changes.result }}
+            scripts=${{ needs.scripts.result }}
+            build-and-test=${{ needs.build-and-test.result }}
+            release-build=${{ needs.release-build.result }}
+        run: |
+          echo "$RESULTS"
+          case "$RESULTS" in
+            'code=true changes=success scripts=success build-and-test=success release-build=success') ;;
+            'code=false changes=success scripts=success build-and-test=skipped release-build=skipped') ;;
+            *) exit 1 ;;
+          esac

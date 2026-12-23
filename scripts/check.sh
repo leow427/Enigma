@@ -5,10 +5,9 @@
 #   scripts/check.sh --fast      what works inside Claude Code's sandbox: the script checks, a
 #                                build, and the tests that need neither the running app nor
 #                                system services the sandbox blocks
-#   scripts/check.sh --app-only  only the app's build and tests, for CI's Mac; further arguments
-#                                go to scripts/verify-xcode.sh test
 #
-# The app builds only on a Mac. On Linux this checks the scripts and says the app wasn't checked.
+# The app builds only on a Mac. On Linux this checks the scripts and says the app wasn't checked;
+# CI's Mac jobs do that part.
 
 # shellcheck disable=SC2317,SC2329 # check() calls the functions by name.
 set -eu
@@ -28,7 +27,7 @@ MapCardTests ScreenOCRTests WeatherCardTests
 # port; needs the map or text-recognition services.
 
 usage() {
-  echo "Usage: $0 [--fast | --app-only [arguments for scripts/verify-xcode.sh test]]" >&2
+  echo "Usage: $0 [--fast]" >&2
   exit 64
 }
 
@@ -36,11 +35,9 @@ usage() {
 # check would otherwise change the running script.
 {
 
-mode=full
-case "${1:-}" in
-  '') ;;
-  --fast) mode=fast; shift; [ "$#" -eq 0 ] || usage ;;
-  --app-only) mode=app; shift ;;
+case "$*" in
+  '') mode=full ;;
+  --fast) mode=fast ;;
   *) usage ;;
 esac
 
@@ -68,7 +65,9 @@ shell_scripts() {
     echo "shellcheck isn't installed (brew install shellcheck, or apt-get install shellcheck)."
     return 1
   fi
-  shellcheck -s sh scripts/*.sh || return 1
+  # Ubuntu 24.04's older ShellCheck gives these two messages about correct code: SC2317 for
+  # functions called by a trap, SC2015 for `a && b || fail`.
+  shellcheck -e SC2015,SC2317 -s sh scripts/*.sh || return 1
   for hook in .claude/hooks/*.sh; do
     [ ! -e "$hook" ] || shellcheck "$hook" || return 1
   done
@@ -155,19 +154,13 @@ fast_app_checks() {
   echo "      $(grep -c . "$logs/classes") of $(grep -c . "$logs/all") test classes; the full run and CI have the rest"
 }
 
-if [ "$mode" != app ]; then
-  script_checks
-fi
+script_checks
 if [ "$(uname)" != Darwin ]; then
-  if [ "$mode" = app ]; then
-    echo "FAIL  app: it needs a Mac"
-    exit 1
-  fi
   echo "skip  app: not built or tested, because that needs a Mac; the pull request's CI does both"
 elif [ "$mode" = fast ]; then
   fast_app_checks
 else
-  check app scripts/verify-xcode.sh test "$@"
+  check app scripts/verify-xcode.sh test
 fi
 
 while read -r name; do

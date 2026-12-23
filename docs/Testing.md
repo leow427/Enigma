@@ -153,15 +153,19 @@ ENIGMA_FOREGROUND_TESTS=1 scripts/verify-xcode.sh test --windows
 GitHub Actions (`.github/workflows/ci.yml`) runs for pushes to `main` and for
 pull requests, and can be started by hand (`scripts/release.sh` does so for a
 commit without a run). A new push to a pull request cancels its earlier run;
-runs on `main` always finish. It has three jobs:
+runs on `main` always finish. These jobs do the checking:
 
 - **build-and-test**, on `macos-26` with Xcode 26.6, runs the test suite (below).
 - **release-build**, on the `xcode-27` image with Xcode 27.2, compiles the
   Release build for Apple silicon and Intel, unsigned, so optimized and
   `#if !DEBUG` code is checked before a release. It runs no tests: the screen,
   panel and Vision tests fail on that image.
-- **scripts**, on Linux, runs the [script tests](#script-tests) and
-  `shellcheck -s sh scripts/*.sh`.
+- **scripts**, on Linux, runs `scripts/check.sh`: the [script tests](#script-tests)
+  and `shellcheck`.
+
+A pull request that changes only docs or Markdown files skips the first two, which
+the **changes** job decides. **all-checks** reports on every pull request, and passes
+only if every job that should have run passed, so it's the one to require on `main`.
 
 The test job runs:
 
