@@ -40,6 +40,11 @@ enum WorkspaceWriteClassifier {
   }
 }
 
+extension WorkspaceWriteClassifier {
+  /// Whether creating a file at this path asks first (F39 spec §3.3). Not built yet.
+  static func classifyNewFile(path: String) -> WorkspaceWriteClass { .protectedWrite }
+}
+
 /// A change that waits for the user's answer, whichever model asked for it.
 enum WorkspaceConfirmation: Equatable, Sendable {
   case delete(path: String)

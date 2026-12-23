@@ -490,6 +490,8 @@ final class LocalChatViewModel: ObservableObject {
   var canChangeModels: Bool { !isBusy && !isManagingModels }
 
   let files: FileModeCoordinator
+  /// Saves answers as files (F39). Tests put their own here before anything is shown.
+  lazy var saves = SaveService(folder: .shared, files: files)
   let appleMessages: MessagesCoordinator
   /// The open permission card for tools a capable model calls on its own (F32).
   let toolPermissions: ToolPermissionCoordinator

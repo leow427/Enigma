@@ -261,6 +261,8 @@ struct SelectionSettingsPage: View {
 
 /// Nothing to set yet: what attaching does, and where it's explained.
 struct FilesSettingsPage: View {
+  /// Where saved answers go (F39). The row isn't built yet.
+  var saveFolder = SaveFolder.shared
   @ShortcutKeys(.panel(.fileMode)) private var attachKeys
 
   var body: some View {

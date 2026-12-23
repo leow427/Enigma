@@ -130,6 +130,10 @@ struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   var weatherCards: [WeatherCardModel]? = nil
   /// Session-only: what became of the messages this reply sent.
   var messageReceipts: [MessagesReceipt]? = nil
+  /// Session-only: the files this reply saved (F39).
+  var saveCards: [SaveCard]? = nil
+  /// The Read & Edit folders sent with a user message, where this chat's files go (F39). Not saved or set yet.
+  var saveFolders: [WorkspaceAttachment]? = nil
   /// Session-only: the turn a user message started, for Regenerate (F3).
   var turnKind: TurnKind? = nil
 
