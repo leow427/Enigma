@@ -20,8 +20,6 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
   @ShortcutKeys(.panel(.toggleSidebar)) private var sidebarKeys
   @ShortcutKeys(.panel(.newChat)) private var newChatKeys
   @ShortcutKeys(.panel(.settings)) private var settingsKeys
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.displayScale) private var displayScale
 
   static var helpAnchor: String { "sidebar.help" }
 
@@ -47,12 +45,7 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
       }
     }
     .background(palette.sidebar.color)
-    .overlay(alignment: .trailing) {
-      Rectangle()
-        .fill(EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased).color)
-        .frame(width: 1 / displayScale)
-        .accessibilityHidden(true)
-    }
+    .overlay(alignment: .trailing) { EnigmaVerticalHairline(edge: .border) }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Sidebar")
   }

@@ -608,28 +608,28 @@ final class EnigmaCharacterTests: XCTestCase {
     }
 
     XCTAssertTrue(frame([:]).isEmpty)
-    XCTAssertEqual(controller.neededActivity, .rest, "No slot chosen")
-    try await waitForUI("the timeline to rest with no slot") { controller.activity == .rest }
+    XCTAssertEqual(controller.neededActivity, .paused, "No slot chosen")
+    try await waitForUI("the timeline to rest with no slot") { controller.activity == .paused }
 
     controller.move(to: "main")
     XCTAssertEqual(controller.activity, .live, "Choosing a slot wakes the timeline")
     XCTAssertTrue(frame([:]).isEmpty, "The slot isn't laid out yet")
-    XCTAssertEqual(controller.neededActivity, .rest)
+    XCTAssertEqual(controller.neededActivity, .paused)
     XCTAssertFalse(frame(["main": mainSlot]).isEmpty)
-    XCTAssertNotEqual(controller.neededActivity, .rest, "The slot arriving brings it back")
-    try await waitForUI("the timeline to run") { controller.activity != .rest }
+    XCTAssertNotEqual(controller.neededActivity, .paused, "The slot arriving brings it back")
+    try await waitForUI("the timeline to run") { controller.activity != .paused }
 
     _ = frame([:])
     try await waitForUI("the character to hide a turn after its slot left") { !controller.isPresent }
     XCTAssertTrue(frame([:]).isEmpty, "The slot left the layout")
-    XCTAssertEqual(controller.neededActivity, .rest)
-    try await waitForUI("the timeline to rest after the slot left") { controller.activity == .rest }
+    XCTAssertEqual(controller.neededActivity, .paused)
+    try await waitForUI("the timeline to rest after the slot left") { controller.activity == .paused }
     XCTAssertEqual(EnigmaCharacterPacing.resolve(windowVisible: true, reduceMotion: false,
-                                                 isAtRest: controller.activity == .rest, needsEveryFrame: false), .paused)
+                                                 activity: controller.activity), .paused)
 
     XCTAssertFalse(frame(["main": mainSlot]).isEmpty)
-    XCTAssertNotEqual(controller.neededActivity, .rest)
-    try await waitForUI("the timeline to run again") { controller.activity != .rest }
+    XCTAssertNotEqual(controller.neededActivity, .paused)
+    try await waitForUI("the timeline to run again") { controller.activity != .paused }
   }
 
   @MainActor
@@ -649,11 +649,11 @@ final class EnigmaCharacterTests: XCTestCase {
 
     layout.showsSlot = false
     try await waitForUI("the character to hide and the timeline to rest", in: host) {
-      !controller.isPresent && controller.activity == .rest
+      !controller.isPresent && controller.activity == .paused
     }
     layout.showsSlot = true
     try await waitForUI("the character to come back with its slot", in: host) {
-      controller.isPresent && controller.activity != .rest
+      controller.isPresent && controller.activity != .paused
     }
     XCTAssertEqual(controller.model.position, CGPoint(x: 110, y: 96))
   }
@@ -675,21 +675,21 @@ final class EnigmaCharacterTests: XCTestCase {
     controller.move(to: "main")
     _ = controller.frame(at: 10, slots: ["main": mainSlot], targets: ["composer": CGPoint(x: 320, y: 230)],
                          reduceMotion: true)
-    try await waitForUI("the timeline to rest under Reduce Motion") { controller.activity == .rest }
+    try await waitForUI("the timeline to rest under Reduce Motion") { controller.activity == .paused }
     controller.token()
     controller.poke()
     controller.assemble()
     controller.key()
-    XCTAssertEqual(controller.activity, .rest, "Events Reduce Motion ignores don't wake the timeline")
+    XCTAssertEqual(controller.activity, .paused, "Events Reduce Motion ignores don't wake the timeline")
   }
 
   func testTimelinePausesWhenHiddenStillOrAtRest() {
     typealias Pacing = EnigmaCharacterPacing
-    XCTAssertEqual(Pacing.resolve(windowVisible: false, reduceMotion: false, isAtRest: false, needsEveryFrame: true), .paused)
-    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: true, isAtRest: false, needsEveryFrame: true), .paused)
-    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, isAtRest: true, needsEveryFrame: false), .paused)
-    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, isAtRest: false, needsEveryFrame: true), .live)
-    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, isAtRest: false, needsEveryFrame: false), .ambient)
+    XCTAssertEqual(Pacing.resolve(windowVisible: false, reduceMotion: false, activity: .live), .paused)
+    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: true, activity: .live), .paused)
+    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, activity: .paused), .paused)
+    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, activity: .live), .live)
+    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, activity: .ambient), .ambient)
 
     // The model asks for every frame only while something is happening.
     var model = makeModel()
@@ -703,8 +703,7 @@ final class EnigmaCharacterTests: XCTestCase {
     for _ in 0..<(120 * 3) { model.step(dt: 1.0 / 120) }
     XCTAssertTrue(model.needsEveryFrame)
     XCTAssertTrue(model.isOnlyThinking)
-    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, isAtRest: false, needsEveryFrame: true,
-                                  isOnlyThinking: true), .thinking)
+    XCTAssertEqual(Pacing.resolve(windowVisible: true, reduceMotion: false, activity: .thinking), .thinking)
     XCTAssertEqual(Pacing.thinking.interval, 1.0 / 60)
     XCTAssertNil(Pacing.live.interval)
   }

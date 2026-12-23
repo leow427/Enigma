@@ -57,11 +57,8 @@ enum EnigmaCharacterPacing: Equatable, Sendable {
     }
   }
 
-  static func resolve(windowVisible: Bool, reduceMotion: Bool, isAtRest: Bool, needsEveryFrame: Bool,
-                      isOnlyThinking: Bool = false) -> Self {
-    if !windowVisible || reduceMotion || isAtRest { return .paused }
-    if isOnlyThinking { return .thinking }
-    return needsEveryFrame ? .live : .ambient
+  static func resolve(windowVisible: Bool, reduceMotion: Bool, activity: Self) -> Self {
+    !windowVisible || reduceMotion ? .paused : activity
   }
 
   /// A window counts as visible when it is on screen and not fully covered.
@@ -75,14 +72,6 @@ enum EnigmaCharacterPacing: Equatable, Sendable {
 /// streamed token or `key()` for each keystroke.
 @MainActor
 final class EnigmaCharacterController: ObservableObject {
-  /// What the simulation needs from the stage's timeline.
-  enum Activity: Equatable, Sendable {
-    case rest
-    case ambient
-    case thinking
-    case live
-  }
-
   @Published var state: EnigmaCharacterState {
     didSet {
       model.state = state
@@ -116,7 +105,7 @@ final class EnigmaCharacterController: ObservableObject {
 
   /// The slot the character is at or heading to.
   @Published private(set) var activeSlot: EnigmaCharacterSlotID?
-  @Published private(set) var activity: Activity = .live
+  @Published private(set) var activity: EnigmaCharacterPacing = .live
 
   private(set) var model: EnigmaCharacterModel
   /// Whether the character is drawn: its slot has been laid out and is still there.
@@ -335,8 +324,8 @@ final class EnigmaCharacterController: ObservableObject {
   /// What the timeline should do after the latest frame. With nothing drawn,
   /// because no slot is chosen or it has left the layout, it rests: a slot
   /// coming back changes the anchors, which draws a frame and wakes it.
-  var neededActivity: Activity {
-    if !isPresent || model.isAtRest { return .rest }
+  var neededActivity: EnigmaCharacterPacing {
+    if !isPresent || model.isAtRest { return .paused }
     if model.isOnlyThinking { return .thinking }
     return model.needsEveryFrame ? .live : .ambient
   }
@@ -493,9 +482,7 @@ struct EnigmaCharacterStage: ViewModifier {
 
   func body(content: Content) -> some View {
     let pacing = EnigmaCharacterPacing.resolve(
-      windowVisible: isWindowVisible, reduceMotion: reduceMotion,
-      isAtRest: controller.activity == .rest, needsEveryFrame: controller.activity == .live,
-      isOnlyThinking: controller.activity == .thinking)
+      windowVisible: isWindowVisible, reduceMotion: reduceMotion, activity: controller.activity)
     content
       .modifier(PointerTracking(controller: controller, isOn: tracksPointer))
       .overlayPreferenceValue(EnigmaCharacterAnchorKey.self) { anchors in

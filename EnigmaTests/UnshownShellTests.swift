@@ -412,7 +412,7 @@ final class UnshownShellTests: XCTestCase {
 
 /// A view in a window that is never shown, with its controls as VoiceOver finds them.
 @MainActor
-private final class UnshownWindow {
+final class UnshownWindow {
   struct Element {
     let label: String
     let value: String

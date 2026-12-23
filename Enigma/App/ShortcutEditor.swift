@@ -215,9 +215,7 @@ private struct SettingsKeyButton: View {
   let isBig: Bool
   let isRecording: Bool
   let action: () -> Void
-  @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
@@ -227,10 +225,7 @@ private struct SettingsKeyButton: View {
       Button(action: action) {
         SettingsKeycaps(keys: keys, isBig: isBig, isHovered: isHovered && isEnabled).contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
-      .focused($isFocused)
-      .focusEffectDisabled()
-      .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: isBig ? 11 : 9, outset: 3)
+      .enigmaPlainButtonStyle(cornerRadius: isBig ? 11 : 9)
       .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
       .onHover { isHovered = $0 }
       .help("Change this shortcut")

@@ -529,7 +529,7 @@ final class EnigmaConversationTests: XCTestCase {
       _ = frame(stalled, [:])
       return !stalled.isPresent
     }
-    XCTAssertEqual(stalled.neededActivity, .rest, "Nothing drawn keeps the timeline running")
+    XCTAssertEqual(stalled.neededActivity, .paused, "Nothing drawn keeps the timeline running")
     XCTAssertFalse(frame(stalled, ["reply": reply]).isEmpty)
     XCTAssertEqual(stalled.model.position, reply.center, "A late slot is taken at once")
     XCTAssertFalse(stalled.model.isFalling)

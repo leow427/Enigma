@@ -10,11 +10,6 @@ struct SettingsWindowContent<Settings: View>: View {
   @ObservedObject var appearance: EnigmaAppearancePreference
   let settings: () -> Settings
 
-  init(appearance: EnigmaAppearancePreference, settings: @escaping () -> Settings) {
-    self.appearance = appearance
-    self.settings = settings
-  }
-
   var body: some View {
     // Its backgrounds run up under the window's transparent title bar, so
     // the navigation reaches the top edge, as in the mockup.
@@ -125,8 +120,6 @@ struct SettingsView: View {
   /// The landing whose line is on the page and lit.
   @State private var landed: UUID?
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// Settings on the app's own accounts, models and preferences.
@@ -265,13 +258,7 @@ struct SettingsView: View {
     .frame(width: Self.navigationWidth)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(palette.sidebar.color)
-    .overlay(alignment: .trailing) {
-      Rectangle()
-        .fill(EnigmaEdge.border.color(in: palette, increasedContrast: contrast == .increased).color)
-        .frame(width: 1 / displayScale)
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
+    .overlay(alignment: .trailing) { EnigmaVerticalHairline(edge: .border).ignoresSafeArea() }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Settings sections")
   }
@@ -376,7 +363,6 @@ private struct SettingsNavigationItem<Line: View>: View {
   let action: () -> Void
   @ViewBuilder let line: () -> Line
   @Environment(\.enigmaPalette) private var palette
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
@@ -401,10 +387,7 @@ private struct SettingsNavigationItem<Line: View>: View {
       }
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 9, outset: 0)
+    .enigmaPlainButtonStyle(cornerRadius: 9, outset: 0, ringsWhileDisabled: true)
     .onHover { isHovered = $0 }
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

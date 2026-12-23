@@ -305,8 +305,6 @@ struct ChatCopyButton: View {
   var keyboardCopies = 0
   let payload: () -> ChatCopyPayload
   @Environment(\.enigmaPasteboard) private var pasteboard
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @FocusState private var isFocused: Bool
   @State private var copied = false
   @State private var reset: Task<Void, Never>?
 
@@ -323,19 +321,8 @@ struct ChatCopyButton: View {
   }
 
   var body: some View {
-    Button(action: copy) {
-      Image(systemName: copied ? "checkmark" : "doc.on.doc")
-        .font(EnigmaTypography.symbol(11.5))
-    }
-    .buttonStyle(EnigmaIconButtonStyle(isActive: copied, size: size, isFocused: isFocused))
-    .enigmaIconHitArea(size)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .opacity(Self.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: copied))
-    .animation(reduceMotion ? nil : EnigmaMotion.menu.animation, value: isEmphasized)
-    .help(copied ? "Copied" : label)
-    .accessibilityLabel(copied ? "Copied" : label)
-    .enigmaTestMarker(copied ? "Copied" : label)
+    ChatIconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : label, isEmphasized: isEmphasized,
+                   width: size.width, height: size.height, isActive: copied, action: copy)
     .onChange(of: keyboardCopies) { _, copies in if copies > 0 { confirm() } }
     .onDisappear {
       reset?.cancel()

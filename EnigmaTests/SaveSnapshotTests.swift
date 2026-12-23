@@ -57,6 +57,7 @@ final class SaveSnapshotTests: XCTestCase {
                  isPresented: .constant(true)) { Image(systemName: "square.and.arrow.down") }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .enigmaMenuHost()
     }
   }
 
