@@ -376,13 +376,15 @@ selection may shape the query.
 
 ## How it works
 
-- **Shortcuts.** `SelectionShortcutMonitor` and `OptionDoubleTap`
-  (`Enigma/App/SelectionShortcut.swift`) detect the double tap from global and local
-  `flagsChanged` monitors; keys and clicks in between are noticed from the system's input
-  counters, so nothing you type is watched. The bindings are in `ShortcutStore`.
-  `ShortcutHotKeys` (`Enigma/App/GlobalHotKeyMonitor.swift`) registers
-  **⌥⇧Space** and any key combination you set as Carbon hot keys, and `PanelShortcutMonitor` handles **⌥⌃**, a tap that fires when Option and Control are
-  released after being pressed together with no other key, modifier or click. They
+- **Shortcuts.** `ModifierShortcutMonitor` (`Enigma/App/ModifierShortcutMonitor.swift`)
+  watches for both global shortcuts when they're made only of modifiers, with one global
+  and one local `flagsChanged` monitor. `OptionDoubleTap` (`Enigma/App/SelectionShortcut.swift`)
+  detects a double tap, and `PanelShortcutChord` (`Enigma/App/GlobalHotKeyMonitor.swift`)
+  detects **⌥⌃**, a tap that fires when Option and Control are released after being
+  pressed together with no other key, modifier or click. Keys and clicks in between are
+  noticed from the system's input counters, so nothing you type is watched. The bindings
+  are in `ShortcutStore`. `ShortcutHotKeys` (`Enigma/App/GlobalHotKeyMonitor.swift`)
+  registers **⌥⇧Space** and any key combination you set as Carbon hot keys. They
   are started in `ApplicationDelegate` (`Enigma/App/ApplicationDelegate.swift`).
   Help's rows and strings are in `KeyboardShortcutsHelp`
   (`Enigma/App/EnigmaMainWindowLogic.swift`) and
