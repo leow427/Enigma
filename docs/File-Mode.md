@@ -287,7 +287,7 @@ with their date.
 - A new `.docx` or `.pdf` is made from Markdown, and can't be edited afterwards. Other Office,
   iWork and image files can't be made: a new one is saved as Markdown (`Budget.xlsx` as
   `Budget.md`), and so is a file that would open or run something when double-clicked, such as a
-  `.command`. The model is told the name that was written. See
+  `.command`. A name without an extension, such as `.prettierignore`, is kept. The model is told the name that was written. See
   [Saving files](Saving-Files.md#file-types).
 - RTF with images, embedded objects, fields or tables can't be edited.
 - `read_file` returns up to 2,000 characters per call to a local model, 16,000 to

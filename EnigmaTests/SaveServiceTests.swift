@@ -107,6 +107,31 @@ final class SaveServiceTests: XCTestCase {
     XCTAssertFalse(folders.files.changes.contains { $0.id == saved.changeSetID })
   }
 
+  // MARK: Names the owner changed from the design (2026-12-23)
+
+  func testACommandIsNotNamedAfterTheFileItRuns() {
+    for tag in ["bash", "sh", "zsh", "shell", "Bash"] {
+      XCTAssertEqual(SaveName.code("python3 calc.py", language: tag, textAbove: "Run `calc.py`:"), "untitled.sh", tag)
+    }
+    XCTAssertEqual(SaveName.code("$ python3 calc.py", language: "console", textAbove: "Run `calc.py`:"), "untitled.txt")
+    XCTAssertEqual(SaveName.code("ls", language: "bash", textAbove: "Save `old.py` and `list.sh`:"), "list.sh")
+    XCTAssertEqual(SaveName.code("# setup.sh\nls", language: "bash", textAbove: "Run `calc.py`:"), "setup.sh")
+    XCTAssertEqual(SaveName.code("a: 1", language: "yaml", textAbove: "`docker-compose.yaml`"), "docker-compose.yaml")
+    XCTAssertEqual(SaveName.code("x", language: "javascript", textAbove: "`App.jsx`"), "App.jsx")
+  }
+
+  func testFileModeKeepsANewNameWithoutAnExtension() async throws {
+    let folders = try SaveTestFolders(self)
+    let workspace = try WorkspaceService(selection: WorkspaceSelection(attachments: [.select(folders.project)]), accessLevel: .readWrite,
+                                         journalDirectory: folders.support.appending(path: "Recovery"), writePolicy: .cloud)
+    for name in [".prettierignore", "Pipfile", "gradlew"] {
+      let result = await AgentFileTools(workspace: workspace).execute(name: "create_file",
+        arguments: .object(["path": .string(name), "content": .string("dist")]))
+      XCTAssertTrue(result.success, result.text)
+      XCTAssertEqual(SaveTestFolders.text(folders.project.appending(path: name)), "dist", name)
+    }
+  }
+
   // MARK: In a chat
 
   private func call(_ call: (String, String)) -> NativeScriptedInference.Step { .call(call.0, call.1) }

@@ -158,7 +158,11 @@ enum SaveName {
   /// `isFallback` is true for code Enigma has no type for, which goes into a Markdown file.
   static func codeName(_ code: String, language: String?, textAbove: String?) -> (name: String, isFallback: Bool) {
     let known = language.flatMap(SaveFileType.extension(forLanguage:))
-    let found = nameInComment(code) ?? textAbove.flatMap(nameInText)
+    // A command under "Run `calc.py`:" isn't calc.py, so only a script's name counts for one (owner, 2026-12-23).
+    let isCommand = ["bash", "sh", "zsh", "shell", "console"].contains(language?.lowercased() ?? "")
+    let found = nameInComment(code) ?? textAbove.flatMap { text in
+      nameInText(text) { !isCommand || ["sh", "bash", "zsh"].contains(($0 as NSString).pathExtension.lowercased()) }
+    }
     if let found {
       if SaveFileType.plainNames.contains(found) || SaveFileType.isText((found as NSString).pathExtension.lowercased()) { return (found, false) }
       return ((found as NSString).deletingPathExtension + "." + (known ?? "md"), known == nil)
@@ -179,11 +183,11 @@ enum SaveName {
     return fileName(text.trimmingCharacters(in: .whitespaces))
   }
 
-  /// The first file name in backticks or bold in the last line.
-  private static func nameInText(_ text: String) -> String? {
+  /// The first file name in backticks or bold in the last line that `fits`.
+  private static func nameInText(_ text: String, fits: (String) -> Bool) -> String? {
     guard let line = text.split(whereSeparator: \.isNewline).last(where: { !$0.allSatisfy(\.isWhitespace) }) else { return nil }
     return line.matches(of: /`([^`]+)`|\*\*([^*]+)\*\*/).lazy
-      .compactMap { ($0.output.1 ?? $0.output.2).flatMap { fileName(String($0)) } }.first
+      .compactMap { ($0.output.1 ?? $0.output.2).flatMap { fileName(String($0)) } }.first(where: fits)
   }
 
   /// The text if all of it is a file name, without any folders before it.

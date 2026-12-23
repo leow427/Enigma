@@ -39,7 +39,9 @@ ones, hidden ones and links are refused.
 ## Names
 
 A code block takes its name from a comment on its first line (`# calc.py`), or from the line just above
-it ("Here is **calc.py**:"), and is otherwise `untitled` with its language's extension. A reply takes
+it ("Here is **calc.py**:"), and is otherwise `untitled` with its language's extension. For a terminal
+command, only a shell script's name in that line counts, so the command under "Run `calc.py`:" is
+`untitled.sh`. A reply takes
 its first heading, or its first line.
 
 Enigma never saves over another file. If `calc.py` is taken, the file is `calc 2.py`, up to

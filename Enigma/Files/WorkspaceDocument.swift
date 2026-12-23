@@ -23,9 +23,12 @@ enum WorkspaceDocument {
   }
 
   /// Where a new file at this path really goes: a type Enigma can't make, or one that runs when
-  /// opened, becomes Markdown (F39).
+  /// opened, becomes Markdown (F39). A name without an extension, such as `.prettierignore`, stays as
+  /// asked: projects have many (owner, 2026-12-23).
   static func newFilePath(_ path: String) -> String {
-    guard case .markdownFallback = SaveFileType.resolve(name: (path as NSString).lastPathComponent, in: .attachedFolder) else { return path }
+    let name = (path as NSString).lastPathComponent
+    guard !SaveFileType.suffix(of: name).isEmpty,
+          case .markdownFallback = SaveFileType.resolve(name: name, in: .attachedFolder) else { return path }
     return SaveFileType.markdownName(for: path)
   }
 
