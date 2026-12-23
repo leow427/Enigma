@@ -20,6 +20,8 @@ final class LocalModelAdvisor: ObservableObject {
   private let measureBandwidth: (@Sendable () -> Double?)?
   private var initialized = false
   private var detectsAgain = false
+  /// Whether a request that arrived during the running check asked to measure the bandwidth again.
+  private var remeasuresAgain = false
   /// What installing each model wouldn't download, as of the last hardware check.
   private var keptBytes: [String: Int64] = [:]
   /// Fingerprint and power mode of Macs whose bandwidth test failed this
@@ -68,6 +70,7 @@ final class LocalModelAdvisor: ObservableObject {
     guard !isDetecting else {
       // What the running check read may have changed since, as when a model was just deleted.
       detectsAgain = true
+      if remeasureBandwidth { remeasuresAgain = true }
       return
     }
     isDetecting = true
@@ -104,8 +107,10 @@ final class LocalModelAdvisor: ObservableObject {
     } catch { notice = "Could not save the Mac capability report: \(error.localizedDescription)" }
     isDetecting = false
     if detectsAgain {
+      let remeasures = remeasuresAgain
       detectsAgain = false
-      await detectHardware()
+      remeasuresAgain = false
+      await detectHardware(remeasureBandwidth: remeasures)
     }
   }
 

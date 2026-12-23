@@ -828,12 +828,13 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testCheckThisMacRemeasuresBandwidth() async throws {
     let fixture = try await Fixture(test: self)
-    // The page starts the advisor once; start it here so that first check,
-    // which reuses the saved bandwidth, is over before the press.
+    // The page checks this Mac as it appears, even when the advisor has already started. That check
+    // turns the button off, so wait for it to have run and ended, not only for the button to look on.
     await fixture.advisor.start(installedModels: [], presentOnboarding: false)
+    let checks = fixture.probe.checks
     let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("Check this Mac", in: host.view) {
-      host.shows("Check this Mac") && host.isEnabled("Check this Mac") == true
+    try await waitForUI("the page's own check to end", in: host.view) {
+      fixture.probe.checks > checks && !fixture.advisor.isDetecting && host.isEnabled("Check this Mac") == true
     }
     let before = fixture.probe.count
     try host.press("Check this Mac")
@@ -1476,7 +1477,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let appearance: EnigmaAppearancePreference
     let updaterBackend = FakeUpdaterBackend()
     let updater: AppUpdater
-    /// Counts the bandwidth tests; each reads 267 GB/s.
+    /// Counts the hardware checks and the bandwidth tests; each test reads 267 GB/s.
     let probe = BandwidthProbeCounter()
 
     init(test: EnigmaSettingsTests, cloudCredentials: any CloudCredentialStore = ScreenTestCredentialStore(),
@@ -1489,7 +1490,8 @@ final class EnigmaSettingsTests: XCTestCase {
       let profile = test.hardware(memory: memory, bandwidth: 267)
       let probe = probe
       advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
-                                  detect: { _ in profile }, measureBandwidth: { probe.measure() })
+                                  detect: { _ in probe.countCheck(); return profile },
+                                  measureBandwidth: { probe.measure() })
       await advisor.detectHardware()
       let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       self.chat = chat
@@ -1796,7 +1798,10 @@ private struct MenuHarness: View {
 private final class BandwidthProbeCounter: @unchecked Sendable {
   private let lock = NSLock()
   private var calls = 0
+  private var checkCalls = 0
   var count: Int { lock.withLock { calls } }
+  var checks: Int { lock.withLock { checkCalls } }
+  func countCheck() { lock.withLock { checkCalls += 1 } }
   func measure() -> Double? {
     lock.withLock { calls += 1 }
     return 267

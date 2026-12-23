@@ -274,7 +274,8 @@ if it is on `main`. Its DerivedData and copies of the archives stay in
    worktree first, so they needn't be committed yet). It checks that the
    debug symbols belong to the app and keeps them on this Mac as
    `~/Library/Caches/Enigma-Release/Enigma-<version>-dSYMs.zip`: without them,
-   a crash report from that version shows only addresses. The archive is signed
+   a crash report from that version shows only addresses. It refuses an app
+   built with code coverage, which only tests need. The archive is signed
    for development, and its Sparkle helpers are only ad-hoc signed, unlike in
    an Organizer export. So the script re-signs everything with the Developer
    ID certificate, the hardened runtime and a secure timestamp. It follows

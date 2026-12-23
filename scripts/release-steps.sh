@@ -163,6 +163,15 @@ keep_debug_symbols() {
   ditto -c -k --keepParent "$1" "$2"
 }
 
+# Fails if the app binary $1 counts which of its lines run. Only tests need that, and it makes the
+# app bigger and slower. Xcode adds it when a test plan leaves code coverage on.
+refuse_coverage() {
+  sections=$(otool -arch all -l "$1") || fail "couldn't read the sections of $1"
+  case "$sections" in
+    *__llvm_prf* | *__llvm_cov*) fail "the app was built with code coverage; turn it off in both test plans" ;;
+  esac
+}
+
 # MARK: Publishing
 
 sha256_of() {

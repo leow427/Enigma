@@ -1,0 +1,8 @@
+  3997 Enigma/LocalInference/LocalChatViewModel.swift
+   144 Enigma/App/SendPlanner.swift
+   139 Enigma/App/ComposerSubmission.swift
+   119 Enigma/App/ComposerIntent.swift
+   263 Enigma/App/RequestTrace.swift
+   429 Enigma/Chat/AutoRouter.swift
+    74 Enigma/Chat/MessageQueue.swift
+   343 Enigma/Chat/ReplyFailure.swift
