@@ -92,11 +92,14 @@ fast_build() {
     return 1
   fi
   # It also refuses the sandboxes Swift starts for packages and macros, so those are off.
+  # The asset catalogue is left to the full run. Xcode compiles it in a helper that stays running, and
+  # one started in the sandbox makes every later build on this Mac fail to write its files.
   # shellcheck disable=SC2016 # $(inherited) is for Xcode.
   xcodebuild build-for-testing -quiet -project Enigma.xcodeproj -scheme Enigma \
     -destination 'platform=macOS' -derivedDataPath "$products" -clonedSourcePackagesDirPath "$packages" \
     -IDEPackageSupportDisableManifestSandbox=1 -disableAutomaticPackageResolution -skipPackageUpdates \
     'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox' \
+    'EXCLUDED_SOURCE_FILE_NAMES=$(inherited) *.xcassets' \
     CODE_SIGNING_ALLOWED=NO REGISTER_WITH_LAUNCH_SERVICES=NO || return 1
   # As scripts/verify-xcode.sh does, so macOS never opens this copy in place of the installed one.
   # The sandbox refuses it, and refuses the registration too.

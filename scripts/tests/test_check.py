@@ -83,6 +83,8 @@ class CheckTests(unittest.TestCase):
         self.assertIn(f"2 of {len(self.left_out) + 4} test classes", result.stdout)
         self.assertTrue(result.stdout.endswith("All checks passed (fast).\n"), "The local Stop hook looks for it")
         self.assertFalse((self.checkout / "verified").exists())
+        self.assertIn(" *.xcassets", (self.checkout / "built").read_text(),
+                      "Compiling assets in the sandbox breaks every later build on the Mac")
 
     def test_fast_fails_when_a_class_does_not_run_or_the_build_breaks(self):
         result = self.check("--fast", UNRUN="PlainTests")

@@ -15,7 +15,8 @@ for you:
 - `scripts/check.sh --fast` works inside Claude Code's sandbox, where the app can't be
   started. It runs the script checks, a build, and the test classes that need neither the
   running app nor system services the sandbox blocks. `not_in_fast` in the script lists the
-  classes it leaves out and why. A pass isn't the whole suite: CI runs that.
+  classes it leaves out and why. The asset catalogue isn't compiled either. A pass isn't the
+  whole suite: CI runs that.
 
 The fast check builds in `build/check.noindex` and keeps the downloaded Swift packages in
 `~/Library/Caches/Enigma-Check`. The sandbox can't download them, so run it once in Terminal
