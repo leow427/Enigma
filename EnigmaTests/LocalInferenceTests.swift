@@ -1107,6 +1107,30 @@ final class ConcurrentModelInstallTests: XCTestCase {
     XCTAssertEqual(mac.measurements, 1)
   }
 
+  /// Check again can be pressed just as another check starts. One more check answers every request, and measures.
+  func testARemeasureAskedForDuringACheckIsKept() async throws {
+    let (advisor, mac) = try await roomyAdvisor()
+    mac.hold()
+    async let first: Void = advisor.detectHardware()
+    try await until { mac.isWaiting }
+    await advisor.detectHardware(remeasureBandwidth: true)
+    await advisor.detectHardware()
+    XCTAssertEqual(mac.measurements, 1, "The running check reuses the saved number")
+    let checks = mac.checks
+    mac.letGo()
+    await first
+    XCTAssertEqual(mac.measurements, 2)
+    XCTAssertEqual(mac.checks, checks + 1)
+    // The request was for that one check only.
+    mac.hold()
+    async let later: Void = advisor.detectHardware()
+    try await until { mac.isWaiting }
+    await advisor.detectHardware()
+    mac.letGo()
+    await later
+    XCTAssertEqual(mac.measurements, 2)
+  }
+
   /// An outdated package needs room for its update, and is named as an update, not as a better model.
   func testAnUpdateWithNoRoomIsNamedAsOne() async throws {
     let (advisor, _) = try await roomyAdvisor(disk: 1 << 30)
@@ -1138,11 +1162,12 @@ final class ConcurrentModelInstallTests: XCTestCase {
     XCTAssertTrue(LocalModelSettingsLogic.showsOperation(chat: chat, advisor: advisor))
   }
 
-  /// A Mac with room for every model, or `disk` free, that counts its bandwidth measurements.
+  /// A Mac with room for every model, or `disk` free, that counts its checks and bandwidth measurements.
   private final class FixtureMac: @unchecked Sendable {
-    private let state: Mutex<(disk: Int64, measurements: Int)>
-    init(disk: Int64) { state = Mutex((disk, 0)) }
+    private let state: Mutex<(disk: Int64, checks: Int, measurements: Int)>
+    init(disk: Int64) { state = Mutex((disk, 0, 0)) }
     var disk: Int64 { get { state.withLock { $0.disk } } set { state.withLock { $0.disk = newValue } } }
+    var checks: Int { state.withLock { $0.checks } }
     var measurements: Int { state.withLock { $0.measurements } }
     func measure() -> Double { state.withLock { $0.measurements += 1 }; return 100 }
 
@@ -1152,7 +1177,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
     func hold() { gate.withLock { $0.semaphore = DispatchSemaphore(value: 0) } }
     func letGo() { gate.withLock { $0.semaphore?.signal(); $0.semaphore = nil } }
     func readDisk() -> Int64 {
-      let read = disk
+      let read = state.withLock { $0.checks += 1; return $0.disk }
       let semaphore = gate.withLock { $0.isWaiting = $0.semaphore != nil; return $0.semaphore }
       _ = semaphore?.wait(timeout: .now() + 10)
       return read

@@ -236,6 +236,7 @@ app="$archive/Products/Applications/Enigma.app"
 symbols_name="Enigma-$version-dSYMs.zip"
 keep_debug_symbols "$archive/dSYMs" "$temporary/$symbols_name" "$app/Contents/MacOS/Enigma"
 say "the debug symbols match the app"
+refuse_coverage "$app/Contents/MacOS/Enigma"
 
 built_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 built_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
