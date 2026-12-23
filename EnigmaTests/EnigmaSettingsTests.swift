@@ -295,33 +295,6 @@ final class EnigmaSettingsTests: XCTestCase {
     }
   }
 
-  /// Search goes word by word, so plurals, hyphens and the words people use find the setting itself.
-  func testSettingsSearchFindsWhatPeopleType() {
-    let expected: [String: String] = [
-      "api keys": "API keys", "keys": "API keys", "keychain": "API keys", "model id": "Cloud model", "preferred model": "Cloud model",
-      "thinking capacity": "Thinking", "sign in": "ChatGPT", "brave search": "Search with Brave instead",
-      "double tap": "Double-tap speed", "hotkeys": "Open or hide Enigma", "theme": "How Enigma looks",
-      "accessibility": "Accessibility", "local models": "On this Mac", "cloud and search": "In the cloud", "gpt": "ChatGPT",
-      "context size": "Chat memory", "messages": "Read and send your texts", "  Accessibility ": "Accessibility",
-    ]
-    for (query, title) in expected { XCTAssertEqual(SettingsEntry.matches(query).first?.title, title, query) }
-  }
-
-  func testSettingsSearchFindsWordsFromInsideARow() {
-    XCTAssertEqual(SettingsEntry.matches("brave").map(\.title), ["Search with Brave instead"])
-    XCTAssertEqual(SettingsEntry.matches("brave").first?.row, .search, "It opens the row it's in")
-    XCTAssertTrue(SettingsEntry.matches("api key").contains { $0.row == .apiKeys })
-    for nothing in ["zzz", "", "  "] { XCTAssertTrue(SettingsEntry.matches(nothing).isEmpty, nothing) }
-  }
-
-  func testSettingsSearchFindsRowsByTheirTitles() {
-    XCTAssertEqual(SettingsEntry.matches("sideb").map(\.title), ["Show the sidebar"])
-    XCTAssertEqual(SettingsEntry.matches("blocked").map(\.title), ["Blocked sites"])
-    XCTAssertEqual(SettingsEntry.matches("e").count, SettingsEntry.limit, "Never a longer list than that")
-    XCTAssertEqual(SettingsEntry.matches("bonsai", models: [("b", "Bonsai 2 9B")]).map(\.row), [.model("b")])
-    XCTAssertEqual(Set(SettingsEntry.all.map(\.title)).count, SettingsEntry.all.count, "Each title once: it's the entry's ID")
-  }
-
   /// Every line the search offers is on its page under that title, or choosing it would land nowhere.
   @MainActor
   func testEveryRowTheSearchOffersIsOnItsPage() async throws {
@@ -476,7 +449,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.selection).enigmaTheme(.paper), test: self)
     try await waitForUI("the switch", in: host.view) { host.shows("Put edits straight back") }
-    XCTAssertFalse(host.shows("Turn on Screen Recording"), "The open row is about selections only")
+    XCTAssertFalse(host.shows("\(ScreenSettings.cloudPicturesTitle) switch"), "Only the selection line is open")
     try host.press("Put edits straight back switch")
     try await waitForUI("automatic replace", in: host.view) { fixture.selection.automaticallyReplace }
   }
@@ -1821,6 +1794,33 @@ private extension XCTestCase {
 /// What the pages do as things change around them, on real pages. Shows no window.
 @MainActor
 final class SettingsPageTests: XCTestCase {
+  /// Search goes word by word, so plurals, hyphens and the words people use find the setting itself.
+  func testSettingsSearchFindsWhatPeopleType() {
+    let expected: [String: String] = [
+      "api keys": "API keys", "keys": "API keys", "keychain": "API keys", "model id": "Cloud model", "preferred model": "Cloud model",
+      "thinking capacity": "Thinking", "sign in": "ChatGPT", "brave search": "Search with Brave instead",
+      "double tap": "Double-tap speed", "hotkeys": "Open or hide Enigma", "theme": "How Enigma looks",
+      "accessibility": "Accessibility", "local models": "On this Mac", "cloud and search": "In the cloud", "gpt": "ChatGPT",
+      "context size": "Chat memory", "messages": "Read and send your texts", "  Accessibility ": "Accessibility",
+    ]
+    for (query, title) in expected { XCTAssertEqual(SettingsEntry.matches(query).first?.title, title, query) }
+  }
+
+  func testSettingsSearchFindsWordsFromInsideARow() {
+    XCTAssertEqual(SettingsEntry.matches("brave").map(\.title), ["Search with Brave instead"])
+    XCTAssertEqual(SettingsEntry.matches("brave").first?.row, .search, "It opens the row it's in")
+    XCTAssertTrue(SettingsEntry.matches("api key").contains { $0.row == .apiKeys })
+    for nothing in ["zzz", "", "  "] { XCTAssertTrue(SettingsEntry.matches(nothing).isEmpty, nothing) }
+  }
+
+  func testSettingsSearchFindsRowsByTheirTitles() {
+    XCTAssertEqual(SettingsEntry.matches("sideb").map(\.title), ["Show the sidebar", "Show or hide the sidebar"], "The switch, then its shortcut")
+    XCTAssertEqual(SettingsEntry.matches("blocked").map(\.title), ["Blocked sites"])
+    XCTAssertEqual(SettingsEntry.matches("s").count, SettingsEntry.limit, "Never a longer list than that")
+    XCTAssertEqual(SettingsEntry.matches("bonsai", models: [("b", "Bonsai 2 9B")]).map(\.row), [.model("b")])
+    XCTAssertEqual(Set(SettingsEntry.all.map(\.title)).count, SettingsEntry.all.count, "Each title once: it's the entry's ID")
+  }
+
   /// `view` laid out in a window that is never shown.
   private func host<Content: View>(_ view: Content, size: CGSize = CGSize(width: SettingsView.windowSize.width, height: 2000)) -> NSView {
     let host = NSHostingView(rootView: view.enigmaTheme(.paper).transaction { $0.disablesAnimations = true })

@@ -1713,11 +1713,11 @@ private struct EnigmaMenuList: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .enigmaTestMarker("Menu item \(item.title)")
     .disabled(!item.isEnabled)
     .opacity(item.isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { if $0 { highlighted = item.id } }
     .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
-    .enigmaTestMarker("Menu item \(item.title)")
   }
 
   private func move(by step: Int) {
