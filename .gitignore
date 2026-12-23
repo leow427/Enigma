@@ -20,6 +20,9 @@ xcuserdata/
 !.claude/skills/verify/
 CLAUDE.md
 
+# Local models
+*.gguf
+
 # Secrets
 .env
 .env.*

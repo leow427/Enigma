@@ -135,7 +135,7 @@ fast_tests() {
 # xctest reports success for a class it can't find, so each one must say it passed.
 all_classes_ran() {
   while read -r class; do
-    grep -q "^Test Suite '$class' passed" "$logs"/app-tests-*.log || { echo "$class didn't run."; return 1; }
+    grep -q "^Test Suite '$class' passed" "$logs"/app-tests-*.log || { echo "$class didn't run. Is its file in Enigma.xcodeproj?"; return 1; }
   done < "$logs/classes"
 }
 
