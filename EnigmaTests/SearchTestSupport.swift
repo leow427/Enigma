@@ -151,6 +151,12 @@ enum SearchFixture {
   static func string(_ name: String) -> String {
     String(decoding: data(name), as: UTF8.self)
   }
+
+  /// `duckduckgo-results.html` after a made-up layout change: `body` is `main` in every class.
+  static var changedDuckDuckGoPage: String {
+    string("duckduckgo-results.html").replacingOccurrences(of: "\"body--", with: "\"main--")
+      .replacingOccurrences(of: "__body", with: "__main")
+  }
 }
 
 /// Decodes an `application/x-www-form-urlencoded` body.

@@ -3,7 +3,6 @@
 Run with: python3 -I -B -m unittest discover -s scripts/tests
 """
 
-import importlib.util
 import io
 import json
 import struct
@@ -11,17 +10,10 @@ import sys
 import unittest
 from pathlib import Path
 
+from script_loader import load
+
 sys.dont_write_bytecode = True
-SCRIPTS = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-
-
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 
 add = load("add_catalogue_model", "add-catalogue-model.py")
 header = load("gguf_header", "gguf-header.py")
