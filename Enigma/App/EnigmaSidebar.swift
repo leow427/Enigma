@@ -23,7 +23,6 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
 
-  static var historyAnchor: String { "sidebar.history" }
   static var helpAnchor: String { "sidebar.help" }
 
   var body: some View {
@@ -31,7 +30,7 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
       ScrollViewReader { scroll in
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
-            history.id(Self.historyAnchor)
+            history
             Spacer(minLength: 20)
             footer
           }
@@ -43,7 +42,6 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
         .onChange(of: tourStep, initial: true) { _, step in
-          if step == .history { scroll.scrollTo(Self.historyAnchor, anchor: .top) }
           if step == .help { scroll.scrollTo(Self.helpAnchor, anchor: .center) }
         }
       }
@@ -59,7 +57,7 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
     .accessibilityLabel("Sidebar")
   }
 
-  /// The brand, New chat, and Recents: the tour's "Your conversations" stop.
+  /// The brand, New chat, and Recents.
   private var history: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
@@ -123,7 +121,6 @@ struct EnigmaSidebar<DeveloperTools: View>: View {
         }
       }
     }
-    .tourTarget(.history)
   }
 
   private var footer: some View {
@@ -183,7 +180,6 @@ struct EnigmaTopBar: View {
       if let actions = sidebarActions {
         Button(action: actions.show) { Image(systemName: "sidebar.left") }
           .enigmaIconButtonStyle()
-          .tourTarget(.history)
           .accessibilityLabel("Show chat history")
           .help(ShortcutKeys.tip("Show chat history", sidebarKeys))
           .enigmaTestMarker("Show chat history")

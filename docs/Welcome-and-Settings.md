@@ -128,7 +128,8 @@ replays the tour. **Show me more** there goes on to five more stops:
 - **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
 - **Your Messages, in your own words**: read and search a chat, ask for a
   text, and approve it on the real approval card. Nothing is sent.
-- **Start fresh anytime**: ⌘N or **New chat**.
+- **Start fresh anytime**: ⌘N or **New chat**, which is ringed in the sidebar, or
+  in the top bar when the sidebar is hidden.
 - **Auto is on by default**: the mode menu (⌘K), and what to expect.
 
 Help, at the bottom of the sidebar, opens any of these on its own under **Show
@@ -391,6 +392,8 @@ to open the page's Advanced too.
   running the real panel over the pretend document, the Messages stop's real
   approval card, tour chats kept out of Recents, first-run versus existing
   install, and the Help shortcut text.
+- `EnigmaTests/GuidedTourTargetTests.swift`: every stop finds the control it points
+  at, with the sidebar shown and hidden, without showing a window.
 - `EnigmaTests/AppCommandTests.swift`: the setup and tour window sizes, leaving
   the tour from every stop, resuming after a restart, saved key names, default
   and changed shortcuts, refused and warned clashes, Help listing a changed
