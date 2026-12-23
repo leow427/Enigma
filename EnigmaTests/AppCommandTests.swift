@@ -746,7 +746,7 @@ final class AppCommandTests: XCTestCase {
     addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
     let store = ShortcutStore(defaults: defaults)
     let blocker = GlobalHotKeyMonitor(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey),
-                                      identifier: 97, name: "test") {}
+                                      identifier: 97) {}
     try blocker.start()
     defer { blocker.stop() }
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.selection: {}])
@@ -822,7 +822,7 @@ final class AppCommandTests: XCTestCase {
     let store = ShortcutStore(defaults: defaults)
     let original = store.binding(.summon)
     let blocker = GlobalHotKeyMonitor(keyCode: 38, modifiers: UInt32(cmdKey | optionKey | controlKey),
-                                      identifier: 98, name: "test") {}
+                                      identifier: 98) {}
     try blocker.start()
     defer { blocker.stop() }
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}])
@@ -851,7 +851,7 @@ final class AppCommandTests: XCTestCase {
     let free = KeyBinding.keys("h", [.control, .option, .command], keyCode: 4)
     let taken = KeyBinding.keys("j", [.control, .option, .command], keyCode: 38)
     let blocker = GlobalHotKeyMonitor(keyCode: 38, modifiers: UInt32(cmdKey | optionKey | controlKey),
-                                      identifier: 99, name: "test") {}
+                                      identifier: 99) {}
     try blocker.start()
     defer { blocker.stop() }
     store.set(free, for: .summon)

@@ -29,28 +29,24 @@ struct ShellPresentation: Equatable {
     isSidebarVisible = showsSidebar
   }
 
-  mutating func applyStartPreferences(mode: ChatMode, showsSidebar: Bool) {
-    selectedMode = mode
-    isSidebarVisible = showsSidebar
-  }
-
   /// The selection shortcut (a double tap, or ⌥⇧Space) opens the compact selection
   /// panel.
-  mutating func beginSelectionComposer(mode: ChatMode, showsSidebar: Bool, asksNewQuestion: Bool = false) {
+  mutating func beginSelectionComposer(mode: ChatMode, asksNewQuestion: Bool = false) {
     isSelectionComposer = true
     self.asksNewQuestion = asksNewQuestion
     isSelectionDetailsPresented = false
     isModePalettePresented = false
     isHelpPresented = false
     isWhatsNewPresented = false
-    applyStartPreferences(mode: mode, showsSidebar: showsSidebar)
+    selectedMode = mode
     isSidebarVisible = false
     isComposerFocused = true
   }
 
   mutating func startNewChat(mode: ChatMode, showsSidebar: Bool) {
     isSelectionComposer = false
-    applyStartPreferences(mode: mode, showsSidebar: showsSidebar)
+    selectedMode = mode
+    isSidebarVisible = showsSidebar
     isModePalettePresented = false
     isComposerFocused = true
   }

@@ -3,11 +3,9 @@ import ApplicationServices
 import Carbon
 import SwiftUI
 
-enum SelectionModifier: String, CaseIterable, Identifiable {
+enum SelectionModifier: String, CaseIterable {
   case option, command, shift, control
-  var id: Self { self }
   var title: String { rawValue.capitalized }
-  var symbol: String { switch self { case .option: "⌥"; case .command: "⌘"; case .shift: "⇧"; case .control: "⌃" } }
   var flags: NSEvent.ModifierFlags {
     switch self { case .option: .option; case .command: .command; case .shift: .shift; case .control: .control }
   }

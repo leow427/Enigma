@@ -349,7 +349,7 @@ final class ScreenCaptureTests: XCTestCase {
       XCTAssertFalse(window.isVisible, "The panel must leave the window server while the user selects a region")
       XCTAssertEqual(window.alphaValue, 1)
       XCTAssertFalse(window.ignoresMouseEvents)
-      panel.toggle()
+      panel.summon()
       XCTAssertFalse(panel.isVisible)
       NotificationCenter.default.post(name: .screenCaptureEnded, object: nil)
       XCTAssertTrue(panel.isVisible)

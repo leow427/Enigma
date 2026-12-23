@@ -1000,17 +1000,15 @@ struct EnigmaProgressBar: View {
 struct EnigmaOption<Value: Hashable>: Identifiable {
   let value: Value
   let title: String
-  var detail: String?
   var isEnabled = true
   /// What VoiceOver reads instead of `title`, where the title abbreviates.
   var accessibilityLabel: String?
 
   var id: Value { value }
 
-  init(_ value: Value, _ title: String, detail: String? = nil, isEnabled: Bool = true, accessibilityLabel: String? = nil) {
+  init(_ value: Value, _ title: String, isEnabled: Bool = true, accessibilityLabel: String? = nil) {
     self.value = value
     self.title = title
-    self.detail = detail
     self.isEnabled = isEnabled
     self.accessibilityLabel = accessibilityLabel
   }
@@ -1225,10 +1223,9 @@ struct EnigmaMenuSection {
   }
 
   /// Rows that pick one of `options` for `selection`, with a dot on the current one.
-  static func choosing<Value: Hashable>(_ options: [EnigmaOption<Value>], selection: Binding<Value>,
-                                        title: String? = nil) -> EnigmaMenuSection {
-    EnigmaMenuSection(title, items: options.map { option in
-      EnigmaMenuItem(id: AnyHashable(option.value), title: option.title, detail: option.detail,
+  static func choosing<Value: Hashable>(_ options: [EnigmaOption<Value>], selection: Binding<Value>) -> EnigmaMenuSection {
+    EnigmaMenuSection(items: options.map { option in
+      EnigmaMenuItem(id: AnyHashable(option.value), title: option.title,
                      isSelected: option.value == selection.wrappedValue, isEnabled: option.isEnabled) {
         selection.wrappedValue = option.value
       }
@@ -1982,15 +1979,8 @@ extension EnigmaMenu where Label == EnigmaMenuValueLabel {
   /// with a dot. `placeholder` shows when nothing matches `selection`.
   init<Value: Hashable>(_ title: String, selection: Binding<Value>, options: [EnigmaOption<Value>],
                         placeholder: String = "Choose", style: EnigmaMenuTriggerStyle = .field) {
-    self.init(title, selection: selection, sections: [(nil, options)], placeholder: placeholder, style: style)
-  }
-
-  /// A picker whose choices are grouped under captions, like local and cloud models.
-  init<Value: Hashable>(_ title: String, selection: Binding<Value>,
-                        sections: [(title: String?, options: [EnigmaOption<Value>])],
-                        placeholder: String = "Choose", style: EnigmaMenuTriggerStyle = .field) {
-    let selected = sections.lazy.flatMap(\.options).first { $0.value == selection.wrappedValue }?.title
-    self.init(title, sections: sections.map { EnigmaMenuSection.choosing($0.options, selection: selection, title: $0.title) },
+    let selected = options.first { $0.value == selection.wrappedValue }?.title
+    self.init(title, sections: [EnigmaMenuSection.choosing(options, selection: selection)],
               style: style, accessibilityValue: selected) {
       EnigmaMenuValueLabel(text: selected ?? placeholder)
     }
@@ -2148,14 +2138,11 @@ struct EnigmaCardTitle: View {
 
   let title: String
   var systemImage: String?
-  /// An image from the asset catalog, drawn as a template, like the Messages glyph.
-  var assetImage: String?
   @Environment(\.enigmaPalette) private var palette
 
-  init(_ title: String, systemImage: String? = nil, assetImage: String? = nil) {
+  init(_ title: String, systemImage: String? = nil) {
     self.title = title
     self.systemImage = systemImage
-    self.assetImage = assetImage
   }
 
   var body: some View {
@@ -2163,9 +2150,6 @@ struct EnigmaCardTitle: View {
       Group {
         if let systemImage {
           Image(systemName: systemImage)
-        } else if let assetImage {
-          Image(assetImage).renderingMode(.template).resizable().scaledToFit().frame(width: 14, height: 14)
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
         }
       }
       .font(EnigmaTypography.symbol(12.5))
@@ -2180,97 +2164,3 @@ struct EnigmaCardTitle: View {
     .accessibilityAddTraits(.isHeader)
   }
 }
-
-// MARK: Previews
-
-#if DEBUG
-private struct EnigmaControlsPreview: View {
-  @Environment(\.enigmaPalette) private var palette
-  @State private var key = ""
-  @State private var selected = 0
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(spacing: 12) {
-        Button {} label: { HStack(spacing: 10) { Text("Get started"); EnigmaKeycap("↵") } }
-          .enigmaButtonStyle(.primary)
-        Button("Sign in") {}.enigmaButtonStyle(.secondary)
-        Button("Back") {}.enigmaButtonStyle(.text)
-        Button("Disabled") {}.enigmaButtonStyle(.secondary).disabled(true)
-      }
-      EnigmaHint("next: pick a local model, about a minute")
-      VStack(alignment: .leading, spacing: 0) {
-        EnigmaCommandLine(command: "⌥⌃ in any app", description: "opens over what you're doing")
-        EnigmaCommandLine(command: "/screen /search /edit", description: "do things, not just chat")
-      }
-      EnigmaTextField("API key", text: $key, isSecure: true).frame(width: 260)
-      VStack(spacing: 0) {
-        ForEach(0..<3) { index in
-          EnigmaRow("Choice \(index + 1)", badge: index == 0 ? "recommended" : nil,
-                    subtitle: "A short description", selection: selected == index, action: { selected = index })
-        }
-        EnigmaRow("Claude", subtitle: "Through your Claude plan") {
-          EnigmaStatusLine(.on, "connected")
-        }
-        EnigmaRow("ChatGPT", subtitle: "Through your ChatGPT plan") {
-          EnigmaStatusLine(.off, "not connected")
-        }
-        EnigmaHairline()
-      }
-      EnigmaStatusLine(.busy, "finish signing in in your browser")
-      EnigmaStatusLine(.problem, "The download couldn't be verified.")
-    }
-    .padding(28)
-    .frame(width: 520)
-    .background(palette.background.color)
-  }
-}
-
-/// The settings controls: a switch, the text segmented control, a menu, a
-/// secure field, a disclosure, a note, and progress.
-private struct EnigmaSettingsControlsPreview: View {
-  @Environment(\.enigmaPalette) private var palette
-  @State private var isOn = true
-  @State private var isOff = false
-  @State private var appearance = EnigmaAppearance.system
-  @State private var provider = "Claude"
-  @State private var key = ""
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      EnigmaSectionHeader("Look")
-      EnigmaRow("Appearance") {
-        EnigmaSegmentedControl("Appearance", selection: $appearance,
-                               options: EnigmaAppearance.allCases.map { EnigmaOption($0, $0.title) })
-      }
-      EnigmaRow("Search automatically", subtitle: "When fresh information is needed") {
-        EnigmaSwitch("Search automatically", isOn: $isOn)
-      }
-      EnigmaRow("Use location", subtitle: "Only for nearby questions") {
-        EnigmaSwitch("Use location", isOn: $isOff)
-      }
-      EnigmaRow("Preferred provider") {
-        EnigmaMenu("Preferred provider", selection: $provider,
-                   options: ["ChatGPT", "Claude", "OpenAI"].map { EnigmaOption($0, $0) })
-      }
-      EnigmaRow("Disabled switch") { EnigmaSwitch("Disabled switch", isOn: $isOn).disabled(true) }
-      EnigmaHairline()
-      EnigmaTextField("API key", text: $key, isSecure: true).padding(.top, 14)
-      EnigmaProgressBar(fraction: 0.4, width: nil).padding(.top, 14)
-      EnigmaDisclosure("Model details", isExpanded: true) {
-        EnigmaNote("Q4_K_M · 8192 token context")
-      }
-      .padding(.top, 10)
-    }
-    .padding(28)
-    .frame(width: 520, height: 520, alignment: .top)
-    .background(palette.background.color)
-    .enigmaMenuHost()
-  }
-}
-
-#Preview("Controls, Paper") { EnigmaControlsPreview().enigmaTheme(.paper) }
-#Preview("Controls, Ink") { EnigmaControlsPreview().enigmaTheme(.ink) }
-#Preview("Settings controls, Paper") { EnigmaSettingsControlsPreview().enigmaTheme(.paper) }
-#Preview("Settings controls, Ink") { EnigmaSettingsControlsPreview().enigmaTheme(.ink) }
-#endif
