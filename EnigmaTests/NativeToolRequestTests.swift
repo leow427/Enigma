@@ -870,7 +870,11 @@ final class NativeToolRequestTests: XCTestCase {
     try await send("/search What's new?", to: chat)
     XCTAssertNotNil(chat.contextNotice, "Older turns were dropped")
     let size = try XCTUnwrap(search.requests.first?.maximumTokens, "Not \"no room\"")
-    XCTAssertGreaterThanOrEqual(size, ToolStepBudget.reserve(cap: ToolStepBudget.localEvidenceTokens) / 2)
+    // The prompt holds today's date, so the room, and the half of it kept free, depend on the day.
+    let empty = makeChat()
+    await empty.refreshInstalledModel()
+    let room = try XCTUnwrap(empty.localToolInputTokens(for: "/search What's new?"))
+    XCTAssertGreaterThanOrEqual(size, ToolStepBudget.historyReserve(of: room) / 2)
   }
 
   func testDeclinedSearchAfterMessagesNeverQueries() async throws {

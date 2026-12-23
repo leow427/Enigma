@@ -15,16 +15,35 @@ SHA = "a" * 40
 PROJECT = "Enigma.xcodeproj/project.pbxproj"
 
 # Logs its arguments, then answers from files the test wrote. `run list` prints runs.txt, or
-# runs-started.txt once a run was started.
+# runs-started.txt once a run was started, with RELEASE replaced by the release branch's commit.
+# `pr merge` merges in $ORIGIN as GitHub does: never a draft, and only the commit it was asked for.
 GH = r"""#!/bin/sh
 echo "$*" >> "$STUB/gh.log"
+release=$(git -C "$ORIGIN" rev-parse -q --verify refs/heads/release/1.2.3 2>/dev/null)
 case "$1 $2" in
   "run list") [ -f "$STUB/fail-list" ] && exit 1
-    if [ -f "$STUB/started" ]; then cat "$STUB/runs-started.txt"; else cat "$STUB/runs.txt"; fi ;;
+    if [ -f "$STUB/started" ]; then cat "$STUB/runs-started.txt"; else cat "$STUB/runs.txt"; fi | sed "s/RELEASE/$release/" ;;
   "workflow run") touch "$STUB/started" ;;
-  "run watch") ;;
-  "run view") cat "$STUB/view.txt" ;;
-  "release create") [ -f "$STUB/fail-release" ] && exit 1; cp "$4" "$STUB/published.zip" ;;
+  "run watch") [ ! -f "$STUB/main-moves-in-ci" ] || sh "$STUB/main-moves-in-ci" ;;
+  "run view") sed "s/RELEASE/$release/" "$STUB/view.txt" ;;
+  "release create") [ -f "$STUB/fail-release" ] && exit 1
+    [ ! -f "$STUB/published.zip" ] || { echo "a release with the same tag name already exists" >&2; exit 1; }
+    cp "$4" "$STUB/published.zip" ;;
+  "release upload") cp "$4" "$STUB/published.zip"; rm -f "$STUB/corrupt" ;;
+  "pr close") [ "$4" = --delete-branch ] && git -C "$ORIGIN" update-ref -d refs/heads/release/1.2.3 ;;
+  "pr create") [ -f "$STUB/fail-pr" ] && exit 1; echo https://example.com/e/pull/7 ;;
+  "pr ready") touch "$STUB/ready" ;;
+  "pr merge")
+    [ -f "$STUB/ready" ] || { echo "still a draft" >&2; exit 1; }
+    [ ! -f "$STUB/refuse-merge" ] || { echo "the base branch policy prohibits the merge" >&2; exit 1; }
+    [ ! -f "$STUB/slow-merge" ] || { rm "$STUB/slow-merge"; echo "not mergeable yet" >&2; exit 1; }
+    [ ! -f "$STUB/forget-merge" ] || exit 0
+    [ "$4 $5 $6" = "--merge --match-head-commit $release" ] || { echo "wrong commit" >&2; exit 1; }
+    tree=$(git -C "$ORIGIN" merge-tree --write-tree main "$release") || exit 1
+    git -C "$ORIGIN" update-ref refs/heads/main \
+      "$(git -C "$ORIGIN" commit-tree "$tree" -p main -p "$release" -m "Merge pull request #7")"
+    [ ! -f "$STUB/lose-origin" ] || mv "$ORIGIN" "$ORIGIN.gone"
+    [ ! -f "$STUB/drop-connection" ] || exit 1 ;;
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 """
@@ -44,10 +63,17 @@ esac
 """
 CURL = r"""#!/bin/sh
 echo "$*" >> "$STUB/curl.log"
+out=/dev/stdout
 while [ "$#" -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
-cp "$STUB/published.zip" "$out"
-[ ! -f "$STUB/corrupt" ] || echo changed >> "$out"
+[ -f "$STUB/published.zip" ] || exit 22
+{ cat "$STUB/published.zip"; [ ! -f "$STUB/corrupt" ] || echo changed; } > "$out"
 [ ! -f "$STUB/main-moves" ] || sh "$STUB/main-moves"
+"""
+
+
+# What a protected main does with a push.
+PROTECTED = """#!/bin/sh
+[ "$1" != refs/heads/main ] || [ -n "${UNPROTECTED:-}" ] || { echo "Changes must be made through a pull request." >&2; exit 1; }
 """
 
 
@@ -60,10 +86,12 @@ class ReleaseStepsTests(unittest.TestCase):
         for name, text in (("gh", GH), ("curl", CURL), ("xcrun", XCRUN)):
             (self.stub / name).write_text(text)
             (self.stub / name).chmod(0o755)
+        self.origin = self.root / "origin.git"
         home = self.root / "home"
         home.mkdir()
         self.environment = {
             "PATH": f"{self.stub}:{os.environ['PATH']}", "STUB": str(self.stub), "HOME": str(home),
+            "ORIGIN": str(self.origin),
             "RELEASE_POLL_SECONDS": "0", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
@@ -161,7 +189,7 @@ class ReleaseStepsTests(unittest.TestCase):
 
     def repositories(self):
         """A bare origin, the owner's checkout on main, and the release's detached worktree with its edits."""
-        self.origin, self.checkout = self.root / "origin.git", self.root / "checkout"
+        self.checkout = self.root / "checkout"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], env=self.environment, check=True)
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.checkout)], env=self.environment, check=True,
                        capture_output=True)
@@ -174,6 +202,11 @@ class ReleaseStepsTests(unittest.TestCase):
         self.git(self.checkout, "commit", "-q", "-m", "Base")
         self.git(self.checkout, "push", "-q", "origin", "main")
         self.base = self.git(self.checkout, "rev-parse", "HEAD")
+        (self.origin / "hooks").mkdir(exist_ok=True)
+        (self.origin / "hooks/update").write_text(PROTECTED)
+        (self.origin / "hooks/update").chmod(0o755)
+        (self.stub / "runs.txt").write_text("9 RELEASE in_progress \n")
+        (self.stub / "view.txt").write_text("RELEASE completed success\n")
         temporary = self.root / "temporary"
         temporary.mkdir()
         self.worktree = temporary / "source"
@@ -184,24 +217,80 @@ class ReleaseStepsTests(unittest.TestCase):
         self.zip.write_text("zip")
         self.dmg.write_text("dmg")
 
-    def publish(self):
+    def publish(self, skip_ci_check="false"):
         return self.sh('publish_release "$@"', self.worktree, self.checkout, self.base, "1.2.3", self.zip, self.dmg,
-                       "https://example.com/e", PROJECT)
+                       "https://example.com/e", PROJECT, skip_ci_check)
+
+    def run_printed(self, command, status=0):
+        """Runs a command the script printed as the owner would: in the checkout, with the worktree gone."""
+        if self.worktree.exists():
+            self.git(self.checkout, "worktree", "remove", "--force", str(self.worktree))
+        result = subprocess.run(["sh", "-c", command], env=self.environment, cwd=self.checkout, capture_output=True, text=True)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
 
     def origin_main(self):
         return self.git(self.origin, "rev-parse", "main")
 
-    def test_publishes_and_brings_the_checkout_along(self):
+    def assert_nothing_is_published(self, output):
+        self.assertIn("nothing is published", output)
+        self.assertEqual(self.git(self.origin, "tag"), "")
+        self.assertNotIn("release create", self.gh_log())
+        self.assertNotIn("pr ready", self.gh_log(), "A draft can't be merged by mistake")
+
+    def test_publishes_through_a_pull_request_and_brings_the_checkout_along(self):
         self.repositories()
         status, output = self.publish()
         self.assertEqual(status, 0, output)
         self.assertIn("released 1.2.3", output)
-        released = self.origin_main()
-        self.assertEqual(self.git(self.origin, "rev-parse", "v1.2.3"), released)
-        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s %P", "main"), f"Release 1.2.3 {self.base}")
-        self.assertEqual(self.git(self.checkout, "rev-parse", "main"), released)
+        release = self.git(self.origin, "rev-parse", "v1.2.3")
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s %P", release), f"Release 1.2.3 {self.base}")
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%P", "main"), f"{self.base} {release}")
+        self.assertEqual(self.git(self.origin, "show", "main:appcast.xml"), "new")
+        self.assertEqual(self.git(self.checkout, "rev-parse", "main"), self.origin_main())
+        self.assertEqual(self.git(self.origin, "branch", "--list", "release/*"), "")
         self.assertIn("https://example.com/e/releases/download/v1.2.3/Enigma-1.2.3.zip",
                       (self.stub / "curl.log").read_text())
+
+    def test_the_feed_goes_live_last_and_only_after_the_checks(self):
+        self.repositories()
+        self.assertEqual(self.publish()[0], 0)
+        log = self.gh_log().split("\n")
+        steps = ["pr create --draft", "run view", "release create", "pr ready", "pr merge"]
+        self.assertEqual(steps, sorted(steps, key=lambda step: [line.startswith(step) for line in log].index(True)))
+
+    def test_failed_checks_publish_nothing_and_say_how_to_go_on(self):
+        for runs, view in (("9 RELEASE in_progress ", "RELEASE completed failure"), ("9 RELEASE completed failure", ""),
+                           ("", ""), (f"9 {SHA} completed success", f"{SHA} completed success")):
+            with self.subTest(runs=runs, view=view):
+                self.setUp()
+                self.repositories()
+                (self.stub / "runs.txt").write_text(runs + "\n")
+                (self.stub / "view.txt").write_text(view + "\n")
+                status, output = self.publish()
+                self.assertEqual(status, 1)
+                self.assert_nothing_is_published(output)
+                self.assertEqual(self.origin_main(), self.base)
+                self.assertNotIn("workflow run", self.gh_log(), "A run of main says nothing about the release")
+                self.run_printed(output.split("undo with: ")[-1])
+                self.assertEqual(self.git(self.origin, "branch", "--list", "release/*"), "")
+                self.assertEqual(self.git(self.checkout, "tag"), "")
+
+    def test_skipping_the_ci_check_does_not_wait(self):
+        self.repositories()
+        (self.stub / "runs.txt").write_text("")
+        status, output = self.publish(skip_ci_check="true")
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("run view", self.gh_log())
+
+    def test_a_pull_request_that_can_not_be_opened_publishes_nothing_and_can_be_undone(self):
+        self.repositories()
+        (self.stub / "fail-pr").touch()
+        status, output = self.publish()
+        self.assertEqual(status, 1)
+        self.assert_nothing_is_published(output)
+        self.run_printed(output.split("Undo with: ")[1])
+        self.assertEqual(self.git(self.origin, "branch", "--list", "release/*"), "")
+        self.assertEqual(self.git(self.checkout, "tag"), "")
 
     def test_what_the_owner_does_in_the_checkout_stays_out(self):
         self.repositories()
@@ -218,52 +307,92 @@ class ReleaseStepsTests(unittest.TestCase):
         self.assertEqual((self.checkout / "other.txt").read_text(), "edited\n")
 
     def push_to_main(self):
-        """A script that moves origin's main, as someone else's push would."""
+        """A script that moves origin's main, as merging another pull request would."""
         other = self.root / "other"
         return (f"git clone -q '{self.origin}' '{other}' && git -C '{other}' commit -q --allow-empty -m Other"
-                f" && git -C '{other}' push -q origin HEAD:main")
+                f" && UNPROTECTED=1 git -C '{other}' push -q origin HEAD:main")
 
     def test_a_moved_main_stops_before_anything_is_published(self):
-        self.repositories()
-        subprocess.run(["sh", "-c", self.push_to_main()], env=self.environment, check=True, capture_output=True)
-        moved = self.origin_main()
-        status, output = self.publish()
-        self.assertEqual(status, 1)
-        self.assertIn("origin/main moved", output)
-        self.assertEqual(self.origin_main(), moved)
-        self.assertEqual(self.git(self.origin, "tag"), "")
-        self.assertNotIn("release create", self.gh_log())
+        for when in ("during the build", "while the checks ran"):
+            with self.subTest(when=when):
+                self.setUp()
+                self.repositories()
+                if when == "during the build":
+                    subprocess.run(["sh", "-c", self.push_to_main()], env=self.environment, check=True, capture_output=True)
+                else:
+                    (self.stub / "main-moves-in-ci").write_text(self.push_to_main())
+                status, output = self.publish()
+                self.assertEqual(status, 1)
+                self.assertIn(f"origin/main moved {when}", output)
+                self.assert_nothing_is_published(output)
+                self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", "main"), "Other")
 
     def test_main_moving_during_the_upload_is_never_overwritten(self):
         self.repositories()
         (self.stub / "main-moves").write_text(self.push_to_main())
         status, output = self.publish()
-        self.assertEqual(status, 1)
-        self.assertIn("pushing main failed", output)
-        self.assertNotIn("released 1.2.3", output)
-        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", "main"), "Other")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(self.origin, "show", "main:appcast.xml"), "new")
+        self.assertIn("Other", self.git(self.origin, "log", "--format=%s", "main").split("\n"))
 
-    def test_a_main_that_is_not_the_release_commit_is_not_called_released(self):
-        self.repositories()
-        hook = self.origin / "hooks/post-receive"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text(f"#!/bin/sh\ngit update-ref refs/heads/main {self.base}\n")
-        hook.chmod(0o755)
-        status, output = self.publish()
-        self.assertEqual(status, 1)
-        self.assertIn("origin/main is not the release commit", output)
-        self.assertNotIn("released 1.2.3", output)
+    def test_a_slow_or_interrupted_merge_is_settled_by_what_main_has(self):
+        for trouble in ("slow-merge", "drop-connection"):
+            with self.subTest(trouble=trouble):
+                self.setUp()
+                self.repositories()
+                (self.stub / trouble).touch()
+                status, output = self.publish()
+                self.assertEqual(status, 0, output)
+                self.assertEqual(self.git(self.origin, "show", "main:appcast.xml"), "new")
+
+    def test_a_refused_merge_is_not_called_released(self):
+        for trouble in ("refuse-merge", "forget-merge"):
+            with self.subTest(trouble=trouble):
+                self.setUp()
+                self.repositories()
+                (self.stub / trouble).touch()
+                status, output = self.publish()
+                self.assertEqual(status, 1)
+                self.assertIn("couldn't confirm", output)
+                self.assertIn("https://example.com/e/pull/7", output)
+                self.assertNotIn("released 1.2.3", output)
+                self.assertEqual(self.origin_main(), self.base)
+                self.assertNotEqual(self.git(self.origin, "branch", "--list", "release/1.2.3"), "")
 
     def test_an_interrupted_release_has_already_said_how_to_finish_it(self):
+        stop = 'kill -TERM "$PPID"; sleep 1; exit 1'
+        for step, name, text in (("release create", "gh", GH.replace('"release create") ', f'"release create") {stop}; ')),
+                                 ("download", "curl", f"#!/bin/sh\n{stop}\n"),
+                                 ("merge", "gh", GH.replace('"pr merge")', f'"pr merge") {stop}'))):
+            with self.subTest(step=step):
+                self.setUp()
+                self.repositories()
+                working = (self.stub / name).read_text()
+                (self.stub / name).write_text(text)
+                status, output = self.publish()
+                self.assertNotEqual(status, 0)
+                self.assertEqual(self.origin_main(), self.base)
+                (self.stub / name).write_text(working)
+                self.run_printed(output.split("finish with: ")[-1].split("\n")[0])
+                self.assertEqual(self.git(self.origin, "show", "main:appcast.xml"), "new")
+
+    def test_a_merge_that_can_not_be_confirmed_is_not_called_failed(self):
         self.repositories()
-        interrupted = GH.replace('"release create") ', '"release create") kill -TERM "$PPID"; sleep 1; exit 1; ')
-        (self.stub / "gh").write_text(interrupted)
+        (self.stub / "lose-origin").touch()
+        status, output = self.publish()
+        self.assertEqual(status, 1)
+        self.assertIn("couldn't confirm", output)
+        self.assertNotIn("feed is unchanged", output)
+        self.assertNotIn("released 1.2.3", output)
+
+    def test_an_interruption_while_the_pull_request_opens_has_already_said_how_to_undo_it(self):
+        self.repositories()
+        (self.stub / "gh").write_text(GH.replace('"pr create") ', '"pr create") kill -TERM "$PPID"; sleep 1; exit 1; '))
         status, output = self.publish()
         self.assertNotEqual(status, 0)
-        self.assertEqual(self.origin_main(), self.base)
-        finish = output.split("finish with: ")[1].split("\n")[0]
-        for part in ("refs/tags/v1.2.3", "gh release create v1.2.3", ":refs/heads/main"):
-            self.assertIn(part, finish)
+        self.run_printed(output.split("undo with: ")[1].split("\n")[0])
+        self.assertEqual(self.git(self.origin, "branch", "--list", "release/*"), "")
+        self.assertEqual(self.git(self.checkout, "tag"), "")
 
     def test_a_different_download_never_reaches_the_feed(self):
         self.repositories()
@@ -272,6 +401,12 @@ class ReleaseStepsTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("differs from the one that was signed", output)
         self.assertEqual(self.origin_main(), self.base)
+        self.assertNotIn("pr ready", self.gh_log())
+        # Finishing by hand compares the files too, until the printed upload has replaced the bad one.
+        self.run_printed(output.split("finish with: ")[-1].split("\n")[0], status=1)
+        self.assertEqual(self.origin_main(), self.base)
+        self.run_printed(output.split("Replace it with: ")[1].replace(", then: ", " && "))
+        self.assertEqual(self.git(self.origin, "show", "main:appcast.xml"), "new")
 
     def test_a_failed_github_release_leaves_a_working_retry(self):
         self.repositories()
@@ -279,11 +414,9 @@ class ReleaseStepsTests(unittest.TestCase):
         status, output = self.publish()
         self.assertEqual(status, 1)
         self.assertEqual(self.origin_main(), self.base)
-        # The printed command still works once the worktree is gone.
-        self.git(self.checkout, "worktree", "remove", "--force", str(self.worktree))
-        push = next(part for part in output.replace(". ", " && ").split(" && ") if part.endswith(":refs/heads/main"))
-        self.git(self.checkout, *push.split()[1:])
-        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", "main"), "Release 1.2.3")
+        (self.stub / "fail-release").unlink()
+        self.run_printed(output.split("Retry with: ")[1].split(". Or ")[0])
+        self.assertEqual(self.git(self.origin, "show", "main:appcast.xml"), "new")
 
 
 if __name__ == "__main__":

@@ -60,6 +60,31 @@ final class ToolStepBudgetTests: XCTestCase {
     XCTAssertLessThan(plain.budget.availableInputTokens - plain.inputTokenCount, 8_704, "Only tool turns keep the room")
   }
 
+  /// The search instructions hold today's date, whose length changes the room by a token or two.
+  func testLocalToolTurnKeepsItsReserveOnTheShortestAndLongestDates() throws {
+    let chat = (0..<20).flatMap { turn in
+      [ChatMessage(role: .user, content: "Question \(turn) " + String(repeating: "q", count: 1_500)),
+       ChatMessage(role: .assistant, content: "Answer \(turn) " + String(repeating: "a", count: 1_500))]
+    } + [ChatMessage(role: .user, content: "What's new?")]
+    let zone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+    for (day, written) in [("2026-05-01", "Friday, 1 May 2026"), ("2026-09-30", "Wednesday, 30 September 2026")] {
+      let tool = WebSearchTool(search: { _, _ in [] }, mayQuery: { _ in true }, onSources: { _ in },
+                               today: try XCTUnwrap(ISO8601DateFormatter().date(from: day + "T12:00:00Z")), timeZone: zone)
+      XCTAssertTrue(tool.instructions.contains(written))
+      for window in [4_096, 8_192] {
+        let model = LocalModel(id: "gemma", displayName: "Gemma", fileURL: URL(fileURLWithPath: "/tmp/gemma.gguf"),
+                               runtimeContextWindow: window)
+        let prepared = try LocalToolAgent.prepare(chat, model: model, toolbox: tool)
+        XCTAssertGreaterThan(prepared.omittedMessageCount, 0, "The chat fills the window")
+        let steps = ToolStepBudget()
+        steps.measure(prepared.budget, usedTokens: prepared.inputTokenCount)
+        let room = prepared.budget.availableInputTokens
+        let size = try XCTUnwrap(steps.evidenceTokens(cap: ToolStepBudget.localEvidenceTokens), "\(written), \(window)")
+        XCTAssertGreaterThanOrEqual(size, ToolStepBudget.historyReserve(of: room) / 2, "\(written), \(window)")
+      }
+    }
+  }
+
   func testCurrentMessageTooBigForTheReserveGoesAlone() throws {
     let budget = ContextBudget(contextWindow: 8_192, outputTokens: 1_024, overheadTokens: 1_024)
     let count: ([ChatMessage]) -> Int = { $0.reduce(0) { $0 + $1.content.count } }

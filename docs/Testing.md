@@ -5,6 +5,37 @@ shared `Enigma` scheme has two test plans: `EnigmaHeadless`, the default, leaves
 the tests that show windows, and `Enigma`, which CI runs, has every test. The
 suite is offline and needs no accounts, models, or macOS permissions.
 
+## The check
+
+`scripts/check.sh` decides whether the code passes, for CI, for Claude Code's Stop hooks and
+for you:
+
+- `scripts/check.sh` runs the script tests, `shellcheck`, and on a Mac the app's tests through
+  the verification helper below. On Linux it says that the app wasn't checked.
+- `scripts/check.sh --fast` works inside Claude Code's sandbox, where the app can't be
+  started. It runs the script checks, a build, and the test classes that need neither the
+  running app nor system services the sandbox blocks. `not_in_fast` in the script lists the
+  classes it leaves out and why. The asset catalogue isn't compiled either. A pass isn't the
+  whole suite: CI runs that.
+
+The fast check builds in `build/check.noindex` and keeps the downloaded Swift packages in
+`~/Library/Caches/Enigma-Check`. The sandbox can't download them, so run it once in Terminal
+on a new Mac and after a package update.
+
+### Claude Code's Stop hooks
+
+`.claude/settings.json` runs two hooks when Claude is about to finish:
+
+- `on-stop-local.sh`, on a Mac. If the code changed in the session and hasn't passed
+  `scripts/check.sh --fast`, it sends Claude back to run it, at most three times for each
+  message you send, then tells you the work isn't verified. It never runs the project's
+  code itself. Passes are kept in `~/.claude/enigma-check`, which sandboxed commands can't
+  write to. Docs and Markdown don't count as code.
+- `on-stop.sh`, in cloud sessions, which are Linux. It runs `scripts/check.sh` itself.
+
+It can't see a change that a shell command makes in another worktree. Start the session in
+the worktree you want checked.
+
 ## The verification helper
 
 Use `scripts/verify-xcode.sh` for local builds and test runs:
@@ -123,15 +154,19 @@ ENIGMA_FOREGROUND_TESTS=1 scripts/verify-xcode.sh test --windows
 GitHub Actions (`.github/workflows/ci.yml`) runs for pushes to `main` and for
 pull requests, and can be started by hand (`scripts/release.sh` does so for a
 commit without a run). A new push to a pull request cancels its earlier run;
-runs on `main` always finish. It has three jobs:
+runs on `main` always finish. These jobs do the checking:
 
 - **build-and-test**, on `macos-26` with Xcode 26.6, runs the test suite (below).
 - **release-build**, on the `xcode-27` image with Xcode 27.2, compiles the
   Release build for Apple silicon and Intel, unsigned, so optimized and
   `#if !DEBUG` code is checked before a release. It runs no tests: the screen,
   panel and Vision tests fail on that image.
-- **scripts**, on Linux, runs the [script tests](#script-tests) and
-  `shellcheck -s sh scripts/*.sh`.
+- **scripts**, on Linux, runs `scripts/check.sh`: the [script tests](#script-tests)
+  and `shellcheck`.
+
+A pull request that changes only docs or Markdown files skips the first two, which
+the **changes** job decides. **all-checks** reports on every pull request, and passes
+only if every job that should have run passed, so it's the one to require on `main`.
 
 The test job runs:
 

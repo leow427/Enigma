@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(/scripts/check.sh)",
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/enigma-check/**)",
+      "Read(/**/.env)",
+      "Read(/**/.env.*)",
+      "Read(/**/*.key)",
+      "Read(/**/*.p12)",
+      "Read(/**/*.p8)",
+      "Read(/**/*.pem)",
+      "Bash(git *reset *--hard*)",
+      "Bash(git *clean -*)",
+      "Bash(git checkout *)",
+      "Bash(git restore *)",
+      "Bash(git switch *--discard-changes*)",
+      "Bash(git switch -f *)",
+      "Bash(git stash *)",
+      "Bash(git *branch -D *)",
+      "Bash(git *worktree remove *--force*)",
+      "Bash(git *push * main)",
+      "Bash(git *push *:main)",
+      "Bash(git *push *--force*)",
+      "Bash(git *push -f *)",
+      "Bash(git *push *--delete*)",
+      "Bash(gh pr merge *)",
+      "Bash(gh release *)",
+      "Bash(gh repo delete *)",
+      "Bash(gh api *DELETE*)",
+      "Bash(gh api *PUT*)",
+      "Bash(gh api *mergePullRequest*)",
+      "Bash(scripts/release.sh *)",
+      "Bash(./scripts/release.sh *)",
+      "Bash(*sh scripts/release.sh *)",
+      "Bash(*generate_keys -*)",
+      "Bash(security delete-*)",
+      "Bash(security export *)",
+      "Bash(security find-generic-password *)",
+      "Bash(rm *Application*Support*)",
+      "Bash(defaults delete *)",
+      "Bash(tccutil reset *)",
+      "mcp__*__merge_pull_request",
+      "mcp__*__create_or_update_file",
+      "mcp__*__delete_file",
+      "mcp__*__delete_repository",
+      "mcp__*__push_files",
+      "mcp__ccd_pr__set_auto_merge"
+    ],
+    "ask": [
+      "Edit(/EnigmaTests/Acceptance/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop-local.sh"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop-local.sh"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop-local.sh"
+            ],
+            "timeout": 30,
+            "if": "Bash(*scripts/check.sh --fast)"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop-local.sh"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop-local.sh"
+            ],
+            "timeout": 30,
+            "if": "Bash(*scripts/check.sh --fast)"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop-local.sh"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

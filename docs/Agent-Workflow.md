@@ -1,80 +1,63 @@
 # Agent workflow
 
-Every code change is built by a worker chat (Opus, medium effort) and audited
-by fresh reviewer agents. One task per chat.
+A worker chat (Opus, medium effort) builds each change and picks the review it needs. One task
+per chat. `AGENTS.md` has the rules for the code itself.
 
-## Workers
+## Building
 
-1. Read `AGENTS.md`, your task, and any spec it names.
-2. Build it test-first: watch each test fail, then pass. If the change affects
-   tests that show windows, commit it to a branch and push it as a draft pull
-   request before the review, so GitHub runs them.
-3. Start a fresh reviewer with the Agent tool, `model: "opus"` and
-   `effort: "xhigh"`. Give it this file, the task, `docs/reviewer.md` and the
-   base commit, not your own summary.
-4. When a review comes back, tell the owner explicitly what it found that
-   needs fixing: each Blocker and Should fix, in a sentence or two, before or
-   while you fix it. Do this after every round, not only in the final report.
-   Then fix every Blocker and Should fix, and:
-   - After round 1: if every finding was small (a wording change, a missing
-     test, a one-line correction), fix and test it yourself and stop.
-     Otherwise run round 2.
-   - After round 2: run round 3 only if it found real issues.
-   - After round 3: if a Blocker remains, ask the owner before committing.
-   - Each round gets a fresh reviewer. If you think a finding is wrong, ask
-     the owner rather than skipping it.
-5. Run `scripts/verify-xcode.sh test` once, read the whole diff, check
-   `git status` for strays and private data, then make one commit and open a
-   pull request. No attribution lines. Its CI runs the whole suite, including
-   the tests that show windows. Fix any CI failure you caused, and merge only
-   once CI passes.
-6. Report to the owner: the commit, the review rounds, anything outside the
-   task, and anything left for the owner.
+1. Read your task and any spec it names. If they disagree, or the code doesn't match them, stop
+   and ask the owner. Never edit a spec; propose changes in your report.
+2. For a feature, write down what "done" means, then acceptance tests for it in
+   `EnigmaTests/Acceptance/`. When the owner asks to see them first, wait for their yes before you
+   write feature code. After that they are the owner's: changing one needs their permission.
+3. Build test-first: watch each test fail, then pass. Run only the affected test classes while you
+   work.
+4. Add a new test that shows a window to `skippedTests` in `EnigmaHeadless.xctestplan` before you
+   first run it, or it appears on the owner's screen. To see such tests run, push a draft pull
+   request before the review, or run one class on GitHub with the command the helper prints.
+5. Use the `verify` skill to see the change work in the app.
+6. Get it reviewed, as below.
+7. Run `scripts/check.sh` once, then make one commit and open a pull request, with no attribution
+   lines. If the sandbox won't start the app's tests, run it with `--fast` and let CI do the rest.
+   Fix any CI failure you caused. Don't merge it.
+8. Report to the owner: the pull request and its CI result, the reviews, anything outside the
+   task, and anything left for them.
 
-**Rules:**
+With a draft pull request, make one commit before the review and one per round of fixes. Don't use
+`git stash`, `checkout`, `restore`, `reset`, `clean` or `rebase`: they can throw away work that
+isn't committed, including another agent's. Change branches with `git switch`, and undo your own
+edits by editing.
 
-- Git: one commit, at the end; with a draft pull request, one before the review
-  and one per round of fixes. No `stash`, `checkout`, `reset`, `clean` or
-  `rebase`. Stay inside the task.
-- If the task and the spec disagree, or the code doesn't match the task, stop
-  and ask the owner. Never edit a spec; propose changes in your report.
-- Never delete, skip or weaken a test. Tests stay offline and deterministic:
-  fake network and clock, `UserDefaults(suiteName:)`.
-- While working, run only the affected test classes (`scripts/verify-xcode.sh
-  test -only-testing:EnigmaTests/<Class>`). The helper refuses a class that
-  shows windows and prints the command that runs it on GitHub. Never pass
-  `--windows` unless the owner asks: it takes over their screen and keyboard.
-- Add a new test that shows a window to `skippedTests` in
-  `EnigmaHeadless.xctestplan` before you first run it, or it appears on the
-  owner's screen.
-- No new dependencies. Keep existing permission prompts and fallback paths.
-- Never log user content (prompts, queries, URLs, page or file text), and
-  write nothing to disk the spec doesn't name.
-- Use the spec's exact wording, follow `docs/design/UI-Style.md`, reuse
-  `EnigmaControls.swift`, and give every control a VoiceOver label.
+`.claude/settings.json` refuses most of those, along with merging, publishing, deleting the app's
+data, and changing the checks themselves. If it refuses something the task needs, tell the owner
+what and why. Don't look for another way to do it.
 
-## Reviewers
+For the interface, use the spec's exact wording, reuse `EnigmaControls.swift`, and give every
+control a VoiceOver label.
 
-Never edit a file or touch git state. Never trim a review to save usage.
+## Reviewing
 
-- **Scope:** the diff since the base commit, plus new files.
-- **Check, in order:**
-  1. Correctness: bugs, crashes, concurrency, cancellation, timeouts.
-  2. Privacy: no user content in logs or on disk, nothing sent where the
-     spec doesn't allow, no local-network access or page scripts where web
-     content is fetched.
-  3. The spec's exact values and copy.
-  4. Every part of the task.
-  5. Tests, including mutation tests in a scratch copy: break the code and
-     confirm a test fails.
-  6. Xcode project registration (`plutil -lint` passes).
-  7. No stray files, private paths, credentials or attribution lines.
-- **Run** only the affected test classes, never with `--windows`. For tests that
-  show windows, read the draft pull request's CI results. Kill processes by PID, never with a
-  broad `pkill -f`.
-- **Report** only Blocker and Should fix findings, ranked, each with
-  file:line, what's wrong, a failure scenario and a fix. No nits. If nothing
-  needs fixing, say so.
+Use the least review that fits the risk, and at most three passes for a task, counting both kinds.
+Test runs and the Stop hook's reminders don't count.
+
+| The change | The review |
+| --- | --- |
+| Docs, a CI fix, or something small and obvious | None. The checks are enough |
+| Most changes | `/code-review` |
+| Touches privacy, permissions, people's data, updates or concurrency, or is large | `/code-review`, then the reviewer to test its serious or doubtful findings and look for what it missed |
+
+`/code-review` and the reviewer are the only AI reviews. Don't start a second one to repeat what
+the first already covered.
+
+- **The reviewer** is a fresh agent each time: `model: "opus"`, `effort: "xhigh"`. Give it
+  `docs/reviewer.md`, `REVIEW.md`, the task, the base commit and any findings to test, but not
+  your own summary.
+- **After each pass**, tell the owner what needs fixing, a sentence or two each, before or while
+  you fix it. If you think a finding is wrong, have the reviewer test it or ask the owner. Don't
+  skip it quietly.
+- **Stop** when the findings were small enough to fix and test yourself. Run another pass only
+  after real problems. If a serious one is still open after the third, ask the owner before you
+  commit.
 
 ## Sharing the Mac
 
