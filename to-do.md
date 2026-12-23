@@ -2005,7 +2005,7 @@ now).
 **Out of scope:** more than one image, rendering PDFs as images, and drag out
 of the chat.
 
-### F39. Save answers as files, without attaching a folder
+### F39. ✅ Done: Save answers as files, without attaching a folder
 
 **Spec:** [docs/superpowers/specs/2026-11-04-f39-save-files-design.md](docs/superpowers/specs/2026-11-04-f39-save-files-design.md)
 (draft, for the owner to review)
