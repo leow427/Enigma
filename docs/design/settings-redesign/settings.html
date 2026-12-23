@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enigma Settings redesign</title>
+<style>
+/* The app's own tokens (Enigma/App/EnigmaTheme.swift, docs/design/UI-Style.md). */
+.light{--bg:#F3EEE4;--side:#E8E1D3;--surface:#FCFAF5;--menu:#FFFFFF;--bubble:#E6DFD0;--t1:#211E19;--t2:#5B554A;--t3:#827B6D;--accent:#3F5A12;--on:#F5F8EA;--atext:#4A6A14;--body:#C3DE5E;--ink:#211E19;--warn:#E0A33B;--local:#4A6A14;--cloud:#1F5C99;--attn:#87560A;--hair:rgba(36,32,26,.1);--border:rgba(36,32,26,.18);--hover:rgba(36,32,26,.05);--track:rgba(36,32,26,.14);--edge:#857E6E;--knob:#FFFFFF;--room:#DDD5C4}
+.dark{--bg:#151716;--side:#0F1110;--surface:#212524;--menu:#2C302F;--bubble:#2B2F2D;--t1:#ECEEEA;--t2:#AEB4AE;--t3:#949A94;--accent:#C6E85A;--on:#14180A;--atext:#C3DF6E;--body:#A6C83E;--ink:#ECEFE6;--warn:#E8A93A;--local:#C3DF6E;--cloud:#8FBFF0;--attn:#EBB24A;--hair:rgba(236,238,234,.09);--border:rgba(236,238,234,.16);--hover:rgba(236,238,234,.06);--track:rgba(236,238,234,.17);--edge:#747A74;--knob:#ECEEEA;--room:#050606}
+
+*{box-sizing:border-box}
+:root{--ui:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;--serif:ui-serif,"New York",Charter,Georgia,serif;--spring:cubic-bezier(.2,.85,.25,1)}
+body{margin:0;min-height:100vh;background:var(--room);color:var(--t1);font:14px/1.45 var(--ui);-webkit-font-smoothing:antialiased;padding:28px 20px 40px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+p,h1,h2,h3,ul{margin:0}
+i{font-style:normal}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.note{width:880px;max-width:100%;margin:0 auto 16px;font-size:13px;color:var(--t2)}
+
+/* Window */
+.win{width:880px;max-width:100%;height:720px;margin:0 auto;display:grid;grid-template-columns:232px minmax(0,1fr);background:var(--bg);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.nav{background:var(--side);border-right:1px solid var(--border);padding:14px 12px 16px;display:flex;flex-direction:column;min-height:0}
+.lights{display:flex;gap:8px;padding:0 4px 16px}
+.lights i{width:12px;height:12px;border-radius:50%;background:var(--track)}
+.find{width:100%;height:32px;border:1px solid var(--edge);border-radius:9px;background:var(--surface);padding:0 11px;font-size:13.5px;flex:none}
+.find::placeholder{color:var(--t3);opacity:1}
+.find:focus{outline:none;border-color:var(--accent);box-shadow:inset 0 0 0 .5px var(--accent)}
+.pages{padding-top:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:3px;overflow:hidden auto}
+.pg{border:0;background:none;text-align:left;border-radius:9px;padding:8px 8px 9px 22px;position:relative;color:var(--t2);display:block;width:100%}
+.pg b{display:block;font-weight:500;font-size:14px;line-height:19px}
+.pg small{display:block;font-size:12.5px;line-height:17px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg:hover b,.pg[aria-current] b{color:var(--t1)}
+.pg:hover{background:var(--hover)}
+.pg[aria-current] b{font-weight:600}
+.pg[aria-current]::before{content:"";position:absolute;left:8px;top:14px;width:7px;height:7px;border-radius:50%;background:var(--atext)}
+.none{padding:8px 10px;font-size:13px;color:var(--t2)}
+
+.page{overflow:auto;padding:30px 40px 44px;min-width:0;scroll-behavior:smooth}
+.page h1{font-size:26px;line-height:32px;font-weight:600;letter-spacing:-.02em;margin-bottom:20px}
+.page h2{font-size:15px;line-height:20px;font-weight:600;margin:32px 0 6px;display:flex;align-items:baseline;gap:8px}
+.page h1+h2{margin-top:0}
+.page h2 i{font:600 12px/1 var(--mono)}
+.page h2 small{margin-left:auto;font-size:13px;font-weight:400;color:var(--t2)}
+.lede{font-size:13.5px;color:var(--t2);max-width:58ch;margin-bottom:12px}
+.l{color:var(--local)}.c{color:var(--cloud)}.a{color:var(--attn)}
+
+/* A setting is a plain line. Opening it turns it into the card. */
+.row{border-top:1px solid var(--hair);position:relative}
+.rows{border-bottom:1px solid var(--hair)}
+.rows>.row:first-child{border-top-color:transparent}
+.line{display:flex;align-items:center;gap:16px;min-height:58px;padding:10px 0;width:100%}
+.tx{flex:1;min-width:0}
+.tx b{display:block;font-weight:500;font-size:14px;line-height:19px}
+.tx span{display:block;font-size:13px;line-height:18px;color:var(--t2);text-wrap:pretty}
+.st{font-size:13px;color:var(--t2);white-space:nowrap;display:flex;align-items:center;gap:7px}
+.st i{font:600 12px/1 var(--mono)}.st i.k{font:600 13px/1 var(--ui)}
+.op{border:0;background:none;padding:0;text-align:left;flex:1;min-width:0;display:flex;align-items:center;gap:16px;align-self:stretch}
+.op::after{content:"";position:absolute;inset:0 -14px auto;height:58px;border-radius:10px}
+.row:not(.open)>.line>.op:hover::after{background:var(--hover)}
+.op:focus-visible{outline:none}.op:focus-visible::after{outline:2px solid var(--accent);outline-offset:-2px}
+.line>.btn,.line>.sw{position:relative;z-index:1}
+.chev{width:9px;height:9px;flex:none;color:var(--t2);transition:transform .26s var(--spring);pointer-events:none}
+.open>.line .chev{transform:rotate(90deg)}
+.more{display:grid;grid-template-rows:0fr;transition:grid-template-rows .28s var(--spring)}
+.more>div{overflow:hidden;min-height:0;margin:0 -14px;padding:0 14px;visibility:hidden;transition:visibility .28s}
+.open>.more{grid-template-rows:1fr}
+.open>.more>div{visibility:visible}
+.row.can{scroll-margin:14px}
+.row.can::before{content:"";position:absolute;inset:-1px -15px;border-radius:12px;border:1px solid transparent;pointer-events:none}
+.row.open{border-top-color:transparent}
+.row.open::before{background:var(--surface);border-color:var(--border)}
+.row.open+.row{border-top-color:transparent}
+.row>*{position:relative}
+.more .row:first-child{border-top:1px solid var(--hair)}
+.more .line{min-height:50px}
+.pad{padding:2px 0 14px}
+.say{font-size:13px;line-height:18px;color:var(--t2);padding:10px 60px 10px 0;text-wrap:pretty;border-top:1px solid var(--hair)}
+.cmd{font:500 13px/19px var(--mono);color:var(--atext);width:78px;flex:none}
+.cmd.key{font:500 16px/19px var(--ui);letter-spacing:.06em}
+
+/* Controls */
+.btn{border:1px solid var(--edge);background:none;border-radius:9px;padding:0 13px;height:30px;font-weight:500;font-size:13px;white-space:nowrap;display:inline-flex;align-items:center;gap:7px;flex:none;transition:transform .16s var(--spring)}
+.btn:hover{background:var(--hover)}.btn:active{transform:scale(.97)}
+.btn.t{border-color:transparent;color:var(--t2);padding:0 8px;margin-right:-8px}.btn.t:hover{color:var(--t1)}
+.btn i{font:600 13px/1 var(--mono)}
+.sw{width:38px;height:22px;border-radius:11px;border:1px solid var(--edge);background:var(--track);padding:0;flex:none;position:relative;transition:background .16s}
+.sw::before{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--knob);transition:transform .3s cubic-bezier(.3,1.45,.5,1)}
+.sw[aria-checked=true]{background:var(--accent);border-color:transparent}
+.sw[aria-checked=true]::before{transform:translateX(16px);background:var(--on)}
+.pick{border:1px solid var(--edge);border-radius:9px;height:30px;padding:0 10px 0 12px;font-weight:500;font-size:13px;background:none;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pick:hover{background:var(--hover)}
+.pick svg{color:var(--t2)}
+.field{flex:1;min-width:0;height:32px;border:1px solid var(--edge);border-radius:9px;background:var(--bg);padding:0 11px;font-size:13.5px}
+.field::placeholder{color:var(--t3);opacity:1}
+.choice{display:inline-flex;gap:4px;margin:0 -4px 0 0}
+.choice button{border:1px solid transparent;background:none;border-radius:15px;height:30px;padding:0 12px;font-weight:500;font-size:13px;color:var(--t2);display:flex;align-items:center;gap:7px;white-space:nowrap}
+.choice button:hover{color:var(--t1);border-color:var(--border)}
+.choice [aria-checked=true]{background:var(--bubble);border-color:var(--edge);color:var(--t1)}
+.choice i{font:600 12px/1 var(--mono);letter-spacing:-.1em}
+
+/* The model menu's card and question, on the page where that answer is saved */
+.ask{position:relative;padding:12px 16px 16px;min-height:140px}
+.ask>.sh{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.sh path{fill:var(--surface);stroke:var(--border)}
+.ask>*:not(.sh):not(.who){position:relative;margin-left:42px}
+.who{position:absolute;left:5px;top:6.2px}
+.ask h2{font:600 18.5px/25px var(--serif);margin:0 0 12px;display:block}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-right:0!important}
+.modes button{justify-content:center;height:34px;border-radius:17px;color:var(--t1);font-size:14px}
+.ask p{font-size:13.5px;line-height:19px;margin-top:12px;color:var(--t1);min-height:38px;max-width:54ch}
+
+/* Choices you can see */
+.pics{display:grid;gap:14px}
+.pics.three{grid-template-columns:repeat(3,1fr)}.pics.two{grid-template-columns:repeat(2,1fr)}
+.pic{border:0;background:none;padding:0;text-align:left;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start}
+.pic .shot{display:block;position:relative;aspect-ratio:16/10;border-radius:10px;border:1px solid var(--border);overflow:hidden;background:var(--bg)}
+.pics.two .shot{aspect-ratio:16/8.4}
+.pic:hover .shot{border-color:var(--edge)}
+.pic[aria-checked=true] .shot{box-shadow:0 0 0 2px var(--accent);border-color:transparent}
+.pic:focus-visible{outline:none}.pic:focus-visible .shot{outline:2px solid var(--accent);outline-offset:4px}
+.pic b{display:flex;gap:6px;font-weight:500;font-size:14px;line-height:19px;margin-top:9px;color:var(--t2)}
+.pic[aria-checked=true] b{color:var(--t1)}
+.pic[aria-checked=true] b::before{content:"✓";width:auto;color:var(--atext);font-weight:600}
+.pic small{display:block;font-size:13px;line-height:18px;color:var(--t2)}
+.mini{position:absolute;inset:0;background:var(--bg);display:grid;grid-template-columns:27% 1fr}
+.mini u{background:var(--side);border-right:1px solid var(--border);padding:11% 14%;display:grid;gap:5px;align-content:start}
+.mini u i,.mini s i{display:block;height:3px;border-radius:2px;background:var(--track)}
+.mini s{text-decoration:none;display:grid;justify-items:center;align-content:center;gap:6px}
+.mini s em{width:76%;height:17px;border-radius:6px;background:var(--surface);border:1px solid var(--border);display:block}
+.half{clip-path:polygon(58% 0,100% 0,100% 100%,42% 100%)}
+.desk{position:absolute;inset:0;background:var(--bubble)}
+.desk::before{content:"";position:absolute;inset:0 0 auto;height:9px;background:var(--side)}
+.desk .bar{position:absolute;left:21%;right:21%;top:27%;height:26px;border-radius:8px;background:var(--surface);border:1px solid var(--edge);display:flex;align-items:center;gap:6px;padding:0 7px}
+.desk .bar i{height:3px;width:46%;border-radius:2px;background:var(--track)}
+.desk .big{position:absolute;inset:19px 13% 9px;border:1px solid var(--edge);border-radius:7px;overflow:hidden}
+.desk .big .mini s em{height:11px}
+
+/* What leaves this Mac */
+.map{background:var(--surface);border:1px solid var(--border);border-radius:14px;margin:0 -15px;padding:4px 15px 2px}
+.rt{border-top:1px solid var(--hair);padding:13px 0 12px;display:grid;grid-template-columns:104px minmax(0,1fr) 38px;gap:2px 16px;align-items:center}
+.rt:first-child{border-top:0}
+.rt>b{font-weight:500;font-size:14px;line-height:20px}
+.rt>p{grid-column:2/3;font-size:13px;line-height:18px;color:var(--t2);text-wrap:pretty}
+.way{display:flex;align-items:center;height:20px;gap:9px;font:12.5px/20px var(--mono);color:var(--t1);white-space:nowrap}
+.way .n{width:9px;height:9px;border-radius:50%;background:var(--local);flex:none}
+.way .w{flex:1;height:2px;position:relative;min-width:20px}
+.way .w::before,.way .w::after{content:"";position:absolute;inset:0;border-radius:1px}
+.way .w::after{background:var(--accent);transform-origin:left;transform:scaleX(0);transition:transform .5s var(--spring)}
+.way .o{width:12px;height:12px;border-radius:50%;border:2px solid var(--cloud);flex:none;transition:opacity .2s}
+.way .to{width:118px;flex:none}
+.way .here{position:absolute;left:0;top:-10px;color:var(--t2);transition:opacity .16s .3s}
+.goes .w::after{transform:none}.goes .here{opacity:0;transition:none}
+.stays .o,.stays .to{opacity:0}
+.asks .w::before{background:var(--track)}
+.asks .w::after{transform:scaleX(.36)}
+.asks .here{left:50%;translate:-50% 0;background:var(--surface);padding:0 9px;color:var(--t1);z-index:1}
+.asks .o{border-color:var(--edge)}
+.head{display:flex;justify-content:space-between;font-size:13px;color:var(--t2);margin:0 0 8px}
+
+/* Keys */
+.keys{display:inline-flex;gap:5px;border:0;background:none;padding:4px;margin:-4px;border-radius:9px;align-items:center}
+.keys:hover .cap{background:var(--hover)}
+.cap{min-width:27px;height:27px;border:1px solid var(--edge);border-radius:7px;display:inline-flex;align-items:center;justify-content:center;padding:0 7px;font-size:13.5px;font-weight:500;background:var(--surface)}
+.cap.big{width:62px;height:44px;border-radius:9px;flex-direction:column;align-items:flex-end;justify-content:space-between;padding:5px 8px 4px;font-size:14px;line-height:15px}
+.cap.big small{font-size:11.5px;line-height:13px;font-weight:400;align-self:flex-start}
+.rec{border:1.5px solid var(--accent);border-radius:9px;height:30px;padding:0 12px;font-size:13px;font-weight:500;background:none}
+.tight .line{min-height:44px;padding:6px 0}
+
+/* About */
+.hero{display:flex;align-items:center;gap:24px;margin:4px 0 26px}
+.hero h1{margin:0 0 3px}
+.hero p{color:var(--t2);margin-bottom:14px}
+
+.lit::after{content:"";position:absolute;inset:0 -14px;border-radius:10px;background:var(--hover);animation:lit 1.4s ease-out forwards;pointer-events:none}
+@keyframes lit{0%,60%{opacity:1}100%{opacity:0}}
+@media (max-width:760px){
+ body{padding:14px 10px 30px}
+ .win{grid-template-columns:186px minmax(0,1fr)}
+ .nav{padding-inline:8px}.pg{padding-left:20px}.pg[aria-current]::before{left:7px}
+ .page{padding:26px 24px 36px}
+ .pics.three,.pics.two{gap:10px}
+ .cmd{width:74px;font-size:12px}.op,.line{gap:10px}
+ .say{padding-right:0}
+ .rt{grid-template-columns:minmax(0,1fr) 38px}.rt>b{grid-column:1/-1}.rt>p,.way{grid-column:1/2}.way .to{width:96px}
+ .hero{gap:14px}
+}
+@media (max-width:540px){
+ .win{grid-template-columns:minmax(0,1fr);height:auto;overflow:visible}
+ .nav{border-right:0;border-bottom:1px solid var(--border);border-radius:11px 11px 0 0}.lights{display:none}
+ .pages{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .page{padding:22px 20px 32px;overflow:visible}
+ .line{flex-wrap:wrap;gap:8px 12px}.op{flex:1 1 180px}
+ .ask>*:not(.sh):not(.who):not(h2){margin-left:0}.ask h2{min-height:34px}
+ .modes button{padding:0 6px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation-duration:.01s!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body class="light">
+<p class="note">A clickable mockup with sample data, not a screenshot. Try the pages, the rows, the switches, search, and Light or Dark under General.</p>
+<div class="win" id="win">
+  <nav class="nav" aria-label="Settings pages">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <input class="find" id="find" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
+    <div class="pages" id="pages"></div>
+  </nav>
+  <main class="page" id="page"></main>
+</div>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+
+/* The character, from the app's geometry (EnigmaCharacterModel.swift, EnigmaCharacterDrawing.swift). */
+const N=x=>x.toFixed(2);
+function draw(size,o={}){const p={d:o.ask?.06:.075,j:.015,n:5},s=size*.34,t=o.t||0,rot=o.live?t*.25:0,seed=o.k??3;
+ const lw=Math.max(s*.075,Math.min(1.6,.6+s*.06)),thin=lw/Math.max(1.6,s*.075),hs=1+(1-thin)*.8,js=.6+.4*Math.min(1,Math.max(0,(s-10)/5.6));
+ const rnd=i=>{const v=Math.sin((seed+1)*12.9898+i*78.233)*43758.5453;return v-Math.floor(v)},ph=[0,1,2].map(i=>rnd(i)*6.283),wt=[.6+rnd(3)*.6,.4+rnd(4)*.6,.2+rnd(5)*.4];
+ const R=a=>1+p.d*Math.cos(p.n*(a-rot))+p.j*js*(Math.sin(a*3+ph[0])*wt[0]+Math.sin(a*5+ph[1])*wt[1]+Math.sin(a*8+ph[2])*wt[2]);
+ const cy=o.live?Math.sin(t*1.7)*s*.05:0,P=(a,r)=>[Math.cos(a)*r,cy+Math.sin(a)*r];
+ const pts=[...Array(72)].map((_,i)=>{const a=i/72*2*Math.PI;return P(a,R(a)*s)}),mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
+ const m0=mid(pts[71],pts[0]);let d=`M${N(m0[0])} ${N(m0[1])}`;pts.forEach((q,i)=>{const m=mid(q,pts[(i+1)%72]);d+=`Q${N(q[0])} ${N(q[1])} ${N(m[0])} ${N(m[1])}`});d+='Z';
+ const c=(x,y,r)=>`M${N(x+r)} ${N(y)}a${N(r)} ${N(r)} 0 1 0 ${N(-2*r)} 0a${N(r)} ${N(r)} 0 1 0 ${N(2*r)} 0Z`;
+ d+=c(0,cy,s*.2*hs);
+ const gy=s*1.18;let legs='',feet='';[-1,0,1].forEach(k=>{const h=Math.PI/2+k*.62,hp=P(h,R(h)*s*.8),fx=k*s*.78;
+  legs+=`M${N(hp[0])} ${N(hp[1])}Q${N((hp[0]+fx)/2+k*s*.28)} ${N((hp[1]+gy)/2-s*.05)} ${N(fx)} ${N(gy)}`;feet+=c(fx+k*s*.04,gy,Math.max(1.3*thin,s*.07))});
+ const by=cy-R(-Math.PI/2)*s+lw*.3,al=s*.8,ty=by-al;
+ return`<ellipse cx="0" cy="${N(gy+s*.02)}" rx="${N(s*.95)}" ry="${N(s*.16)}" fill="var(--ink)" opacity=".12"/><g stroke="var(--ink)" stroke-linecap="round" stroke-linejoin="round"><path d="${legs}" fill="none" stroke-width="${N(lw*.85)}"/><path d="${feet}" fill="var(--ink)" stroke="none"/><path d="M0 ${N(by+lw)}Q${N(s*.1)} ${N(by-al*.45)} 0 ${N(ty)}" fill="none" stroke-width="${N(lw)}"/><path d="${c(0,ty,s*.15)}" fill="var(--body)" stroke-width="${N(lw*.9)}"/><path d="${d}" fill="var(--body)" fill-rule="evenodd" stroke-width="${N(lw)}"/></g>`}
+const chr=(size,o={},cls='')=>`<svg class="${cls}" data-chr="${o.live||o.ask?size:''}" data-ask="${o.ask?1:''}" width="${size}" height="${N(size*1.15)}" viewBox="${N(-size/2)} ${N(-size*.7)} ${size} ${N(size*1.15)}" style="overflow:visible;display:block" aria-hidden="true">${draw(size,o)}</svg>`;
+/* the ledge: a 40 by 40 step out of the card's corner */
+function ledge(w,h,g=40){const x=.5,y=.5,X=w-.5,Y=h-.5,r=14,ru=10,rl=8,ri=6;return`M${rl+x} ${g}H${g-ri}A${ri} ${ri} 0 0 0 ${g} ${g-ri}V${ru+y}A${ru} ${ru} 0 0 1 ${g+ru} ${y}H${X-r}A${r} ${r} 0 0 1 ${X} ${r+y}V${Y-r}A${r} ${r} 0 0 1 ${X-r} ${Y}H${r+x}A${r} ${r} 0 0 1 ${x} ${Y-r}V${g+rl}A${rl} ${rl} 0 0 1 ${rl+x} ${g}Z`}
+
+/* State, as on a Mac that has been set up. */
+const S={page:'general',open:{},look:'light',summon:'panel',sidebar:true,infer:false,mode:'auto',local:'Bonsai 2 9B',cloud:'ChatGPT',ctx:'auto',
+ auto:true,loc:false,replace:false,priv:false,shots:false,oneKey:false,check:true,install:false,freeAuto:true,screenOK:false,
+ keys:{open:['⌃','⌥'],ask:['⌥','⌥']}};
+const chev='<svg class="chev" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 1 6.4 4.5 2.8 8"/></svg>';
+const updn='<svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4 4 1.5 6.5 4M1.5 8 4 10.5 6.5 8"/></svg>';
+
+/* Parts */
+const tx=(t,s='')=>`<div class="tx"><b>${t}</b>${s?`<span>${s}</span>`:''}</div>`;
+const sw=(k,label)=>`<button class="sw" role="switch" data-sw="${k}" aria-checked="${!!S[k]}" aria-label="${label}"></button>`;
+const btn=(t,c='',x='')=>`<button type="button" class="btn ${c}" ${x}>${t}</button>`;
+const st=(g,c,t)=>`<span class="st"><i class="${c}">${g}</i>${t}</span>`;
+const pick=(t,l)=>`<button type="button" class="pick" aria-label="${l}: ${t}">${t}${updn}</button>`;
+const row=(t,s,end='',id='')=>`<div class="row" ${id?`id="${id}"`:''}><div class="line">${tx(t,s)}${end}</div></div>`;
+const flip=(t,s,k)=>row(t,s,sw(k,t),'r-'+k);
+/* A line that opens in place. `lead` is the command that starts it, `end` stays clickable on its own. */
+const opens=(id,t,s,end,more,lead='')=>`<div class="row can ${S.open[S.page]===id?'open':''}" id="r-${id}"><div class="line"><button type="button" class="op" data-open="${id}" aria-expanded="${S.open[S.page]===id}">${lead?`<span class="cmd ${lead[0]==='/'?'':'key'}">${lead}</span>`:''}${tx(t,s)}</button>${end}${chev}</div><div class="more"><div>${more}</div></div></div>`;
+const radio=(k,label,opts,cls='choice')=>`<div class="${cls}" role="radiogroup" aria-label="${label}">${opts.map(([v,t])=>`<button type="button" role="radio" data-set="${k}" data-v="${v}" aria-checked="${S[k]===v}">${t}</button>`).join('')}</div>`;
+const cap=k=>`<span class="cap">${k}</span>`;
+const NAMES={'⌃':'control','⌥':'option','⇧':'shift','⌘':'command'};
+const big=k=>`<span class="cap big">${k}<small>${NAMES[k]||''}</small></span>`;
+
+const mini=(theme,x='')=>`<span class="mini ${theme} ${x}"><u><i style="width:70%"></i><i></i><i style="width:80%"></i></u><s>${chr(30)}<i style="width:44%"></i><em></em></s></span>`;
+
+const PAGES={
+ general:{t:'General',sum:()=>({light:'Light',dark:'Dark',system:'Matches your Mac'})[S.look]+(S.summon==='panel'?', opens as a panel':', opens as a window'),
+  html:()=>`<h1>General</h1>
+  <h2 id="r-look">How Enigma looks</h2>
+  <div class="pics three" role="radiogroup" aria-label="How Enigma looks">
+   ${[['light','Light',mini('light')],['dark','Dark',mini('dark')],['system','Match your Mac',mini('light')+mini('dark','half')]].map(([v,t,p])=>`<button type="button" class="pic" role="radio" data-set="look" data-v="${v}" aria-checked="${S.look===v}"><span class="shot">${p}</span><b>${t}</b></button>`).join('')}
+  </div>
+  <h2 id="r-summon">What ${S.keys.open.join('')} opens for a new question</h2>
+  <div class="pics two" role="radiogroup" aria-label="What the shortcut opens">
+   <button type="button" class="pic" role="radio" data-set="summon" data-v="panel" aria-checked="${S.summon==='panel'}"><span class="shot"><span class="desk"><span class="bar">${chr(17)}<i></i></span></span></span><b>A small panel</b><small>The answer opens in the full window.</small></button>
+   <button type="button" class="pic" role="radio" data-set="summon" data-v="window" aria-checked="${S.summon==='window'}"><span class="shot"><span class="desk"><span class="big"><span class="mini"><u><i></i><i style="width:70%"></i></u><s>${chr(20)}<em></em></s></span></span></span></span><b>The full window</b><small>Also used when a chat, draft or reply is waiting.</small></button>
+  </div>
+  <div class="rows" style="margin-top:26px">
+   ${flip('Show the sidebar','Your recent chats, beside every new chat.','sidebar')}
+   ${row('Welcome and tour','Your chats, models and sign-ins are kept.',btn('Replay'),'r-tour')}
+  </div>`},
+
+ models:{t:'Models',sum:()=>({auto:`Auto: ${S.local}, ${S.cloud}`,local:`Local: ${S.local}`,cloud:`Cloud: ${S.cloud}`})[S.mode],
+  html:()=>`<h1>Models</h1>
+  <div class="ask" id="r-mode"><svg class="sh" aria-hidden="true"></svg>${chr(30,{ask:1},'who')}
+   <h2>Who should answer new chats?</h2>
+   ${radio('mode','Who should answer new chats',[['auto','<i><span class="l">●</span><span class="c">○</span></i>Auto'],['local','<i class="l">●</i>Local'],['cloud','<i class="c">○</i>Cloud']],'choice modes')}
+   <p data-bind="mode"></p>
+  </div>
+  <h2><i class="l">●</i>On this Mac</h2>
+  <div class="rows">
+   ${LOCAL.map(localRow).join('')}
+   ${opens('own','Use your own model file','A text GGUF you already have.','',`<div class="say">Imported models need a 13 MB engine, downloaded once. Nothing is sent from this Mac.</div><div class="pad">${btn('Choose a file…')}</div>`)}
+   ${opens('mac','This Mac','Apple M3 Pro, 19 GB for models, 228 GB free.','',`<div class="say">12 CPUs, Metal, 267 GB/s memory bandwidth. This decides which model is recommended.</div><div class="pad">${btn('Check again')}</div>`)}
+  </div>
+  <h2><i class="c">○</i>In the cloud</h2>
+  <div class="rows">
+   ${cloudRow('ChatGPT','Your ChatGPT plan',1,`${row('Model','',pick('Default','Model'))}${row('Thinking','',pick('Model default','Thinking'))}${row('Signed in','alex@example.com',btn('Check')+btn('Sign out','t'))}`)}
+   ${opens('Claude','Claude','Your Claude plan',btn('Connect…'),`<div class="say">Connect… runs Anthropic’s installer for Claude Code in Terminal, then signs you in. Anthropic’s supported way to use Claude in other apps is an API key, below.</div>`)}
+   ${opens('Free','Free models','Gemini’s free tier, with your own Google key',btn('Get a key…'),`<div class="pad" style="border-top:1px solid var(--hair);padding-top:12px;display:flex;gap:8px"><input class="field" placeholder="Paste your Gemini key" aria-label="Gemini key">${btn('Save')}</div><div class="say">Google may use free-tier prompts to improve its products. If billing is on for this key, Google charges for these requests.</div>${flip('Auto may use free models','','freeAuto')}`)}
+   ${opens('keys','API keys','Pay as you go, billed by each provider.','',['OpenAI','Anthropic','Gemini'].map(k=>row(k,'',btn('Add key…'))).join('')+'<div class="say">Keys are kept in your Mac’s Keychain.</div>')}
+  </div>`},
+
+ abilities:{t:'Abilities',sum:()=>S.screenOK?'All five are ready':'4 of 5 are ready',
+  html:()=>`<h1>Abilities</h1>
+  <p class="lede">What Enigma can do besides chat, and how to start it.</p>
+  <div class="rows">
+   ${opens('search','Search the web and find places','News, facts, weather, somewhere to eat.',st('●','l','ready'),
+     flip('Search without being asked','When a question needs fresh information. Off, only /search does.','auto')
+     +flip('Use my location for nearby questions','macOS asks you the first time.','loc')
+     +row('Blocked sites','None yet. Choose “Never use this site” in a reply’s sources.')
+     +row('Search with Brave instead','Needs your own key. Brave bills you for it.',btn('Add key…')),'/search')}
+   ${opens('selection','Ask about text you select','In any app: explain, edit or translate it.',st('●','l','ready'),
+     flip('Put edits straight back','Skips the Replace text step after /edit.','replace')
+     +flip('Never save these chats','Off, they join your history once they move to the window.','priv')
+     +row('Shortcut','',`<span class="keys">${S.keys.ask.map(cap).join('')}</span>${btn('Change…','t','data-go="shortcuts"')}`),S.keys.ask.join(''))}
+   ${opens('screen','Ask about what’s on your screen',S.screenOK?'All of it, or a part with /snapshot.':'Needs the Screen Recording permission.',S.screenOK?st('●','l','ready'):btn('<i class="a">!</i>Turn on…','','data-screen aria-label="Turn on Screen Recording"'),
+     flip('Let cloud models see pictures','Every later screenshot of all your displays, and images you attach, with any cloud provider.','shots')
+     +'<div class="say">Off, pictures stay here. Text read from them can still go with your question in Auto or Cloud.</div>','/screen')}
+   ${opens('files','Attach, change and save files','Every change can be undone.',st('●','l','ready'),
+     '<div class="say">Notes and text change at once. Code asks first.</div>'
+     +row('Save folder','~/Documents/Enigma',btn('Change…'))
+     +row('Saved file changes','Review what Enigma changed, and undo it.',btn('Review…')),'⇧⌘A')}
+   ${opens('messages','Read and send your texts','Asks before it reads a chat or sends anything.',st('●','l','ready'),
+     row('Full Disk Access','Reads your chats.',st('●','l','on'))+row('Contacts','Shows names instead of numbers.',st('●','l','on'))+row('Automation','Sends a text you approve.',st('●','l','on'))
+     +row('Always allowed','One chat, with ChatGPT.',btn('Review…','t','data-go="privacy"')),'/messages')}
+  </div>
+  <h2>Without the slash</h2>
+  <div class="rows">${flip('Understand commands from your wording','“Translate this” works like /translate. You see it as a chip and can remove it. Screen always needs its command.','infer')}</div>`},
+
+ privacy:{t:'Privacy',sum:()=>S.shots?'Pictures may go to the cloud':'Pictures stay on this Mac',
+  html:()=>`<h1>Privacy</h1>
+  <h2 id="r-leaves">What leaves this Mac</h2>
+  <div class="map">
+   ${way('questions','Questions')}${way('shots','Pictures',sw('shots','Let cloud models see pictures'))}${way('messages','Messages')}${way('files','Files')}${way('loc','Location',sw('loc','Use my location for nearby questions'))}${way('web','Web searches',sw('auto','Search without being asked'))}
+  </div>
+  <h2>What macOS lets Enigma do</h2>
+  <div class="rows">
+   ${row('Screen Recording','For /screen and /snapshot.',S.screenOK?st('●','l','on'):btn('<i class="a">!</i>Turn on…','','data-screen aria-label="Turn on Screen Recording"'),'r-perm')}
+   ${[['Accessibility',`For ${S.keys.open.join('')}, ${S.keys.ask.join('')} and putting edits back.`],['Full Disk Access','To read your Messages chats.'],['Contacts','To show names instead of numbers.'],['Automation','To send a text you approve.']].map(([t,s])=>row(t,s,st('●','l','on'))).join('')}
+   ${row('Location','For nearby places and weather. Asked when you turn it on above.','<span class="st" data-bind="loc"></span>')}
+  </div>
+  <h2 id="r-always">What you always allow</h2>
+  <div class="rows">${row('Read your chat with Alex Kim','Goes to ChatGPT.',btn('Remove'))}</div>`},
+
+ shortcuts:{t:'Shortcuts',sum:()=>`${S.keys.open.join('')} opens Enigma`,
+  html:()=>`<h1>Shortcuts</h1>
+  <h2>In any app</h2>
+  <div class="rows">
+   ${row('Open or hide Enigma','Press them together.',keyBtn('open',1),'r-kopen')}
+   ${row('Ask about selected text','Tap it twice, with text selected.',keyBtn('ask',1),'r-kask')}
+   ${opens('tap','More for selected text','One shortcut for both, tap speed, and a backup.','',
+     flip('Use one shortcut for both','With text just selected, it asks about it. Otherwise it opens Enigma.','oneKey')
+     +row('Double-tap speed','',pick('Normal','Double-tap speed'))+row('Backup','Always works for selected text.',`<span class="keys">${['⌥','⇧','Space'].map(cap).join('')}</span>`))}
+  </div>
+  <h2>In Enigma</h2>
+  <div class="rows tight">
+   ${[['new','New chat','⌘N'],['mode','Choose who answers','⌘K'],['stop','Stop a reply','⌘.'],['copy','Copy the last reply','⇧⌘C'],['again','Regenerate the last reply','⌘R'],['next','Next recent chat','⌃⇥'],['side','Show or hide the sidebar','⌃⌘S'],['win','Open a selection chat in the window','⌘O'],['att','Attach files','⇧⌘A'],['set','Settings','⌘,']].map(([id,t,k])=>{S.keys[id]??=[...k];return row(t,'',keyBtn(id))}).join('')}
+   ${opens('cmds','Give a command its own shortcut','','',`<div class="tight">${['/search','/screen','/snapshot','/think','/edit','/translate','/messages','/maps','/compact'].map(c=>row(`<span class="cmd">${c}</span>`,'',keyBtn(c))).join('')}</div>`)}
+  </div>
+  <p style="margin-top:14px">${btn('Restore defaults','t','data-reset style="margin-left:-8px"')}</p>`},
+
+ about:{t:'About',sum:()=>'0.13.3, up to date',
+  html:()=>`<div class="hero">${chr(132,{live:1})}<div><h1>Enigma 0.13.3</h1><p>Up to date. Checked today at 9:12.</p>${btn('Check now')}</div></div>
+  <div class="rows">
+   ${flip('Check for updates once a day','From Enigma’s GitHub page. Only the version is sent.','check')}
+   ${flip('Install updates by itself','When Enigma quits.','install')}
+   ${row('Something wrong?','A report is anonymous unless you add your email.',btn('Report a bug…'),'r-bug')}
+  </div>`}
+};
+
+const LOCAL=[
+ ['Bonsai 2 9B','Reasoning and documents. Fast.','2.6 GB','About 78 tokens a second. Fits this Mac well.'],
+ ['Bonsai 2.5 27B','The strongest reasoning here. Slower replies.','6.6 GB','About 26 tokens a second. Fits this Mac well.','recommended'],
+ ['Bonsai 2 4B','Quick questions and screenshots. The smallest.','1.3 GB','The fastest of the three. Fits this Mac well.']];
+function localRow([n,s,size,facts,tag],i){const have=i===0;
+ return opens(n.replace(/\W/g,''),n+(tag?` <span style="display:inline;color:var(--atext)">${tag}</span>`:''),s,have?st('✓','l k','in use'):btn(`Install, ${size}`),
+  `<div class="say">${facts} ${size}, by PrismML, Apache 2.0. Can see images, change files and send messages.</div>`+(have?`<div class="row"><div class="line">${tx('Chat memory','Larger remembers more of a long chat, and answers a little slower.')}${pick('Automatic','Chat memory')}</div></div><div class="pad" style="display:flex;gap:8px;border-top:1px solid var(--hair);padding-top:12px">${btn('Check its speed')}${btn('Delete…','t')}</div>`:''))}
+const cloudRow=(n,s,on,more)=>opens(n,n,s,st('✓','l k','in use'),more);
+const keyBtn=(id,b)=>{const k=S.keys[id];return S.rec===id?`<button type="button" class="rec" data-rec="${id}">Press the new keys…</button>`:k&&k.length?`<button type="button" class="keys" data-rec="${id}" aria-label="Change ${k.map(x=>NAMES[x]||x).join(' ')}">${k.map(b?big:cap).join('')}</button>`:`<button type="button" class="btn t" data-rec="${id}">Add…</button>`};
+
+/* Each route: does it go, ask or stay; who gets it; one sentence. */
+const WAY={
+ questions:()=>S.mode==='local'?['stays','','A local model answers. Choose who answers under Models.']:['goes',S.cloud,S.mode==='auto'?'In Auto, code, hard questions and very long ones. The rest stays here.':'Every question, because new chats use Cloud.'],
+ shots:()=>S.shots?['goes','cloud models','Screenshots and images you attach, whenever a cloud model answers.']:['stays','','No picture goes to a cloud model. Text read from one still can.'],
+ messages:()=>['asks',S.cloud,'A cloud model reads your texts only after you allow it.'],
+ files:()=>['asks','ChatGPT','Only in Cloud, after you agree. Otherwise files are read on this Mac.'],
+ loc:()=>S.loc?['goes','who answers','The model gets your exact spot, search sites only your city, and weather and maps about 1 km.']:['stays','','Enigma asks you for a city instead.'],
+ web:()=>S.auto?['goes','search sites','Your search words go to DuckDuckGo, Wikipedia and Google News.']:['asks','search sites','Only when you type /search.']};
+const way=(k,t,end='')=>{const[c,to,s]=WAY[k]();return`<div class="rt" id="w-${k}"><b>${t}</b><div class="way ${c}" role="img"><i class="n"></i><i class="w"><span class="here"></span></i><i class="o"></i><span class="to">${to}</span></div>${end||'<span></span>'}<p>${s}</p></div>`};
+
+function sync(){
+ document.body.className=S.look==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):S.look;
+ document.documentElement.style.colorScheme=document.body.className;
+ if(!$('#find').value)nav();
+ $$('[data-sw]').forEach(b=>b.setAttribute('aria-checked',!!S[b.dataset.sw]));
+ $$('[data-set]').forEach(b=>b.setAttribute('aria-checked',S[b.dataset.set]===b.dataset.v));
+ const m=$('[data-bind=mode]');if(m)m.innerHTML={auto:`Most questions stay on this Mac. Code, hard questions and very long ones go to ${S.cloud}.`,local:'Every answer is written on this Mac. Nothing goes to a cloud model.',cloud:`Every question goes to ${S.cloud}.`}[S.mode];
+ const l=$('[data-bind=loc]');if(l)l.innerHTML=S.loc?'<i class="l">●</i>on':'<i>○</i>off';
+ for(const k in WAY){const r=$('#w-'+k);if(!r)continue;const[c,to,s]=WAY[k](),w=$('.way',r);w.className='way '+c;$('.here',w).textContent=c==='asks'?(k==='web'?'only if asked':'asks first'):'stays here';if(to)$('.to',w).textContent=to;$('p',r).textContent=s;
+  w.setAttribute('aria-label',c==='goes'?`Goes to ${to}`:c==='asks'?`Asks before it goes to ${to}`:'Stays on this Mac')}
+ $$('.ask').forEach(shape)
+}
+function nav(){$('#pages').innerHTML=Object.entries(PAGES).map(([k,p])=>`<button type="button" class="pg" data-page="${k}" ${S.page===k?'aria-current="page"':''}><b>${p.t}</b><small>${p.sum()}</small></button>`).join('')}
+function show(keep){const p=$('#page'),y=p.scrollTop;p.innerHTML=PAGES[S.page].html();p.style.scrollBehavior='auto';p.scrollTop=keep?y:0;p.style.scrollBehavior='';$$('.row.can:not(.open)>.more>div').forEach(d=>d.inert=true);sync()}
+const shape=c=>$('.sh',c).innerHTML=`<path d="${ledge(c.offsetWidth,c.offsetHeight)}"/>`;
+const go=(page,id)=>{S.page=page;S.rec=null;show();if(!id)return;
+ const el=$('#'+CSS.escape(id));if(!el)return;const host=el.closest('.row.can');if(host&&host!==el||el.matches('.can')){const h=host||el;h.classList.add('open');$('.op',h).setAttribute('aria-expanded',true);$('.more>div',h).inert=false;S.open[page]=h.id.slice(2)}
+ setTimeout(()=>{el.scrollIntoView({block:'center'});if(el.matches('.row')){el.classList.add('lit');setTimeout(()=>el.classList.remove('lit'),1500)}},host?290:0)};
+
+/* Search lands on the setting itself, with its page named under it. */
+const FIND=[['Light or dark','general','r-look','theme appearance system look'],['What the shortcut opens','general','r-summon','panel window summon'],['Show the sidebar','general','r-sidebar','recents history'],['Welcome and tour','general','r-tour','replay'],
+ ['Auto, Local or Cloud','models','r-mode','start mode who answers default'],['Bonsai 2 9B','models','r-Bonsai29B','local model download context memory speed'],['Bonsai 2.5 27B','models','r-Bonsai2527B','local model download install'],['Use your own model file','models','r-own','gguf import engine'],['This Mac','models','r-mac','memory chip disk hardware check bandwidth'],['ChatGPT','models','r-ChatGPT','gpt codex openai sign in out provider thinking model id'],['Claude','models','r-Claude','anthropic claude code connect provider'],['Free models','models','r-Free','gemini google key'],['API keys','models','r-keys','openai anthropic gemini keychain'],
+ ['Search without being asked','abilities','r-auto','web automatic'],['Use my location','abilities','r-loc','places maps weather nearby'],['Brave and blocked sites','abilities','r-search','api key block'],['Put edits straight back','abilities','r-replace','replace automatically edit selection'],['Never save selection chats','abilities','r-priv','private history'],['Let cloud models see pictures','abilities','r-shots','screenshots images upload'],['Ask about your screen','abilities','r-screen','screenshot snapshot permission recording'],['Save folder','abilities','r-files','documents files undo changes'],['Messages','abilities','r-messages','imessage texts contacts'],['Understand commands from your wording','abilities','r-infer','slash recognize'],
+ ['What leaves this Mac','privacy','r-leaves','cloud data sent'],['macOS permissions','privacy','r-perm','accessibility screen recording full disk access contacts automation'],['What you always allow','privacy','r-always','approvals grants'],
+ ['Open or hide Enigma','shortcuts','r-kopen','hotkey keyboard summon'],['Ask about selected text','shortcuts','r-kask','double tap option selection'],['Double-tap speed','shortcuts','r-tap','interval backup same'],['Command shortcuts','shortcuts','r-cmds','slash keys'],
+ ['Updates','about','r-check','version check install automatic'],['Report a bug','about','r-bug','feedback problem']];
+function find(q){const ws=q.toLowerCase().split(/\s+/).filter(Boolean);return FIND.filter(([t,p,,k])=>{const own=(t+' '+PAGES[p].t+' '+k).toLowerCase().split(/[^a-z0-9.]+/);return ws.every(w=>own.some(o=>o.startsWith(w)))}).slice(0,9)}
+$('#find').addEventListener('input',e=>{const q=e.target.value.trim();if(!q)return nav();const f=find(q);
+ $('#pages').innerHTML=f.length?f.map(([t,p,id])=>`<button type="button" class="pg" data-hit="${id}" data-in="${p}"><b>${t}</b><small>${PAGES[p].t}</small></button>`).join(''):`<p class="none">Nothing matches “${q.replace(/[<&]/g,'')}”.</p>`});
+$('#find').addEventListener('keydown',e=>{if(e.key==='Enter')$('[data-hit]')?.click();if(e.key==='Escape'){e.target.value='';nav()}});
+
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.page){go(d.page)}
+ else if(d.hit){go(d.in,d.hit)}
+ else if(d.go){go(d.go)}
+ else if(d.sw){S[d.sw]=!S[d.sw];sync()}
+ else if(d.set){S[d.set]=d.v;sync()}
+ else if('screen' in d){S.screenOK=true;show(1)}
+ else if('reset' in d){S.keys={open:['⌃','⌥'],ask:['⌥','⌥']};show(1)}
+ else if(d.rec){S.rec=S.rec===d.rec?null:d.rec;show(1)}
+ else if(d.open){const r=b.closest('.row.can'),on=!r.classList.contains('open');$$('.row.can.open').forEach(x=>{x.classList.remove('open');$('.op',x).setAttribute('aria-expanded',false);$('.more>div',x).inert=true});
+  r.classList.toggle('open',on);b.setAttribute('aria-expanded',on);$('.more>div',r).inert=!on;S.open[S.page]=on?d.open:null;if(on)setTimeout(()=>r.scrollIntoView({block:'nearest'}),300)}
+});
+document.addEventListener('keydown',e=>{if(!S.rec||['Control','Alt','Shift','Meta'].includes(e.key))return;e.preventDefault();const id=S.rec;
+ if(e.key==='Escape')S.rec=null;
+ else if(e.key==='Backspace'){S.keys[id]=[];S.rec=null}
+ else if(e.metaKey||e.ctrlKey||e.altKey){S.keys[id]=[e.ctrlKey&&'⌃',e.altKey&&'⌥',e.shiftKey&&'⇧',e.metaKey&&'⌘',e.code.replace(/^(Key|Digit)/,'')].filter(Boolean);S.rec=null}
+ show(1)});
+addEventListener('resize',()=>$$('.ask').forEach(shape));
+
+/* The outline is redrawn 12 times a second, as in the app; still under Reduce Motion. */
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches)setInterval(()=>$$('[data-chr]:not([data-chr=""])').forEach(s=>{const t=performance.now()/1000,ask=s.dataset.ask;s.innerHTML=draw(+s.dataset.chr,{ask,live:!ask,t,k:Math.floor(t*12)%7})}),83);
+
+/* settings.html#models or #privacy,dark or #abilities,screen */
+const h=location.hash.slice(1).split(',');if(PAGES[h[0]])S.page=h[0];h.slice(1).forEach(x=>{if(x==='dark'||x==='light')S.look=x;else S.open[S.page]=x});
+show();
+</script>
+</body>
+</html>
