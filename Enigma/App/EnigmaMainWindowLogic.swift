@@ -41,9 +41,9 @@ struct ChatRouteStatus: Equatable {
   enum Action: Equatable {
     /// Open the model sheet, which recommends and downloads one.
     case chooseModel
-    /// Settings → Cloud.
+    /// Settings → Models, at the cloud accounts.
     case openSettings
-    /// Settings → Cloud with Advanced open, where the model is chosen.
+    /// Settings → Models with the account in use open, where its model is chosen.
     case openModelSettings
   }
 
@@ -584,7 +584,7 @@ enum KeyboardShortcutsHelp {
 
   static let search = Shortcut("Search for this message only", "/search")
   static let maps = Shortcut("Find places with Apple Maps", "/maps")
-  static let searchNote = "/search is for one answer. Settings → Search and maps has automatic search."
+  static let searchNote = "/search is for one answer. Settings → Abilities has automatic search."
 
   static let commands: [Shortcut] = [
     Shortcut("Capture the full desktop", "/screen"),

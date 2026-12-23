@@ -48,8 +48,8 @@ a release with one script, `scripts/release.sh`. The design is in
   the update in the menu instead of interrupting.
 - **Settings → About.** One switch turns the daily check on or off.
   Another turns automatic download and install on or off; it is unavailable
-  while checks are off. The **Version** row shows the version and build, when
-  Enigma last checked, and a **Check Now** button. Once an update has
+  while checks are off. Beside the character are the version and build, when
+  Enigma last checked, and a **Check now** button. Once an update has
   downloaded, it says "X is ready. Restart to update." instead, and the button
   is off, since Sparkle doesn't look for another one until that installs.
 - **What's new?** After Enigma launches on a newer build than last time, an

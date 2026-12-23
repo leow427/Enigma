@@ -1,6 +1,6 @@
 import Foundation
 
-/// What `CloudSettingsPage` does with keys, connection tests, and pickers,
+/// What `CloudAccountsSection` does with keys, connection tests, and pickers,
 /// kept out of the view so it can be tested.
 @MainActor
 enum CloudSettingsForm {
@@ -95,10 +95,6 @@ enum CloudSettingsForm {
   static func emptyModelsNotice(in settings: CloudSettingsModel) -> String {
     settings.modelDiscoveryNotice
       ?? "Refresh models to find compatible chat choices, or enter a model ID manually."
-  }
-
-  static func refreshTitle(isDiscovering: Bool) -> String {
-    isDiscovering ? "Refreshing…" : "Refresh Models"
   }
 
   static func canRefreshModels(in settings: CloudSettingsModel) -> Bool {

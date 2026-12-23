@@ -57,7 +57,7 @@ final class SettingsWindow: NSWindow {
 @MainActor
 final class SettingsWindowController: NSWindowController {
   /// The smallest it gets, and how it first opens. It grows downward only.
-  static let contentSize = NSSize(width: 820, height: 680)
+  static let contentSize = SettingsView.windowSize
   static let heightKey = "settings.window.height"
   private let appearance: EnigmaAppearancePreference
   private var observations: Set<AnyCancellable> = []
@@ -83,7 +83,7 @@ final class SettingsWindowController: NSWindowController {
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     // Backgrounds run under the title bar. SwiftUI still lays the content out
-    // below it, so the area under it stays 820 × 680. Changing the style
+    // below it, so the area under it stays `contentSize`. Changing the style
     // resizes the window, so put the frame back.
     let frame = window.frame
     window.styleMask.insert(.fullSizeContentView)

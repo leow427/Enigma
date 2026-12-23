@@ -204,67 +204,122 @@ struct PermissionsAgainCard: View {
   }
 }
 
-/// Accessibility and Screen Recording. Opening System Settings grants
-/// nothing, so the state is checked again whenever Enigma comes back.
-struct MacPermissionRows: View {
-  @ObservedObject private var selection = SelectionAccessibilityAccess.shared
-  @State private var screenGranted = CGPreflightScreenCaptureAccess()
-  @State private var asked: Set<MacPermission> = []
-  @SelectionShortcutPhrase private var selectionShortcut
-  @ShortcutKeys(.summon) private var summonKeys
-  @ShortcutKeys(.selection) private var selectionKeys
-  /// Selection settings show only Accessibility.
-  var showScreen = true
+/// Every permission's state, for Settings' rows and its sidebar. Opening System Settings grants
+/// nothing, so they're checked again whenever Enigma comes back.
+@MainActor
+final class MacPermissionState: ObservableObject {
+  /// Missing for one macOS can't say yet.
+  @Published private var granted: [MacPermission: Bool] = [:]
+  /// The ones Turn on… was pressed for, whose rows say what to do next.
+  @Published private var asked: Set<MacPermission> = []
+  private let check: (MacPermission) -> Bool?
 
+  init(_ check: @escaping (MacPermission) -> Bool? = { $0.isGranted }) {
+    self.check = check
+    refresh()
+  }
+
+  func isGranted(_ permission: MacPermission) -> Bool? { granted[permission] }
+
+  func refresh() {
+    let now = Dictionary(uniqueKeysWithValues: MacPermission.allCases.compactMap { permission in check(permission).map { (permission, $0) } })
+    if now != granted { granted = now }
+  }
+
+  func hasAsked(_ permission: MacPermission) { asked.insert(permission) }
+
+  /// What to do in System Settings, once Turn on… has opened it and the permission is still off.
+  func nextStep(_ permission: MacPermission) -> String? {
+    asked.contains(permission) && granted[permission] == false ? permission.nextStep : nil
+  }
+}
+
+extension View {
+  /// Checks the permissions again whenever they may have changed while the window can be seen.
+  func refreshesPermissions(_ permissions: MacPermissionState) -> some View {
+    modifier(PermissionRefresh(permissions: permissions))
+  }
+}
+
+private struct PermissionRefresh: ViewModifier {
+  let permissions: MacPermissionState
+  // A closed Settings window keeps its views, and they'd check on every app switch.
+  @State private var isVisible = false
+
+  func body(content: Content) -> some View {
+    content
+      .background(EnigmaWindowVisibilityReader { visible in
+        isVisible = visible
+        if visible { refresh() }
+      })
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in if isVisible { refresh() } }
+      .onReceive(NotificationCenter.default.publisher(for: .macPermissionChanged)) { _ in refresh() }
+      .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+        if isVisible { refresh() }
+      }
+  }
+
+  private func refresh() {
+    SelectionAccessibilityAccess.shared.refresh()
+    permissions.refresh()
+  }
+}
+
+/// A permission as a line in Settings: on, or off with Turn on… and then what to do next.
+struct MacPermissionRow: View {
+  static let unknownNote = "Checked when Messages is open."
+  let permission: MacPermission
+  let subtitle: String
+  @ObservedObject var permissions: MacPermissionState
+
+  init(_ permission: MacPermission, subtitle: String, permissions: MacPermissionState) {
+    self.permission = permission
+    self.subtitle = subtitle
+    self.permissions = permissions
+  }
+
+  var body: some View {
+    let isGranted = permissions.isGranted(permission)
+    // Only Automation is ever unknown, while Messages isn't open.
+    EnigmaRow(permission.title, subtitle: permissions.nextStep(permission) ?? (isGranted == nil ? "\(subtitle) \(Self.unknownNote)" : subtitle)) {
+      if isGranted == true {
+        EnigmaStatusLine(.on, "on")
+      } else {
+        MacPermissionRows.turnOnButton(permission, needsAttention: isGranted == false) { permissions.hasAsked(permission) }
+      }
+    }
+  }
+}
+
+/// What the permission rows, the tour and Help share.
+@MainActor
+enum MacPermissionRows {
   static func openScreenSettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
   }
 
-  static func status(isEnabled: Bool) -> (EnigmaStatusLine.Status, String) {
-    isEnabled ? (.on, "enabled") : (.attention, "action needed")
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      row(.accessibility, isEnabled: selection.isGranted, subtitle: TourPermission.shortcutList(summonKeys, selectionKeys).map { "For \($0), and putting edits back." } ?? "For putting edits back.",
-          explanation: "Required to attach selected text when you \(selectionShortcut), and to replace text in other apps.")
-      if showScreen {
-        row(.screenRecording, isEnabled: screenGranted, subtitle: "For /screen and /snapshot.",
-            explanation: "Required for /screen and /snapshot. Captures happen only when you request them.")
-      }
-    }
-    .onAppear { refresh() }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
-    .onReceive(NotificationCenter.default.publisher(for: .panelPresented)) { _ in refresh() }
-    .onReceive(NotificationCenter.default.publisher(for: .macPermissionChanged)) { _ in refresh() }
-    .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in refresh() }
-  }
-
-  private func refresh() {
-    selection.refresh()
-    screenGranted = CGPreflightScreenCaptureAccess()
-  }
-
-  private func row(_ permission: MacPermission, isEnabled: Bool, subtitle: String, explanation: String) -> some View {
-    let status = Self.status(isEnabled: isEnabled)
-    return EnigmaRow(permission.title,
-                     subtitle: !isEnabled && asked.contains(permission) ? permission.nextStep ?? subtitle : subtitle,
-                     info: explanation) {
-      HStack(spacing: 12) {
-        EnigmaStatusLine(status.0, status.1)
-        if !isEnabled { Self.turnOnButton(permission) { asked.insert(permission) } }
-      }
-    }
-  }
-
-  /// Turn on… for a permission that's off.
-  static func turnOnButton(_ permission: MacPermission, pressed: @escaping () -> Void = {}) -> some View {
-    Button("Turn on…") {
+  /// Turn on… for a permission that's off, with an `!` where that keeps something from working.
+  static func turnOnButton(_ permission: MacPermission, needsAttention: Bool = false, pressed: @escaping () -> Void = {}) -> some View {
+    Button {
       pressed()
       permission.turnOn()
+    } label: {
+      TurnOnLabel(needsAttention: needsAttention)
     }
     .enigmaButtonStyle(.secondary)
     .accessibilityLabel("Turn on \(permission.title)")
     .enigmaTestMarker("Turn on \(permission.title)")
+  }
+}
+
+private struct TurnOnLabel: View {
+  let needsAttention: Bool
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if needsAttention { Text("!").fontWeight(.bold).foregroundStyle(palette.attention.color) }
+      Text("Turn on…")
+    }
   }
 }

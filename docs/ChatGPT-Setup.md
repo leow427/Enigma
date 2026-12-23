@@ -7,12 +7,12 @@ alternative; neither route falls back to the other.
 
 ## Setup
 
-1. Open **Settings → Cloud → ChatGPT**, or the **Want backup from the
+1. Open **Settings → Models → ChatGPT**, or the **Want backup from the
    cloud?** step of welcome setup. Nothing needs to be
    installed first. If Enigma finds no Codex on this Mac, the row says that
    signing in the first time downloads Codex from OpenAI, and its size.
-   Under **Having trouble?**, **Check sign-in status** shows **Checking…** while it runs and then always
-   reports the result under the row: signed in as an account, not signed in
+   In the opened row, **Check** (in setup, **Check sign-in status** under **Having trouble?**) shows
+   **Checking…** while it runs and then always reports the result: signed in as an account, not signed in
    (choose **Sign in**), not signed in with a note that **Sign in** downloads
    Codex from OpenAI and its size (when this Mac has no Codex yet; that isn't
    a problem), or the error with a hint to retry.
@@ -148,9 +148,9 @@ and tries again in an hour, so the old Codex's list isn't cached. See
 Until you choose a model, Enigma uses the one Codex marks as its default
 (`isDefault` in `model/list`), or the first model listed if none is marked, or
 GPT-5.6 Luna (`gpt-5.6-luna`) before any list has loaded. This default isn't
-saved, so it follows Codex as the list changes. **Settings → Cloud →
-Advanced** lets you pick another model from the list your
-account offers, enter a **Manual model ID**, and set **Thinking capacity**
+saved, so it follows Codex as the list changes. **Settings → Models →
+ChatGPT** lets you pick another model from the list your
+account offers, enter a **Model ID**, and set **Thinking**
 to one of the levels Codex lists for the model. The default is **Model
 Default**, shown with the level Codex gives; a level you chose that the model
 doesn't offer isn't sent. Which models work depends on your plan. A

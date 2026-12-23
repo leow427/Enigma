@@ -555,7 +555,7 @@ enum TourPermission: CaseIterable {
     }
   }
 
-  /// The same Turn on… as Settings → Permissions.
+  /// The same Turn on… as Settings → Privacy.
   func turnOn() {
     switch self {
     case .accessibility: MacPermission.accessibility.turnOn()
@@ -626,9 +626,9 @@ extension GuidedTour.Stop {
   /// A short line under the detail: what the stop's feature needs, or where to change it.
   var footnote: String? {
     switch self {
-    case .selection: "In other apps this needs Accessibility, in Settings → Permissions."
-    case .messages: "Needs Full Disk Access, in Settings → Permissions."
-    case .modes: "Change the default in Settings → General → Start mode."
+    case .selection: "In other apps this needs Accessibility, in Settings → Privacy."
+    case .messages: "Needs Full Disk Access, in Settings → Privacy."
+    case .modes: "Change the default in Settings → Models."
     case .done: "Replay this tour any time from Settings → General."
     default: nil
     }

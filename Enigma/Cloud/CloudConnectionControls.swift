@@ -1,12 +1,14 @@
 import AppKit
 import SwiftUI
 
-// The subscription connections, shared by setup and Settings.
+// The subscription connections, shared by setup and Settings. In Settings each is a line that opens,
+// with the account's model inside; setup shows a row with its notes under it.
 
 /// ChatGPT through the Codex sign-in on this Mac. When no Codex is found, Sign in
 /// first downloads Enigma's pinned copy from OpenAI.
 struct ChatGPTConnectionControls: View {
   @ObservedObject var settings: CloudSettingsModel
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
 
   static let downloadNote = "Signing in the first time downloads Codex from OpenAI · \(CodexRuntime.downloadSize)"
   /// The longer explanation, behind the row's ⓘ.
@@ -29,6 +31,55 @@ struct ChatGPTConnectionControls: View {
     let status = Self.status(isConnected: isConnected,
                              isSelected: settings.preferredProvider == .chatGPT, isSigningIn: settings.isSigningIn,
                              isDownloading: settings.isDownloadingCodex, isInstalling: isInstalling)
+    Group {
+      if isInSettings { line(isConnected: isConnected, isInstalling: isInstalling, status: status) }
+      else { row(isConnected: isConnected, isInstalling: isInstalling, status: status) }
+    }
+    .task { await settings.refreshChatGPTAccount() }
+    .onChange(of: settings.chatGPTCheck) { _, check in
+      if let check { SignInCheckResult.announce(check, product: "Codex") }
+    }
+  }
+
+  // MARK: In Settings
+
+  private func line(isConnected: Bool, isInstalling: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
+    let isInUse = isConnected && settings.preferredProvider == .chatGPT
+    return SettingsOpenRow("ChatGPT", id: .chatGPT, subtitle: "Your ChatGPT plan", problem: problem(isInUse: isInUse)) {
+      if isInUse {
+        SettingsInUse()
+      } else {
+        HStack(spacing: 10) {
+          if status.0 == .busy { EnigmaStatusLine(status.0, status.1) }
+          action
+        }
+      }
+    } content: {
+      if isInUse { CloudModelRows(settings: settings, provider: .chatGPT) }
+      if !isConnected { SettingsCardLines { progress(isInstalling: isInstalling) } }
+      EnigmaRow(isConnected ? "Signed in" : "Already signed in?",
+                subtitle: isConnected ? settings.chatGPTAccount?.email ?? "With ChatGPT" : "Checks for the sign-in Codex keeps on this Mac.") {
+        checkResult.padding(.top, 4)
+      } trailing: {
+        HStack(spacing: 2) {
+          checkButton
+          if isConnected { signOutButton }
+        }
+        .settingsTrailingText()
+      }
+      SettingsNote(Self.info)
+    }
+  }
+
+  private func problem(isInUse: Bool) -> (status: EnigmaStatusLine.Status, text: String)? {
+    if let check = settings.chatGPTCheck, check.isProblem { return SignInCheckResult.message(check, product: "Codex") }
+    if settings.chatGPTCheck == nil, let error = settings.accountError { return (.problem, error) }
+    return isInUse ? CloudModelRows.problem(in: settings) : nil
+  }
+
+  // MARK: In setup
+
+  private func row(isConnected: Bool, isInstalling: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("ChatGPT", subtitle: "Through your ChatGPT plan, using Codex", info: Self.info) {
         HStack(spacing: 12) {
@@ -41,53 +92,73 @@ struct ChatGPTConnectionControls: View {
         if isConnected {
           HStack(spacing: 6) {
             EnigmaConnectionNote(settings.chatGPTAccount?.email ?? "Signed in with ChatGPT")
-            Button("Sign out") { Task { await settings.signOutOfChatGPT() } }
-              .enigmaButtonStyle(.text)
-              .accessibilityLabel("Sign out of ChatGPT")
-              .enigmaTestMarker("Sign out of ChatGPT")
+            signOutButton
           }
-        } else if isInstalling {
-          EnigmaConnectionNote("Installing Codex… Sign-in continues in your browser when it finishes.")
-        } else if settings.isDownloadingCodex {
-          EnigmaProgressBar(fraction: settings.codexDownloadProgress, width: nil, label: "Codex download progress")
-          EnigmaConnectionNote("Downloading Codex from OpenAI. Sign-in continues in your browser when it finishes.")
-        } else if settings.isSigningIn {
-          EnigmaConnectionNote("Finish signing in in your browser…")
-        } else if !settings.isCodexAvailable {
-          EnigmaConnectionNote(Self.downloadNote)
+        } else {
+          progress(isInstalling: isInstalling)
         }
         EnigmaDisclosure(EnigmaConnectionDetails<EmptyView>.troubleTitle,
                          opensWhen: settings.chatGPTCheck?.isProblem == true || settings.accountError != nil) {
           VStack(alignment: .leading, spacing: 6) {
-            Button(settings.isCheckingChatGPT ? "Checking…" : "Check sign-in status") {
-              Task { await settings.checkChatGPTSignIn() }
-            }
-            .enigmaButtonStyle(.text)
-            .disabled(settings.isSigningIn || settings.isCheckingChatGPT)
-            .padding(.leading, -8)
-            if let check = settings.chatGPTCheck {
-              SignInCheckResult(check, product: "Codex", signInHint: "Choose Sign in to connect your ChatGPT plan.")
-            } else if let accountError = settings.accountError {
+            checkButton.padding(.leading, -8)
+            checkResult
+            if settings.chatGPTCheck == nil, let accountError = settings.accountError {
               EnigmaStatusLine(.problem, accountError)
             }
           }
         }
       }
     }
-    .task { await settings.refreshChatGPTAccount() }
-    .onChange(of: settings.chatGPTCheck) { _, check in
-      if let check { SignInCheckResult.announce(check, product: "Codex") }
+  }
+
+  // MARK: Parts
+
+  /// Where the download and the sign-in are, or what the first sign-in downloads.
+  @ViewBuilder private func progress(isInstalling: Bool) -> some View {
+    if isInstalling {
+      EnigmaConnectionNote("Installing Codex… Sign-in continues in your browser when it finishes.")
+    } else if settings.isDownloadingCodex {
+      EnigmaProgressBar(fraction: settings.codexDownloadProgress, width: nil, label: "Codex download progress")
+      EnigmaConnectionNote("Downloading Codex from OpenAI. Sign-in continues in your browser when it finishes.")
+    } else if settings.isSigningIn {
+      EnigmaConnectionNote("Finish signing in in your browser…")
+    } else if !settings.isCodexAvailable {
+      EnigmaConnectionNote(Self.downloadNote)
+    }
+  }
+
+  private var signOutButton: some View {
+    Button("Sign out") { Task { await settings.signOutOfChatGPT() } }
+      .enigmaButtonStyle(.text)
+      .accessibilityLabel("Sign out of ChatGPT")
+      .enigmaTestMarker("Sign out of ChatGPT")
+  }
+
+  private var checkButton: some View {
+    Button(settings.isCheckingChatGPT ? "Checking…" : isInSettings ? "Check" : "Check sign-in status") {
+      Task { await settings.checkChatGPTSignIn() }
+    }
+    .enigmaButtonStyle(.text)
+    .disabled(settings.isSigningIn || settings.isCheckingChatGPT)
+    .accessibilityLabel("Check the ChatGPT sign-in status")
+  }
+
+  @ViewBuilder private var checkResult: some View {
+    if let check = settings.chatGPTCheck {
+      SignInCheckResult(check, product: "Codex", signInHint: "Choose Sign in to connect your ChatGPT plan.")
     }
   }
 
   @ViewBuilder private var action: some View {
     if settings.hasCloudAccess(for: .chatGPT) {
-      Button("Use ChatGPT") {
+      Button(isInSettings ? "Use" : "Use ChatGPT") {
         settings.preferredProvider = .chatGPT
         Task { await settings.discoverModels() }
       }
       .enigmaButtonStyle(.secondary)
       .disabled(settings.preferredProvider == .chatGPT)
+      .accessibilityLabel("Use ChatGPT")
+      .enigmaTestMarker("Use ChatGPT")
     } else if settings.isSigningIn {
       Button("Cancel") { settings.cancelSignIn() }
         .enigmaButtonStyle(.secondary)
@@ -112,6 +183,8 @@ struct FreeModelsConnectionControls: View {
   @ObservedObject var settings: CloudSettingsModel
   @State private var key = ""
   @State private var error: String?
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
+  @Environment(\.settingsOpenRow) private var openRow
 
   static let getKeyTitle = "Get a free Gemini key"
   static let keyPageURL = URL(string: "https://aistudio.google.com/apikey")!
@@ -151,6 +224,42 @@ struct FreeModelsConnectionControls: View {
     let hasKey = settings.hasAPIKey(for: .gemini)
     let status = Self.status(hasAccess: settings.hasCloudAccess(for: .free), isSelected: settings.preferredProvider == .free,
                              testFailed: Self.failure(in: settings) != nil)
+    if isInSettings { line(hasKey: hasKey) } else { row(hasKey: hasKey, status: status) }
+  }
+
+  // MARK: In Settings
+
+  private func line(hasKey: Bool) -> some View {
+    let isInUse = settings.hasCloudAccess(for: .free) && settings.preferredProvider == .free
+    let failure = Self.failure(in: settings)
+    return SettingsOpenRow("Free models", id: .freeModels, subtitle: "Gemini’s free tier, with your own Google key",
+                           problem: failure.map { (.problem, $0) } ?? (isInUse ? CloudModelRows.problem(in: settings) : nil)) {
+      if isInUse { SettingsInUse() } else { action(hasKey: hasKey) }
+    } content: {
+      if isInUse { CloudModelRows(settings: settings, provider: .free) }
+      if hasKey {
+        EnigmaRow(Self.autoToggleTitle, subtitle: "Off, Auto keeps questions on this Mac.") {
+          EnigmaSwitch(Self.autoToggleTitle, isOn: $settings.autoMayUseFreeGemini)
+        }
+        EnigmaRow("Your Gemini key", subtitle: "Saved in your Mac’s Keychain.") {
+          if let error, error != failure { EnigmaStatusLine(.problem, error).padding(.top, 4) }
+        } trailing: {
+          keyButtons
+        }
+      } else {
+        SettingsCardLines {
+          keyField
+          if let error { EnigmaStatusLine(.problem, error) }
+        }
+      }
+      if let note = Self.appleNote(in: settings) { SettingsNote(note) }
+      SettingsNote("\(Self.info) \(Self.billingNote)")
+    }
+  }
+
+  // MARK: In setup
+
+  private func row(hasKey: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("Free models", subtitle: "Gemini's free tier on your own Google key", info: Self.info) {
         HStack(spacing: 12) {
@@ -160,53 +269,69 @@ struct FreeModelsConnectionControls: View {
       }
       EnigmaConnectionDetails {
         if !hasKey {
-          HStack(spacing: 8) {
-            EnigmaTextField("Paste your Gemini key", text: $key, isSecure: true,
-                            accessibilityLabel: "Gemini key for free models", onSubmit: save)
-            Button("Save", action: save)
-              .enigmaButtonStyle(.secondary)
-              .disabled(!CloudSettingsForm.canSave(key))
-              .accessibilityLabel("Save Gemini key and use free models")
-          }
+          keyField
           EnigmaConnectionNote(Self.freeTierNote)
         } else {
           EnigmaRow(Self.autoToggleTitle, subtitle: Self.freeTierNote) {
             EnigmaSwitch(Self.autoToggleTitle, isOn: $settings.autoMayUseFreeGemini)
           }
-          HStack(spacing: 8) {
-            RemoveKeyButton("Remove key", key: "Gemini key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
-            if Self.failure(in: settings) != nil {
-              Button("Check again") { Task { error = await Self.check(in: settings) } }
-                .enigmaButtonStyle(.text)
-                .accessibilityLabel("Check the Gemini key again")
-            }
-          }
-          .padding(.leading, -8)
+          keyButtons.padding(.leading, -8)
         }
         EnigmaConnectionNote(Self.billingNote)
-        if FreeModelCatalog.showsApple {
-          if #available(macOS 27, *) {
-            EnigmaConnectionNote(settings.isApplePCCAvailable ? "Apple's cloud model: ready" : "Apple's cloud model needs Apple Intelligence.")
-          } else {
-            EnigmaConnectionNote(Self.macOS26Note)
-          }
-        }
+        if let note = Self.appleNote(in: settings) { EnigmaConnectionNote(note) }
         if let error { EnigmaStatusLine(.problem, error) }
       }
     }
   }
 
+  // MARK: Parts
+
+  private var keyField: some View {
+    HStack(spacing: 8) {
+      EnigmaTextField("Paste your Gemini key", text: $key, isSecure: true,
+                      accessibilityLabel: "Gemini key for free models", onSubmit: save)
+      Button("Save", action: save)
+        .enigmaButtonStyle(.secondary)
+        .disabled(!CloudSettingsForm.canSave(key))
+        .accessibilityLabel("Save Gemini key and use free models")
+    }
+  }
+
+  private var keyButtons: some View {
+    HStack(spacing: 8) {
+      RemoveKeyButton("Remove key", key: "Gemini key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
+      if Self.failure(in: settings) != nil {
+        Button("Check again") { Task { error = await Self.check(in: settings) } }
+          .enigmaButtonStyle(.text)
+          .accessibilityLabel("Check the Gemini key again")
+      }
+    }
+  }
+
+  private static func appleNote(in settings: CloudSettingsModel) -> String? {
+    guard FreeModelCatalog.showsApple else { return nil }
+    if #available(macOS 27, *) {
+      return settings.isApplePCCAvailable ? "Apple's cloud model: ready" : "Apple's cloud model needs Apple Intelligence."
+    }
+    return macOS26Note
+  }
+
   @ViewBuilder private func action(hasKey: Bool) -> some View {
     if !hasKey {
-      Button(Self.getKeyTitle) { NSWorkspace.shared.open(Self.keyPageURL) }
+      // Opens the line too, where the key goes.
+      Button(isInSettings ? "Get a key…" : Self.getKeyTitle) {
+        openRow.wrappedValue = .freeModels
+        NSWorkspace.shared.open(Self.keyPageURL)
+      }
         .enigmaButtonStyle(.secondary)
         .accessibilityLabel("Get a free Gemini key from Google AI Studio")
     } else if settings.preferredProvider != .free {
-      Button("Use Free models") {
+      Button(isInSettings ? "Use" : "Use Free models") {
         settings.preferredProvider = .free
         Task { await settings.discoverModels() }
       }
       .enigmaButtonStyle(.secondary)
+      .accessibilityLabel("Use Free models")
     }
   }
 
@@ -225,6 +350,7 @@ struct ClaudeCodeConnectionControls: View {
   @ObservedObject var settings: CloudSettingsModel
   /// Settings shows the API-key note; welcome setup, short on room, leaves it out.
   var showsAPIKeyNote = true
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
 
   static let installSteps = [
     "1. Open Terminal (Applications → Utilities → Terminal).",
@@ -232,8 +358,8 @@ struct ClaudeCodeConnectionControls: View {
     "3. Come back and choose Check again, then Sign in.",
   ]
   /// The longer explanation, behind the row's ⓘ.
-  static let info = "Uses your Claude Pro or Max plan through Claude Code, not API billing. Plan usage limits apply. Claude Code tools, MCP servers, hooks, plugins, and CLAUDE.md files are turned off, and sessions are not saved. Enigma shares the Claude Code sign-in on this Mac. To disconnect, choose another provider, or run claude auth logout in Terminal to sign out everywhere."
-  static let apiKeyNote = "Anthropic's supported way to use Claude in other apps is an Anthropic API key: add one under Advanced."
+  static let info = "Uses your Claude Pro or Max plan through Claude Code, not API billing. Plan usage limits apply. Claude Code tools, MCP servers, hooks, plugins, and CLAUDE.md files are turned off, and sessions are not saved. Enigma shares the Claude Code sign-in on this Mac: to sign out everywhere, run claude auth logout in Terminal."
+  static let apiKeyNote = "Anthropic's supported way to use Claude in other apps is an Anthropic API key: add one under API keys."
 
   /// Once the installed Claude Code is found, the wait is for sign-in.
   static func status(isConnected: Bool, isSelected: Bool, isWaiting: Bool, isInstalling: Bool = false,
@@ -250,6 +376,51 @@ struct ClaudeCodeConnectionControls: View {
                              isWaiting: settings.isWaitingForClaudeCodeSignIn,
                              isInstalling: settings.isInstallingClaudeCode, isFound: settings.isClaudeCodeAvailable)
     let isMissing = !settings.isClaudeCodeAvailable && !isConnected
+    Group {
+      if isInSettings { line(isInUse: isConnected && isSelected, isMissing: isMissing, status: status) }
+      else { row(isSelected: isSelected, isMissing: isMissing, status: status) }
+    }
+    .task { await settings.refreshClaudeCodeAccount() }
+    .onChange(of: settings.claudeCodeCheck) { _, check in
+      if let check {
+        SignInCheckResult.announce(check, product: "Claude Code", lookedIn: settings.claudeCodeLookedIn)
+      }
+    }
+  }
+
+  // MARK: In Settings
+
+  private func line(isInUse: Bool, isMissing: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
+    SettingsOpenRow("Claude", id: .claude, subtitle: "Your Claude plan", problem: problem(isInUse: isInUse)) {
+      if isInUse {
+        SettingsInUse()
+      } else {
+        HStack(spacing: 10) {
+          if status.0 == .busy { EnigmaStatusLine(status.0, status.1) }
+          action(isSelected: false)
+        }
+      }
+    } content: {
+      if isInUse { CloudModelRows(settings: settings, provider: .claudeCode) }
+      SettingsCardLines {
+        progress(isMissing: isMissing)
+        help(isMissing: isMissing)
+      }
+      SettingsNote(Self.info)
+    }
+  }
+
+  private func problem(isInUse: Bool) -> (status: EnigmaStatusLine.Status, text: String)? {
+    if let check = settings.claudeCodeCheck, check.isProblem {
+      return SignInCheckResult.message(check, product: "Claude Code", lookedIn: settings.claudeCodeLookedIn)
+    }
+    if settings.claudeCodeCheck == nil, let error = settings.claudeCodeError { return (.problem, error) }
+    return isInUse ? CloudModelRows.problem(in: settings) : nil
+  }
+
+  // MARK: In setup
+
+  private func row(isSelected: Bool, isMissing: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("Claude", subtitle: "Through your Claude plan, using Claude Code", info: Self.info) {
         HStack(spacing: 12) {
@@ -258,30 +429,31 @@ struct ClaudeCodeConnectionControls: View {
         }
       }
       EnigmaConnectionDetails {
-        if let account = settings.claudeCodeAccount {
-          EnigmaConnectionNote(account.email ?? "Signed in to Claude Code")
-          if let plan = account.plan, !plan.isEmpty {
-            EnigmaConnectionNote("Claude \(plan.capitalized) plan")
-          }
-        } else if settings.isInstallingClaudeCode && !settings.isClaudeCodeAvailable {
-          EnigmaConnectionNote("Finish installing in Terminal, then sign in from your browser…")
-        } else if settings.isWaitingForClaudeCodeSignIn {
-          EnigmaConnectionNote("Finish signing in from Terminal and your browser…")
-        }
-        if isMissing && !settings.isWaitingForClaudeCodeSignIn {
-          EnigmaConnectionNote("Install Claude Code runs Anthropic's installer in Terminal, then signs in.")
-        }
+        progress(isMissing: isMissing)
         EnigmaDisclosure(EnigmaConnectionDetails<EmptyView>.troubleTitle,
                          opensWhen: settings.claudeCodeCheck?.isProblem == true || settings.claudeCodeError != nil) {
           help(isMissing: isMissing)
         }
       }
     }
-    .task { await settings.refreshClaudeCodeAccount() }
-    .onChange(of: settings.claudeCodeCheck) { _, check in
-      if let check {
-        SignInCheckResult.announce(check, product: "Claude Code", lookedIn: settings.claudeCodeLookedIn)
+  }
+
+  // MARK: Parts
+
+  /// Who is signed in, or where the install and the sign-in are.
+  @ViewBuilder private func progress(isMissing: Bool) -> some View {
+    if let account = settings.claudeCodeAccount {
+      EnigmaConnectionNote(account.email ?? "Signed in to Claude Code")
+      if let plan = account.plan, !plan.isEmpty {
+        EnigmaConnectionNote("Claude \(plan.capitalized) plan")
       }
+    } else if settings.isInstallingClaudeCode && !settings.isClaudeCodeAvailable {
+      EnigmaConnectionNote("Finish installing in Terminal, then sign in from your browser…")
+    } else if settings.isWaitingForClaudeCodeSignIn {
+      EnigmaConnectionNote("Finish signing in from Terminal and your browser…")
+    }
+    if isMissing && !settings.isWaitingForClaudeCodeSignIn {
+      EnigmaConnectionNote("Install Claude Code runs Anthropic's installer in Terminal, then signs in.")
     }
   }
 
@@ -307,6 +479,11 @@ struct ClaudeCodeConnectionControls: View {
             .disabled(settings.isWaitingForClaudeCodeSignIn || settings.isCheckingClaudeCode)
             .accessibilityLabel("Choose the Claude Code program")
         }
+        if isInSettings, settings.canStopUsingClaude {
+          Button("Stop using Claude") { settings.stopUsingClaude() }
+            .enigmaButtonStyle(.text)
+            .enigmaTestMarker("Stop using Claude")
+        }
       }
       .padding(.leading, -8)
       if let check = settings.claudeCodeCheck {
@@ -314,7 +491,7 @@ struct ClaudeCodeConnectionControls: View {
                           signInHint: "Choose Sign in to connect your Claude plan.",
                           lookedIn: settings.claudeCodeLookedIn,
                           installHint: "Choose Install Claude Code, or Choose Claude Code… if it is installed somewhere else.")
-      } else if let error = settings.claudeCodeError {
+      } else if !isInSettings, let error = settings.claudeCodeError {
         EnigmaStatusLine(.problem, error)
       }
     }
@@ -322,12 +499,13 @@ struct ClaudeCodeConnectionControls: View {
 
   @ViewBuilder private func action(isSelected: Bool) -> some View {
     if settings.hasCloudAccess(for: .claudeCode) {
-      Button("Use Claude") {
+      Button(isInSettings ? "Use" : "Use Claude") {
         settings.preferredProvider = .claudeCode
         Task { await settings.discoverModels() }
       }
       .enigmaButtonStyle(.secondary)
       .disabled(isSelected)
+      .accessibilityLabel("Use Claude")
     } else if settings.isWaitingForClaudeCodeSignIn {
       Button("Cancel") { settings.cancelClaudeCodeSignIn() }
         .enigmaButtonStyle(.secondary)
@@ -413,6 +591,8 @@ struct SignInCheckResult: View {
   let signInHint: String
   let lookedIn: String
   let installHint: String
+  /// There the account's own line names a problem, so only what to do about it is here.
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
 
   init(_ check: CloudSettingsModel.SignInCheck, product: String, signInHint: String,
        lookedIn: String = "", installHint: String = "") {
@@ -442,7 +622,7 @@ struct SignInCheckResult: View {
   var body: some View {
     let line = Self.message(check, product: product, lookedIn: lookedIn)
     VStack(alignment: .leading, spacing: 4) {
-      EnigmaStatusLine(line.0, line.1)
+      if !(isInSettings && check.isProblem) { EnigmaStatusLine(line.0, line.1) }
       switch check {
       case .signedIn: EmptyView()
       case .notInstalled: if !installHint.isEmpty { EnigmaConnectionNote(installHint) }
@@ -472,11 +652,13 @@ struct EnigmaConnectionNote: View {
   let text: String
   @Environment(\.enigmaPalette) private var palette
 
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
+
   init(_ text: String) { self.text = text }
 
   var body: some View {
     Text(text)
-      .font(EnigmaTypography.ui(12))
+      .font(EnigmaTypography.ui(isInSettings ? 13 : 12))
       .foregroundStyle(palette.textSecondary.color)
       .fixedSize(horizontal: false, vertical: true)
   }

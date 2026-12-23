@@ -226,7 +226,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     guard isConnection, activeID == id, let process = runtime?.process else { return error }
     if error as? CloudProviderError == .timedOut {
       EnigmaLog.event("The local model's server took too long to answer")
-      return LocalInferenceError.bridgeFailure("The local model took too long to answer. Try again, or choose a smaller model in Settings → On this Mac.")
+      return LocalInferenceError.bridgeFailure("The local model took too long to answer. Try again, or choose a smaller model in Settings → Models.")
     }
     // The connection breaks a moment before the exit is reported.
     for _ in 0..<10 where process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
@@ -237,7 +237,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       return LocalInferenceError.bridgeFailure("The local model stopped before finishing its reply. Try again.")
     }
     EnigmaLog.event("The local model's server ended during a request (\(Self.ending(process)))")
-    return LocalInferenceError.bridgeFailure("The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → On this Mac.")
+    return LocalInferenceError.bridgeFailure("The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → Models.")
   }
 
   private static func ending(_ process: Process) -> String {
@@ -299,7 +299,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     guard image == nil || model.supportsVision else { throw ScreenRequestError.textOnlyModel }
     if image != nil, model.id == "smolvlm-2b-q4:vision",
        model.visionConfiguration?.packageRevision != "1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91" {
-      throw LocalInferenceError.bridgeFailure("This legacy SmolVLM package cannot process images with its runtime. Install and select a recommended model in Settings → On this Mac. Your draft has been kept.")
+      throw LocalInferenceError.bridgeFailure("This legacy SmolVLM package cannot process images with its runtime. Install and select a recommended model in Settings → Models. Your draft has been kept.")
     }
     if let image { try ScreenRequestGuard.validateImage(image) }
     return ContextBudget(contextWindow: window ?? model.contextWindow,
@@ -840,7 +840,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     do { return try await start(model, requestID: requestID) } catch is ExitedWhileLoading {}
     // Once more on another port: something else may have taken the first one.
     do { return try await start(model, requestID: requestID) } catch is ExitedWhileLoading {
-      throw LocalInferenceError.bridgeFailure("The local model could not load. Try again, or choose a model that fits this Mac. If it keeps failing, reinstall its package in Settings → On this Mac.")
+      throw LocalInferenceError.bridgeFailure("The local model could not load. Try again, or choose a model that fits this Mac. If it keeps failing, reinstall its package in Settings → Models.")
     }
   }
 
@@ -860,7 +860,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     if !model.supportsVision { try LocalVisionModelValidation.validateChatTemplate(model.fileURL) }
     guard let executable = LocalFileRuntime.executable(for: model) else {
       throw LocalInferenceError.bridgeFailure(model.catalogDescriptor == nil ? LocalFileToolsInstallation.neededText
-        : "This model's engine is missing. Reinstall the model in Settings → On this Mac.")
+        : "This model's engine is missing. Reinstall the model in Settings → Models.")
     }
     let port = try Self.availablePort()
     let session = LocalModelRuntimeSession(model: model, port: port, silenceLimit: silenceLimit)
@@ -885,7 +885,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let process = session.process
         EnigmaLog.event("The local model's server ended while loading (\(Self.ending(process)))")
         guard process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGKILL else { throw ExitedWhileLoading() }
-        throw LocalInferenceError.bridgeFailure("macOS stopped the local model while it was loading, usually because memory ran out. Close some apps, or choose a smaller model in Settings → On this Mac. If it keeps happening, reinstall the model.")
+        throw LocalInferenceError.bridgeFailure("macOS stopped the local model while it was loading, usually because memory ran out. Close some apps, or choose a smaller model in Settings → Models. If it keeps happening, reinstall the model.")
       }
       if LocalOnlyNetworking.isListening(on: port) {
         var check = URLRequest(url: session.base.appendingPathComponent("health"), timeoutInterval: 1)

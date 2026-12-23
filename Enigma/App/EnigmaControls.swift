@@ -577,6 +577,8 @@ struct EnigmaTextField: View {
   /// Set for a text box where Return starts a new line, like a bug report's description:
   /// its height, which grows to twice this before it scrolls.
   var minHeight: CGFloat?
+  /// For a field a button just opened.
+  var focusesOnAppear = false
   var onFocusChange: (Bool) -> Void = { _ in }
   var onSubmit: () -> Void = {}
   @Environment(\.enigmaPalette) private var palette
@@ -584,13 +586,14 @@ struct EnigmaTextField: View {
   @FocusState private var isFocused: Bool
 
   init(_ placeholder: String, text: Binding<String>, isSecure: Bool = false, accessibilityLabel: String? = nil,
-       minHeight: CGFloat? = nil,
+       minHeight: CGFloat? = nil, focusesOnAppear: Bool = false,
        onFocusChange: @escaping (Bool) -> Void = { _ in }, onSubmit: @escaping () -> Void = {}) {
     self.placeholder = placeholder
     _text = text
     self.isSecure = isSecure
     self.accessibilityLabel = accessibilityLabel
     self.minHeight = minHeight
+    self.focusesOnAppear = focusesOnAppear
     self.onFocusChange = onFocusChange
     self.onSubmit = onSubmit
   }
@@ -622,6 +625,7 @@ struct EnigmaTextField: View {
     .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 8, outset: 0)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onChange(of: isFocused) { _, focused in onFocusChange(focused) }
+    .onAppear { if focusesOnAppear { isFocused = true } }
   }
 
   @ViewBuilder private var field: some View {
@@ -645,18 +649,16 @@ struct EnigmaTextField: View {
 struct EnigmaSectionHeader: View {
   let title: String
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var strong
 
   init(_ title: String) { self.title = title }
 
   var body: some View {
     Text(title)
-      .font(EnigmaTypography.ui(strong ? 13.5 : 11.5, weight: strong ? .semibold : .medium))
-      .foregroundStyle((strong ? palette.textPrimary : palette.textTertiary).color)
-      .padding(.top, strong ? 22 : 20)
-      .padding(.bottom, strong ? 12 : 4)
+      .font(EnigmaTypography.ui(11.5, weight: .medium))
+      .foregroundStyle(palette.textTertiary.color)
+      .padding(.top, 20)
+      .padding(.bottom, 4)
       .accessibilityAddTraits(.isHeader)
-      .settingsCardMark(.end, at: .top, if: strong)
       .enigmaTestMarker(title)
   }
 }
@@ -666,21 +668,13 @@ struct EnigmaHairline: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
-  @Environment(\.enigmaSettingsStyle) private var strong
 
   var body: some View {
-    // In Settings a group's closing line is the bottom of its card instead.
     Rectangle()
-      .fill(strong ? .clear : EnigmaEdge.hairline.color(in: palette, increasedContrast: contrast == .increased).color)
+      .fill(EnigmaEdge.hairline.color(in: palette, increasedContrast: contrast == .increased).color)
       .frame(height: 1 / displayScale)
-      .settingsCardMark(.end, at: .top, if: strong)
       .accessibilityHidden(true)
   }
-}
-
-extension EnvironmentValues {
-  /// Settings draws bold section headings and puts each group of rows on a card.
-  @Entry var enigmaSettingsStyle = false
 }
 
 /// The small `accentText` dot that marks the selected row.
@@ -701,8 +695,8 @@ struct EnigmaSelectionDot: View {
   }
 }
 
-/// A plain row with a hairline above it: a title, an optional subtitle and
-/// details, optional trailing content, and an optional selection dot. With an
+/// A plain row with a hairline above it, or below it in Settings: a title, an optional subtitle
+/// and details, optional trailing content, and an optional selection dot. With an
 /// action, the whole row is a button that Tab can reach. Like `Button(action:)`,
 /// the action is passed with its `action:` label; a trailing closure is always
 /// the trailing content.
@@ -718,8 +712,9 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
   @ViewBuilder var detail: () -> Detail
   @ViewBuilder var trailing: () -> Trailing
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var strong
-  @Environment(\.settingsLanding) private var landing
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
+  @Environment(\.settingsIsInCard) private var isInCard
+  @Environment(\.settingsHasTightRows) private var isTight
   @FocusState private var isFocused: Bool
 
   init(_ title: String, badge: String? = nil, subtitle: String? = nil, info: String? = nil, selection: Bool? = nil,
@@ -752,13 +747,29 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
         content
       }
     }
-    .background { if let landing, landing.title == title { SettingsLandingFill(landing: landing) } }
-    .overlay(alignment: .top) { if !strong { EnigmaHairline() } }
-    .settingsCardMark(.row, at: .top, if: strong)
+    .settingsLandingTarget(title)
+    .overlay(alignment: isInSettings && !isInCard ? .bottom : .top) { EnigmaHairline() }
     .enigmaTestMarker(title)
   }
 
-  private var content: some View {
+  @ViewBuilder private var content: some View {
+    if isInSettings {
+      HStack(alignment: .center, spacing: 16) {
+        VStack(alignment: .leading, spacing: 1) {
+          SettingsRowText(title: title, tag: badge, subtitle: subtitle)
+          detail()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        trailing()
+      }
+      .padding(.vertical, isTight ? 6 : 10)
+      .frame(minHeight: SettingsMetrics.rowHeight(inCard: isInCard, isTight: isTight))
+    } else {
+      plain
+    }
+  }
+
+  private var plain: some View {
     HStack(alignment: .center, spacing: 14) {
       if let selection {
         EnigmaSelectionDot(isSelected: selection).frame(width: 8)
@@ -770,7 +781,7 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
             .foregroundStyle(Self.titleColor(selection: selection, in: palette).color)
           if let badge {
             Text(badge)
-              .font(EnigmaTypography.detail(11, settings: strong))
+              .font(EnigmaTypography.mono(11))
               .foregroundStyle(palette.accentText.color)
           }
           if let info { EnigmaInfoButton(title: title, text: info) }
@@ -854,13 +865,15 @@ private struct EnigmaRowButtonBody: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
   @State private var isHovered = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: isInSettings ? 10 : 8, style: .continuous)
+    let outset = isInSettings ? SettingsMetrics.hoverOutset : 8
     configuration.label
       .background {
-        if isHovered && isEnabled { shape.fill(palette.hover.color).padding(.horizontal, -8) }
+        if isHovered && isEnabled { shape.fill(palette.hover.color).padding(.horizontal, -outset) }
       }
       .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
       .scaleEffect(EnigmaControlStyle.pressScale(isPressed: configuration.isPressed, reduceMotion: reduceMotion,
@@ -868,7 +881,7 @@ private struct EnigmaRowButtonBody: View {
       .overlay {
         if isFocused && isEnabled {
           shape.strokeBorder(palette.accent.color, lineWidth: EnigmaControlStyle.focusRingWidth)
-            .padding(.horizontal, -8)
+            .padding(.horizontal, -outset)
             .allowsHitTesting(false)
         }
       }
@@ -933,10 +946,11 @@ struct EnigmaStatusLine: View {
       Text(status.glyph).fontWeight(status.isSentence ? .bold : .regular)
         .foregroundStyle(status.color(in: palette).color)
       Text(text).fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle((tintsGlyphOnly || status.isSentence ? Self.quietTextColor(for: status, in: palette)
+        // Settings' words stay quiet, so a page of them doesn't turn green.
+        .foregroundStyle((tintsGlyphOnly || settingsStyle || status.isSentence ? Self.quietTextColor(for: status, in: palette)
                           : status.color(in: palette)).color)
     }
-    .font(EnigmaTypography.detail(11.5, settings: settingsStyle))
+    .font(EnigmaTypography.detail(settingsStyle ? 13 : 11.5, settings: settingsStyle))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(text)
     .enigmaTestMarker(text)
@@ -949,18 +963,16 @@ struct EnigmaStatusLine: View {
 struct EnigmaNote: View {
   let text: String
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var strong
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
 
   init(_ text: String) { self.text = text }
 
   var body: some View {
     Text(text)
-      .font(EnigmaTypography.ui(12))
+      .font(EnigmaTypography.ui(isInSettings ? 13 : 12))
       .foregroundStyle(palette.textSecondary.color)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
-      // In Settings a note often sits right above a card.
-      .padding(.bottom, strong ? 12 : 0)
   }
 }
 
@@ -1701,11 +1713,11 @@ private struct EnigmaMenuList: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .enigmaTestMarker("Menu item \(item.title)")
     .disabled(!item.isEnabled)
     .opacity(item.isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { if $0 { highlighted = item.id } }
     .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
-    .enigmaTestMarker("Menu item \(item.title)")
   }
 
   private func move(by step: Int) {

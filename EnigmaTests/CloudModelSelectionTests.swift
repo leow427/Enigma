@@ -151,6 +151,15 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
   }
 
+  /// A field that closes after another account was chosen holds the last account's ID.
+  func testAnIDTypedForAnotherAccountIsLeftOut() {
+    let (settings, _, _) = makeSettings(ids: ["gpt-5.6-luna"], selected: "gpt-5.6-luna")
+    settings.useTypedModel("claude-opus-5-6", for: .anthropic)
+    XCTAssertEqual(settings.preferredModelID, "gpt-5.6-luna")
+    settings.useTypedModel("custom", for: .openAI)
+    XCTAssertEqual(settings.preferredModelID, "custom")
+  }
+
   func testANewKeyForgetsTheOldKeysModels() async throws {
     let (settings, _, _) = makeSettings(ids: ["gpt-6-luna"])
     await settings.discoverModels(forceRefresh: true)
