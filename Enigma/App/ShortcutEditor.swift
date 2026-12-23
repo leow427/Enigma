@@ -102,57 +102,80 @@ final class ShortcutRecorder: ObservableObject {
   }
 }
 
-/// Settings → Shortcuts: every shortcut, each one changeable.
+/// Settings → Shortcuts: every shortcut, each one changed by pressing its keys here.
 struct ShortcutEditor: View {
   @ObservedObject private var store = ShortcutStore.shared
-  @StateObject private var recorder = ShortcutRecorder()
+  @StateObject private var recorder: ShortcutRecorder
   @AppStorage(SelectionShortcutMonitor.intervalKey, store: EnigmaStorage.defaults) private var doubleTapInterval = 0.35
+  @Environment(\.settingsOpenRow) private var openRow
 
   static let failureNote = "Couldn’t set this shortcut. Another app may be using it."
-  static let sameAsSummonNote = "Your summon shortcut then attaches text you’ve just selected, and otherwise opens Enigma as usual. Reading a selection can take a moment, up to about half a second when nothing is selected (some apps then play the alert sound), and the selection panel opens under the text rather than in the middle of the screen."
+  static let backupFailureNote = "Couldn’t set the backup shortcut. Another app may be using it."
+  static let sameAsSummonTitle = "Use one shortcut for both"
+  static let sameAsSummonNote = "Finding out what’s selected can take up to half a second, and some apps play the alert sound when nothing is."
+
+  init(recorder: @autoclosure @escaping () -> ShortcutRecorder = ShortcutRecorder()) {
+    _recorder = StateObject(wrappedValue: recorder())
+  }
+
+  /// What's wrong inside "More for selected text", which its line says while it's closed too.
+  static func backupProblem(_ failed: Set<String>) -> (status: EnigmaStatusLine.Status, text: String)? {
+    failed.contains(ShortcutStore.selectionBackupID) ? (.problem, backupFailureNote) : nil
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      EnigmaSectionHeader("Anywhere on your Mac")
-      row(.summon, subtitle: "Works in any app.")
-      row(.selection, subtitle: store.selectionSameAsSummon ? "Uses the summon shortcut." : "Select text first.")
+      SettingsTitle("Shortcuts")
+      SettingsHeading("In any app", isFirst: true)
+      row(.summon, subtitle: Self.howTo(store.binding(.summon)))
+      row(.selection, subtitle: store.selectionSameAsSummon ? "Uses the shortcut above." : Self.howTo(store.binding(.selection), selecting: true))
         .disabled(store.selectionSameAsSummon)
-      EnigmaRow("Same as summon", subtitle: "One shortcut for both.", info: Self.sameAsSummonNote) {
-        EnigmaSwitch("Same as summon", isOn: $store.selectionSameAsSummon)
-      }
-      EnigmaRow("Backup for selected text", subtitle: "Always on.") {
-        if store.failedActions.contains(ShortcutStore.selectionBackupID) {
-          EnigmaStatusLine(.problem, Self.failureNote).padding(.top, 4)
+      SettingsOpenRow("More for selected text", id: .moreForSelection, subtitle: "One shortcut for both, tap speed, and a backup.",
+                      problem: Self.backupProblem(store.failedActions)) {
+        EnigmaRow(Self.sameAsSummonTitle, subtitle: "With text just selected, it asks about it. Otherwise it opens Enigma. \(Self.sameAsSummonNote)") {
+          EnigmaSwitch(Self.sameAsSummonTitle, isOn: $store.selectionSameAsSummon)
         }
-      } trailing: {
-        Text(ShortcutStore.selectionBackup.display)
-          .font(EnigmaTypography.ui(13))
+        EnigmaRow("Double-tap speed", subtitle: "How close together the two taps are.") {
+          EnigmaMenu("Tap speed", selection: $doubleTapInterval,
+                     options: KeyboardShortcutsHelp.intervals.map { EnigmaOption($0.seconds, $0.title) })
+        }
+        EnigmaRow("Backup", subtitle: "Always works for selected text.") {
+          SettingsKeycaps(keys: ShortcutStore.selectionBackup.keycaps)
+        }
       }
-      EnigmaRow("Double-tap speed") {
-        EnigmaMenu("Double-tap speed", selection: $doubleTapInterval,
-                   options: KeyboardShortcutsHelp.intervals.map { EnigmaOption($0.seconds, $0.title) })
-      }
-      EnigmaHairline()
 
-      EnigmaSectionHeader("In Enigma")
-      ForEach(ShortcutAction.window) { row($0) }
-      EnigmaHairline()
-
-      EnigmaSectionHeader("Commands")
-      ForEach(ShortcutAction.commands) { action in
-        if case .command(let command) = action { row(action, subtitle: command.description) }
+      SettingsHeading("In Enigma")
+      Group {
+        ForEach(ShortcutAction.window) { row($0) }
+        SettingsOpenRow("Give a command its own shortcut", id: .commandShortcuts) {
+          ForEach(ShortcutAction.commands) { action in
+            if case .command(let command) = action { row(action, subtitle: command.description) }
+          }
+        }
       }
-      EnigmaHairline()
+      .environment(\.settingsHasTightRows, true)
 
-      HStack {
-        Spacer()
-        Button("Restore Defaults") { recorder.stop(); store.resetAll() }
-          .enigmaButtonStyle(.secondary)
-          .enigmaTestMarker("Restore Default Shortcuts")
-      }
-      .padding(.top, 16)
+      Button("Restore defaults") { recorder.stop(); store.resetAll() }
+        .enigmaButtonStyle(.text)
+        .enigmaTestMarker("Restore Default Shortcuts")
+        .padding(.leading, -8)
+        .padding(.top, 14)
     }
+    // The recorder takes every key pressed in the window, so it stops before its line can be out of sight.
+    .onChange(of: openRow.wrappedValue) { recorder.stop() }
     .onDisappear { recorder.stop() }
+  }
+
+  /// How to press a shortcut that works in any app.
+  static func howTo(_ binding: KeyBinding?, selecting: Bool = false) -> String {
+    let press = switch binding?.kind {
+    case .chord: "Press them together"
+    case .doubleTap: "Tap it twice"
+    case .keys: "Press them"
+    case nil: "No shortcut"
+    }
+    guard binding != nil else { return press + "." }
+    return press + (selecting ? ", with text selected." : ".")
   }
 
   private func row(_ action: ShortcutAction, subtitle: String? = nil) -> some View {
@@ -176,11 +199,44 @@ struct ShortcutEditor: View {
             .enigmaButtonStyle(.text)
             .accessibilityLabel("Reset \(action.title)")
         }
-        Button(isRecording ? "Type shortcut…" : store.binding(action)?.display ?? "None") { recorder.toggle(action) }
-          .enigmaButtonStyle(isRecording ? .primary : .secondary)
+        SettingsKeyButton(keys: store.binding(action)?.keycaps, spoken: store.binding(action)?.display,
+                          isBig: action.isGlobal, isRecording: isRecording) { recorder.toggle(action) }
           .accessibilityLabel("Shortcut for \(action.title)")
           .enigmaTestMarker("Shortcut \(action.id)")
       }
+    }
+  }
+}
+
+/// A shortcut's keys, which record new ones when pressed.
+private struct SettingsKeyButton: View {
+  let keys: [String]?
+  let spoken: String?
+  let isBig: Bool
+  let isRecording: Bool
+  let action: () -> Void
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.isEnabled) private var isEnabled
+  @FocusState private var isFocused: Bool
+  @State private var isHovered = false
+
+  var body: some View {
+    if isRecording {
+      Button("Press the new keys…", action: action).enigmaButtonStyle(.primary)
+    } else if let keys {
+      Button(action: action) {
+        SettingsKeycaps(keys: keys, isBig: isBig, isHovered: isHovered && isEnabled).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focused($isFocused)
+      .focusEffectDisabled()
+      .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: isBig ? 11 : 9, outset: 3)
+      .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
+      .onHover { isHovered = $0 }
+      .help("Change this shortcut")
+      .accessibilityValue(spoken ?? "")
+    } else {
+      Button("Add…", action: action).enigmaButtonStyle(.text).accessibilityValue("None").settingsTrailingText()
     }
   }
 }

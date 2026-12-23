@@ -619,7 +619,7 @@ final class LocalChatViewModel: ObservableObject {
     self.fileCodex = fileCodex
     self.fileCloudAvailability = fileCloudAvailability ?? {
       if await ScreenConnectivity.shared.isOffline { return .unavailable(reason: "This Mac is offline.") }
-      guard CodexRuntimeConfiguration.executableURL() != nil else { return .unavailable(reason: "Sign in to ChatGPT in Settings → Cloud to use Codex.") }
+      guard CodexRuntimeConfiguration.executableURL() != nil else { return .unavailable(reason: "Sign in to ChatGPT in Settings → Models to use Codex.") }
       return await fileCodex.fileEditingAvailability(preferredModelID: CloudPreferencesStore().chosenModel(for: .chatGPT))
     }
     self.visionEngine = visionEngine

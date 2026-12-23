@@ -1,6 +1,6 @@
 import Foundation
 
-/// The context size picked under Settings → On this Mac → › Advanced (F35). Saved in UserDefaults.
+/// The chat memory picked in Settings → Models (F35). Saved in UserDefaults.
 enum LocalContextWindowPreference: String, CaseIterable, Sendable {
   case smaller, automatic, larger, maximum
 

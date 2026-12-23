@@ -8,17 +8,17 @@ it is hidden.
 
 ## Setting it up
 
-1. Open **Settings → Cloud**, or reach the cloud step of welcome setup (**Want
+1. Open **Settings → Models**, or reach the cloud step of welcome setup (**Want
    backup from the cloud?**). Both show a **Free models** row after ChatGPT and
    Claude.
-2. Choose **Get a free Gemini key**. Google AI Studio opens; create a key there.
+2. Choose **Get a key…** (in setup, **Get a free Gemini key**). Google AI Studio opens; create a key there.
 3. Paste the key into **Paste your Gemini key** and choose **Save**. Enigma
-   saves it in the Keychain, makes **Free models** the preferred provider, lists
+   saves it in the Keychain, puts **Free models** in use, lists
    the free models and tests the key.
 
-The row then reads **ready · selected for cloud**. If you've chosen another
-provider since, **Use Free models** switches back. **Remove key** removes it.
-The same key also serves the **Gemini** API provider under **› Advanced**.
+The row then reads **✓ in use** (in setup, **ready · selected for cloud**). If you've chosen another
+account since, **Use** switches back. **Remove key**, in the opened row, removes it.
+The same key also serves the **Gemini** API provider under **API keys**.
 
 ## Which model answers
 
@@ -45,7 +45,7 @@ Each Gemini model has its own free limit, so stepping down buys more use. Older
 Gemini models are left out on purpose (owner, 2026-10-31). A saved choice
 of a model that's no longer offered moves to the top one.
 
-A request goes to the model you chose in ⌘K or **› Advanced**. If that model:
+A request goes to the model you chose in ⌘K or **Settings → Models**. If that model:
 
 - **reached its free daily limit**, Enigma retries on the next model, says
   **Switched to *next*: *model* reached its free daily limit (resets *time*).**,
@@ -89,7 +89,7 @@ model.
 - Permission cards for Messages name **Google (Gemini's free tier)** as where
   the text goes.
 - A pasted key is saved first and then checked. If the check fails, the key stays
-  and the row says **last check failed** with a **Check again** button.
+  and the row says why (in setup, **last check failed**), with **Check again** in the opened row.
 - The key is stored in the Keychain, like the other API keys. See
   [Cloud-Model-Selection.md](Cloud-Model-Selection.md#privacy).
 

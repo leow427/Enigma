@@ -22,44 +22,90 @@ enum LocalModelSettingsLogic {
   static func contextDetail(for model: LocalModelDescriptor, installed: [LocalModel],
                             runtimeSize: (LocalModelDescriptor) -> Int? = { _ in nil }) -> String {
     let size = installed.first { $0.id == model.id }?.contextWindow ?? runtimeSize(model) ?? model.recommendedContextSize
-    return "\(model.quantization) · \(size) token context · \(model.performanceClass)"
+    return "\(model.quantization), \(size) token context, \(model.performanceClass)"
   }
 
-  /// The choices that aren't installed yet, or whose installed copy is out of date.
-  static func notInstalled(_ roles: [LocalModelRoleChoice], installed: [LocalModel]) -> [LocalModelRoleChoice] {
-    roles.filter { role in !installed.contains { $0.id == role.id && !role.assessment.model.requiresUpdate($0) } }
+  /// One model on Models: its place in the catalogue, the installed copy, or both.
+  struct ListedModel: Identifiable {
+    let id: String
+    let name: String
+    /// How the catalogue's package suits this Mac. Nil for an installed copy it doesn't describe.
+    var assessment: LocalModelAssessment?
+    /// The newer package of an installed copy that needs an update. Its limits are the update's: the copy still works.
+    var update: LocalModelAssessment?
+    var installed: LocalModel?
+    /// A short tag after the name, like "recommended".
+    var tag: String?
   }
 
-  /// The three facts for choosing, e.g. "8.3 GB · about 26 tokens a second · fits well". A measured
-  /// speed isn't "about", and one that can't run has only its size: the reason has its own line.
-  static func facts(_ assessment: LocalModelAssessment) -> String {
-    let size = assessment.model.downloadByteCount.formatted(.byteCount(style: .file))
-    let fit: String
-    switch assessment.fit {
-    case .excellent: fit = "fits well"
-    case .good: fit = "fits"
-    case .slow: fit = "may be slow"
-    case .memory, .disk, .unsupported: return size
+  /// Every model Models lists, each once: the one in use, the other installed ones, the choices for
+  /// this Mac, then the rest of the catalogue, a package for each family.
+  static func listed(_ recommendations: LocalModelRecommendations, installed: [LocalModel], activeID: String?) -> [ListedModel] {
+    var listed: [ListedModel] = []
+    for model in installed.filter({ $0.id == activeID }) + installed.filter({ $0.id != activeID }) {
+      let assessment = recommendations.assessments.first { $0.id == model.id }
+      let isOutdated = assessment?.model.requiresUpdate(model) == true
+      listed.append(ListedModel(id: model.id, name: model.displayName, assessment: isOutdated ? nil : assessment,
+                                update: isOutdated ? assessment : nil, installed: model))
     }
-    let speed = "\(Int(assessment.tokensPerSecond.rounded())) tokens a second"
-    return "\(size) · \(assessment.isMeasured ? speed : "about \(speed)") · \(fit)"
+    for assessment in recommendations.roles.map(\.assessment) + recommendations.allFamilies
+    where !listed.contains(where: { $0.id == assessment.id }) {
+      listed.append(ListedModel(id: assessment.id, name: assessment.model.displayName, assessment: assessment))
+    }
+    return listed.map { model in
+      var model = model
+      model.tag = recommendations.roles.first { $0.id == model.id }?.tag
+      return model
+    }
   }
 
-  /// This Mac in one line, e.g. "Apple M3 Pro · 19.2 GB for models · 228 GB free".
+  /// What choosing needs, e.g. "About 26 tokens a second. Fits this Mac well. 8.3 GB, by Google, Apache 2.0.
+  /// Can see images, change files and send messages." A measured speed isn't "about", and one that
+  /// can't run has no speed: the reason is on its row.
+  static func facts(_ assessment: LocalModelAssessment) -> String {
+    let model = assessment.model
+    let speed = "\(Int(assessment.tokensPerSecond.rounded())) tokens a second"
+    let running = assessment.isMeasured ? "Measured at \(speed)." : "About \(speed)."
+    let fit: String? = switch assessment.fit {
+    case .excellent: "\(running) Fits this Mac well."
+    case .good: "\(running) Fits this Mac."
+    case .slow: "\(running) May be slow on this Mac."
+    case .memory, .disk, .unsupported: nil
+    }
+    let package = "\(model.downloadByteCount.formatted(.byteCount(style: .file))), by \(model.maker), \(model.license)."
+    let abilities = model.allowsSensitiveTools == true ? "Can see images, change files and send messages."
+      : "Can see images. \(noSensitiveToolsLine)."
+    return [fit, package, abilities].compactMap(\.self).joined(separator: " ")
+  }
+
+  /// What an installed copy the catalogue doesn't describe can do.
+  static func abilities(of model: LocalModel) -> String {
+    if model.supportsVision, model.allowsSensitiveTools { return "Can see images, change files and send messages." }
+    let sees = model.supportsVision ? "Can see images." : "Reads only the text in pictures."
+    return "\(sees) \(model.allowsSensitiveTools ? "Can change files and send messages" : noSensitiveToolsLine)."
+  }
+
+  /// Why an update can't be installed, or may not run well. Nil when nothing stands in its way.
+  static func updateNote(_ update: LocalModelAssessment) -> String? {
+    guard !update.fit.canRun else { return nil }
+    return (update.canInstall ? "Its update may not run well here. " : "Its update can’t be installed yet. ") + update.reason
+  }
+
+  /// This Mac in one line, e.g. "Apple M3 Pro, 19.2 GB for models, 228 GB free".
   static func hardwareSummary(_ hardware: LocalHardwareProfile) -> String {
     [hardware.chip, "\(hardware.inferenceMemoryBudget.formatted(.byteCount(style: .memory))) for models",
-     "\(hardware.availableDiskBytes.formatted(.byteCount(style: .file))) free"].joined(separator: " · ")
+     "\(hardware.availableDiskBytes.formatted(.byteCount(style: .file))) free"].joined(separator: ", ")
   }
 
-  /// The rest about this Mac, under Advanced, e.g.
-  /// "10 CPUs · Metal · 21.3 GB Metal working set · 267 GB/s memory bandwidth".
+  /// The rest about this Mac, e.g.
+  /// "10 CPUs, Metal, 21.3 GB Metal working set, 267 GB/s memory bandwidth".
   static func hardwareDetails(_ hardware: LocalHardwareProfile) -> String {
     var parts = ["\(hardware.cpuCount) CPUs", hardware.hasMetal ? "Metal" : "CPU inference"]
     if hardware.hasMetal, let limit = hardware.metalRecommendedWorkingSet {
       parts.append("\(limit.formatted(.byteCount(style: .memory))) Metal working set")
     }
     parts.append(hardware.measuredBandwidth.map { "\(Int($0.rounded())) GB/s memory bandwidth" } ?? "memory bandwidth not measured")
-    return parts.joined(separator: " · ")
+    return parts.joined(separator: ", ")
   }
 
   /// F27: said only of a model that may not, since most may.
@@ -79,7 +125,7 @@ enum LocalModelSettingsLogic {
     if inCatalogue, let descriptor = model.catalogDescriptor {
       return descriptor.summary
     }
-    return model.supportsVision ? "Imported or older model" : "Imported or older model · text only"
+    return model.supportsVision ? "Imported or older model" : "Imported or older model, text only"
   }
 
   /// Local models: use or update an installed package, or install one. A

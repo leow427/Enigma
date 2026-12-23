@@ -232,7 +232,7 @@ struct LocalModelCatalog: Sendable {
     let hardware = detectHardware(directory)
     guard hardware.inferenceMemoryBudget >= descriptor.estimatedRuntimeMemory
       || catalogDescriptor?.permitsMemoryOverride == true else {
-      throw LocalInferenceError.bridgeFailure("This model does not leave enough memory for macOS, image processing and context. Review Settings → On this Mac for a suitable package.")
+      throw LocalInferenceError.bridgeFailure("This model does not leave enough memory for macOS, image processing and context. Review Settings → Models for a suitable package.")
     }
     // Downloading, verifying and installing must not be interrupted by idle sleep.
     let endActivity = activity.begin("Downloading the local model \(descriptor.displayName)")
