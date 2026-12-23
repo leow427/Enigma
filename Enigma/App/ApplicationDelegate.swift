@@ -122,7 +122,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     let menuBarController = MenuBarController(panelController: panelController, updater: .shared,
       waitingReply: WaitingReply(moments: LocalChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible }))
     menuBarController.install()
-    AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork.confirmsRestart() }
+    AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork().confirmsRestart() }
 
     // Each global action fires from whichever kind of shortcut
     // Settings → Shortcuts gave it. With "Same as summon", the summon

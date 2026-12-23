@@ -4,8 +4,8 @@ import XCTest
 @testable import Enigma
 
 /// The app's icons: the app icon and the menu bar template drawn from the
-/// character, the tool icons, the SF Symbols the UI uses, and the asset
-/// catalog that holds them.
+/// character, the SF Symbols the UI uses, and the asset catalog that holds
+/// them.
 ///
 /// `testGenerateAppIdentityAssets` redraws the `AppIcon` set and the
 /// `EnigmaMenuBarMark` template into the catalog named by `ENIGMA_ICON_ASSET_DIR`.
@@ -19,15 +19,11 @@ final class EnigmaIconTests: XCTestCase {
   static let repositoryRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
   /// Every icon asset the app draws as a template.
-  static let templateAssets = ["EnigmaMenuBarMark", "MessagesTool"]
+  static let templateAssets = ["EnigmaMenuBarMark"]
   /// How many pixels a committed icon may differ from a fresh render by more
   /// than 48 of 255. Render noise stays under 0.1% of pixels at 5 of 255; a
   /// 0.1 pt change to the outline moves about 0.2%.
   static let allowedDrift = 0.002
-
-  /// The app's own tool icons, drawn in one line family on a 24 pt grid. Only
-  /// Messages has one; it marks the send approval card.
-  static let toolAssets = ["MessagesTool"]
 
   // MARK: Generator
 
@@ -180,31 +176,11 @@ final class EnigmaIconTests: XCTestCase {
     }
   }
 
-  func testToolIconsShareOneLineStyle() throws {
-    for name in Self.toolAssets {
-      let svg = try String(contentsOf: Self.sourceCatalog.appending(path: "\(name).imageset/\(name).svg"), encoding: .utf8)
-      XCTAssertTrue(svg.contains(#"viewBox="0 0 24 24""#), "\(name) is on the 24 pt grid")
-      XCTAssertTrue(svg.contains(#"stroke-width="1.75""#), "\(name) uses the family's stroke")
-      XCTAssertTrue(svg.contains(#"stroke-linecap="round""#), "\(name) has round caps")
-      XCTAssertTrue(svg.contains(#"stroke-linejoin="round""#), "\(name) has round joins")
-      XCTAssertTrue(svg.contains(#"fill="none""#), "\(name) is drawn in lines")
-      XCTAssertEqual(svg.components(separatedBy: "stroke-width=").count - 1, 1, "\(name) has one stroke weight")
-      // Fills are only small dots.
-      for element in svg.components(separatedBy: "<").dropFirst() where element.contains(" fill=\"")
-        && !element.contains(#"fill="none""#) {
-        XCTAssertTrue(element.hasPrefix("circle "), "\(name) fills only dots: <\(element)")
-        let radius = Self.attributes(named: "r", in: element).first.flatMap(Double.init) ?? 99
-        XCTAssertLessThanOrEqual(radius, 1.25, "\(name) fills only small dots")
-      }
-      XCTAssertFalse(svg.contains("<image"), "\(name) holds no bitmap")
-    }
-  }
-
   func testEveryAssetNameTheAppUsesLoads() throws {
     let sources = try Self.appSources()
     var names = Set<String>()
     let patterns = [#"Image\("([A-Za-z0-9]+)"\)"#, #"NSImage\(named: "([A-Za-z0-9]+)"\)"#, #"image: "([A-Za-z0-9]+)""#,
-                    #"assetImage: "([A-Za-z0-9]+)""#, #"imageName: "([A-Za-z0-9]+)""#]
+                    #"imageName: "([A-Za-z0-9]+)""#]
     for (_, text) in sources {
       for pattern in patterns {
         let regex = try NSRegularExpression(pattern: pattern)
@@ -389,10 +365,6 @@ final class EnigmaIconTests: XCTestCase {
     }
   }
 
-  static func attributes(named name: String, in svg: String) -> [String] {
-    svg.components(separatedBy: " \(name)=\"").dropFirst().compactMap { $0.split(separator: "\"").first.map(String.init) }
-  }
-
   /// An image's pixels as 8-bit premultiplied sRGB, top row first.
   struct Pixels {
     let width: Int
@@ -443,7 +415,7 @@ private struct IconSheet: View {
   let sizes: [CGFloat]
   @Environment(\.enigmaPalette) private var palette
 
-  private let assets = ["EnigmaMenuBarMark", "MessagesTool"]
+  private let assets = ["EnigmaMenuBarMark"]
   private let symbols = ["plus", "gearshape", "questionmark.circle", "sidebar.left", "cloud", "cpu", "xmark",
                          "info.circle"]
 

@@ -10,18 +10,9 @@ enum SystemInput {
   }
 }
 
-enum GlobalHotKeyError: LocalizedError {
-  case eventHandlerInstallationFailed(OSStatus)
-  case registrationFailed(String, OSStatus)
-
-  var errorDescription: String? {
-    switch self {
-    case .eventHandlerInstallationFailed(let status):
-      "The keyboard event handler could not be installed (status \(status))."
-    case .registrationFailed(let name, let status):
-      "\(name) could not be registered (status \(status))."
-    }
-  }
+/// The log shows a case by its position, so keep their order.
+enum GlobalHotKeyError: Error {
+  case eventHandlerInstallationFailed, registrationFailed
 }
 
 // Carbon invokes handlers installed on the application event target on the main event loop.
@@ -32,18 +23,16 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
   private let keyCode: UInt32
   private let modifiers: UInt32
   private let identifier: UInt32
-  private let name: String
   private let handler: @MainActor () -> Void
   private var eventHandler: EventHandlerRef?
   private var hotKey: EventHotKeyRef?
 
   /// Any key and modifiers, for a shortcut chosen in Settings.
-  init(keyCode: UInt32, modifiers: UInt32, identifier: UInt32, name: String,
+  init(keyCode: UInt32, modifiers: UInt32, identifier: UInt32,
        handler: @escaping @MainActor () -> Void) {
     self.keyCode = keyCode
     self.modifiers = modifiers
     self.identifier = identifier
-    self.name = name
     self.handler = handler
   }
 
@@ -63,7 +52,7 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
       &eventHandler
     )
     guard handlerStatus == noErr else {
-      throw GlobalHotKeyError.eventHandlerInstallationFailed(handlerStatus)
+      throw GlobalHotKeyError.eventHandlerInstallationFailed
     }
 
     let hotKeyID = EventHotKeyID(
@@ -80,7 +69,7 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
     )
     guard registrationStatus == noErr else {
       stop()
-      throw GlobalHotKeyError.registrationFailed(name, registrationStatus)
+      throw GlobalHotKeyError.registrationFailed
     }
   }
 
@@ -325,7 +314,7 @@ final class ShortcutHotKeys {
   private func register(_ binding: KeyBinding, identifier: UInt32, handler: @escaping @MainActor () -> Void) -> Bool {
     let store = store
     let monitor = GlobalHotKeyMonitor(keyCode: UInt32(binding.keyCode), modifiers: Self.carbon(binding.flags),
-                                      identifier: identifier, name: binding.display) {
+                                      identifier: identifier) {
       if !store.isRecording { handler() }
     }
     do {

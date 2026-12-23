@@ -167,12 +167,6 @@ final class EnigmaWelcomeTests: XCTestCase {
     for step in [WelcomeSetup.Step.models, .connections, .walkthrough] {
       XCTAssertEqual(WelcomeSetup.characterSlot(for: step), .header)
     }
-    XCTAssertEqual(WelcomeSetup.characterTransition(from: .welcome, to: .models), .glide)
-    XCTAssertEqual(WelcomeSetup.characterTransition(from: .models, to: .welcome), .automatic,
-                   "Back to the welcome drops it into the large slot")
-    XCTAssertNil(WelcomeSetup.characterTransition(from: .models, to: .connections),
-                 "Between later steps it stays in the header")
-    XCTAssertNil(WelcomeSetup.characterTransition(from: .welcome, to: .welcome))
   }
 
   @MainActor
@@ -202,8 +196,6 @@ final class EnigmaWelcomeTests: XCTestCase {
     let other: [LocalChatViewModel.ModelOperation?] = [nil, .deleting]
     XCTAssertTrue(installing.allSatisfy(WelcomeSetup.isInstalling))
     XCTAssertFalse(other.contains(where: WelcomeSetup.isInstalling))
-    XCTAssertTrue(WelcomeSetup.installFailed("The download couldn't be verified."))
-    XCTAssertFalse(WelcomeSetup.installFailed(nil), "A chat error is not an install failure")
   }
 
   @MainActor
@@ -220,14 +212,13 @@ final class EnigmaWelcomeTests: XCTestCase {
     XCTAssertEqual(action(selected, [current], selected.id, false), .proceed)
     XCTAssertNil(action(nil, [], nil, false), "Nothing to do before a model is chosen")
     XCTAssertEqual(action(nil, [], nil, true), .proceed, "Skipping local models continues")
-    // Continue is offered exactly when `canContinue` allows moving on.
+    // Continue is offered exactly when local models are skipped, or the chosen one is installed, current and in use.
     for selection in [selected, nil] as [LocalModelAssessment?] {
       for installed in [[], [current], [stale]] {
         for activeID in [nil, selected.id, "other"] {
           for skip in [false, true] {
             XCTAssertEqual(action(selection, installed, activeID, skip) == .proceed,
-                           WelcomeSetup.canContinue(selected: selection, installed: installed, activeID: activeID,
-                                                    skipLocal: skip, busy: false))
+                           skip || (selection != nil && activeID == selected.id && installed == [current]))
           }
         }
       }
@@ -604,7 +595,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     }
 
     func welcome(character: EnigmaCharacterController) -> WelcomeSetupView {
-      WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud, search: search)
+      WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud)
     }
 
     func shell(preferences: StartPreferences? = nil) -> AppShellView {

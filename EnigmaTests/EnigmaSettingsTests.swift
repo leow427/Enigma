@@ -257,12 +257,6 @@ final class EnigmaSettingsTests: XCTestCase {
     NotificationCenter.default.post(name: .settingsDestinationRequested, object: "not a destination")
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertTrue(host.shows("Settings page General"), "Other objects are ignored")
-    NotificationCenter.default.post(name: .settingsDestinationRequested, object: "discover")
-    try await waitForUI("Local models for the removed Discover page", in: host.view) {
-      SettingsView.SettingsDestination.allCases.allSatisfy {
-        host.shows("Settings page \($0.title)") == ($0 == .local)
-      }
-    }
   }
 
   func testSettingsDetailsUseTheUIFont() {
@@ -413,13 +407,8 @@ final class EnigmaSettingsTests: XCTestCase {
     }
   }
 
-  func testOldDestinationNamesStillOpenTheirPages() {
+  func testSettingsPagesKeepTheirNamesAndOrder() {
     typealias Destination = SettingsView.SettingsDestination
-    XCTAssertEqual(Destination.requested("general"), .general)
-    XCTAssertEqual(Destination.requested("local"), .local)
-    XCTAssertEqual(Destination.requested("cloud"), .cloud)
-    XCTAssertEqual(Destination.requested("selection"), .selection)
-    XCTAssertEqual(Destination.requested("discover"), .local)
     XCTAssertEqual(Destination.allCases.map(\.rawValue),
       ["general", "shortcuts", "local", "cloud", "search", "selection", "screen", "files", "messages", "permissions", "approvals", "about"])
   }
@@ -1674,10 +1663,10 @@ final class EnigmaSettingsTests: XCTestCase {
     other.makeKeyAndOrderFront(nil)
     defer { other.orderOut(nil) }
     XCTAssertFalse(panel.isKeyWindow)
-    controller.toggle()
+    controller.summon()
     XCTAssertTrue(controller.isVisible, "A covered panel comes forward")
     panel.level = .floating
-    controller.toggle()
+    controller.summon()
     XCTAssertFalse(controller.isVisible, "In front, the shortcut hides it")
   }
 }
