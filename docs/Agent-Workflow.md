@@ -24,8 +24,13 @@ per chat. `AGENTS.md` has the rules for the code itself.
    task, and anything left for them.
 
 With a draft pull request, make one commit before the review and one per round of fixes. Don't use
-`git stash`, `checkout`, `reset`, `clean` or `rebase`: they can throw away work that isn't
-committed, including another agent's.
+`git stash`, `checkout`, `restore`, `reset`, `clean` or `rebase`: they can throw away work that
+isn't committed, including another agent's. Change branches with `git switch`, and undo your own
+edits by editing.
+
+`.claude/settings.json` refuses most of those, along with merging, publishing, deleting the app's
+data, and changing the checks themselves. If it refuses something the task needs, tell the owner
+what and why. Don't look for another way to do it.
 
 For the interface, use the spec's exact wording, reuse `EnigmaControls.swift`, and give every
 control a VoiceOver label.
