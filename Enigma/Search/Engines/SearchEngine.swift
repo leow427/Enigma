@@ -132,6 +132,11 @@ enum SearchFormEncoding {
     value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
   }
 
+  /// A URL's query in the given order, spaces as `%20`.
+  static func query(_ items: [(String, String)]) -> String {
+    items.map { "\(percentEncode($0.0))=\(percentEncode($0.1))" }.joined(separator: "&")
+  }
+
   /// `application/x-www-form-urlencoded`, spaces as `+`, in the given order.
   static func formBody(_ fields: [(String, String)]) -> Data {
     let pairs = fields.map { name, value in

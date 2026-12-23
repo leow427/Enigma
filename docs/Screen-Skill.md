@@ -204,7 +204,7 @@ Settings and the consent sheet, and watch what the other side sees.
 The capture flow runs from the composer to the request:
 
 1. `ComposerIntent` (`Enigma/App/ComposerIntent.swift`) resolves the draft's
-   commands with `ComposerCommands` (`Enigma/Screen/ScreenAttachment.swift`), and
+   commands with `ComposerCommands` (`Enigma/App/ComposerCommands.swift`), and
    `ComposerSubmission.plan` (`Enigma/App/ComposerSubmission.swift`) returns
    `.captureScreen` or `.screenAttachment`, or a conflict with files or Messages.
 2. `ScreenComposerCoordinator` (`Enigma/Screen/ScreenComposerCoordinator.swift`)

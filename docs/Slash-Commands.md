@@ -264,7 +264,7 @@ in a tool result can't answer a card. `/search` sends a query to the search site
   button and example lines insert text at the caret.
 - `Enigma/App/EnigmaComposer.swift` and `Enigma/App/EnigmaCompactPanel.swift`
   place the field in the main window and the compact panel.
-- `Enigma/Screen/ScreenAttachment.swift`: `ComposerCommands` resolves the
+- `Enigma/App/ComposerCommands.swift`: `ComposerCommands` resolves the
   typed commands in a draft. `ThinkCommand` handles `/think`, and
   `ThinkCommand.isRequested(normalized:)` recognizes a request to think harder.
 - `Enigma/App/ComposerIntent.swift`: `ComposerIntent.resolve` combines the typed

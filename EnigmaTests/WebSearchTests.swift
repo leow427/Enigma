@@ -1621,6 +1621,11 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(blocking.neverUseLabel(for: URL(string: "https://news.bbc.co.uk/x")!), "Never use bbc.co.uk")
   }
 
+  func testNeverUseLabelWithoutAHostNamesTheLink() {
+    let blocking = SourceBlocking(settings: blockSettings(makeDefaults()))
+    XCTAssertEqual(blocking.neverUseLabel(for: URL(string: "mailto:a")!), "Never use mailto:a")
+  }
+
   func testNoBlockActionForAppleMapsOrOpenMeteo() {
     for url in ["https://maps.apple.com/?q=cafes", "https://open-meteo.com/", "https://api.open-meteo.com/v1/forecast"] {
       XCTAssertFalse(WebSearchSource(title: "", url: URL(string: url)!).allowsBlocking, url)

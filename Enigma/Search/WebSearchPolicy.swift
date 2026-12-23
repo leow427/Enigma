@@ -105,10 +105,6 @@ enum WebSearchPolicy {
     }
   }
 
-  private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
-    pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
-  }
-
   private static func expression(_ pattern: String) -> NSRegularExpression {
     // All patterns are fixed, tested source literals, never user-provided regexes.
     try! NSRegularExpression(pattern: pattern)
@@ -162,4 +158,9 @@ enum WebSearchPolicy {
   private static let historicalTopic = expression(#"\b(?:world war|ancient|medieval|roman empire|historical|history of)\b"#)
   private static let conceptualQuestion = expression(#"\b(?:what (?:is|are)|define|explain|how (?:does|do)) (?:a |an |the concept of )?(?:weather|stock prices?|share prices?|exchange rates?|mortgage rates?)(?: work| mean| change| fluctuate)?[?.!]*$"#)
   private static let eventTopic = expression(#"\b(?:election|elections|results|winner|winners|release|releases|announcements|conference|summit|wwdc|schedule|standings|season|tournament|olympics|world cup|budget|laws|regulations)\b"#)
+}
+
+/// Whether `pattern` is anywhere in `text`. The rules that read a question's wording share it.
+func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
+  pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
 }

@@ -304,9 +304,7 @@ enum CloudContext {
 
   /// Sorted keys make the transcript identical for identical messages.
   static func encodedMessages(_ messages: [ChatMessage]) throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    return try encoder.encode(messages.map { Message(role: $0.role.rawValue, content: $0.content) })
+    try JSONEncoder(.sortedKeys).encode(messages.map { Message(role: $0.role.rawValue, content: $0.content) })
   }
 
   static func codexPrompt(_ messages: [ChatMessage]) throws -> String {

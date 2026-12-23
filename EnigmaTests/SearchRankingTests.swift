@@ -157,7 +157,7 @@ final class SearchRankingTests: XCTestCase {
       candidate("https://top.example/", score: 2.0),
       candidate("https://dropped.example/", score: 0.29),
       candidate("https://kept.example/", score: 0.31),
-    ], quality: quality)
+    ], quality: quality, cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["top.example", "kept.example"])
     XCTAssertTrue(selection.snippetOnly.isEmpty)
 
@@ -167,7 +167,7 @@ final class SearchRankingTests: XCTestCase {
       candidate("https://www.cdc.gov/flu", score: 0.25),
       candidate("https://www.pinterest.com/pin/1", score: 0.7),
       candidate("https://plain.example/", score: 0.25),
-    ], quality: quality)
+    ], quality: quality, cutoff: 0.15)
     XCTAssertEqual(trusted.readQueue.map(\.domain), ["top.example", "cdc.gov"])
     XCTAssertEqual(trusted.readQueue[1].score, 0.325, accuracy: 1e-9)
     XCTAssertEqual(trusted.snippetOnly.map(\.domain), ["pinterest.com"])
@@ -177,7 +177,7 @@ final class SearchRankingTests: XCTestCase {
     let overtaken = ResultRanking.select([
       candidate("https://top.example/", score: 1.0),
       candidate("https://reliable.example/", score: 0.9),
-    ], quality: quality)
+    ], quality: quality, cutoff: 0.15)
     XCTAssertEqual(overtaken.readQueue.map(\.domain), ["reliable.example", "top.example"])
   }
 
@@ -186,7 +186,7 @@ final class SearchRankingTests: XCTestCase {
     let selection = ResultRanking.select([
       candidate("https://www.pinterest.com/pin/1", score: 2.0),
       candidate("https://plain.example/", score: 0.2),
-    ], quality: SourceQualityFixture.quality())
+    ], quality: SourceQualityFixture.quality(), cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["plain.example"])
     XCTAssertEqual(selection.snippetOnly.map(\.domain), ["pinterest.com"])
   }
@@ -195,7 +195,7 @@ final class SearchRankingTests: XCTestCase {
     let selection = ResultRanking.select([
       candidate("https://top.example/", score: 2.0),
       candidate("https://edge.example/", score: 0.3),
-    ], quality: SourceQualityFixture.quality())
+    ], quality: SourceQualityFixture.quality(), cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["top.example", "edge.example"])
   }
 
@@ -204,7 +204,7 @@ final class SearchRankingTests: XCTestCase {
       candidate("https://example.com/a", score: 1.0),
       candidate("https://www.example.com/b", score: 0.9),
       candidate("https://example.org/c", score: 0.8),
-    ], quality: SourceQualityFixture.quality())
+    ], quality: SourceQualityFixture.quality(), cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.url.absoluteString), ["https://example.com/a", "https://example.org/c"])
     XCTAssertEqual(selection.snippetOnly.map(\.url.absoluteString), ["https://www.example.com/b"])
   }
@@ -216,7 +216,7 @@ final class SearchRankingTests: XCTestCase {
       candidate("https://fabricator.example/", score: 2.5),
       candidate("https://a.userblocked.example/", score: 2.2),
       candidate("https://good.example/", score: 1.0),
-    ], quality: quality)
+    ], quality: quality, cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["good.example"])
     XCTAssertTrue(selection.snippetOnly.isEmpty)
   }
@@ -225,7 +225,7 @@ final class SearchRankingTests: XCTestCase {
     let selection = ResultRanking.select([
       candidate("https://www.youtube.com/watch?v=1", score: 3.0),
       candidate("https://good.example/", score: 1.0),
-    ], quality: SourceQualityFixture.quality())
+    ], quality: SourceQualityFixture.quality(), cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["good.example"])
     XCTAssertEqual(selection.snippetOnly.map(\.domain), ["youtube.com"])
   }
@@ -235,7 +235,7 @@ final class SearchRankingTests: XCTestCase {
     let selection = ResultRanking.select([
       candidate("https://plain.example/", score: 1.15),
       candidate("https://reliable.example/", score: 1.0),
-    ], quality: SourceQualityFixture.quality())
+    ], quality: SourceQualityFixture.quality(), cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["reliable.example", "plain.example"])
   }
 
@@ -244,12 +244,12 @@ final class SearchRankingTests: XCTestCase {
     let selection = ResultRanking.select([
       candidate("https://a.example/", score: 1.0, position: 3),
       candidate("https://b.example/", score: 1.0, position: 1),
-    ], quality: SourceQualityFixture.quality())
+    ], quality: SourceQualityFixture.quality(), cutoff: 0.15)
     XCTAssertEqual(selection.readQueue.map(\.domain), ["b.example", "a.example"])
   }
 
   func testSelectEmpty() {
-    XCTAssertEqual(ResultRanking.select([], quality: SourceQualityFixture.quality()),
+    XCTAssertEqual(ResultRanking.select([], quality: SourceQualityFixture.quality(), cutoff: 0.15),
                    ResultRanking.Selection(readQueue: [], snippetOnly: []))
   }
 }

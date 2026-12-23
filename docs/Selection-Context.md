@@ -409,8 +409,9 @@ selection may shape the query.
   up to 128 parents to the app and fails closed on a secure or protected node, a
   missing parent or never reaching the app (which also ends a parent cycle); an
   unsafe focus sets `refused` and the capture ends without reading or copying.
-  `SelectionCapturePolicy.selectionText` then tries, in order, and stops at the
-  first text that isn't blank: the focused element's `AXSelectedText`;
+  `SelectionCapturePolicy.selectionText` (`Enigma/App/SelectionPolicies.swift`)
+  then tries, in order, and stops at the first text that isn't blank: the focused
+  element's `AXSelectedText`;
   `AXStringForRange` or the selected slice of `AXValue`; its
   `AXSelectedTextMarkerRange` read with `AXStringForTextMarkerRange`; and the
   same two reads (`AXSelectedText`, then markers) on its nearest `AXWebArea`
@@ -420,8 +421,8 @@ selection may shape the query.
   and a range with `AXBoundsForRange`; a copied selection places it beside the
   pointer. If nothing is read, or nothing is focused, `SelectionCapturePolicy.allowsCopy`
   allows ⌘C in every app except the line-copy editors above, and
-  `SelectionCopyTransaction` runs it: yield 20 ms so input during the read can
-  cancel, snapshot the clipboard (`SelectionPasteboardSnapshot`), write a
+  `SelectionCopyTransaction` (`Enigma/App/SelectionClipboard.swift`) runs it: yield
+  20 ms so input during the read can cancel, snapshot the clipboard (`SelectionPasteboardSnapshot`), write a
   marker, post ⌘C to the source process, poll the change count every 20 ms
   (`attempts`: 160 ms, then one resend and 240 ms; `SelectionCapturePolicy.copyResend`
   sends none to a native field with an empty range and no resend when the focused

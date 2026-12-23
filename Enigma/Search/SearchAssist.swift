@@ -35,11 +35,8 @@ struct SearchQueryPlan: Equatable, Sendable {
 /// The typed question as keyword queries (D107): the local model's, or a code-only clean-up.
 enum SearchQueryRewrite {
   static func prompt(question: String, today: Date) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return """
-      Turn the question into web search keywords. Today is \(formatter.string(from: today)).
+    """
+      Turn the question into web search keywords. Today is \(DateFormatter.fixed("yyyy-MM-dd", .current).string(from: today)).
       Write 1 to 3 lines that start with "query:", each a short keyword query of 2 to 6 words, \
       with no question words, in the question's language. Most questions need one query; add a \
       second or third only when the answer could take a different form. Then write one line "entity:" with the main person, \

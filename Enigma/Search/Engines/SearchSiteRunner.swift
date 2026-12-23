@@ -33,7 +33,9 @@ struct SearchSiteRunner: Sendable {
   }
 
   func lookUpWikipedia(_ query: String, preferredLanguages: [String]) async -> WikipediaOutcome {
-    await withTimeout { await wikipedia.lookup(query, preferredLanguages: preferredLanguages, using: client) } ?? .failed
+    await LookupTimeLimit.value(within: Self.primaryTimeout, clock: clock) {
+      await wikipedia.lookup(query, preferredLanguages: preferredLanguages, using: client)
+    } ?? .failed
   }
 
   /// One site: skipped while cooling down, paced, timed out, and its outcome recorded. A run
@@ -55,7 +57,9 @@ struct SearchSiteRunner: Sendable {
     guard !Task.isCancelled else { return .failed }
 
     let observer = ObservingClient(base: client)
-    let outcome = await withTimeout { await engine.search(query, using: observer) } ?? .failed
+    let outcome = await LookupTimeLimit.value(within: Self.primaryTimeout, clock: clock) {
+      await engine.search(query, using: observer)
+    } ?? .failed
     guard !Task.isCancelled else { return outcome }
 
     switch outcome {
@@ -78,20 +82,6 @@ struct SearchSiteRunner: Sendable {
       }
     }
     return outcome
-  }
-
-  /// The operation's value, or nil once `primaryTimeout` passes; the loser is cancelled.
-  private func withTimeout<T: Sendable>(_ operation: @escaping @Sendable () async -> T) async -> T? {
-    await withTaskGroup(of: T?.self) { group in
-      group.addTask { await operation() }
-      group.addTask { [clock] in
-        try? await clock.sleep(for: Self.primaryTimeout)
-        return nil
-      }
-      let first = await group.next() ?? nil
-      group.cancelAll()
-      return first
-    }
   }
 }
 

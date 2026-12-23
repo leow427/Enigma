@@ -1,0 +1,110 @@
+import Foundation
+
+/// Resolve recognized commands anywhere in the draft, once, at submission.
+struct ComposerCommands: Equatable {
+  let prompt: String
+  let screen: Bool
+  let search: Bool
+  let snapshot: Bool
+  let think: Bool
+  let edit: Bool
+  let translate: Bool
+  /// Applies to this message only, like search.
+  let messages: Bool
+  /// Find places with Apple Maps (F29): wins over /search.
+  let maps: Bool
+  /// The whole draft is `/compact` (F35).
+  let compact: Bool
+
+  init(_ draft: String) {
+    let commands = Set(SlashCommand.tokens(in: draft).map(\.command))
+    prompt = SlashCommand.removing(Set(SlashCommand.allCases), from: draft)
+    screen = commands.contains(.screen) || commands.contains(.snapshot)
+    search = commands.contains(.search)
+    snapshot = commands.contains(.snapshot)
+    think = commands.contains(.think)
+    translate = commands.contains(.translate)
+    edit = commands.contains(.edit) && !translate
+    messages = commands.contains(.messages)
+    maps = commands.contains(.maps)
+    compact = commands.contains(.compact)
+  }
+
+  var hasPrompt: Bool { !prompt.isEmpty || edit || translate }
+  var submissionPrompt: String {
+    (think ? "/think " : "") + (maps ? "/maps " : "") + (translate ? "/translate " : edit ? "/edit " : "") + prompt
+  }
+}
+
+enum ThinkCommand {
+  static let guidance = "Think carefully before answering. Check assumptions, compare possible solutions, and verify the result. Return the answer with a concise explanation."
+
+  static func message(_ prompt: String) -> ChatMessage {
+    let enabled = SlashCommand.tokens(in: prompt).contains { $0.command == .think }
+    var message = ChatMessage(role: .user, content: enabled ? SlashCommand.removing([.think], from: prompt) : prompt)
+    message.extendedThinking = enabled ? true : nil
+    return message
+  }
+
+  static func enabled(in messages: [ChatMessage]) -> Bool {
+    messages.last(where: { $0.role == .user })?.extendedThinking == true
+  }
+
+  static func localOutputTokens(_ messages: [ChatMessage]) -> Int {
+    enabled(in: messages) ? 2_048 : 512
+  }
+
+  /// How many of those a local model may think with, so half are left for the answer.
+  static let localThinkingTokens = 1_024
+
+  /// The most tokens a request lets the model think with, or nil to leave it to `enable_thinking`. Some
+  /// imported models think whatever they're told, and a reply's whole allowance could go on it.
+  static func localThinkingLimit(thinks: Bool, mayAlwaysThink: Bool, replyTokens: Int) -> Int? {
+    if thinks { return localThinkingTokens }
+    return mayAlwaysThink && replyTokens > 1 ? replyTokens / 2 : nil
+  }
+}
+
+extension ThinkCommand {
+  /// Whether the typed draft asks for careful reasoning ("think hard", "take your
+  /// time", "step by step"), so the composer can infer `/think`. Pass the typed
+  /// draft only, already normalized by `WebSearchPolicy.questionText`; quoted and
+  /// backticked text never matches. Opinions ("what do you think", "I think") and
+  /// "think of a name" don't count.
+  static func isRequested(normalized text: String) -> Bool {
+    // Every cue below contains one of these, so most drafts stop after one quick scan.
+    guard matches(thinkWord, text), !matches(meaningQuestion, text) else { return false }
+    return matches(thinkCue, text)
+  }
+
+  // Fixed, tested source literals, never user-provided regexes. Each cue starts with its
+  // literal word and checks what came before with a lookbehind, so long drafts stay fast.
+  private static let thinkWord = try! NSRegularExpression(pattern:
+    #"think|reason|consider|reflect|ponder|mull|careful|take|rush|thorough|step|check|thought|deep|method|slow|meticul|rigorous|deliberat|extra time|analysis"#)
+  /// "what does think it over mean".
+  private static let meaningQuestion = try! NSRegularExpression(pattern: #"^what (?:does|do)(?: [\w'-]+){1,5} mean[?.!]*$"#)
+  /// Thinking said by the person or about others ("I think", "do you think", "how to think").
+  private static let notARequest = #"(?<!\b(?:i|i'm|im|i'll|i'd|you|you're|we|we're|they|they're|people|me|want to|need to|have to|going to|how to|how do i|how can i|how do you|how should i) (?:think|reason|consider|reflect|ponder))"#
+  private static let thinkCue = try! NSRegularExpression(pattern: [
+    // think or reason, then a depth word: "think it over", "think long and hard", "reason through this".
+    #"\b(?:think|reason)\b"# + notARequest + #" (?:(?:really|very|long and|it|this|that|things|everything|this one|about (?:it|this|that)(?: one)?|some|a (?:bit|little)|much) )*(?:hard|harder|carefully|deeply|deeper|through|over|longer|more(?! (?:\w+ly|like|as|of)\b)|thoroughly|critically|before (?:answering|replying|responding|you (?:answer|reply|respond)))\b"#,
+    // "think about this carefully", "consider this carefully before answering".
+    #"\b(?:think|reason|consider|reflect|ponder|deliberate)\b"# + notARequest + #" (?:about |on |over )?(?:[\w']+ ){0,4}?(?:carefully|deeply|hard|thoroughly|before (?:answering|replying|responding|you (?:answer|reply|respond)))\b"#,
+    // A polite request isn't an opinion: "can you think this through more carefully", unlike "do you think".
+    #"\b(?:can|could|would|will) (?:you|u) (?:please )?(?:think|reason)\b(?: [\w']+){0,4}? (?:hard|harder|carefully|deeply|through|over|longer)\b"#,
+    #"\bmull (?:it|this|that) over\b|\bcarefully (?:think|reason|consider|reflect|analy[sz]e|work through|go through|check|review|weigh)\b"#,
+    // Effort phrases. "take a while" only as a request: not "it'll take a while" or "take a minute and read this".
+    #"\btake(?<!\b(?:it|it'll|will|would|does|did|can|could|should|might|may|usually|always|often|to|i|we|they|people) take) (?:a (?:while|moment|minute|second|beat)|some time|a little time|time)(?= (?:to (?:think|consider|reason|reflect|answer|respond|work|figure)|and (?:think|consider|reason|reflect|answer|respond|explain|work|figure|compare|check)|before|thinking|if (?:you|u) need)\b|[,.;:!]|$)"#,
+    #"\btake (?:your|ur) time\b|\btake (?:as long as|all the time) you need\b|\b(?:don't|do not|dont) rush\b|\bno rush\b"#,
+    // "be very careful with this one", "be meticulous", but not "be thorough when cleaning a bathroom",
+    // which is about the person's task rather than the answer.
+    #"\bbe (?:very |extra |really |super |as )?(?:careful|thorough|meticulous|rigorous|precise)\b(?! (?:when|while) \w+ing\b)"#,
+    #"\bgo slow(?:ly)?\b|\bslow down and (?:think|check|verify|reason|consider|work)\b|\bverify each step\b|\bultrathink\b"#,
+    #"\b(?:use|with|apply) (?:deep|careful|extended|more|step-by-step) (?:reasoning|thinking|thought)\b|\b(?:a|an) (?:thorough|careful|rigorous|in-depth|deep) (?:analysis|review|look|breakdown)\b"#,
+    #"\b(?:explain|answer|check|review|analy[sz]e|research|consider|go through|work through|respond)\b.{0,30}\bthoroughly\b|\bthoroughly (?:explain|check|review|analy[sz]e|research|consider|think)\b"#,
+    #"\bstep[- ]by[- ]step\b|\b(?:double|triple)[- ]?check (?:your|the \w+|everything|this|it|that|before)\b"#,
+    // "give this some serious thought", "put some real thought into this". Not "deep thought" or "some thought experiments".
+    #"\b(?:give|put)\b(?: [\w']+){0,3} (?:serious|real|careful|deep|some|more|a lot of) thought\b(?! (?:experiments?|leadership)\b)|\b(?:serious|real|careful|deep|more) thought (?:into|to) (?:this|it|that)\b"#,
+    #"\bgo (?:deep|deeper) (?:on|into)\b|\bmethodically\b|\bextended thinking\b|\bspend (?:some |a (?:little |bit of )?|more |extra |a lot of )?time (?:thinking|reasoning|on (?:this|it|that|your answer|the answer))\b"#,
+  ].joined(separator: "|"))
+}

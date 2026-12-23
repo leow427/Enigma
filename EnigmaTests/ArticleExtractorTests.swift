@@ -462,6 +462,13 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertTrue(notices.contains("Copyright (c) 2010 Arc90 Inc"))
   }
 
+  func testADayTheMonthDoesNotHaveIsNoDate() {
+    let now = ISO8601DateFormatter().date(from: "2026-10-30T12:00:00Z")!
+    for text in ["2026-02-30", "February 30, 2026", "2026-02-30T09:15:00Z"] {
+      XCTAssertNil(ArticleDates.parse(text, now: now), text)
+    }
+  }
+
   func testDateParsingAndPlausibility() {
     let now = ISO8601DateFormatter().date(from: "2026-10-30T12:00:00Z")!
     let iso = ISO8601DateFormatter()

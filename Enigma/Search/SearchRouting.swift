@@ -17,7 +17,7 @@ enum SearchRouting {
     let needsLocation = LocationIntent.needsLocation(normalized: text)
     if maps {
       // Times, home, work and school aren't areas: "open at night", "coffee near work" (D87).
-      let namedArea = LocationIntent.matches(mapsArea, text) && LocationIntent.mapsArea(normalized: text) != nil
+      let namedArea = matches(mapsArea, text) && LocationIntent.mapsArea(normalized: text) != nil
       return Decision(route: .places, needsCurrentLocation: needsLocation || !namedArea, namedPlace: nil)
     }
     // Weather needs somewhere to look up: the current location or a named place.
@@ -29,9 +29,9 @@ enum SearchRouting {
     }
     let nearby = needsLocation && LocationIntent.hasNearbyCue(normalized: text)
     // "local bars in brooklyn" names an area too, unless it's a developer question ("local library in python").
-    let namedArea = !LocationIntent.matches(aboutPlacesNotFinding, text) && !WebSearchPolicy.isOfflineOrTransformation(text) && !LocationIntent.matches(howTo, text)
-      && (LocationIntent.matches(placeInArea, text)
-        || LocationIntent.matches(localAmbiguousInArea, text) && !LocationIntent.isDeveloperQuestion(text))
+    let namedArea = !matches(aboutPlacesNotFinding, text) && !WebSearchPolicy.isOfflineOrTransformation(text) && !matches(howTo, text)
+      && (matches(placeInArea, text)
+        || matches(localAmbiguousInArea, text) && !LocationIntent.isDeveloperQuestion(text))
     return Decision(route: nearby || namedArea ? .places : .web, needsCurrentLocation: needsLocation, namedPlace: nil)
   }
 

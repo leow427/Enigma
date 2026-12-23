@@ -1615,7 +1615,7 @@ struct AppShellView: View {
 
   private var fileAccess: FileAccessLevel {
     if shell.selectedMode == .cloud { return cloudSettings.preferredProvider == .chatGPT ? .readWrite : .readOnly }
-    return localChat.installedModel.map { LocalFileCapabilities.production.access(for: $0) } ?? .readOnly
+    return localChat.installedModel?.fileAccess ?? .readOnly
   }
 
   private func activateFileMode(from source: FileModeCoordinator.Activation) {

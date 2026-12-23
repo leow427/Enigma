@@ -921,7 +921,7 @@ final class LocalChatViewModel: ObservableObject {
       return
     }
     let level: FileAccessLevel = SelectionResponseMode(prompt: prompt) == .translate ? .readOnly
-      : local ? model.map { LocalFileCapabilities.production.access(for: $0) } ?? .readOnly : .readWrite
+      : local ? model?.fileAccess ?? .readOnly : .readWrite
     let fileTools: AgentFileTools
     do { fileTools = try files.begin(access: level, isLocal: local, prompt: prompt,
       isTemporary: temporarySessionID != nil && temporarySessionID == selectedSessionID, cloudAvailability: fileCloudAvailability) }

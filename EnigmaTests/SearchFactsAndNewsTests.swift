@@ -132,6 +132,17 @@ final class SearchFactsAndNewsTests: XCTestCase {
     XCTAssertEqual(Self.query(client.requests[2])["ids"], "Q2804309", "Only the labels the facts need")
   }
 
+  /// A big item's claims are larger than any Wikipedia reply.
+  func testLookupReadsUpToWikidatasOwnLimit() async {
+    let client = FakeSearchHTTPClient()
+    client.stub(WikidataFacts.searchRequest(entity: "Rust", language: "en").url!,
+                .response(status: 200, body: SearchFixture.data("wikidata-search.json")))
+    client.stub(WikidataFacts.entityRequest(id: "Q575650", language: "en").url!,
+                .response(status: 200, body: SearchFixture.data("wikidata-entity-rust.json")))
+    _ = await WikidataFacts().lookup(entity: "Rust", wikipediaTitle: nil, preferredLanguages: ["en"], using: client)
+    XCTAssertEqual(client.maximumBytes, [6_291_456, 6_291_456, 6_291_456])
+  }
+
   func testLookupFallsBackToTheWikipediaTitle() async throws {
     let client = FakeSearchHTTPClient()
     client.stub(WikidataFacts.entityRequest(title: "Rust (programming language)", language: "en").url!,

@@ -470,7 +470,7 @@ struct TourScript: Equatable {
     phases: [.checkingWeather],
     weatherCard: WeatherCardModel(
       place: "Chicago",
-      caption: "Tomorrow · " + WeatherLookup.formatter("EEE d MMM", .current).string(from: .now.addingTimeInterval(86_400)),
+      caption: "Tomorrow · " + DateFormatter.fixed("EEE d MMM", .current).string(from: .now.addingTimeInterval(86_400)),
       code: 1, light: .day, units: .us,
       content: .day(high: 58, low: 44, rainChance: 10, amount: 0, wind: 18, sunset: "4:41 PM", hours: [
         .init(time: "6 AM", code: 1, isDay: false, temperature: 45, rainChance: 0),
