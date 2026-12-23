@@ -232,6 +232,8 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
 
   override init() {
     super.init()
+    // `scripts/check.sh --fast` runs the bundle with no app around it, so nothing has made NSApp yet.
+    if NSApp == nil { NSApplication.shared.setActivationPolicy(.prohibited) }
     rememberDeveloperApp()
     XCTestObservationCenter.shared.addTestObserver(self)
   }

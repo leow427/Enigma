@@ -5,6 +5,22 @@ shared `Enigma` scheme has two test plans: `EnigmaHeadless`, the default, leaves
 the tests that show windows, and `Enigma`, which CI runs, has every test. The
 suite is offline and needs no accounts, models, or macOS permissions.
 
+## The check
+
+`scripts/check.sh` decides whether the code passes, for CI, for Claude Code's Stop hooks and
+for you:
+
+- `scripts/check.sh` runs the script tests, `shellcheck`, and on a Mac the app's tests through
+  the verification helper below. On Linux it says that the app wasn't checked.
+- `scripts/check.sh --fast` works inside Claude Code's sandbox, where the app can't be
+  started. It runs the script checks, a build, and the test classes that need neither the
+  running app nor system services the sandbox blocks. `not_in_fast` in the script lists the
+  classes it leaves out and why. A pass isn't the whole suite: CI runs that.
+
+The fast check builds in `build/check.noindex` and keeps the downloaded Swift packages in
+`~/Library/Caches/Enigma-Check`. The sandbox can't download them, so run it once in Terminal
+on a new Mac and after a package update.
+
 ## The verification helper
 
 Use `scripts/verify-xcode.sh` for local builds and test runs:
