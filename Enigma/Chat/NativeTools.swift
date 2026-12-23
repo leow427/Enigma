@@ -22,12 +22,9 @@ enum NativeTools {
   static func isCapable(mode: ChatMode, localModel: LocalModel?, cloudProvider: CloudProviderID, cloudModelID: String) -> Bool {
     switch mode {
     case .local, .auto:
-      guard let localModel else { return false }
-      return isCapable(route: Route(mode: .local, providerID: "local", modelID: localModel.id, usesNetwork: false),
-                       localModel: localModel)
+      return localModel?.catalogDescriptor?.supportsNativeTools ?? false
     case .cloud:
-      return isCapable(route: Route(mode: .cloud, providerID: cloudProvider.rawValue, modelID: cloudModelID, usesNetwork: true),
-                       localModel: localModel)
+      return isCapable(route: .cloud(cloudProvider, modelID: cloudModelID), localModel: localModel)
     }
   }
 }

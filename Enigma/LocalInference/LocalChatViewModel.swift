@@ -349,24 +349,18 @@ final class LocalChatViewModel: ObservableObject {
 
   func startTemporaryChat(context: ConversationContext?, isSelectionChat: Bool = true) {
     stopStreaming()
-    clearQueue()
+    forgetChatState()
     leaveEmptyChat(for: nil)
     discardTemporaryChat()
     files.restoreSelection(nil)
     contextNotice = nil
-    autoRouteDecision = nil
-    screenRouteDecision = nil
-    failureToRestore = nil
     let session = ChatSession(title: "Temporary chat")
     temporarySessionID = session.id
     selectionSessionID = isSelectionChat ? session.id : nil
     sessions.append(session)
     selectedSessionID = session.id
-    messagesFollowUpSessionID = nil
-    appleMessages.issue = nil
     files.conversationID = session.id
     attachedContexts = context.map { [$0] } ?? []
-    if case .failed = state { state = .idle }
   }
 
   /// Leaving the selection's chat: the selection and its drafts go, and so
@@ -1028,8 +1022,7 @@ final class LocalChatViewModel: ObservableObject {
         appleMessages.report("Choose a cloud model in Settings to use Messages in the cloud.")
         return
       }
-      provider = (cloudProvider == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
-        : cloudProviders.provider(for: cloudProvider)) as? any ToolCallingChatProvider
+      provider = toolProvider(for: cloudProvider)
       guard provider != nil else {
         appleMessages.report("\(cloudProvider.displayName) can't use Messages tools. Choose another provider or a local model.")
         return
@@ -1121,6 +1114,12 @@ final class LocalChatViewModel: ObservableObject {
 
   // MARK: Native tool calling (F32)
 
+  /// The provider that runs `id`'s tool turns, or nil when it can't call tools.
+  private func toolProvider(for id: CloudProviderID) -> (any ToolCallingChatProvider)? {
+    (id == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
+      : cloudProviders.provider(for: id)) as? any ToolCallingChatProvider
+  }
+
   /// The commands and attachments a flagged turn's tools follow, with this Mac's settings.
   func nativeToolPlan(for typed: ComposerCommands) -> NativeToolPlan {
     NativeToolPlan.make(.init(typed: typed, hasSelection: attachedContexts.contains { $0.kind == .selectedText },
@@ -1146,17 +1145,14 @@ final class LocalChatViewModel: ObservableObject {
     guard mode != .cloud, !hasScreenshot, !isBusy, !files.isWorking, files.selection == nil,
           !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !Self.endsInPartialCommand(draft),
           let model = installedModel, model.id != unwarmableModelID else { return false }
-    let route = Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false)
     let typed = ComposerCommands(draft)
-    let usesTools = NativeTools.isCapable(route: route, localModel: model)
-    guard !typed.screen, !typed.compact,
-          let destination = ToolDestination(route: route) else { return false }
+    guard !typed.screen, !typed.compact else { return false }
     let commands = Set(SlashCommand.tokens(in: draft).map(\.command))
     if let lastWarmUp, lastWarmUp.modelID == model.id, lastWarmUp.commands == commands,
        lastWarmUp.at.duration(to: .now) < Self.warmUpInterval {
       return false
     }
-    guard usesTools else {
+    guard model.catalogDescriptor?.supportsNativeTools == true else {
       // A plain turn, with a stand-in for the draft, which is never read.
       var message = ThinkCommand.message(draft)
       message.content = "."
@@ -1165,7 +1161,7 @@ final class LocalChatViewModel: ObservableObject {
       return true
     }
     // Built as the turn builds it; its tools never run.
-    let toolbox = nativeToolbox(plan: nativeToolPlan(for: typed), destination: destination, sessionID: UUID(),
+    let toolbox = nativeToolbox(plan: nativeToolPlan(for: typed), destination: .thisMac, sessionID: UUID(),
                                 responseID: UUID(), requestID: UUID(), evidenceTokens: ToolStepBudget.localEvidenceTokens)
     // A stand-in prompt, removed again after trimming: the preparer needs one, and the draft is
     // never read. Whatever the preparer puts before it, such as /think's guidance, stays.
@@ -1242,8 +1238,7 @@ final class LocalChatViewModel: ObservableObject {
         fail(CloudProviderError.invalidResponse)
         return
       }
-      provider = (providerID == .chatGPT ? NewestModelProvider.wrapping(fileCodex, for: .chatGPT)
-        : cloudProviders.provider(for: providerID)) as? any ToolCallingChatProvider
+      provider = toolProvider(for: providerID)
       guard provider != nil else {
         fail(ReplyFailure(message: "\(providerID.displayName) can't use tools. Choose another provider or a local model.",
                           isProblem: false))
@@ -1592,15 +1587,30 @@ final class LocalChatViewModel: ObservableObject {
     persistSessions(changed: sessionID)
   }
 
+  /// Changes a message in a single update of `sessions`, and returns its chat's ID, or nil if the message is
+  /// gone. Every call updates the window, so callers first check that there is something to change.
+  /// `change` mustn't touch `sessions`.
+  @discardableResult
+  private func updateMessage(_ id: UUID, in sessionID: UUID? = nil, _ change: (inout ChatMessage) -> Void) -> UUID? {
+    for index in sessions.indices where sessionID == nil || sessions[index].id == sessionID {
+      guard let place = sessions[index].messages.firstIndex(where: { $0.id == id }) else { continue }
+      change(&sessions[index].messages[place])
+      return sessions[index].id
+    }
+    return nil
+  }
+
   /// Merges a search's sources onto the reply and saves them; a provider's are capped at `limit` (F30).
   private func addNativeSources(_ sources: [WebSearchSource], messageID: UUID, sessionID: UUID, requestID: UUID,
                                 limit: Int? = nil) {
-    guard activeRequest?.id == requestID, let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
-          let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
-    var all = sessions[sessionIndex].messages[messageIndex].searchSources ?? []
-    for source in sources where !all.contains(where: { $0.url == source.url }) { all.append(source) }
-    if let limit { all = Array(all.prefix(limit)) }
-    sessions[sessionIndex].messages[messageIndex].searchSources = all
+    guard activeRequest?.id == requestID else { return }
+    var all: [WebSearchSource] = []
+    guard updateMessage(messageID, in: sessionID, {
+      all = $0.searchSources ?? []
+      for source in sources where !all.contains(where: { $0.url == source.url }) { all.append(source) }
+      if let limit { all = Array(all.prefix(limit)) }
+      $0.searchSources = all
+    }) != nil else { return }
     receiveActivity(.sourcesSelected(all), requestID: requestID)
     persistSessions(immediately: false, changed: sessionID)
   }
@@ -1713,12 +1723,7 @@ final class LocalChatViewModel: ObservableObject {
       }
       return all
     }
-    for sessionIndex in sessions.indices {
-      if let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) {
-        sessions[sessionIndex].messages[index].weatherCards = merged(sessions[sessionIndex].messages[index].weatherCards)
-        return
-      }
-    }
+    if updateMessage(messageID, { $0.weatherCards = merged($0.weatherCards) }) != nil { return }
     pendingWeatherCards[messageID] = merged(pendingWeatherCards[messageID])
   }
 
@@ -1727,19 +1732,17 @@ final class LocalChatViewModel: ObservableObject {
   private func noteReceipt(_ receipt: MessagesReceipt?, id: UUID, messageID: UUID) {
     // A reply that has sent something can't give its place back to the one it replaces.
     if receipt?.outcome == .sending { commitResend() }
-    for sessionIndex in sessions.indices {
-      guard let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
-      var all = sessions[sessionIndex].messages[index].messageReceipts ?? []
+    let sessionID = updateMessage(messageID) {
+      var all = $0.messageReceipts ?? []
       if let place = all.firstIndex(where: { $0.id == id }) {
         if let receipt { all[place] = receipt } else { all.remove(at: place) }
       } else if let receipt, receipt.outcome != .duplicate || !all.contains(where: { $0.outcome == .duplicate }) {
         // A model that keeps repeating itself is told of once.
         all.append(receipt)
       }
-      sessions[sessionIndex].messages[index].messageReceipts = all.isEmpty ? nil : all
-      if let receipt, sessions[sessionIndex].id == selectedSessionID { SpokenStatus.announce(MessagesReceiptCard.spoken(receipt)) }
-      return
+      $0.messageReceipts = all.isEmpty ? nil : all
     }
+    if let receipt, let sessionID, sessionID == selectedSessionID { SpokenStatus.announce(MessagesReceiptCard.spoken(receipt)) }
   }
 
   func isTemporary(_ sessionID: UUID) -> Bool { temporarySessionID == sessionID }
@@ -1755,16 +1758,11 @@ final class LocalChatViewModel: ObservableObject {
   /// Gives a reply that only saved a file its text (F39). Without any, later requests would leave
   /// the exchange out, and a reopened chat would show nothing.
   private func nameSavedFiles() {
-    guard let messageID = activityMessageID else { return }
-    for index in sessions.indices {
-      guard let place = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { continue }
-      let message = sessions[index].messages[place]
-      let files = (message.saveCards ?? []).compactMap(\.file)
-      guard !files.isEmpty, message.content.allSatisfy(\.isWhitespace) else { return }
-      sessions[index].messages[place].content = files.map { "Saved \($0.name) in \($0.folderName)." }.joined(separator: " ")
-      persistSessions(changed: sessions[index].id)
-      return
-    }
+    guard let message = sessions.lazy.flatMap(\.messages).first(where: { $0.id == activityMessageID }) else { return }
+    let files = (message.saveCards ?? []).compactMap(\.file)
+    guard !files.isEmpty, message.content.allSatisfy(\.isWhitespace) else { return }
+    let text = files.map { "Saved \($0.name) in \($0.folderName)." }.joined(separator: " ")
+    if let sessionID = updateMessage(message.id, { $0.content = text }) { persistSessions(changed: sessionID) }
   }
 
   /// Puts a saved-file card on its reply, or in the place of an earlier card (F39). Not only while the
@@ -1772,15 +1770,16 @@ final class LocalChatViewModel: ObservableObject {
   func showSaveCard(_ card: SaveCard, on messageID: UUID, replacing earlier: UUID? = nil) {
     // A reply that has saved something can't give its place back to the one it replaces.
     if card.file != nil, activityMessageID == messageID { commitResend() }
-    for sessionIndex in sessions.indices {
-      guard let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
-      var all = sessions[sessionIndex].messages[index].saveCards ?? []
+    let sessionID = updateMessage(messageID) {
+      var all = $0.saveCards ?? []
       if let place = all.firstIndex(where: { $0.id == earlier }) { all[place] = card } else { all.append(card) }
-      sessions[sessionIndex].messages[index].saveCards = all
-      if sessions[sessionIndex].id == selectedSessionID { SpokenStatus.announce(([card.title] + card.details).joined(separator: ". ")) }
-      return
+      $0.saveCards = all
     }
-    if activeRequest != nil { pendingSaveCards[messageID, default: []].append(card) }
+    if let sessionID {
+      if sessionID == selectedSessionID { SpokenStatus.announce(([card.title] + card.details).joined(separator: ". ")) }
+    } else if activeRequest != nil {
+      pendingSaveCards[messageID, default: []].append(card)
+    }
   }
 
   /// Merges places in arrival order without duplicates. They stay in memory until the reply ends;
@@ -1797,19 +1796,16 @@ final class LocalChatViewModel: ObservableObject {
   private func attachReplyPlaces() {
     defer { replyPlaces = [:] }
     for (messageID, places) in replyPlaces {
-      for sessionIndex in sessions.indices {
-        guard let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }),
-              !sessions[sessionIndex].messages[index].content.allSatisfy(\.isWhitespace) else { continue }
-        sessions[sessionIndex].messages[index].mapPlaces = places
-      }
+      guard let reply = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageID }),
+            !reply.content.allSatisfy(\.isWhitespace) else { continue }
+      updateMessage(messageID) { $0.mapPlaces = places }
     }
   }
 
   /// Whether the reply's searches ran on the provider's own search (F30).
   private func recordReplySearch(provider: Bool, messageID: UUID, sessionID: UUID, requestID: UUID) {
-    guard activeRequest?.id == requestID, let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
-          let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
-    sessions[sessionIndex].messages[messageIndex].origin?.providerSearch = provider
+    guard activeRequest?.id == requestID else { return }
+    updateMessage(messageID, in: sessionID) { $0.origin?.providerSearch = provider }
   }
 
   /// Clears a reply whose request runs again (F30): its text, sources, proposals and activity
@@ -1817,13 +1813,12 @@ final class LocalChatViewModel: ObservableObject {
   private func restartNativeReply(messageID: UUID, sessionID: UUID, requestID: UUID) {
     guard activeRequest?.id == requestID else { return }
     discardHeldText()
-    if let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }),
-       let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) {
-      sessions[sessionIndex].messages[messageIndex].content = ""
-      sessions[sessionIndex].messages[messageIndex].searchSources = nil
-      sessions[sessionIndex].messages[messageIndex].weatherCards = nil
-      persistSessions(immediately: false, changed: sessionID)
-    }
+    let isInChat = updateMessage(messageID, in: sessionID) {
+      $0.content = ""
+      $0.searchSources = nil
+      $0.weatherCards = nil
+    } != nil
+    if isInChat { persistSessions(immediately: false, changed: sessionID) }
     // The activity that says so starts again below.
     mayHaveLeft = true
     replyPlaces[messageID] = nil
@@ -1860,9 +1855,9 @@ final class LocalChatViewModel: ObservableObject {
   /// pastes on its own.
   private func applyNativeProposals(requestID: UUID, failed: Bool) {
     guard let proposals = nativeProposals, proposals.requestID == requestID,
-          let sessionIndex = sessions.firstIndex(where: { $0.id == proposals.sessionID }),
-          let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == proposals.messageID }) else { return }
-    var content = sessions[sessionIndex].messages[messageIndex].content.trimmingCharacters(in: .whitespacesAndNewlines)
+          let reply = sessions.first(where: { $0.id == proposals.sessionID })?.messages
+            .first(where: { $0.id == proposals.messageID }) else { return }
+    var content = reply.content.trimmingCharacters(in: .whitespacesAndNewlines)
     if let edit = proposals.edit, attachedContexts.contains(where: { $0.id == proposals.contextID }) {
       let acknowledgement = content.isEmpty || content.contains("```") || content.contains("<enigma-") ? "Revision ready." : content
       content = SelectionRevisionResponse(acknowledgement: acknowledgement, text: edit).formatted
@@ -1874,8 +1869,8 @@ final class LocalChatViewModel: ObservableObject {
         replacementTask = Task { [weak self] in await self?.applySelectionRevision(messageID: proposals.messageID) }
       }
     }
-    guard content != sessions[sessionIndex].messages[messageIndex].content else { return }
-    sessions[sessionIndex].messages[messageIndex].content = content
+    guard content != reply.content else { return }
+    updateMessage(reply.id, in: proposals.sessionID) { $0.content = content }
     // A regenerated reply that only proposed has started, like one that wrote (F3).
     if !content.isEmpty, pendingResend?.saved.id == proposals.sessionID { commitResend() }
     persistSessions(immediately: false, changed: proposals.sessionID)
@@ -1907,11 +1902,9 @@ final class LocalChatViewModel: ObservableObject {
   /// `LocalToolAgent.prepare` drops those first to leave room for tool results; a message on its
   /// own may use it all.
   func localToolInputTokens(for prompt: String) -> Int? {
-    guard nativeToolsEnabled, let model = installedModel else { return nil }
-    let route = Route(mode: .local, providerID: "local", modelID: model.id, usesNetwork: false)
-    guard NativeTools.isCapable(route: route, localModel: model), let destination = ToolDestination(route: route) else { return nil }
+    guard nativeToolsEnabled, let model = installedModel, model.catalogDescriptor?.supportsNativeTools == true else { return nil }
     // Built as the turn builds it; its tools never run.
-    let toolbox = nativeToolbox(plan: nativeToolPlan(for: ComposerCommands(prompt)), destination: destination, sessionID: UUID(),
+    let toolbox = nativeToolbox(plan: nativeToolPlan(for: ComposerCommands(prompt)), destination: .thisMac, sessionID: UUID(),
                                 responseID: UUID(), requestID: UUID(), evidenceTokens: ToolStepBudget.localEvidenceTokens)
     let message = ThinkCommand.message(prompt)
     let room = LocalToolAgent.budget([message], model: model, toolbox: toolbox).availableInputTokens
@@ -2271,13 +2264,7 @@ final class LocalChatViewModel: ObservableObject {
     let searchEnabled = shouldSearch(trimmedPrompt, explicitlyEnabled: searchEnabled)
     screenRouteDecision = nil
     guard !ThinkCommand.message(trimmedPrompt).content.isEmpty, !trimmedModelID.isEmpty, !isBusy else { return }
-    let route = Route(
-      mode: .cloud,
-      providerID: providerID.rawValue,
-      modelID: trimmedModelID,
-      usesNetwork: true,
-      isAuto: isAuto
-    )
+    let route = Route.cloud(providerID, modelID: trimmedModelID, isAuto: isAuto)
     // F32: a cloud model without native tools can't show the card, so it doesn't take a chat whose
     // message text wasn't allowed for its company.
     if !messageTextMayGo(to: route) {
@@ -2417,9 +2404,7 @@ final class LocalChatViewModel: ObservableObject {
     state = .idle
     contextNotice = nil
     // Auto starts local: with a flagged local model, its own tools decide about search.
-    let localFlagged = nativeToolsEnabled && installedModel.map {
-      NativeTools.isCapable(route: Route(mode: .local, providerID: "local", modelID: $0.id, usesNetwork: false), localModel: $0)
-    } == true
+    let localFlagged = nativeToolsEnabled && installedModel?.catalogDescriptor?.supportsNativeTools == true
     let searchEnabled = localFlagged ? searchEnabled
       : shouldSearch(prompt, explicitlyEnabled: searchEnabled)
     var decision = (searchEnabled || cloud != nil)
@@ -2569,20 +2554,26 @@ final class LocalChatViewModel: ObservableObject {
     // Stopping first: a question still being prepared never reached its
     // chat, so a chat it was the first of is left empty and goes.
     stopStreaming()
-    clearQueue()
+    forgetChatState()
     leaveEmptyChat(for: nil)
     discardTemporaryChat()
     SelectionContextService.shared.discardTarget()
     files.restoreSelection(nil)
     contextNotice = nil
-    appleMessages.issue = nil
+    selectedSessionID = nil
+    files.conversationID = nil
+  }
+
+  /// What the open chat shows beside its messages, such as its error and how it was routed: it goes when
+  /// another chat opens. Stop a running reply first, which can put a message back in the queue.
+  private func forgetChatState() {
+    clearQueue()
     autoRouteDecision = nil
     screenRouteDecision = nil
     messagesFollowUpSessionID = nil
+    appleMessages.issue = nil
     if case .failed = state { state = .idle }
     failureToRestore = nil
-    selectedSessionID = nil
-    files.conversationID = nil
   }
 
   /// Leaving the open chat for `next`, or for a new chat: a chat that never
@@ -2600,19 +2591,11 @@ final class LocalChatViewModel: ObservableObject {
     openChat(id)
   }
 
-  /// Opens a saved chat. What the last one showed, such as its error and how it was routed, stays with it.
+  /// Opens a saved chat.
   private func openChat(_ id: UUID) {
     leaveEmptyChat(for: id)
     if id != selectionSessionID { discardTemporaryChat(); SelectionContextService.shared.discardTarget() }
-    if id != selectedSessionID {
-      messagesFollowUpSessionID = nil
-      appleMessages.issue = nil
-      clearQueue()
-      autoRouteDecision = nil
-      screenRouteDecision = nil
-      if case .failed = state { state = .idle }
-      failureToRestore = nil
-    }
+    if id != selectedSessionID { forgetChatState() }
     selectedSessionID = id
     files.restoreSelection(selectedSession?.workspace)
     files.conversationID = selectedSessionID
@@ -2861,18 +2844,7 @@ final class LocalChatViewModel: ObservableObject {
         contexts.append(ConversationContext(sourceName: "Proposed revision", text: draft))
       }
       let message = ChatMessage(role: .user, content: ScreenSearchContext.queryPrompt(question: question, material: .attachedText(contexts)))
-      let prepared: PreparedConversation
-      let stream: AsyncThrowingStream<String, Error>
-      if active.route.mode == .local {
-        guard let model = await engine.installedModel() else { throw LocalInferenceError.noModelInstalled }
-        prepared = try await visionEngine.prepare(messages: [message], image: nil, model: model)
-        stream = visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
-      } else {
-        guard let providerID = CloudProviderID(rawValue: active.route.providerID) else { throw CloudProviderError.invalidResponse }
-        prepared = try CloudContext.prepare(ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: [message], route: active.route))
-        stream = cloudProviders.provider(for: providerID).textStream(ChatRequest(
-          sessionID: selectedSessionID ?? UUID(), messages: prepared.messages, route: active.route))
-      }
+      let stream = try await answerOnce([message], on: active.route)
       do {
         contextualQuery = try ScreenSearchContext.query(from:
           await ScreenSearchContext.collect(stream, maximumBytes: 1_024), source: .attachedText)
@@ -2968,12 +2940,7 @@ final class LocalChatViewModel: ObservableObject {
   private func recordBraveSearch(requestID: UUID) {
     guard activeRequest?.id == requestID else { return }
     braveSearchRequest = requestID
-    for sessionIndex in sessions.indices {
-      for messageIndex in sessions[sessionIndex].messages.indices
-      where sessions[sessionIndex].messages[messageIndex].id == activityMessageID {
-        sessions[sessionIndex].messages[messageIndex].origin?.braveSearch = true
-      }
-    }
+    if let activityMessageID { updateMessage(activityMessageID) { $0.origin?.braveSearch = true } }
   }
 
   private func receiveActivity(_ event: AssistantActivityEvent, requestID: UUID) {
@@ -2984,15 +2951,15 @@ final class LocalChatViewModel: ObservableObject {
     // Text that came before this step shows before it.
     showHeldText()
     activity = updated
-    guard activeRequest?.id == requestID, let messageID = activityMessageID,
-          let sessionIndex = sessions.firstIndex(where: { $0.messages.contains(where: { $0.id == messageID }) }),
-          let messageIndex = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { return }
-    sessions[sessionIndex].messages[messageIndex].activity = updated
-    // The free pool answered on another model than the chosen one (F34).
-    if case .answeredBy(let model) = event, let origin = sessions[sessionIndex].messages[messageIndex].origin {
-      sessions[sessionIndex].messages[messageIndex].origin = ReplyOrigin(
-        mode: origin.mode, providerID: origin.providerID, modelName: cloudModelName?(model) ?? model,
-        providerSearch: origin.providerSearch, braveSearch: origin.braveSearch)
+    guard activeRequest?.id == requestID, let messageID = activityMessageID else { return }
+    updateMessage(messageID) {
+      $0.activity = updated
+      // The free pool answered on another model than the chosen one (F34).
+      if case .answeredBy(let model) = event, let origin = $0.origin {
+        $0.origin = ReplyOrigin(
+          mode: origin.mode, providerID: origin.providerID, modelName: cloudModelName?(model) ?? model,
+          providerSearch: origin.providerSearch, braveSearch: origin.braveSearch)
+      }
     }
   }
 
@@ -3115,6 +3082,23 @@ final class LocalChatViewModel: ObservableObject {
     }
   }
 
+  /// Asks `route`'s model one question beside the chat, such as a search query. With `needsSameModel`, a
+  /// model installed since the route was chosen doesn't answer.
+  private func answerOnce(_ messages: [ChatMessage], on route: Route,
+                          needsSameModel: Bool = false) async throws -> AsyncThrowingStream<String, Error> {
+    if route.mode == .local {
+      guard let model = await engine.installedModel(), !needsSameModel || model.id == route.modelID else {
+        throw LocalInferenceError.noModelInstalled
+      }
+      let prepared = try await visionEngine.prepare(messages: messages, image: nil, model: model)
+      return visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
+    }
+    guard let providerID = CloudProviderID(rawValue: route.providerID) else { throw CloudProviderError.invalidResponse }
+    let prepared = try CloudContext.prepare(ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: messages, route: route))
+    return cloudProviders.provider(for: providerID).textStream(ChatRequest(
+      sessionID: selectedSessionID ?? UUID(), messages: prepared.messages, route: route))
+  }
+
   private func recoverSelectionResponse(active: ActiveRequest) async throws -> SelectionRevisionResponse.Recovery? {
     // One bounded model recovery, using the same provider and context. Never retry a paste.
     // Recovery belongs to the current /edit request, so it has the selection and the latest draft.
@@ -3125,19 +3109,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     instruction.contexts = contexts.isEmpty ? nil : contexts
     let history = requestMessages(for: active.route) + [instruction]
-    let stream: AsyncThrowingStream<String, Error>
-    if active.route.mode == .local {
-      guard let model = await engine.installedModel(), model.id == active.route.modelID else {
-        throw LocalInferenceError.noModelInstalled
-      }
-      let prepared = try await visionEngine.prepare(messages: history, image: nil, model: model)
-      stream = visionEngine.stream(messages: prepared.messages, image: nil, model: model, temperature: 0)
-    } else {
-      guard let providerID = CloudProviderID(rawValue: active.route.providerID) else { throw CloudProviderError.invalidResponse }
-      let prepared = try CloudContext.prepare(ChatRequest(sessionID: selectedSessionID ?? UUID(), messages: history, route: active.route))
-      stream = cloudProviders.provider(for: providerID).textStream(ChatRequest(
-        sessionID: selectedSessionID ?? UUID(), messages: prepared.messages, route: active.route))
-    }
+    let stream = try await answerOnce(history, on: active.route, needsSameModel: true)
     return SelectionRevisionResponse.recover(try await ScreenSearchContext.collect(stream, maximumBytes: 300_000))
   }
 
@@ -3237,10 +3209,8 @@ final class LocalChatViewModel: ObservableObject {
         if selectionEditRequest?.id == id, attachedContexts.contains(where: { $0.id == editing.contextID }) {
           switch recovery {
           case .revision(let response):
-            if let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
-               let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == message.id }) {
-              sessions[sessionIndex].messages[index].content = response.formatted
-              persistSessions(changed: sessions[sessionIndex].id)
+            if let selectedSessionID, updateMessage(message.id, in: selectedSessionID, { $0.content = response.formatted }) != nil {
+              persistSessions(changed: selectedSessionID)
             }
           case .answer: break
           case nil: contextNotice = "The model could not prepare a revised-text card. Ask it to try again."
@@ -3810,9 +3780,7 @@ extension LocalChatViewModel {
                   onFinish: @escaping @MainActor () -> Void) {
     guard let sessionID = selectedSessionID, sessions.contains(where: { $0.id == sessionID }) else { onFinish(); return }
     func update(_ change: (inout ChatMessage) -> Void, id: UUID) {
-      guard let s = sessions.firstIndex(where: { $0.id == sessionID }),
-            let m = sessions[s].messages.firstIndex(where: { $0.id == id }) else { return }
-      change(&sessions[s].messages[m])
+      updateMessage(id, in: sessionID, change)
     }
     guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { onFinish(); return }
     sessions[index].messages.append(message)

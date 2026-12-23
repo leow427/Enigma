@@ -653,62 +653,12 @@ final class ChatReturnTests: XCTestCase {
   }
 }
 
-// F32 CP4: which function a send calls on flagged and unflagged routes.
+// F32 CP4: the composer on flagged and unflagged routes.
 extension ComposerSubmissionTests {
   private static let flagged = LocalModel(id: "gemma", displayName: "Gemma", fileURL: URL(fileURLWithPath: "/tmp/gemma.gguf"),
     catalogDescriptor: WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B })
   private static let unflagged = LocalModel(id: "qwen", displayName: "Qwen", fileURL: URL(fileURLWithPath: "/tmp/qwen.gguf"),
     catalogDescriptor: WiderCatalogue.models.first { $0.inferenceProfile == .qwen35_2B })
-
-  private func nativeRoute(_ submission: ComposerSubmission, mode: ChatMode, enabled: Bool = true,
-                           local: LocalModel? = flagged, provider: CloudProviderID = .anthropic,
-                           model: String = "claude-sonnet-4-6") -> Route? {
-    ComposerSubmission.nativeRoute(for: submission, mode: mode, nativeToolsEnabled: enabled, localModel: local,
-                                   cloudProvider: provider, cloudModelID: model)
-  }
-
-  func testFlaggedRoutesGoToSubmitNative() {
-    let chat = ComposerSubmission.chat(prompt: "hi", searchEnabled: false)
-    let messages = ComposerSubmission.messages(prompt: "who texted?")
-    // Local with a flagged model.
-    XCTAssertEqual(nativeRoute(chat, mode: .local), Route(mode: .local, providerID: "local", modelID: "gemma", usesNetwork: false))
-    XCTAssertEqual(nativeRoute(messages, mode: .local)?.mode, .local)
-    XCTAssertNil(nativeRoute(chat, mode: .local, local: Self.unflagged), "An unflagged model keeps today's submit")
-    XCTAssertNil(nativeRoute(chat, mode: .local, local: nil))
-    // Cloud.
-    XCTAssertEqual(nativeRoute(chat, mode: .cloud), Route(mode: .cloud, providerID: "anthropic",
-                                                         modelID: "claude-sonnet-4-6", usesNetwork: true))
-    XCTAssertEqual(nativeRoute(messages, mode: .cloud)?.mode, .cloud)
-    XCTAssertNil(nativeRoute(chat, mode: .cloud, model: " "))
-    XCTAssertNil(nativeRoute(chat, mode: .cloud, provider: .openAI, model: "an-unreviewed-model"))
-    // Auto: chat goes to submitAuto, which picks either route; /messages stays on the local model.
-    XCTAssertNil(nativeRoute(chat, mode: .auto))
-    XCTAssertEqual(nativeRoute(messages, mode: .auto)?.mode, .local)
-    XCTAssertNil(nativeRoute(messages, mode: .auto, local: Self.unflagged), "Today's local /messages")
-    // Files and screen captures keep today's paths.
-    for other in [ComposerSubmission.files(prompt: "hi"), .captureScreen, .screenAttachment, .none, .fileConflict, .messagesConflict] {
-      for mode in [ChatMode.local, .cloud, .auto] { XCTAssertNil(nativeRoute(other, mode: mode), "\(other) \(mode)") }
-    }
-  }
-
-  func testSwitchOffKeepsTodaysRouting() {
-    for submission in [ComposerSubmission.chat(prompt: "hi", searchEnabled: true), .messages(prompt: "hi")] {
-      for mode in [ChatMode.local, .cloud, .auto] {
-        XCTAssertNil(nativeRoute(submission, mode: mode, enabled: false), "\(submission) \(mode)")
-      }
-    }
-    XCTAssertTrue(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: nil, hasDisclosed: false))
-  }
-
-  func testCloudMessagesNoticeSkippedOnFlaggedRoutes() {
-    let route = nativeRoute(.messages(prompt: "who texted?"), mode: .cloud)
-    XCTAssertNotNil(route)
-    XCTAssertFalse(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: route, hasDisclosed: false),
-                   "The per-chat permission card replaces the one-time notice")
-    XCTAssertTrue(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: nil, hasDisclosed: false))
-    XCTAssertFalse(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: nil, hasDisclosed: true))
-    XCTAssertFalse(ComposerSubmission.asksMessagesCloudNotice(mode: .local, nativeRoute: nil, hasDisclosed: false))
-  }
 
   func testChipsFollowTheRoutesFlag() {
     func chips(_ mode: ChatMode, local: LocalModel?, provider: CloudProviderID = .anthropic, model: String = "claude-sonnet-4-6") -> Bool {
@@ -744,7 +694,7 @@ final class SendPlannerTests: XCTestCase {
                 isCloudConfigured: { true }, autoCloud: { autoCloud }, freeModelsOutNotice: { out })
   }
 
-  private func chat(_ planner: SendPlanner) -> SendPlanner.Chat { planner.chat(prompt: "hi", searchEnabled: false).send }
+  private func chat(_ planner: SendPlanner) -> SendPlanner.Chat { planner.chat().send }
 
   func testChatGoesWhereTheModeSays() {
     guard case .native(let route) = chat(planner(.local, local: Self.flagged)) else { return XCTFail("local tools") }
@@ -756,6 +706,51 @@ final class SendPlannerTests: XCTestCase {
     XCTAssertEqual(chat(planner(.cloud, provider: .openAI, model: "an-unreviewed-model")),
                    .cloud(.openAI, modelID: "an-unreviewed-model"))
     XCTAssertEqual(chat(planner(.auto, local: Self.flagged)), .auto(Self.cloud))
+  }
+
+  /// Which sends go through `submitNative` (F32 CP4).
+  func testFlaggedRoutesGoToSubmitNative() {
+    // Local with a flagged model.
+    XCTAssertEqual(chat(planner(.local, local: Self.flagged)),
+                   .native(Route(mode: .local, providerID: "local", modelID: "gemma", usesNetwork: false)))
+    XCTAssertEqual(planner(.local, local: Self.flagged).messagesRoute(),
+                   Route(mode: .local, providerID: "local", modelID: "gemma", usesNetwork: false))
+    XCTAssertEqual(chat(planner(.local, local: Self.unflagged)), .local, "An unflagged model keeps today's submit")
+    XCTAssertEqual(chat(planner(.local)), .local)
+    XCTAssertNil(planner(.local).messagesRoute())
+    // Cloud. The model ID can hold spaces, as typed.
+    let claude = Route(mode: .cloud, providerID: "anthropic", modelID: "claude-sonnet-4-6", usesNetwork: true)
+    XCTAssertEqual(chat(planner(.cloud, model: " claude-sonnet-4-6 ")), .native(claude))
+    XCTAssertEqual(planner(.cloud, model: " claude-sonnet-4-6 ").messagesRoute(), claude)
+    XCTAssertEqual(chat(planner(.cloud, model: " ")), .cloud(.anthropic, modelID: " "))
+    XCTAssertNil(planner(.cloud, local: Self.flagged, model: " ").messagesRoute())
+    XCTAssertEqual(chat(planner(.cloud, provider: .openAI, model: "an-unreviewed-model")),
+                   .cloud(.openAI, modelID: "an-unreviewed-model"))
+    // Auto: chat goes to submitAuto, which picks either route; /messages stays on the local model.
+    XCTAssertEqual(chat(planner(.auto, local: Self.flagged)), .auto(Self.cloud))
+    XCTAssertEqual(planner(.auto, local: Self.flagged).messagesRoute()?.mode, .local)
+    XCTAssertNil(planner(.auto, local: Self.unflagged).messagesRoute(), "Today's local /messages")
+    XCTAssertNil(planner(.auto).messagesRoute(), "Never Auto's cloud")
+  }
+
+  func testSwitchOffKeepsTodaysRouting() {
+    XCTAssertEqual(chat(planner(.local, local: Self.flagged, native: false)), .local)
+    XCTAssertEqual(chat(planner(.cloud, local: Self.flagged, native: false)), .cloud(.anthropic, modelID: "claude-sonnet-4-6"))
+    XCTAssertEqual(chat(planner(.auto, local: Self.flagged, native: false)), .auto(Self.cloud))
+    for mode in [ChatMode.local, .cloud, .auto] {
+      XCTAssertNil(planner(mode, local: Self.flagged, native: false).messagesRoute(), "\(mode)")
+    }
+    XCTAssertTrue(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: nil, hasDisclosed: false))
+  }
+
+  func testCloudMessagesNoticeSkippedOnFlaggedRoutes() {
+    let route = planner(.cloud, local: Self.flagged).messagesRoute()
+    XCTAssertNotNil(route)
+    XCTAssertFalse(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: route, hasDisclosed: false),
+                   "The per-chat permission card replaces the one-time notice")
+    XCTAssertTrue(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: nil, hasDisclosed: false))
+    XCTAssertFalse(ComposerSubmission.asksMessagesCloudNotice(mode: .cloud, nativeRoute: nil, hasDisclosed: true))
+    XCTAssertFalse(ComposerSubmission.asksMessagesCloudNotice(mode: .local, nativeRoute: nil, hasDisclosed: false))
   }
 
   func testAutoLeavesTheCloudAloneOfflineOnlyWhenThisMacCanAnswer() {
@@ -777,10 +772,10 @@ final class SendPlannerTests: XCTestCase {
   }
 
   func testMessagesStartOnThisMacInAuto() {
-    XCTAssertEqual(planner(.auto, local: Self.flagged).messagesRoute(prompt: "who texted?")?.mode, .local)
-    XCTAssertEqual(planner(.local, local: Self.flagged).messagesRoute(prompt: "who texted?")?.mode, .local)
-    XCTAssertEqual(planner(.cloud, local: Self.flagged).messagesRoute(prompt: "who texted?")?.mode, .cloud)
-    XCTAssertNil(planner(.cloud, local: Self.flagged, native: false).messagesRoute(prompt: "who texted?"))
+    XCTAssertEqual(planner(.auto, local: Self.flagged).messagesRoute()?.mode, .local)
+    XCTAssertEqual(planner(.local, local: Self.flagged).messagesRoute()?.mode, .local)
+    XCTAssertEqual(planner(.cloud, local: Self.flagged).messagesRoute()?.mode, .cloud)
+    XCTAssertNil(planner(.cloud, local: Self.flagged, native: false).messagesRoute())
   }
 
   func testCompactUsesTheSelectedModel() {
@@ -797,13 +792,11 @@ final class SendPlannerTests: XCTestCase {
 
   /// Chat already did this; a screenshot and /compact were sent to a provider that would refuse them.
   func testEverySendUsesThisMacWhileFreeModelsAreOut() {
-    let plan = planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out)
-      .chat(prompt: "hi", searchEnabled: false)
+    let plan = planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out).chat()
     XCTAssertEqual(plan.send, .local)
     XCTAssertEqual(plan.notice, Self.out)
     // A model that chooses its own tools, as real free models do: the notice says this Mac, so the route must too.
-    let tools = planner(.cloud, local: Self.flagged, provider: .free, model: "gemini-3.6-flash", out: Self.out)
-      .chat(prompt: "hi", searchEnabled: false)
+    let tools = planner(.cloud, local: Self.flagged, provider: .free, model: "gemini-3.6-flash", out: Self.out).chat()
     XCTAssertEqual(tools.send, .native(Route(mode: .local, providerID: "local", modelID: "gemma", usesNetwork: false)))
     XCTAssertEqual(tools.notice, Self.out)
     XCTAssertEqual(planner(.cloud, local: Self.seeing, provider: .free, model: "free", out: Self.out).compactRoute()?.mode, .local)
@@ -813,12 +806,12 @@ final class SendPlannerTests: XCTestCase {
                    .send(.text(Self.unflagged.screenModel), mode: .local, notice: Self.out))
 
     let noModel = planner(.cloud, provider: .free, model: "free", out: Self.out)
-    XCTAssertNil(noModel.chat(prompt: "hi", searchEnabled: false).notice, "Nothing here can answer")
+    XCTAssertNil(noModel.chat().notice, "Nothing here can answer")
     XCTAssertEqual(noModel.compactRoute()?.mode, .cloud)
     guard case .send(_, .cloud, nil) = planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out).screen(picture()) else {
       return XCTFail("A text-only model can't stand in for one that sees")
     }
-    XCTAssertEqual(planner(.local, local: Self.unflagged, out: Self.out).chat(prompt: "hi", searchEnabled: false).notice, nil)
+    XCTAssertEqual(planner(.local, local: Self.unflagged, out: Self.out).chat().notice, nil)
   }
 
   func testAScreenshotFollowsItsModeAndConsent() {

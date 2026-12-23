@@ -21,6 +21,14 @@ struct Route: Codable, Sendable, Equatable {
 
   private enum CodingKeys: String, CodingKey { case mode, providerID, modelID, usesNetwork }
 
+  static func local(_ modelID: String) -> Route {
+    Route(mode: .local, providerID: "local", modelID: modelID, usesNetwork: false)
+  }
+
+  static func cloud(_ provider: CloudProviderID, modelID: String, isAuto: Bool = false) -> Route {
+    Route(mode: .cloud, providerID: provider.rawValue, modelID: modelID, usesNetwork: true, isAuto: isAuto)
+  }
+
   func using(_ modelID: String) -> Route {
     Route(mode: mode, providerID: providerID, modelID: modelID, usesNetwork: usesNetwork, isAuto: isAuto)
   }

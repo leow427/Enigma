@@ -1354,6 +1354,32 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertNil(viewModel.returnedEdit)
   }
 
+  /// A reply that only saved a file is given words, so later requests and a reopened chat have some (F39).
+  func testAReplyThatOnlySavedAFileSaysSo() async throws {
+    let cases: [(cards: Int, token: String?, content: String)] = [
+      (0, nil, ""), (2, nil, "Saved 0.txt in Enigma. Saved 1.txt in Enigma."), (1, "Here it is.", "Here it is."),
+    ]
+    for (count, token, content) in cases {
+      let stream = ControlledStream<ChatEvent>()
+      let store = makeStore()
+      let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])), sessionStore: store)
+      viewModel.submitCloud("Save it", provider: .chatGPT, modelID: "model")
+      await fulfillment(of: [stream.started], timeout: 2)
+      let reply = try XCTUnwrap(viewModel.messages.last?.id)
+      for index in 0..<count {
+        viewModel.showSaveCard(SaveCard(SavedFile(name: "\(index).txt", folderName: "Enigma", url: URL(fileURLWithPath: "/tmp/\(index).txt"),
+                                                  changeSetID: UUID())), on: reply)
+      }
+      if let token { await receive(.token(token), from: stream, in: viewModel, expecting: token) }
+      stream.continuation.finish()
+      await waitUntil("the reply ends") { !viewModel.isBusy }
+      XCTAssertEqual(viewModel.messages.last?.content, content)
+      viewModel.sessionWriter.flushSynchronously()
+      XCTAssertEqual(store.load().first?.messages.last?.content, content)
+    }
+  }
+
   private func receive<Element>(_ token: Element, from stream: ControlledStream<Element>,
                                 in viewModel: LocalChatViewModel, expecting content: String) async {
     let received = expectation(description: "Presented token: \(content)")
