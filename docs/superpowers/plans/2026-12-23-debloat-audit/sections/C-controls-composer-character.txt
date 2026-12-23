@@ -1,0 +1,16 @@
+  2276 Enigma/App/EnigmaControls.swift
+   311 Enigma/App/EnigmaTheme.swift
+   690 Enigma/App/SlashCommandComposer.swift
+    95 Enigma/App/SlashCommand.swift
+   239 Enigma/App/EnigmaComposer.swift
+    79 Enigma/App/ComposerIntentChips.swift
+   415 Enigma/App/EnigmaModelPicker.swift
+   435 Enigma/App/EnigmaAskCard.swift
+   152 Enigma/App/EnigmaFailureCard.swift
+    70 Enigma/App/ContextRing.swift
+  1169 Enigma/App/EnigmaCharacterModel.swift
+   775 Enigma/App/EnigmaCharacterStage.swift
+   462 Enigma/App/EnigmaCharacterCostume.swift
+   195 Enigma/App/EnigmaCharacterDrawing.swift
+   134 Enigma/App/EnigmaAppIcon.swift
+    43 Enigma/App/EnigmaAppearancePreference.swift

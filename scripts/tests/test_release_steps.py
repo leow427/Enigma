@@ -185,6 +185,20 @@ class ReleaseStepsTests(unittest.TestCase):
             status, output = self.sh('require_ci_success 7 "$1"', SHA)
             self.assertEqual(status, expected, f"{view}: {output}")
 
+    # MARK: Coverage
+
+    @unittest.skipUnless(shutil.which("otool"), "needs macOS")
+    def test_an_app_built_with_code_coverage_is_refused(self):
+        source = self.root / "app.c"
+        source.write_text("int main(void) { return 0; }")
+        for name, flags in (("plain", []), ("covered", ["-fprofile-instr-generate", "-fcoverage-mapping"])):
+            subprocess.run(["cc", *flags, "-o", str(self.root / name), str(source)], check=True, capture_output=True)
+        self.assertEqual(self.sh('refuse_coverage "$1"', "plain"), (0, ""))
+        status, output = self.sh('refuse_coverage "$1"', "covered")
+        self.assertEqual(status, 1)
+        self.assertIn("built with code coverage", output)
+        self.assertEqual(self.sh('refuse_coverage "$1"', "missing")[0], 1)
+
     # MARK: Publishing
 
     def repositories(self):
