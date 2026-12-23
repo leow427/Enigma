@@ -514,10 +514,8 @@ final class LocalChatViewModel: ObservableObject {
   var isWarmingUp: Bool { warmUpTask != nil }
   /// What the selection tools proposed during the running flagged request, for its reply.
   private var nativeProposals: NativeProposals?
-  /// The providers whose own web search flagged cloud turns may use (F30). Tests pin either backend.
-  private let nativeWebSearchProviders: Set<CloudProviderID>
-  /// Providers and models whose search was unavailable this run. Never saved.
-  private var nativeWebSearchAvailability = NativeWebSearchAvailability()
+  /// Whether a cloud provider may search, and be told the user's area.
+  private let providerSearchAccess: ProviderSearchAccess
   typealias MessagesToolboxFactory = @MainActor (@escaping @Sendable (MessagesSendApproval) async -> Bool) -> any AgentToolbox
   private let makeMessagesToolbox: MessagesToolboxFactory
   private let messagesAccess: @Sendable () throws -> Void
@@ -539,9 +537,6 @@ final class LocalChatViewModel: ObservableObject {
     : OpenMeteoWeather()
   var weatherGeocoder: any Geocoding = TestHost.isActive ? OpenMeteoGeocoder(client: OfflineSearchHTTPClient())
     : OpenMeteoGeocoder()
-  /// Chats and providers whose share-location card was declined (D89): their places, weather and
-  /// web_search tools get no location until a later Allow. In memory only: never saved.
-  private var declinedLocations: Set<String> = []
   /// The running request's places for its reply's map card, by message, until the reply ends.
   /// In memory only: never saved.
   private var replyPlaces: [UUID: [MapPlace]] = [:]
@@ -609,7 +604,6 @@ final class LocalChatViewModel: ObservableObject {
     self.writesTitles = writesTitles
     self.allowsDownload = allowsDownload
     self.installEngine = installEngine
-    self.nativeWebSearchProviders = nativeWebSearchProviders
     makeMessagesToolbox = messagesToolbox ?? { confirm in MessagesTools(confirmSend: confirm) }
     self.messagesAccess = messagesAccess ?? { try MessagesDatabase().checkAccess() }
     self.localToolRuntime = localToolRuntime ?? { LocalFileRuntime.executable(for: $0) != nil }
@@ -628,6 +622,8 @@ final class LocalChatViewModel: ObservableObject {
     self.braveSearch = braveSearch
     self.searchSettings = searchSettings
     self.locationProvider = locationProvider
+    providerSearchAccess = ProviderSearchAccess(enabledProviders: nativeWebSearchProviders,
+                                                toolPermissions: self.toolPermissions, locationProvider: locationProvider)
     self.cloudProviders = cloudProviders
     self.sessionWriter = sessionWriter ?? ChatSessionWriter { try sessionStore.save($0) }
     self.sleep = sleep
@@ -1272,7 +1268,7 @@ final class LocalChatViewModel: ObservableObject {
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : route.modelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
     let responseID = UUID()
-    let remade = local ? plan : plan.remade(providerSearch: providerSearchAllowed(route: route))
+    let remade = local ? plan : plan.remade(providerSearch: providerSearchAccess.providerSearchAllowed(route: route))
     // A regenerated reply never searches when the reply it replaces didn't (F3).
     let plan = pendingResend?.searched == false ? remade.withoutSearch() : remade
     if let selection {
@@ -1349,24 +1345,27 @@ final class LocalChatViewModel: ObservableObject {
           if plan.searchBackend == .provider, let owner {
             if let holding = plan.messagesRequested ? .messageText : owner.lookUpHolding(sessionID) {
               asked = true
-              searchApproved = try await owner.allowsProviderSearch(route: route, destination: destination,
-                                                                    sessionID: sessionID, holding: holding)
+              searchApproved = try await owner.providerSearchAccess.allowsProviderSearch(
+                route: route, destination: destination, sessionID: sessionID, holding: holding)
               if !searchApproved {
                 plan = plan.withoutSearch()
                 NativeTools.logger.info("Provider search declined: \(route.providerID, privacy: .public)")
               }
             } else {
               // A grant already given lets a read partway through go to the provider, with no card.
-              searchApproved = owner.providerSearchGranted(route: route, destination: destination, sessionID: sessionID)
+              searchApproved = owner.providerSearchAccess.providerSearchGranted(route: route, destination: destination,
+                                                                                sessionID: sessionID)
             }
           }
           // F30, spec §2a: a nearby question asks, per provider, before the area goes to its search.
           let locationAnswer = plan.searchBackend == .provider
-            ? try await owner?.providerSearchLocation(for: prompt, route: route, destination: destination, sessionID: sessionID)
+            ? try await owner?.providerSearchAccess.providerSearchLocation(for: prompt, route: route, destination: destination,
+                                                                           sessionID: sessionID)
             : nil
           let location = locationAnswer?.location
           // Declined on the card, this turn or earlier in this chat: no tool gets the location (D87, D89).
-          let locationDeclined = locationAnswer?.declined ?? owner?.isLocationDeclined(route: route, sessionID: sessionID) ?? false
+          let locationDeclined = locationAnswer?.declined
+            ?? owner?.providerSearchAccess.isLocationDeclined(route: route, sessionID: sessionID) ?? false
           if location != nil || asked || searchApproved || locationDeclined, let owner {
             toolbox = owner.nativeToolbox(plan: plan, destination: destination, sessionID: sessionID, responseID: responseID,
                                           requestID: active.id, evidenceTokens: evidenceTokens, stepBudget: stepBudget,
@@ -1425,7 +1424,7 @@ final class LocalChatViewModel: ObservableObject {
               guard providerSearch != nil, let providerID = CloudProviderID(rawValue: route.providerID) else { throw error }
               let unavailable = if case CloudProviderError.webSearchUnavailable = error { true } else { false }
               // Remembered either way, so later turns skip it; only a reply not yet started falls back.
-              if unavailable { owner?.nativeWebSearchAvailability.markUnavailable(providerID, modelID: route.modelID) }
+              if unavailable { owner?.providerSearchAccess.markUnavailable(providerID, modelID: route.modelID) }
               let restarting: Bool
               if unavailable, !fellBack, !started.isStarted {
                 fellBack = true
@@ -1443,9 +1442,8 @@ final class LocalChatViewModel: ObservableObject {
               guard let owner else { throw CancellationError() }
               if restarting {
                 // The chat now holds message text: the provider searches again only if allowed.
-                searchApproved = try await owner.allowsProviderSearch(route: route, destination: destination,
-                                                                      sessionID: sessionID,
-                                                                      holding: .messageText)
+                searchApproved = try await owner.providerSearchAccess.allowsProviderSearch(
+                  route: route, destination: destination, sessionID: sessionID, holding: .messageText)
                 if !searchApproved { plan = plan.withoutSearch() }
               } else {
                 plan = plan.remade(providerSearch: false)
@@ -1618,55 +1616,6 @@ final class LocalChatViewModel: ObservableObject {
     persistSessions(immediately: false, changed: sessionID)
   }
 
-  /// The area a provider-search turn may send, looked up on the Mac (F30, spec §2a): only for a nearby
-  /// question in the user's own words, with Location on and an area found, once this provider is
-  /// allowed on its card. Nil otherwise, and the instruction says to ask which city. Stop ends the turn.
-  /// `declined` is true when the user answered Don't allow on the card.
-  private func providerSearchLocation(for prompt: String, route: Route, destination: ToolDestination,
-                                      sessionID: UUID) async throws -> (location: ProviderSearchLocation?, declined: Bool) {
-    guard let provider = CloudProviderID(rawValue: route.providerID), let locationProvider,
-          LocationIntent.needsLocation(ScreenSearchContext.question(prompt)) else {
-      return (nil, isLocationDeclined(route: route, sessionID: sessionID))
-    }
-    let declinedBefore = isLocationDeclined(route: route, sessionID: sessionID)
-    let found: ApproximateLocation
-    do {
-      found = try await locationProvider.currentLocation()
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch {
-      return (nil, declinedBefore)
-    }
-    try Task.checkCancellation()
-    let location = found.providerSearchLocation
-    guard !location.displayName.isEmpty else { return (nil, declinedBefore) }
-    let allowed = await toolPermissions.authorize(.shareLocation(provider: provider, area: location.displayName),
-                                                  destination: destination, session: sessionID)
-    try Task.checkCancellation()
-    // Remembered for this chat and provider until a later Allow (D89).
-    let key = Self.locationDeclineKey(provider: provider, sessionID: sessionID)
-    if allowed { declinedLocations.remove(key) } else { declinedLocations.insert(key) }
-    return allowed ? (location, false) : (nil, true)
-  }
-
-  private static func locationDeclineKey(provider: CloudProviderID, sessionID: UUID) -> String {
-    "\(sessionID.uuidString)|\(provider.rawValue)"
-  }
-
-  /// Whether this chat declined sharing its location with the route's provider (D89).
-  private func isLocationDeclined(route: Route, sessionID: UUID) -> Bool {
-    guard route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID) else { return false }
-    return declinedLocations.contains(Self.locationDeclineKey(provider: provider, sessionID: sessionID))
-  }
-
-  /// Whether a flagged cloud turn may use its provider's own web search (F30). In a chat holding
-  /// message text, `allowsProviderSearch` asks first.
-  private func providerSearchAllowed(route: Route) -> Bool {
-    guard route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID) else { return false }
-    return NativeWebSearch.isAllowed(provider: provider, modelID: route.modelID,
-                                     enabledProviders: nativeWebSearchProviders, availability: nativeWebSearchAvailability)
-  }
-
   private func chatHoldsMessageText(_ sessionID: UUID) -> Bool {
     toolPermissions.store.hasMessageText(session: sessionID) || sessions.first { $0.id == sessionID }?.holdsMessageText == true
   }
@@ -1676,24 +1625,6 @@ final class LocalChatViewModel: ObservableObject {
     if chatHoldsMessageText(sessionID) { return .messageText }
     if toolPermissions.store.hasContactDetails(session: sessionID) { return .contactDetails }
     return sessions.first { $0.id == sessionID }?.mayHoldLocalFileText == true ? .files : nil
-  }
-
-  /// The provider-search card (owner, 2026-10-29): the provider's queries run on its servers, where
-  /// no card can ask, so in a chat with something private the user allows the search itself, per
-  /// provider. A grant answers without a card; Stop while it shows ends the turn.
-  private func allowsProviderSearch(route: Route, destination: ToolDestination, sessionID: UUID,
-                                    holding: ToolPermissionRequest.Holding) async throws -> Bool {
-    guard let provider = CloudProviderID(rawValue: route.providerID) else { return false }
-    let allowed = await toolPermissions.authorize(.providerSearchAfterMessages(provider: provider),
-                                                  destination: destination, session: sessionID, holding: holding)
-    try Task.checkCancellation()
-    return allowed
-  }
-
-  private func providerSearchGranted(route: Route, destination: ToolDestination, sessionID: UUID) -> Bool {
-    guard let provider = CloudProviderID(rawValue: route.providerID) else { return false }
-    return toolPermissions.store.isGranted(.providerSearchAfterMessages(provider: provider), destination: destination,
-                                           session: sessionID)
   }
 
   /// A search's places, for its reply's map card (spec §6.6): only a places result whose source

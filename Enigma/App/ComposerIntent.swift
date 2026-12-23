@@ -18,7 +18,7 @@ struct ComposerIntent: Equatable, Sendable {
     /// Whether `messages`, `think`, `edit` and `translate` are inferred: always, except after a
     /// typed capture (`recognizingCommands(false)`).
     var infersCommands = true
-    /// Automatic search is on and a search key is saved.
+    /// Automatic search is on in Settings. It needs no search key.
     var searchesAutomatically = false
     /// Inferences the person turned off for this draft.
     var dismissed: Set<SlashCommand> = []

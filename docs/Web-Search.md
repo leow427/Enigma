@@ -641,6 +641,8 @@ The files:
 - `Enigma/Chat/MapCard.swift`: the map card, its pins and **Open in Maps**.
 - `Enigma/Cloud/NativeWebSearch.swift`, `CodexSubscriptionClient.swift` and
   `ClaudeCodeSubscriptionClient.swift`: providers' own search (F30).
+- `Enigma/Cloud/ProviderSearchAccess.swift`: whether a provider may search, and
+  be told your area.
 - `Enigma/Resources/SearchData/`: the bundled lists (unsafe and spam sites,
   authority, Wikipedia's Perennial sources, unreadable sites, the Public Suffix
   List), Readability, and `manifest.json` with each list's version and date.
@@ -727,6 +729,8 @@ The files:
   tools on capable models, and the cards after message text.
 - `NativeWebSearchTests`, `CodexSubscriptionTests` and
   `ClaudeCodeSubscriptionTests`: providers' own search.
+- `ProviderSearchAccessTests`: which providers may search, and when the search
+  and share-location cards ask and what they remember.
 - `EnigmaSettingsTests`: the Settings section and blocked sites.
 
 The tests use fixtures and need no key or network. The opt-in live checks
