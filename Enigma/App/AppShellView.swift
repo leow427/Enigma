@@ -1906,7 +1906,7 @@ struct AppShellView: View {
   /// Sends a chat message on the selected route. The resolved draft already
   /// decided search, including a dismissed search chip. `mode` sends this one message there instead.
   private func submitChat(_ prompt: String, searchEnabled: Bool, on mode: ChatMode? = nil, onAccepted accepted: @escaping @MainActor () -> Void) {
-    let plan = sendPlanner(on: mode).chat(prompt: prompt, searchEnabled: searchEnabled)
+    let plan = sendPlanner(on: mode).chat()
     if let notice = plan.notice { localChat.nextReplyNotice = notice }
     switch plan.send {
     case .native(let route):
@@ -1937,7 +1937,7 @@ struct AppShellView: View {
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .messages(let prompt):
-      if let route = sendPlanner.messagesRoute(prompt: prompt) {
+      if let route = sendPlanner.messagesRoute() {
         localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: ComposerCommands("/messages " + prompt)),
                                onAccepted: onAccepted)
         return
@@ -1964,7 +1964,7 @@ struct AppShellView: View {
   private func submitMessages(_ prompt: String) {
     defer { finishSendFromPanel() }
     let originalDraft = draft
-    let route = sendPlanner.messagesRoute(prompt: prompt)
+    let route = sendPlanner.messagesRoute()
     if ComposerSubmission.asksMessagesCloudNotice(mode: shell.selectedMode, nativeRoute: route,
                                                   hasDisclosed: messages.hasDisclosed(cloudSettings.preferredProvider)) {
       messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt)

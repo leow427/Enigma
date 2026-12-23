@@ -850,6 +850,7 @@ final class NativeToolRequestTests: XCTestCase {
     let result = try XCTUnwrap(requests.last?.messages.last { $0.role == "tool" }?.content)
     // Brave returned at least 1,024 tokens; the result is cut to the size it was given.
     XCTAssertLessThanOrEqual(ContextEstimate.tokens(result), last, "Fitted to the size it was given")
+    XCTAssertEqual(chat.messages.last?.origin?.braveSearch, true, "The footer names Brave")
   }
 
   /// F35 CP1: a chat that fills the budget still leaves its tool turn room for a search.

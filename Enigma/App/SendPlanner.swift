@@ -19,8 +19,13 @@ struct SendPlanner {
   var modelName: (String) -> String = { $0 }
 
   private var trimmedModelID: String { modelID.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var localRoute: Route? {
-    localModel.map { Route(mode: .local, providerID: "local", modelID: $0.id, usesNetwork: false) }
+  private var localRoute: Route? { localModel.map { .local($0.id) } }
+  private var cloudRoute: Route? { trimmedModelID.isEmpty ? nil : .cloud(provider, modelID: trimmedModelID) }
+
+  /// `route` if its model gets Enigma's tools, so `submitNative` runs the send (F32), or nil for the older path.
+  private func native(_ route: Route?) -> Route? {
+    guard nativeToolsEnabled, let route, NativeTools.isCapable(route: route, localModel: localModel) else { return nil }
+    return route
   }
 
   /// Cloud with every free model out of usage answers on this Mac instead, and says so above the reply.
@@ -43,25 +48,18 @@ struct SendPlanner {
     case auto(AutoRouter.CloudConfiguration?)
   }
 
-  func chat(prompt: String, searchEnabled: Bool) -> (send: Chat, notice: String?) {
+  func chat() -> (send: Chat, notice: String?) {
     let (mode, notice) = answeringMode()
-    if let route = nativeRoute(for: .chat(prompt: prompt, searchEnabled: searchEnabled), mode: mode) {
-      return (.native(route), notice)
-    }
     switch mode {
-    case .local: return (.local, notice)
-    case .cloud: return (.cloud(provider, modelID: modelID), notice)
+    case .local: return (native(localRoute).map(Chat.native) ?? .local, notice)
+    case .cloud: return (native(cloudRoute).map(Chat.native) ?? .cloud(provider, modelID: modelID), notice)
+    // `submitAuto` picks its route, so it asks about tools itself.
     case .auto: return (.auto(reachableAutoCloud()), notice)
     }
   }
 
-  /// The route a Messages send takes through `submitNative`, or nil for the older path.
-  func messagesRoute(prompt: String) -> Route? { nativeRoute(for: .messages(prompt: prompt), mode: mode) }
-
-  private func nativeRoute(for submission: ComposerSubmission, mode: ChatMode) -> Route? {
-    ComposerSubmission.nativeRoute(for: submission, mode: mode, nativeToolsEnabled: nativeToolsEnabled, localModel: localModel,
-                                   cloudProvider: provider, cloudModelID: modelID)
-  }
+  /// The route a Messages send takes through `submitNative`, or nil for the older path. In Auto it stays on this Mac.
+  func messagesRoute() -> Route? { native(mode == .cloud ? cloudRoute : localRoute) }
 
   // MARK: /compact
 
@@ -71,12 +69,8 @@ struct SendPlanner {
     switch mode {
     case .local: return localRoute
     case .auto:
-      return localRoute ?? reachableAutoCloud().map {
-        Route(mode: .cloud, providerID: $0.provider.rawValue, modelID: $0.modelID, usesNetwork: true, isAuto: true)
-      }
-    case .cloud:
-      return trimmedModelID.isEmpty ? nil
-        : Route(mode: .cloud, providerID: provider.rawValue, modelID: trimmedModelID, usesNetwork: true)
+      return localRoute ?? reachableAutoCloud().map { .cloud($0.provider, modelID: $0.modelID, isAuto: true) }
+    case .cloud: return cloudRoute
     }
   }
 

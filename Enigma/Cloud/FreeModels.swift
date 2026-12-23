@@ -33,7 +33,7 @@ enum FreeModelCatalog {
   /// offline or out of free usage. Nothing of the person's is sent.
   static func answersQuickly(_ modelID: String, gemini: any ChatProvider, limit: Duration = .seconds(3)) async -> Bool? {
     let request = ChatRequest(sessionID: UUID(), messages: [ChatMessage(role: .user, content: "hi")],
-      route: Route(mode: .cloud, providerID: CloudProviderID.gemini.rawValue, modelID: modelID, usesNetwork: true))
+      route: .cloud(.gemini, modelID: modelID))
     return await withTaskGroup(of: Bool?.self) { group in
       group.addTask {
         do {

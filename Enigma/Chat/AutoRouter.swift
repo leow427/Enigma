@@ -192,12 +192,7 @@ struct AutoRouter: Sendable {
 
   private static func localDecision(for model: LocalModel, reason: Reason) -> Decision {
     Decision(
-      route: Route(
-        mode: .local,
-        providerID: "local",
-        modelID: model.id,
-        usesNetwork: false
-      ),
+      route: .local(model.id),
       reason: reason,
       limitation: nil
     )
@@ -205,13 +200,7 @@ struct AutoRouter: Sendable {
 
   private static func cloudDecision(for cloud: CloudConfiguration, reason: Reason) -> Decision {
     Decision(
-      route: Route(
-        mode: .cloud,
-        providerID: cloud.provider.rawValue,
-        modelID: cloud.modelID,
-        usesNetwork: true,
-        isAuto: true
-      ),
+      route: .cloud(cloud.provider, modelID: cloud.modelID, isAuto: true),
       reason: reason,
       limitation: nil
     )

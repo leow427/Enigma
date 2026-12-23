@@ -638,6 +638,30 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.chat.screenRouteDecision?.model?.isLocal, true)
   }
 
+  func testLeavingTheChatForgetsItsScreenshotsRoute() async throws {
+    let ways: [@MainActor (LocalChatViewModel, UUID) -> Void] = [
+      { chat, _ in chat.newChat() }, { chat, _ in chat.startTemporaryChat(context: nil) }, { chat, other in chat.selectSession(id: other) }]
+    for leave in ways {
+      let fixture = try makeFixture()
+      await fixture.chat.refreshInstalledModel()
+      func send() async throws {
+        let done = finished(fixture.chat)
+        fixture.chat.submitScreen("What is this?", attachment: try attachment(), decision: .text(fixture.text.screenModel),
+          selectedMode: .local, cloudUploadAllowed: { false })
+        await fulfillment(of: [done.expectation], timeout: 3)
+        done.token.cancel()
+      }
+      try await send()
+      let other = try XCTUnwrap(fixture.chat.selectedSessionID)
+      fixture.chat.newChat()
+      try await send()
+      fixture.chat.selectSession(id: try XCTUnwrap(fixture.chat.selectedSessionID))
+      XCTAssertNotNil(fixture.chat.screenRouteDecision, "Opening the open chat again keeps it")
+      leave(fixture.chat, other)
+      XCTAssertNil(fixture.chat.screenRouteDecision)
+    }
+  }
+
   func testSlashScreenCodeAutoSubmissionUsesOCRAndPersistsOnlyThePrompt() async throws {
     let fixture = try makeFixture()
     let screen = ScreenComposerCoordinator(captureService: PipelineCapture(), ocrService: PipelineOCR(text: ocr))
