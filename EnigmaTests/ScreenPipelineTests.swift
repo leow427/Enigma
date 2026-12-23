@@ -889,8 +889,7 @@ final class ScreenPipelineTests: XCTestCase {
   /// Whether the composer would search for `draft` with automatic search on, from what `AppShellView`
   /// tells `ComposerIntent`, which never includes the screenshot's text.
   private func searches(_ draft: String, hasScreenshot: Bool = false) -> Bool {
-    ComposerIntent.resolve(.init(draft: draft, hasScreenshot: hasScreenshot, infersCommands: ComposerIntent.infersCommandsByDefault,
-                                 searchesAutomatically: true)).search
+    ComposerIntent.resolve(.init(draft: draft, hasScreenshot: hasScreenshot, searchesAutomatically: true)).search
   }
 
   private func attachment() throws -> ScreenAttachment {

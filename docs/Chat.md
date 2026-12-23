@@ -104,10 +104,9 @@ route can run). The empty page and the compact panel don't show it.
     **/messages** for a cloud model that hasn't been approved for Messages
     holds the queue: approve Messages by sending a **/messages** request from
     the field, then choose **Send now** on it.
-  - With **Recognize commands from your wording** on, a queued message's
-    commands are recognized again when it sends, so a follow-up to a queued
-    **/messages** request can use Messages without having shown its chip.
-    Chips you dismissed before queueing stay off.
+  - A queued message's commands are recognized again when it sends, so a
+    follow-up to a queued **/messages** request can use Messages without having
+    shown its chip. Chips you dismissed before queueing stay off.
   - If a reply fails or is stopped, the queue holds: nothing more sends until
     you choose **Send now** on one of the messages, which sends it and
     resumes the rest. A queued message that fails before it reaches the chat
