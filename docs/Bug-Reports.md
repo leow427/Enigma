@@ -159,8 +159,8 @@ rolling over, the no-file mode, and the newest-whole-lines text a sent report
 carries. `RequestTraceTests` checks the request line, that no error's text
 gets into its kind, that a stopped request is logged once, and refusals.
 `EnigmaTextFieldMultilineTests` checks that
-Return inserts a new line in a multi-line field. `AppCommandTests` checks the menu-bar
-command list. `EnigmaMainWindowTests.testReportABugSitsInTheCornerClearOfTheChat`
+Return inserts a new line in a multi-line field. `MenuBarTests` checks the menu bar's
+menu. `EnigmaMainWindowTests.testReportABugSitsInTheCornerClearOfTheChat`
 checks the ladybug's corner, floating clear of the chat in a wide window and in
 the bar in a narrow one, that it opens the form, and that the tour hides it;
 `testWhatsNewSitsTopRight…` checks the ghost button sits just left of it and

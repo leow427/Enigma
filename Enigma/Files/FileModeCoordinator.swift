@@ -89,9 +89,9 @@ final class FileModeCoordinator: ObservableObject {
     confirmationOpening.delay = grantDelay
     self.journalDirectory = journalDirectory
     // Discovery reads app-owned recovery metadata only, never attached files.
-    loading = Task { [weak self, journal] in
+    loading = Task { [weak self, journal, launch = Date()] in
       let found = await Task.detached(priority: .utility) {
-        (lock: journal.open(), summaries: journal.summaries())
+        (lock: journal.open(now: launch), summaries: journal.summaries())
       }.value
       guard let self else { return }
       lock = found.lock

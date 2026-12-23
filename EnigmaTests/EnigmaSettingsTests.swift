@@ -61,15 +61,6 @@ final class EnigmaSettingsTests: XCTestCase {
   }
 
   @MainActor
-  func testWindowChromeFollowsTheAppearance() {
-    for appearance in EnigmaAppearance.allCases {
-      let chrome = SettingsWindowChrome.chrome(appearance: appearance)
-      XCTAssertEqual(chrome.appearanceName, appearance.windowAppearanceName)
-      XCTAssertTrue(chrome.backgroundColor === EnigmaAppearance.windowBackground)
-    }
-  }
-
-  @MainActor
   func testSettingsWindowFollowsTheAppearanceLive() async throws {
     let defaults = try makeDefaults()
     let appearance = EnigmaAppearancePreference(defaults: defaults)
@@ -123,7 +114,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let fixture = try await Fixture(test: self)
     let appearance = EnigmaAppearancePreference(defaults: fixture.defaults)
     let content = SettingsWindowContent(appearance: appearance, settings: { fixture.settings(appearance: appearance) })
-    let host = SettingsWindowController.hostingView(content.transaction { $0.disablesAnimations = true })
+    let host = NSHostingView(rootView: content.transaction { $0.disablesAnimations = true })
     let controller = SettingsWindowController(contentView: host, appearance: appearance)
     let window = try XCTUnwrap(controller.window)
     window.colorSpace = .sRGB
@@ -1835,10 +1826,20 @@ final class SettingsPageTests: XCTestCase {
     ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(fieldTexts)
   }
 
+  func testTheSettingsWindowOpensInEachAppearance() throws {
+    let appearance = EnigmaAppearancePreference(defaults: try emptyAppDefaults())
+    for choice in EnigmaAppearance.allCases {
+      appearance.appearance = choice
+      let window = try XCTUnwrap(SettingsWindowController(contentView: NSView(), appearance: appearance).window)
+      XCTAssertEqual(window.appearance?.name, choice.windowAppearanceName, "\(choice)")
+      XCTAssertTrue(window.backgroundColor === EnigmaAppearance.windowBackground, "\(choice)")
+    }
+  }
+
   func testTheWindowFitsThePages() async throws {
     _ = try emptyAppDefaults()
     let fixture = try await EnigmaSettingsTests.Fixture(test: self)
-    let controller = SettingsWindowController(contentView: SettingsWindowController.hostingView(fixture.settings()), appearance: fixture.appearance)
+    let controller = SettingsWindowController(contentView: NSHostingView(rootView: fixture.settings()), appearance: fixture.appearance)
     let window = try XCTUnwrap(controller.window)
     addTeardownBlock { @MainActor in window.contentView = nil }
     XCTAssertEqual(window.contentLayoutRect.size, SettingsView.windowSize)

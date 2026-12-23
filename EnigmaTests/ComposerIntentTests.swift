@@ -336,27 +336,23 @@ final class ComposerIntentChipsTests: XCTestCase {
       .enigmaMenuHost()))
   }
 
+  private func controls(_ commands: [SlashCommand], dismiss: @escaping (SlashCommand) -> Void = { _ in }) -> ComposerControls {
+    ComposerControls(
+      text: .constant("what did Sam text me"), isFocused: .constant(false), isEnabled: true,
+      availableCommands: SlashCommand.allCases, insertion: nil, submit: {}, isAttachDisabled: false, attach: {},
+      route: nil, menu: menu, menuActions: actions, isMenuPresented: .constant(false), menuClosed: {},
+      isResponding: false, canSend: true, stop: {}, inferredCommands: commands, dismissInferred: dismiss)
+  }
+
   private func mainComposer(_ commands: [SlashCommand], fixture: Fixture,
                             dismiss: @escaping (SlashCommand) -> Void = { _ in }) -> some View {
-    EnigmaComposer(
-      text: .constant("what did Sam text me"), isFocused: .constant(false), isEnabled: true,
-      availableCommands: SlashCommand.allCases, insertion: nil, opensSuggestionsBelow: true, submit: {},
-      files: fixture.files, isAttachDisabled: false, attach: {}, beginCommand: {},
-      route: nil, menu: menu, menuActions: actions, isMenuPresented: .constant(false), menuClosed: {},
-      isResponding: false, canSend: true, send: {}, stop: {},
-      inferredCommands: commands, dismissInferred: dismiss)
+    EnigmaComposer(controls: controls(commands, dismiss: dismiss), files: fixture.files, opensSuggestionsBelow: true, beginCommand: {})
       .frame(width: 680)
       .padding(20)
   }
 
   private func compactComposer(_ commands: [SlashCommand], fixture: Fixture) -> some View {
-    EnigmaCompactComposer(
-      text: .constant("what did Sam text me"), isFocused: .constant(false), isEnabled: true,
-      availableCommands: SlashCommand.allCases, placeholder: "Ask anything", submit: {},
-      files: fixture.files, isAttachDisabled: false, attach: {}, chip: "● local · Fixture 8B",
-      menu: menu, menuActions: actions, isMenuPresented: .constant(false), menuClosed: {},
-      isResponding: false, canSend: true, send: {}, stop: {},
-      inferredCommands: commands, dismissInferred: { _ in })
+    EnigmaCompactComposer(controls: controls(commands), files: fixture.files, placeholder: "Ask anything", chip: "● local · Fixture 8B")
       .frame(width: 680)
   }
 

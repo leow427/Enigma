@@ -150,10 +150,10 @@ struct KeyboardShortcutsList: View {
 
   private func row(_ shortcut: KeyboardShortcutsHelp.Shortcut) -> some View {
     EnigmaRow(shortcut.title) {
-      Text(shortcut.compactKeys)
+      Text(shortcut.keys)
         .font(EnigmaTypography.mono(12))
         .foregroundStyle(palette.textSecondary.color)
-        .accessibilityLabel(shortcut.keys)
+        .accessibilityLabel(shortcut.spoken ?? shortcut.keys)
     }
   }
 }

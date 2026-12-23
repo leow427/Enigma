@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
@@ -205,8 +206,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       let draft = bugReportDraft ?? BugReport()
       // Made here: inside the content below, `self` would be held to make the weak reference.
       let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
-      let newController = SettingsWindowController(contentView: SettingsWindowController.hostingView(
-        SettingsWindowContent(appearance: .shared) {
+      let newController = SettingsWindowController(contentView: NSHostingView(
+        rootView: SettingsWindowContent(appearance: .shared) {
           BugReportView(chat: .shared, diagnostics: .current(),
                         recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
                         endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),

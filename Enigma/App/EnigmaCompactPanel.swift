@@ -154,10 +154,10 @@ struct EnigmaCompactSelectionLine: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       if contexts.isEmpty {
-        line(nil, showsStatus: true, isFirst: true)
+        line(nil, isFirst: true)
       } else {
         ForEach(Array(contexts.enumerated()), id: \.element.id) { index, context in
-          line(context, showsStatus: index == 0, isFirst: index == 0)
+          line(context, isFirst: index == 0)
         }
       }
     }
@@ -187,7 +187,7 @@ struct EnigmaCompactSelectionLine: View {
     }
   }
 
-  private func line(_ context: ConversationContext?, showsStatus: Bool, isFirst: Bool) -> some View {
+  private func line(_ context: ConversationContext?, isFirst: Bool) -> some View {
     let isOpened = context != nil && context?.id == openedID
     return HStack(alignment: isOpened ? .top : .center, spacing: 8) {
       Text("›")
@@ -221,7 +221,7 @@ struct EnigmaCompactSelectionLine: View {
           .accessibilityLabel("No text selected")
           .enigmaTestMarker("No text selected")
       }
-      if showsStatus && (statusNeedsAttention || isStatusPresented) {
+      if isFirst && (statusNeedsAttention || isStatusPresented) {
         Button(action: toggleStatus) {
           Image(systemName: "exclamationmark.circle")
             .font(EnigmaTypography.smallIconButtonSymbol)
@@ -257,36 +257,12 @@ struct EnigmaCompactSelectionLine: View {
 /// and model menu, then `↵`, which sends, or Stop while a reply runs. The
 /// same field and menu as the main window's composer, in one line.
 struct EnigmaCompactComposer: View {
-  @Binding var text: String
-  @Binding var isFocused: Bool
-  var isEnabled: Bool
-  var availableCommands: [SlashCommand]
+  var controls: ComposerControls
+  @ObservedObject var files: FileModeCoordinator
   var placeholder: String
   /// The command list opens above the field when the panel sits too low for it below.
   var opensSuggestionsAbove = false
-  var insertion: SlashCommandInsertion?
-  var submit: () -> Void
-
-  @ObservedObject var files: FileModeCoordinator
-  var isAttachDisabled: Bool
-  var attach: () -> Void
-
   var chip: String
-  /// Where the next request runs, as the chip's ● or ○.
-  var route: ComposerRouteIndicator?
-  var menu: ModeAndModelMenu
-  var menuActions: ModeAndModelMenu.Actions
-  @Binding var isMenuPresented: Bool
-  var menuClosed: () -> Void
-
-  var isResponding: Bool
-  var canSend: Bool
-  var send: () -> Void
-  var stop: () -> Void
-
-  /// Commands recognized from the draft's wording, shown as chips before the route chip.
-  var inferredCommands: [SlashCommand] = []
-  var dismissInferred: (SlashCommand) -> Void = { _ in }
 
   @Environment(\.enigmaPalette) private var palette
   @ShortcutKeys(.panel(.fileMode)) private var attachKeys
@@ -303,32 +279,32 @@ struct EnigmaCompactComposer: View {
         .frame(width: CompactPanelLayout.inputSlotSize, height: CompactPanelLayout.inputSlotSize)
         .enigmaCharacterSlot(id: CompactPanelLayout.inputSlot, size: CompactPanelLayout.inputSlotSize)
       SlashCommandComposer(
-        text: $text, isFocused: $isFocused, isEnabled: isEnabled, fontSize: 16,
-        availableCommands: availableCommands, placeholder: placeholder,
+        text: controls.$text, isFocused: controls.$isFocused, isEnabled: controls.isEnabled, fontSize: 16,
+        availableCommands: controls.availableCommands, placeholder: placeholder,
         suggestionPlacement: opensSuggestionsAbove ? .above(gap: Self.suggestionGap) : .below(gap: Self.suggestionGap),
-        insertion: insertion, submit: submit)
+        insertion: controls.insertion, submit: controls.submit)
         .enigmaCharacterTarget(MainWindowCharacter.composerTarget, at: UnitPoint(x: 0.05, y: 0.5))
       HStack(spacing: 4) {
-        Button(action: attach) {
+        Button(action: controls.attach) {
           Image(systemName: "plus").font(EnigmaTypography.symbol(14))
         }
         .enigmaIconButtonStyle(isActive: files.selection != nil || files.isPicking, size: CGSize(width: 26, height: 24))
-        .disabled(isAttachDisabled)
+        .disabled(controls.isAttachDisabled)
         .accessibilityLabel("Attach files")
         .accessibilityValue(files.selection == nil ? "Off" : "On")
         .help(ShortcutKeys.tip("Attach a file or folder", attachKeys))
         .enigmaTestMarker("Attach files")
 
-        if !inferredCommands.isEmpty {
-          ComposerIntentChips(commands: inferredCommands, dismiss: dismissInferred)
+        if !controls.inferredCommands.isEmpty {
+          ComposerIntentChips(commands: controls.inferredCommands, dismiss: controls.dismissInferred)
         }
 
-        EnigmaMenu("Mode and model", sections: menu.sections(menuActions), style: .plain,
-                   accessibilityValue: menu.label, isPresented: $isMenuPresented, returnFocus: menuClosed,
+        EnigmaMenu("Mode and model", sections: controls.menu.sections(controls.menuActions), style: .plain,
+                   accessibilityValue: controls.menu.label, isPresented: controls.$isMenuPresented, returnFocus: controls.menuClosed,
                    // The character is already beside the field.
-                   anchorBounds: rowFrame, picker: menu.header(hasLedge: false)) {
+                   anchorBounds: rowFrame, picker: controls.menu.header(hasLedge: false)) {
           HStack(spacing: 5) {
-            if let route { Text(route.glyph).foregroundStyle(route.color(in: palette).color).fixedSize() }
+            if let route = controls.route { Text(route.glyph).foregroundStyle(route.color(in: palette).color).fixedSize() }
             Text(chip)
           }
             .font(EnigmaTypography.mono(11))
@@ -341,15 +317,15 @@ struct EnigmaCompactComposer: View {
         }
 
         Button {
-          if isResponding { stop() } else { send() }
+          if controls.isResponding { controls.stop() } else { controls.submit() }
         } label: {
-          Text(isResponding ? "stop" : "↵")
+          Text(controls.isResponding ? "stop" : "↵")
         }
         .enigmaButtonStyle(.keycap)
-        .disabled(!isResponding && !canSend)
-        .accessibilityLabel(isResponding ? "Stop response" : "Send message")
-        .help(isResponding ? ShortcutKeys.tip("Stop the response", stopKeys) : "Send · Return")
-        .enigmaTestMarker(isResponding ? "Stop response" : "Send message")
+        .disabled(!controls.isResponding && !controls.canSend)
+        .accessibilityLabel(controls.isResponding ? "Stop response" : "Send message")
+        .help(controls.isResponding ? ShortcutKeys.tip("Stop the response", stopKeys) : "Send · Return")
+        .enigmaTestMarker(controls.isResponding ? "Stop response" : "Send message")
       }
       .fixedSize()
     }

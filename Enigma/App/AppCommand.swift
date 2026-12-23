@@ -1,16 +1,5 @@
 import Foundation
 
-enum AppCommand: String, CaseIterable {
-  case open = "Open"
-  case newChat = "New Chat"
-  case privacyHide = "Privacy Hide"
-  case restartToUpdate = "Restart to Update"
-  case checkForUpdates = "Check for Updates…"
-  case reportBug = "Report a Bug…"
-  case settings = "Settings"
-  case quit = "Quit"
-}
-
 extension Notification.Name {
   static let selectionReplacementBegan = Notification.Name("enigma.selectionReplacementBegan")
   /// The object is a `SelectionReplacementEnd`: whether the paste was

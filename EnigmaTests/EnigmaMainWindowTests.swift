@@ -577,23 +577,6 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(MainPageLayout.sidebarWidth(for: 1100), 220)
   }
 
-  func testHelpWritesModifierShortcutsTogether() {
-    typealias Shortcut = KeyboardShortcutsHelp.Shortcut
-    XCTAssertEqual(Shortcut("", "⌘ N").compactKeys, "⌘N")
-    XCTAssertEqual(Shortcut("", "⌥ ⌃").compactKeys, "⌥⌃")
-    XCTAssertEqual(Shortcut("", "⇧ ⌘ Z").compactKeys, "⇧⌘Z")
-    XCTAssertEqual(Shortcut("", "⇧ ⌥ Space").compactKeys, "⇧⌥ Space")
-    XCTAssertEqual(Shortcut("", "⌃ Tab").compactKeys, "⌃ Tab")
-    XCTAssertEqual(Shortcut("", "⌃ ⌘ S").compactKeys, "⌃⌘S")
-    XCTAssertEqual(Shortcut("", "⇧ ⌘ A").compactKeys, "⇧⌘A")
-    XCTAssertEqual(Shortcut("", "⌘ twice").compactKeys, "⌘ twice")
-    XCTAssertEqual(Shortcut("", "Tab / Return").compactKeys, "Tab / Return")
-    XCTAssertEqual(Shortcut("", "⌘ .").compactKeys, "⌘.")
-    XCTAssertTrue(KeyboardShortcutsHelp.commandsNote().contains("anywhere in the message"))
-    XCTAssertTrue(KeyboardShortcutsHelp.showOrHideNote.contains("release"))
-    XCTAssertTrue(KeyboardShortcutsHelp.field.contains(Shortcut("Insert a new line", "⇧ Return")))
-  }
-
   /// Help and Settings name the selection chat and web search as the
   /// Settings pages do ("Selection", "Web search"), not by old names.
   func testHelpAndSettingsUseTheCurrentPageNames() {

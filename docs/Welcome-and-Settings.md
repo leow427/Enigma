@@ -361,7 +361,7 @@ command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 | Appearance, start mode and sidebar | `Enigma/App/EnigmaAppearancePreference.swift`, `Enigma/App/StartPreferences.swift` |
 | Mac permission rows | `Enigma/Screen/MacPermissionRows.swift` |
 | Location | `Enigma/Search/LocationService.swift` |
-| Menu bar item | `Enigma/App/MenuBarController.swift`, `Enigma/App/AppCommand.swift` |
+| Menu bar item | `Enigma/App/MenuBarController.swift` |
 | Settings sections owned by features | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudConnectionControls.swift`, `Enigma/Search/WebSearchSettingsSection.swift`, `Enigma/Screen/ScreenSettingsSection.swift`, `Enigma/LocalInference/LocalModelManagerSection.swift`, `Enigma/Messages/MessagesSettingsSection.swift` |
 
 Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
