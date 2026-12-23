@@ -320,7 +320,7 @@ final class CloudModeTests: XCTestCase {
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: registry, sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     viewModel.submitAuto("Write a Swift function that parses ISO dates",
-      cloud: AutoRouter.CloudConfiguration(provider: .free, modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash"))
+      cloud: AutoRouter.CloudConfiguration(provider: .free, modelID: "gemini-3.8-flash"))
     await fulfillment(of: [marked], timeout: 2)
   }
 

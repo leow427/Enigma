@@ -930,7 +930,7 @@ final class RequestLifecycleTests: XCTestCase {
     let send = { (prompt: String, searches: Bool) in
       prompts.append(prompt)
       XCTAssertFalse(searches, "The old turn didn't search")
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
     viewModel.submitCloud("/think A", provider: .chatGPT, modelID: "model")
     await fulfillment(of: [streams[0].started], timeout: 2)
@@ -1007,7 +1007,7 @@ final class RequestLifecycleTests: XCTestCase {
     var searched: [Bool] = []
     viewModel.resend(fromUserMessage: question.id, send: { prompt, searches in
       searched.append(searches)
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: false, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: false)
     })
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, send: { _, _ in XCTFail("One resend at a time") })
     XCTAssertEqual(searched, [true], "Search runs again because the old reply searched")
@@ -1034,7 +1034,7 @@ final class RequestLifecycleTests: XCTestCase {
     searched = []
     viewModel.resend(fromUserMessage: before[0].id, send: {
       searched.append($1)
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     XCTAssertEqual(searched, [false], "A later turn's search doesn't count")
     XCTAssertEqual(viewModel.presentationMessages.map(\.content), ["A", ""], "Later turns are hidden meanwhile")
@@ -1057,7 +1057,7 @@ final class RequestLifecycleTests: XCTestCase {
                                        sessionStore: store)
     viewModel.selectSession(id: saved.id)
     viewModel.resend(fromUserMessage: saved.messages[0].id, text: "A edited", send: {
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     await fulfillment(of: [stream.started], timeout: 2)
     await receive(.token("New"), from: stream, in: viewModel, expecting: "New")
@@ -1074,7 +1074,7 @@ final class RequestLifecycleTests: XCTestCase {
                                        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
                                        sessionStore: makeStore())
     let send = { (prompt: String, searches: Bool) in
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
     func fail(_ index: Int, _ error: CloudProviderError) async {
       await fulfillment(of: [streams[index].started], timeout: 2)
@@ -1140,10 +1140,10 @@ final class RequestLifecycleTests: XCTestCase {
                                        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
                                        sessionStore: makeStore())
     let cloud = { (prompt: String, searches: Bool) in
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
     let local = { (prompt: String, searches: Bool) in
-      viewModel.submit(prompt, searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submit(prompt, searchEnabled: searches)
     }
     func fail(_ index: Int, _ error: CloudProviderError) async {
       await fulfillment(of: [streams[index].started], timeout: 2)
@@ -1206,14 +1206,14 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.failure?.isDraft, true)
     XCTAssertTrue(viewModel.failure?.sentence.contains("Search") == true, viewModel.failure?.sentence ?? "")
     XCTAssertNil(viewModel.failure?.place)
-    viewModel.submit("between", searchEnabled: false, allowsAutomaticSearch: false)
+    viewModel.submit("between", searchEnabled: false)
     await fulfillment(of: [answer.started], timeout: 2)
     answer.continuation.yield("Fine")
     answer.continuation.finish()
     await waitUntil("the reply") { !viewModel.isBusy }
     XCTAssertNil(viewModel.failure)
     runsOut.withLock { $0 = true }
-    viewModel.submit("A", searchEnabled: false, allowsAutomaticSearch: false)
+    viewModel.submit("A", searchEnabled: false)
     await waitUntil("the model to fail") { !viewModel.isBusy }
     XCTAssertNotNil(viewModel.failure)
     XCTAssertNil(viewModel.failure?.place)
@@ -1253,7 +1253,7 @@ final class RequestLifecycleTests: XCTestCase {
     streams[0].continuation.finish()
     await waitUntil("the reply ends") { !viewModel.isBusy }
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, send: {
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     await fulfillment(of: [streams[1].started], timeout: 2)
     await receive(.token("New"), from: streams[1], in: viewModel, expecting: "New")
@@ -1262,7 +1262,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.messages.map(\.content), ["A", "New"])
     // Editing it (F9) writes nothing either.
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, text: "A edited", send: {
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     await fulfillment(of: [streams[2].started], timeout: 2)
     await receive(.token("Edited"), from: streams[2], in: viewModel, expecting: "Edited")
@@ -1305,7 +1305,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.messages, old)
 
     let send = { (prompt: String, searches: Bool) in
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
 
     // Stop before the first token: nothing was lost.

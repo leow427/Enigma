@@ -103,7 +103,7 @@ struct SendPlanner {
 
   func screen(_ screenshot: Screenshot) -> Screen {
     let automatic = mode == .auto ? AutoRouter.decide(AutoRouter.Request(
-      selectedMode: .auto, webSearchEnabled: screenshot.searchEnabled, prompt: screenshot.prompt,
+      webSearchEnabled: screenshot.searchEnabled, prompt: screenshot.prompt,
       contextMessages: screenshot.contextMessages, localModel: localModel,
       additionalInputTokens: ContextEstimate.tokens(screenshot.ocr.text) + 512
         + (ScreenRoutingPolicy.requiresVision(prompt: screenshot.prompt, ocr: screenshot.ocr) ? 4096 : 0),

@@ -2371,7 +2371,7 @@ final class SelectionContextTests: XCTestCase {
     await completeRevisionRequest(chat, prompt: "Summarize it", cloud: true)
     XCTAssertEqual(chat.sentContextIDs, [context.id])
     XCTAssertTrue(chat.autoRoutingContextMessages.contains { $0.content.contains(passage) }, "The history Auto sizes")
-    let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture", modelDisplayName: "Fixture")
+    let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture")
     let done = expectation(description: "Auto follow-up")
     let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submitAuto("Thanks. Anything else?", cloud: cloud)

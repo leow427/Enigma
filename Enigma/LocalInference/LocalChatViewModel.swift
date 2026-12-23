@@ -471,7 +471,6 @@ final class LocalChatViewModel: ObservableObject {
     }
   }
 
-  /// A model install, delete or performance check is running, until it acknowledges cancellation.
   /// A reply, or File Mode's work, is under way. False while a model loads, a file is picked or `/compact` runs.
   var isWritingReply: Bool { (activeRequest != nil || files.isWorking) && !(activeRequest != nil && trace?.isCompact == true) }
 
@@ -483,6 +482,7 @@ final class LocalChatViewModel: ObservableObject {
     }
   }
 
+  /// A model install, delete or performance check is running, until it acknowledges cancellation.
   var isManagingModels: Bool { installationTask != nil || modelOperation != nil }
 
   /// Installing, selecting, deleting, importing and measuring models wait for
@@ -1122,9 +1122,8 @@ final class LocalChatViewModel: ObservableObject {
   // MARK: Native tool calling (F32)
 
   /// The commands and attachments a flagged turn's tools follow, with this Mac's settings.
-  func nativeToolPlan(for typed: ComposerCommands, hasFiles: Bool = false, hasScreenshot: Bool = false) -> NativeToolPlan {
-    guard !hasFiles, !hasScreenshot else { return .empty }
-    return NativeToolPlan.make(.init(typed: typed, hasSelection: attachedContexts.contains { $0.kind == .selectedText },
+  func nativeToolPlan(for typed: ComposerCommands) -> NativeToolPlan {
+    NativeToolPlan.make(.init(typed: typed, hasSelection: attachedContexts.contains { $0.kind == .selectedText },
       hasFiles: false, hasScreenshot: false, searchesAutomatically: searchSettings?.automaticallySearch ?? false))
   }
 
@@ -1495,11 +1494,9 @@ final class LocalChatViewModel: ObservableObject {
       parts.append(WebSearchTool(
         search: { [weak self] query, recency, maximumTokens in
           guard let self else { throw CancellationError() }
-          let found = try await self.searchReportingProvider(query, writtenQuery: query, maximumTokens: maximumTokens,
-                                              requestID: requestID, refinesQuery: false, toolRecency: .some(recency),
-                                              skipsLocation: locationDeclined)
           // `WebSearchTool` fits whatever comes back to the size it asked for (F35).
-          return found.results
+          return try await self.search(query, writtenQuery: query, maximumTokens: maximumTokens, requestID: requestID,
+                                       toolRecency: .some(recency), skipsLocation: locationDeclined)
         },
         evidenceCap: evidenceTokens, stepBudget: stepBudget,
         mayQuery: { @MainActor [weak self] query in
@@ -1976,25 +1973,23 @@ final class LocalChatViewModel: ObservableObject {
     append(text, to: messageID, in: sessionID)
   }
 
-  /// `allowsAutomaticSearch` is false when the caller already decided, as the composer does
-  /// from its resolved draft: a dismissed search chip must stay off.
-  func shouldSearch(_ prompt: String, explicitlyEnabled: Bool, allowsAutomaticSearch: Bool = true) -> Bool {
+  /// The composer has already decided about automatic search from its resolved draft
+  /// (`ComposerIntent`): a dismissed search chip must stay off.
+  func shouldSearch(_ prompt: String, explicitlyEnabled: Bool) -> Bool {
     // Source material may refine an authorized query, but cannot authorize network access.
     // A typed /maps searches like /search (spec §6.3).
-    explicitlyEnabled || ComposerCommands(prompt).maps || (allowsAutomaticSearch && searchSettings?.canSearchAutomatically == true
-      && WebSearchPolicy.needsFreshInformation(prompt))
+    explicitlyEnabled || ComposerCommands(prompt).maps
   }
 
-  func submit(_ prompt: String, searchEnabled: Bool = false, allowsAutomaticSearch: Bool = true,
+  func submit(_ prompt: String, searchEnabled: Bool = false,
               onAccepted: @escaping @MainActor () -> Void = {}) {
     let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !ThinkCommand.message(trimmedPrompt).content.isEmpty, !isBusy else { return }
-    let searchEnabled = shouldSearch(trimmedPrompt, explicitlyEnabled: searchEnabled,
-                                     allowsAutomaticSearch: allowsAutomaticSearch)
+    let searchEnabled = shouldSearch(trimmedPrompt, explicitlyEnabled: searchEnabled)
     // Before the list of installed models has been read, the request itself looks up the selected one.
     let model = installedModel?.screenModel ?? ScreenModel(id: "", provider: "local", isLocal: true, capabilities: .textOnly)
     submitScreen(trimmedPrompt, attachment: nil, decision: .text(model), selectedMode: .local,
-                 searchEnabled: searchEnabled, allowsAutomaticSearch: false, cloudUploadAllowed: { false },
+                 searchEnabled: searchEnabled, cloudUploadAllowed: { false },
                  onAccepted: onAccepted)
   }
 
@@ -2004,13 +1999,12 @@ final class LocalChatViewModel: ObservableObject {
     decision: ScreenRoutingPolicy.Decision,
     selectedMode: ChatMode,
     searchEnabled: Bool = false,
-    allowsAutomaticSearch: Bool = true,
     cloudUploadAllowed: @escaping @MainActor () -> Bool,
     onAccepted: @escaping @MainActor () -> Void = {}
   ) {
     let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !ThinkCommand.message(prompt).content.isEmpty, !isBusy, let model = decision.model else { return }
-    let searchEnabled = shouldSearch(prompt, explicitlyEnabled: searchEnabled, allowsAutomaticSearch: allowsAutomaticSearch)
+    let searchEnabled = shouldSearch(prompt, explicitlyEnabled: searchEnabled)
     guard selectedMode != .local || model.isLocal else {
       fail(ScreenRequestError.cloudUploadNotAllowed)
       return
@@ -2269,14 +2263,12 @@ final class LocalChatViewModel: ObservableObject {
     provider providerID: CloudProviderID,
     modelID: String,
     searchEnabled: Bool = false,
-    allowsAutomaticSearch: Bool = true,
     isAuto: Bool = false,
     onAccepted: @escaping @MainActor () -> Void = {}
   ) {
     let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-    let searchEnabled = shouldSearch(trimmedPrompt, explicitlyEnabled: searchEnabled,
-                                     allowsAutomaticSearch: allowsAutomaticSearch)
+    let searchEnabled = shouldSearch(trimmedPrompt, explicitlyEnabled: searchEnabled)
     screenRouteDecision = nil
     guard !ThinkCommand.message(trimmedPrompt).content.isEmpty, !trimmedModelID.isEmpty, !isBusy else { return }
     let route = Route(
@@ -2419,7 +2411,6 @@ final class LocalChatViewModel: ObservableObject {
     _ prompt: String,
     cloud: AutoRouter.CloudConfiguration?,
     searchEnabled: Bool = false,
-    allowsAutomaticSearch: Bool = true,
     onAccepted: @escaping @MainActor () -> Void = {}
   ) {
     guard !isBusy, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -2430,10 +2421,10 @@ final class LocalChatViewModel: ObservableObject {
       NativeTools.isCapable(route: Route(mode: .local, providerID: "local", modelID: $0.id, usesNetwork: false), localModel: $0)
     } == true
     let searchEnabled = localFlagged ? searchEnabled
-      : shouldSearch(prompt, explicitlyEnabled: searchEnabled, allowsAutomaticSearch: allowsAutomaticSearch)
-    var decision = (searchEnabled || AutoRouter.shouldRun(for: .auto, cloud: cloud))
+      : shouldSearch(prompt, explicitlyEnabled: searchEnabled)
+    var decision = (searchEnabled || cloud != nil)
       ? AutoRouter.decide(AutoRouter.Request(
-        selectedMode: .auto, webSearchEnabled: searchEnabled,
+        webSearchEnabled: searchEnabled,
         prompt: ConversationContextPrompt.expand(contextualMessage(prompt, responseInstructions: false)).content,
         question: prompt, contextMessages: autoRoutingContextMessages,
         localModel: installedModel, localInputTokens: localToolInputTokens(for: (searchEnabled ? "/search " : "") + prompt),
@@ -2447,7 +2438,7 @@ final class LocalChatViewModel: ObservableObject {
       decision = AutoRouter.localFallback(localModel: installedModel)
       if localFilesStay(from: route) {
         if decision.route == nil {
-          decision = AutoRouter.Decision(route: nil, modelDisplayName: nil, reason: decision.reason, limitation: .localFilesStay)
+          decision = AutoRouter.Decision(route: nil, reason: decision.reason, limitation: .localFilesStay)
         } else {
           nextReplyNotice = AutoRouter.localFilesStayNotice
         }
@@ -2466,13 +2457,12 @@ final class LocalChatViewModel: ObservableObject {
       return
     }
     switch route.mode {
-    // The search decision is made; the route it picked must not make it again.
     case .local:
-      submit(prompt, searchEnabled: searchEnabled, allowsAutomaticSearch: false, onAccepted: onAccepted)
+      submit(prompt, searchEnabled: searchEnabled, onAccepted: onAccepted)
     case .cloud:
       guard let provider = CloudProviderID(rawValue: route.providerID) else { return }
       submitCloud(prompt, provider: provider, modelID: route.modelID, searchEnabled: searchEnabled,
-                  allowsAutomaticSearch: false, isAuto: route.isAuto, onAccepted: onAccepted)
+                  isAuto: route.isAuto, onAccepted: onAccepted)
     case .auto:
       break
     }
@@ -2848,26 +2838,13 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// `prompt` is the user's text; `writtenQuery`, a query the screen path's model already wrote from it.
-  /// `refinesQuery` is false for a query a capable model wrote with its tools: it's searched as written.
   /// `toolRecency` is set for `web_search` (F29 CP5): the web route with the tool's recency, never
-  /// a route the recognizers chose from the model's query.
+  /// a route the recognizers chose from the model's query, which is searched as written.
   /// `assistantModel` is the small-model path's loaded model: the on-device provider asks it to
   /// rewrite the typed question and check the passages (D107, D108).
   private func search(_ prompt: String, writtenQuery: String? = nil, maximumTokens: Int,
-                      requestID: UUID, refinesQuery: Bool = true,
-                      toolRecency: SearchRecency?? = nil, skipsLocation: Bool = false,
+                      requestID: UUID, toolRecency: SearchRecency?? = nil, skipsLocation: Bool = false,
                       assistantModel: LocalModel? = nil) async throws -> [WebSearchResult] {
-    try await searchReportingProvider(prompt, writtenQuery: writtenQuery, maximumTokens: maximumTokens,
-                                      requestID: requestID, refinesQuery: refinesQuery, toolRecency: toolRecency,
-                                      skipsLocation: skipsLocation, assistantModel: assistantModel).results
-  }
-
-  /// `search`, also saying whether Brave answered (D131, D141).
-  private func searchReportingProvider(_ prompt: String, writtenQuery: String? = nil, maximumTokens: Int,
-                                       requestID: UUID, refinesQuery: Bool = true,
-                                       toolRecency: SearchRecency?? = nil, skipsLocation: Bool = false,
-                                       assistantModel: LocalModel? = nil) async throws
-    -> (results: [WebSearchResult], usedBrave: Bool) {
     receiveActivity(.phase(.searching), requestID: requestID)
     // The user's text loses its slash commands here on every route, before refining, routing
     // and the provider. A model-written query is used as written.
@@ -2876,7 +2853,7 @@ final class LocalChatViewModel: ObservableObject {
     var refined = false
     // Only the source material this request carries refines its query.
     let source = requestSource
-    if refinesQuery, !source.contexts.isEmpty || source.draft != nil, let active = activeRequest, active.id == requestID {
+    if toolRecency == nil, !source.contexts.isEmpty || source.draft != nil, let active = activeRequest, active.id == requestID {
       state = .refiningSearch
       receiveActivity(.phase(.refiningSearch), requestID: requestID)
       var contexts = source.contexts
@@ -2956,7 +2933,6 @@ final class LocalChatViewModel: ObservableObject {
       }
     }
     var results: [WebSearchResult]
-    var usedBrave = false
     // Brave answers web searches only: places and weather stay on Apple Maps and Open-Meteo (D138).
     if request.route == .web, usesBraveSearch, let braveSearch {
       do {
@@ -2964,7 +2940,6 @@ final class LocalChatViewModel: ObservableObject {
         // Brave never sees the blocked sites, so they're dropped here (D132).
         results = results.filter { searchSettings?.isBlocked($0.source.url) != true }
         guard !results.isEmpty else { throw WebSearchError.noResults }
-        usedBrave = true
         recordBraveSearch(requestID: requestID)
       } catch WebSearchError.missingAPIKey {
         // The key went outside Enigma, as in Keychain Access: no key means on-device (D130), and
@@ -2980,7 +2955,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     try Task.checkCancellation()
     receiveActivity(.phase(.readingSources), requestID: requestID)
-    return (results, usedBrave)
+    return results
   }
 
   /// Brave runs the next search while a Brave key is saved; otherwise on-device (D128, D129).
@@ -3487,7 +3462,7 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// One per chat, by session ID.
-  @Published private var compactions: [UUID: BackgroundCompaction] = [:]
+  private var compactions: [UUID: BackgroundCompaction] = [:]
   /// The selected chat is compacting in the background.
   var isCompacting: Bool { selectedSessionID.map { compactions[$0] != nil } ?? false }
   nonisolated static let compactionWait: Duration = .seconds(30)

@@ -24,11 +24,10 @@ struct KeychainSearchCredentialStore: WebSearchCredentialStore {
 final class WebSearchSettings: ObservableObject {
   static let shared = WebSearchSettings()
   @Published private(set) var hasAPIKey = false
+  /// Search needs no setup (spec §8). A saved Brave key only changes who runs it (D128).
   @Published var automaticallySearch: Bool {
     didSet { defaults.set(automaticallySearch, forKey: Self.automaticSearchKey) }
   }
-  /// Search needs no setup (spec §8). A saved Brave key only changes who runs it (D128).
-  var canSearchAutomatically: Bool { automaticallySearch }
   static let blockedSitesKey = "webSearch.blockedSites"
   static let maximumBlockedSites = 500
   /// The sites the user chose never to use: registrable domains only, oldest first (spec §7).

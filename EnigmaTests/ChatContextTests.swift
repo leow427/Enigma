@@ -110,9 +110,16 @@ final class ChatContextTests: XCTestCase {
   func testModelMetadataAndAutoSharePolicyAssumeAtLeast256K() {
     for provider in CloudProviderID.allCases {
       for id in ["gpt-5.6-luna", "my-manual-model"] {
-        let model = CloudModel(id: id, displayName: id, provider: provider)
-        let cloud = AutoRouter.CloudConfiguration(provider: provider, modelID: id)
-        XCTAssertEqual(cloud.capabilities.maximumContextTokens, ModelContextPolicy.cloud(provider: provider, modelID: model.id).contextWindow)
+        let budget = ModelContextPolicy.cloud(provider: provider, modelID: id,
+                                              promptTokens: CloudContext.promptTokens(provider: provider, toolbox: nil))
+        XCTAssertGreaterThanOrEqual(budget.contextWindow, 262_144)
+        // Auto accepts a message that fits the shared budget, and refuses one that doesn't.
+        func decide(tokens: Int) -> AutoRouter.Decision {
+          AutoRouter.decide(AutoRouter.Request(prompt: String(repeating: "x", count: 3 * tokens), contextMessages: [],
+            localModel: nil, cloud: AutoRouter.CloudConfiguration(provider: provider, modelID: id)))
+        }
+        XCTAssertEqual(decide(tokens: budget.availableInputTokens - 200).route?.modelID, id, "\(provider)")
+        XCTAssertEqual(decide(tokens: budget.availableInputTokens + 1).limitation, .unavailableCapability(.largerContext), "\(provider)")
       }
       // Every cloud model is assumed to have at least 256K (owner, 2026-11-03).
       XCTAssertEqual(ModelContextPolicy.cloud(provider: provider, modelID: "manual").contextWindow, 262_144)

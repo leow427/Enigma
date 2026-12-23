@@ -333,7 +333,7 @@ final class NativeToolRequestTests: XCTestCase {
     try await waitUntil { !chat.isWarmingUp }
     // Another command set, so the few seconds between warm-ups don't apply.
     XCTAssertFalse(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false))
-    chat.submit("Hi", allowsAutomaticSearch: false)
+    chat.submit("Hi")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertTrue(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false), "Sending tries the model again")
   }
@@ -1014,7 +1014,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     chat.submitMessages("/messages who texted?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
-    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model", allowsAutomaticSearch: false)
+    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(provider.plainStreams.values.count, 1)
   }
@@ -1230,7 +1230,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     try await send("Read Alice", to: chat, answers: [.conversation])
     let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
-    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud, allowsAutomaticSearch: false)
+    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud)
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .local)
     XCTAssertEqual(chat.messages.last?.content, "Still local.")
@@ -1376,7 +1376,7 @@ final class NativeToolRequestTests: XCTestCase {
     ]), cloud: provider, messagesDatabase: database)
     await chat.refreshInstalledModel()
     try await send("Read Alice", to: chat, answers: [.conversation])
-    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model", allowsAutomaticSearch: false)
+    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model")
     XCTAssertEqual(chat.state, .failed(NativeToolsError.messageTextStays.localizedDescription))
     XCTAssertTrue(provider.plainStreams.values.isEmpty)
   }
@@ -2760,7 +2760,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
     // A coding request goes to the cloud; the local model is unflagged, so a search chip was shown.
-    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud, searchEnabled: true, allowsAutomaticSearch: false)
+    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud, searchEnabled: true)
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .cloud)
     XCTAssertEqual(chat.messages.last?.content, "Cloud native.")
@@ -2773,7 +2773,7 @@ final class NativeToolRequestTests: XCTestCase {
     let chat = makeChat(inference: inference)
     await chat.refreshInstalledModel()
     let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
-    chat.submitAuto("What's the latest news today?", cloud: cloud, searchEnabled: false, allowsAutomaticSearch: false)
+    chat.submitAuto("What's the latest news today?", cloud: cloud, searchEnabled: false)
     XCTAssertNotEqual(chat.autoRouteDecision?.reason, .requiresWebSearch)
     XCTAssertNil(chat.autoRouteDecision?.limitation)
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }

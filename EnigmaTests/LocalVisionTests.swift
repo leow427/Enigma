@@ -109,8 +109,11 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertEqual(LocalToolAgent.budget(messages, model: model, toolbox: toolbox).contextWindow, 32_768)
     XCTAssertEqual(try LocalToolAgent.prepare(messages, model: model, toolbox: toolbox).budget.contextWindow, 32_768)
     XCTAssertEqual(try LlamaServerVisionEngine.prepare(messages: messages, image: nil, model: model).budget.contextWindow, 32_768)
-    let request = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: messages, localModel: model, cloud: nil)
-    XCTAssertEqual(request.localCapabilities.maximumContextTokens, 32_768)
+    // About 10,000 tokens: too long for the package's own window, not for the chosen one.
+    let long = String(repeating: "word ", count: 6_000)
+    XCTAssertEqual(autoRoute(long, model: model)?.mode, .local)
+    model.runtimeContextWindow = nil
+    XCTAssertEqual(autoRoute(long, model: model)?.mode, .cloud)
   }
 
   func testChosenWindowDoesNotRequireUpdate() throws {
@@ -184,6 +187,7 @@ final class LocalVisionTests: XCTestCase {
     model.catalogDescriptor = try JSONDecoder().decode(LocalModelDescriptor.self,
       from: JSONSerialization.data(withJSONObject: json))
     XCTAssertEqual(model.catalogDescriptor?.runtimeBuild, 10797)
+    XCTAssertEqual(model.catalogDescriptor?.supportsVision, false, "The descriptor is pinned to the old runtime")
     let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(args[try XCTUnwrap(args.firstIndex(of: "--image-max-tokens")) + 1], "4096")
     XCTAssertFalse(args.contains("--ubatch-size"))
@@ -1176,7 +1180,8 @@ final class LocalVisionTests: XCTestCase {
       XCTAssertEqual(store.installedModels().first { $0.id == installed.id }, installed, "Read the same from the library")
       return installed
     }
-    XCTAssertEqual(try install("large", GGUFFixture.trained(on: 131_072)).contextWindow, 8_192)
+    let large = try install("large", GGUFFixture.trained(on: 131_072))
+    XCTAssertEqual(large.contextWindow, 8_192)
     XCTAssertEqual(try install("unsaid", Data()).contextWindow, 8_192)
     let small = try install("small", GGUFFixture.trained(on: 4_096))
     XCTAssertEqual(small.contextWindow, 4_096)
@@ -1185,8 +1190,16 @@ final class LocalVisionTests: XCTestCase {
     let turns = (0..<13).map { ChatMessage(role: $0 % 2 == 0 ? .user : .assistant, content: String(repeating: "word ", count: 300)) }
     XCTAssertEqual(LocalToolAgent.budget(turns, model: small, toolbox: toolbox).contextWindow, 4_096)
     XCTAssertLessThan(try LocalToolAgent.prepare(turns, model: small, toolbox: toolbox).messages.count, turns.count)
-    let auto = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: turns, localModel: small, cloud: nil)
-    XCTAssertEqual(auto.localCapabilities.maximumContextTokens, 4_096)
+    // About 5,000 tokens: too long for this model's window, not for the usual one.
+    let long = String(repeating: "word ", count: 3_000)
+    XCTAssertEqual(autoRoute(long, model: small)?.mode, .cloud)
+    XCTAssertEqual(autoRoute(long, model: large)?.mode, .local)
+  }
+
+  /// Where Auto sends a message of this size, with a cloud model to fall back on.
+  private func autoRoute(_ text: String, model: LocalModel) -> Route? {
+    AutoRouter.decide(AutoRouter.Request(prompt: text, contextMessages: [], localModel: model,
+                                         cloud: AutoRouter.CloudConfiguration(provider: .openAI, modelID: "cloud-model"))).route
   }
 
   /// Some imported models think whatever they're told, so half of every reply is kept for the answer.

@@ -4,11 +4,7 @@ import Foundation
 /// Pass the original current question, never an expanded/serialized context.
 /// Quoted material, history, files and OCR do not get to opt into network access.
 enum WebSearchPolicy {
-  static func needsFreshInformation(_ prompt: String, now: Date = Date()) -> Bool {
-    needsFreshInformation(normalized: questionText(prompt), now: now)
-  }
-
-  /// `needsFreshInformation` for text already normalized by `questionText`.
+  /// Whether text already normalized by `questionText` needs a search.
   /// The person's own communications never search, even when Messages isn't
   /// recognized: their contents must not become a web query.
   static func needsFreshInformation(normalized text: String, now: Date = Date()) -> Bool {

@@ -227,10 +227,11 @@ final class WebSearchTests: XCTestCase {
       let model = makeModel(engine: engine, search: search, cloud: cloud, store: store, automatic: true, location: location)
       await model.refreshInstalledModel()
       let prompt = "What are some good restaurants around me?"
+      let searchEnabled = searches(prompt, in: model)
       switch route {
-      case "local": model.submit(prompt)
-      case "auto": model.submitAuto(prompt, cloud: nil)
-      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
+      case "local": model.submit(prompt, searchEnabled: searchEnabled)
+      case "auto": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
+      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
       }
       await finish(model)
       XCTAssertEqual(model.state, .idle)
@@ -248,7 +249,8 @@ final class WebSearchTests: XCTestCase {
       let saved = String(decoding: try JSONEncoder().encode(store.load()), as: UTF8.self)
       XCTAssertFalse(saved.contains("41.88"))
       XCTAssertFalse(saved.contains("41.878"), "The exact location is never saved")
-      model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model")
+      model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model",
+                        searchEnabled: searches("Weather in Copenhagen", in: model))
       await finish(model)
       XCTAssertEqual(location.calls, 1)
       XCTAssertFalse(cloud.requests.last?.messages.last?.content.contains("Current location") == true)
@@ -261,7 +263,7 @@ final class WebSearchTests: XCTestCase {
     let cloud = SearchCloudProvider()
     let model = makeModel(search: search, cloud: cloud, automatic: true, location: location)
     var draft = "What is the weather forecast today?"
-    model.submitCloud(draft, provider: .chatGPT, modelID: "model") { draft = "" }
+    model.submitCloud(draft, provider: .chatGPT, modelID: "model", searchEnabled: searches(draft, in: model)) { draft = "" }
     await finish(model)
     XCTAssertEqual(model.state, .failed(LocationError.unavailable.localizedDescription))
     XCTAssertFalse(draft.isEmpty)
@@ -276,12 +278,14 @@ final class WebSearchTests: XCTestCase {
     let search = SearchSpy(results: fixtureResults)
     let cloud = SearchCloudProvider()
     let model = makeModel(search: search, cloud: cloud, automatic: true, location: location)
-    model.submitCloud("Weather forecast today", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Weather forecast today", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Weather forecast today", in: model))
     await fulfillment(of: [gate.entered], timeout: 2)
     let stopped = try XCTUnwrap(model.stopStreaming())
     await fulfillment(of: [gate.cancelled], timeout: 2)
     model.newChat()
-    model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Weather in Copenhagen", in: model))
     await finish(model)
     await gate.release()
     await stopped.value
@@ -661,8 +665,9 @@ final class WebSearchTests: XCTestCase {
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, automatic: true)
     let prompt = "what are the most recent messages from my dad"
-    XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: false))
-    model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
+    let automaticSearch = searches(prompt, in: model)
+    XCTAssertFalse(automaticSearch)
+    model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: automaticSearch)
     await finish(model)
     let automatic = await search.queries
     XCTAssertEqual(automatic, [])
@@ -754,22 +759,21 @@ final class WebSearchTests: XCTestCase {
     let credentials = SearchCredentials(nil)
     let settings = WebSearchSettings(credentials: credentials, defaults: defaults)
     XCTAssertTrue(settings.automaticallySearch)
-    XCTAssertTrue(settings.canSearchAutomatically)
     try settings.saveAPIKey("fixture")
-    XCTAssertTrue(settings.canSearchAutomatically)
+    XCTAssertTrue(settings.automaticallySearch)
     settings.automaticallySearch = false
     let restored = WebSearchSettings(credentials: credentials, defaults: defaults)
     XCTAssertFalse(restored.automaticallySearch)
-    XCTAssertFalse(restored.canSearchAutomatically)
+    XCTAssertFalse(restored.automaticallySearch)
     restored.automaticallySearch = true
     try restored.removeAPIKey()
-    XCTAssertTrue(restored.canSearchAutomatically)
+    XCTAssertTrue(restored.automaticallySearch)
   }
 
   /// CP8: a fresh install searches with no setup, and /search reaches the (on-device) provider.
   func testSearchWorksWithoutAnySetup() async {
     let settings = WebSearchSettings(credentials: SearchCredentials(nil), defaults: makeDefaults())
-    XCTAssertTrue(settings.canSearchAutomatically)
+    XCTAssertTrue(settings.automaticallySearch)
     XCTAssertTrue(SlashCommand.available().contains(.search))
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, settings: settings)
@@ -803,11 +807,12 @@ final class WebSearchTests: XCTestCase {
       let model = makeModel(engine: engine, search: search, cloud: cloud, automatic: true)
       await model.refreshInstalledModel()
       let prompt = route == "auto-cloud" ? "Evaluate the latest news and risks." : "What happened in the news today?"
+      let searchEnabled = searches(prompt, in: model)
       switch route {
-      case "local": model.submit(prompt)
-      case "auto-local": model.submitAuto(prompt, cloud: nil)
-      case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"))
-      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
+      case "local": model.submit(prompt, searchEnabled: searchEnabled)
+      case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
+      case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: searchEnabled)
+      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
       }
       XCTAssertTrue(try XCTUnwrap(model.activeRequest).route.usesNetwork)
       await finish(model)
@@ -828,28 +833,28 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testResolvedSearchDecisionIsFinalOnEveryRoute() async throws {
-    // A dismissed search chip arrives as searchEnabled: false with automatic search not allowed.
+    // A dismissed search chip arrives as searchEnabled: false, though the wording would search.
     for route in ["local", "auto-local", "auto-cloud", "cloud"] {
       let search = SearchSpy(results: fixtureResults)
       let model = makeModel(search: search, automatic: true)
       await model.refreshInstalledModel()
       let prompt = route == "auto-cloud" ? "Evaluate the latest news and risks." : "What happened in the news today?"
+      XCTAssertTrue(searches(prompt, in: model), route)
+      let searchEnabled = searches(prompt, in: model, dismissed: [.search])
       switch route {
-      case "local": model.submit(prompt, searchEnabled: false, allowsAutomaticSearch: false)
-      case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: false, allowsAutomaticSearch: false)
+      case "local": model.submit(prompt, searchEnabled: searchEnabled)
+      case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
       case "auto-cloud":
-        model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: false,
-                         allowsAutomaticSearch: false)
+        model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: searchEnabled)
       default:
-        model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: false, allowsAutomaticSearch: false)
+        model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
       }
       await finish(model)
       let queries = await search.queries
       XCTAssertEqual(queries, [], route)
       XCTAssertNil(model.messages.last?.searchSources, route)
       if route == "auto-local" { XCTAssertEqual(model.autoRouteDecision?.route?.usesNetwork, false, route) }
-      XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: false, allowsAutomaticSearch: false), route)
-      XCTAssertTrue(model.shouldSearch(prompt, explicitlyEnabled: false), route)
+      XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: searchEnabled), route)
     }
   }
 
@@ -860,7 +865,8 @@ final class WebSearchTests: XCTestCase {
       settings.automaticallySearch = false
       let search = SearchSpy(results: fixtureResults)
       let model = makeModel(search: search, settings: settings)
-      model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model")
+      model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model",
+                        searchEnabled: searches("What happened today?", in: model, automatically: settings.automaticallySearch))
       await finish(model)
       let queries = await search.queries
       XCTAssertTrue(queries.isEmpty)
@@ -873,7 +879,8 @@ final class WebSearchTests: XCTestCase {
     let settings = WebSearchSettings(credentials: SearchCredentials(nil), defaults: makeDefaults())
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, settings: settings)
-    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("What happened today?", in: model, automatically: settings.automaticallySearch))
     await finish(model)
     let automatic = await search.queries
     XCTAssertEqual(automatic.count, 1, "No key: automatic search still runs")
@@ -882,14 +889,17 @@ final class WebSearchTests: XCTestCase {
   func testAutomaticSearchDoesNotBecomeStickyOrReadOldConversation() async {
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, automatic: true)
-    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("What happened today?", in: model))
     await finish(model)
-    model.submitCloud("Explain binary trees", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Explain binary trees", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Explain binary trees", in: model))
     await finish(model)
     let queries = await search.queries
     XCTAssertEqual(queries, ["What happened today?"])
     XCTAssertNil(model.messages.last?.searchSources)
-    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Don't search. Who is the president?", in: model))
     await finish(model)
     let finalQueries = await search.queries
     XCTAssertEqual(finalQueries, queries)
@@ -907,15 +917,17 @@ final class WebSearchTests: XCTestCase {
         await model.refreshInstalledModel()
         model.startTemporaryChat(context: ConversationContext(sourceName: source, text: text))
         let prompt = "What does this mean?"
-        XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: false), "\(route): \(text)")
+        let searchEnabled = searches(prompt, in: model)
+        XCTAssertFalse(searchEnabled, "\(route): \(text)")
+        XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: searchEnabled), "\(route): \(text)")
         switch route {
-        case "local": model.submit(prompt)
-        case "cloud": model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
-        case "auto-local": model.submitAuto(prompt, cloud: nil)
-        case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"))
+        case "local": model.submit(prompt, searchEnabled: searchEnabled)
+        case "cloud": model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
+        case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
+        case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: searchEnabled)
         default:
           model.submitScreen(prompt, attachment: nil, decision: .text(try XCTUnwrap(model.installedModel).screenModel),
-            selectedMode: .local, cloudUploadAllowed: { false })
+            selectedMode: .local, searchEnabled: searchEnabled, cloudUploadAllowed: { false })
         }
         await finish(model)
         let queries = await search.queries
@@ -932,12 +944,14 @@ final class WebSearchTests: XCTestCase {
     let cloud = SearchCloudProvider()
     let model = makeModel(search: search, cloud: cloud, automatic: true)
     model.startTemporaryChat(context: ConversationContext(sourceName: "Article", text: #"The headline is "latest news"."#))
-    model.submitCloud("What is the latest research on this?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("What is the latest research on this?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("What is the latest research on this?", in: model))
     await finish(model)
     var queries = await search.queries
     XCTAssertEqual(queries, ["Answer"], "The fixture model refines the authorized query")
     XCTAssertTrue(cloud.requests.first?.messages.last?.content.contains("latest news") == true)
-    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Don't search. Who is the president?", in: model))
     await finish(model)
     queries = await search.queries
     XCTAssertEqual(queries.count, 1)
@@ -1113,7 +1127,6 @@ final class WebSearchTests: XCTestCase {
       defer { composer.window.orderOut(nil); composer.window.contentView = nil }
       await showComposer(composer, compact: compact)
       XCTAssertTrue(composer.settings.automaticallySearch, "Automatic search defaults to on")
-      XCTAssertTrue(composer.settings.canSearchAutomatically)
       let labels = try await recordComposer(composer, name: compact ? "compact-auto-search" : "auto-search")
       XCTAssertTrue(labels.contains("local"), "The composer must be visibly rendered: \(labels)")
       XCTAssertFalse(labels.contains("auto search"), "The confusing status row is removed")
@@ -1153,7 +1166,6 @@ final class WebSearchTests: XCTestCase {
       defer { composer.window.orderOut(nil); composer.window.contentView = nil }
       await showComposer(composer, compact: compact)
       XCTAssertTrue(composer.settings.automaticallySearch)
-      XCTAssertTrue(composer.settings.canSearchAutomatically)
       let editor = try composer.editor()
       let completion = try XCTUnwrap(editor.completion)
       try await editComposer(editor, text: "/", in: composer)
@@ -1204,13 +1216,14 @@ final class WebSearchTests: XCTestCase {
     let search = SearchSpy(results: fixtureResults, gate: gate)
     let model = makeModel(search: search, cloud: cloud, automatic: true)
     var draft = "What happened today?"
-    model.submitCloud(draft, provider: .chatGPT, modelID: "model") { draft = "" }
+    model.submitCloud(draft, provider: .chatGPT, modelID: "model", searchEnabled: searches(draft, in: model)) { draft = "" }
     await fulfillment(of: [gate.entered], timeout: 2)
     XCTAssertEqual(model.activity?.phase, .searching)
     let old = try XCTUnwrap(model.stopStreaming())
     await fulfillment(of: [gate.cancelled], timeout: 2)
     model.newChat()
-    model.submitCloud("Hello", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Hello", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Hello", in: model))
     await finish(model)
     await gate.release()
     await old.value
@@ -1239,7 +1252,7 @@ final class WebSearchTests: XCTestCase {
     let cloud = SearchCloudProvider()
     let model = makeModel(search: SearchSpy(error: .unavailable), cloud: cloud, automatic: true)
     var draft = "What is the latest news?"
-    model.submitCloud(draft, provider: .chatGPT, modelID: "model") { draft = "" }
+    model.submitCloud(draft, provider: .chatGPT, modelID: "model", searchEnabled: searches(draft, in: model)) { draft = "" }
     await finish(model)
     XCTAssertEqual(draft, "What is the latest news?")
     XCTAssertTrue(cloud.requests.isEmpty)
@@ -2226,6 +2239,15 @@ final class WebSearchTests: XCTestCase {
     )
   }
 
+  /// Whether the composer would search for `draft` in this chat, from what `AppShellView` tells `ComposerIntent`.
+  private func searches(_ draft: String, in model: LocalChatViewModel, automatically: Bool = true,
+                        dismissed: Set<SlashCommand> = []) -> Bool {
+    ComposerIntent.resolve(.init(
+      draft: draft, hasSelection: model.attachedContexts.contains { $0.kind == .selectedText },
+      previousTurnUsedMessages: model.previousTurnUsedMessages, infersCommands: ComposerIntent.infersCommandsByDefault,
+      searchesAutomatically: automatically, dismissed: dismissed)).search
+  }
+
   private func finish(_ model: LocalChatViewModel) async {
     let finished = expectation(description: "Request finished")
     let observation = model.$state.sink {
@@ -2437,4 +2459,11 @@ private final class FakeLocationManager: CLLocationManager {
 
 private extension Double {
   var asInt: Int { Int(self) }
+}
+
+extension WebSearchPolicy {
+  /// The policy on a question as typed, normalized as `ComposerIntent` does.
+  static func needsFreshInformation(_ prompt: String, now: Date = Date()) -> Bool {
+    needsFreshInformation(normalized: questionText(prompt), now: now)
+  }
 }
