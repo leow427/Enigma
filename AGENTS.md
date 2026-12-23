@@ -40,8 +40,11 @@ Enigma is a native macOS app in Swift 6. `docs/README.md` lists a page for each 
 ## Finishing
 
 - Follow `docs/Agent-Workflow.md` for building and reviewing a change.
-- Work on a branch, open a pull request and stop there. The owner merges and publishes releases,
-  because `main` holds the update feed that installed copies read.
+- Agents handle GitHub, merging included. Work on a branch, open a pull request, wait for CI, and
+  merge it yourself only if every check passed. Never bypass a failed or missing check.
+- Ask the owner before merging a change to releases, deploys, secrets, deleting data or the checks
+  themselves, and before publishing a release: `main` holds the update feed that installed copies
+  read.
 - In the pull request say what changed and why, how you checked it, and what you couldn't check.
   Add screenshots if the look changed.
 - Read the whole diff and `git status` before you commit. The repository is public, so home paths,

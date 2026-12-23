@@ -48,7 +48,7 @@ final class NativeWebSearchEvaluationTests: XCTestCase {
     try TestHost.requireRealData()
     let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let folder = URL(fileURLWithPath: path).standardizedFileURL
-    guard !NativeToolsProbeTests.isInside(folder, repository) else {
+    guard !TestHost.isInside(folder, repository) else {
       return XCTFail("The comparison must be written outside the repository.")
     }
     let routes = try (environment["ENIGMA_SEARCH_EVAL_ROUTES"].map { $0.split(separator: ",").map(String.init) }

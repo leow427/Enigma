@@ -4,7 +4,6 @@ Run with: python3 -I -B -m unittest discover -s scripts/tests
 """
 
 import contextlib
-import importlib.util
 import io
 import json
 import shutil
@@ -14,18 +13,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from script_loader import SCRIPTS, load
+
 sys.dont_write_bytecode = True
-SCRIPTS = Path(__file__).resolve().parents[1]
 FIXTURE = SCRIPTS / "tests" / "fixtures" / "web-search-eval"
 sys.path.insert(0, str(SCRIPTS))
-
-
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 
 evaluate = load("evaluate_web_search", "evaluate-web-search.py")
 updater = evaluate.updater
@@ -120,6 +112,11 @@ class FixtureMetricsTests(ListFixture):
         self.assertIn("=== Answer A ===", prompt)
         self.assertNotIn("onDevice", prompt)
         self.assertNotIn("brave", prompt.lower())
+
+    def test_judge_prompt_lists_each_answers_domains(self):
+        prompt = evaluate.judge_prompt("Q?", "one", ["a.example", "b.example"], " ", [])
+        self.assertIn("one\n\nSources A:\n- a.example <a.example>\n- b.example <b.example>\n", prompt)
+        self.assertIn("(no answer)\n\nSources B:\n(none)\n", prompt)
 
     def test_judge_verdicts_map_back_to_providers(self):
         def judge(prompt):

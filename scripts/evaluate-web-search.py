@@ -371,41 +371,30 @@ def gate_checks(measures):
     """Each check: its value, whether it's a pass for each bar (True, False or None for not run)."""
     checks = []
 
-    def add(key, label, value, passed, op):
-        base = key.split(":")[0]
+    def add(key, label, value, op):
+        bars = BARS[key.split(":")[0]]
+
+        def passed(bar):
+            if value is None or bars[bar] is None:
+                return None
+            return value <= bars[bar] if op == "<=" else value >= bars[bar]
+
         checks.append({"key": key, "label": label, "value": value, "op": op,
-                       "inOrig": BARS[base]["orig"] is not None, "inRelaxed": BARS[base]["relaxed"] is not None,
-                       "orig": passed("orig") if BARS[base]["orig"] is not None else None,
-                       "relaxed": passed("relaxed") if BARS[base]["relaxed"] is not None else None})
+                       "inOrig": bars["orig"] is not None, "inRelaxed": bars["relaxed"] is not None,
+                       "orig": passed("orig"), "relaxed": passed("relaxed")})
 
-    def at_most(key, value):
-        return lambda bar: None if value is None else value <= BARS[key][bar]
-
-    bad = measures["bad"]
-    add("clean", "Ad, blocklisted or spam sources (on-device runs)", bad, lambda bar: bad <= BARS["clean"][bar], "<=")
+    add("clean", "Ad, blocklisted or spam sources (on-device runs)", measures["bad"], "<=")
     for style in STYLES:
         data = measures["styles"][style]
-        value = data["twoSources"]
-        add(f"twoSources:{style}", f"2+ sources, web questions ({style})", value,
-            lambda bar, v=value: None if v is None else v >= BARS["twoSources"][bar], ">=")
-        value = data["pagesRead"]
-        add(f"pagesRead:{style}", f"1+ page read, web questions ({style})", value,
-            lambda bar, v=value: None if v is None else v >= BARS["pagesRead"][bar], ">=")
-        value = data["variety"]
-        add(f"variety:{style}", f"3+ domains, web questions ({style})", value,
-            lambda bar, v=value: None if v is None else v >= BARS["variety"][bar], ">=")
-        value = data["authority"]
-        add(f"authority:{style}", f"Authority source, health and docs ({style})", value,
-            lambda bar, v=value: None if v is None else v >= BARS["authority"][bar], ">=")
-    add("speedMedian", "Median search time (s)", measures["speedMedian"],
-        at_most("speedMedian", measures["speedMedian"]), "<=")
-    add("speedP90", "90th percentile search time (s)", measures["speedP90"],
-        at_most("speedP90", measures["speedP90"]), "<=")
+        add(f"twoSources:{style}", f"2+ sources, web questions ({style})", data["twoSources"], ">=")
+        add(f"pagesRead:{style}", f"1+ page read, web questions ({style})", data["pagesRead"], ">=")
+        add(f"variety:{style}", f"3+ domains, web questions ({style})", data["variety"], ">=")
+        add(f"authority:{style}", f"Authority source, health and docs ({style})", data["authority"], ">=")
+    add("speedMedian", "Median search time (s)", measures["speedMedian"], "<=")
+    add("speedP90", "90th percentile search time (s)", measures["speedP90"], "<=")
     judge = measures["judge"]
     for style in STYLES:
-        value = judge[style]["share"]
-        add(f"judgeShare:{style}", f"On-device equal or better, all questions ({style})", value,
-            lambda bar, v=value: None if v is None else v >= BARS["judgeShare"][bar], ">=")
+        add(f"judgeShare:{style}", f"On-device equal or better, all questions ({style})", judge[style]["share"], ">=")
     worst = None
     for style in STYLES:
         for category, data in judge[style]["categories"].items():
@@ -413,23 +402,13 @@ def gate_checks(measures):
                 worst = data["braveShare"]
     if any(judge[style]["share"] is None for style in STYLES):
         worst = None
-    add("judgeBraveCategory", "Largest Brave-win share in one category", worst,
-        lambda bar, v=worst: None if v is None else v <= BARS["judgeBraveCategory"][bar], "<=")
+    add("judgeBraveCategory", "Largest Brave-win share in one category", worst, "<=")
     for style in STYLES:
-        value = judge[style]["recency"]
-        add(f"recency:{style}", f"Recency equal or better, news and facts ({style})", value,
-            lambda bar, v=value: None if v is None else v >= BARS["recency"][bar], ">=")
+        add(f"recency:{style}", f"Recency equal or better, news and facts ({style})", judge[style]["recency"], ">=")
     tools = measures["tools"]
-    if tools:
-        worst_overall = min(row["overall"] for row in tools)
-        worst_new = min(row["newRight"] for row in tools)
-        add("toolShare", "Tool-use eval, lowest flagged model", worst_overall,
-            lambda bar: worst_overall >= BARS["toolShare"][bar], ">=")
-        add("toolNew", "New places and weather prompts right, lowest model (of 12)", worst_new,
-            lambda bar: worst_new >= BARS["toolNew"][bar], ">=")
-    else:
-        add("toolShare", "Tool-use eval, lowest flagged model", None, lambda bar: None, ">=")
-        add("toolNew", "New places and weather prompts right, lowest model (of 12)", None, lambda bar: None, ">=")
+    add("toolShare", "Tool-use eval, lowest flagged model", min((row["overall"] for row in tools), default=None), ">=")
+    add("toolNew", "New places and weather prompts right, lowest model (of 12)",
+        min((row["newRight"] for row in tools), default=None), ">=")
     return checks
 
 
@@ -451,14 +430,9 @@ def gate(measures):
 
 # MARK: The judge
 
-def format_sources(domains):
-    return "\n".join(f"- {domain} <{domain}>" for domain in domains) or "(none)"
-
-
 def judge_prompt(question, first_answer, first_domains, second_answer, second_domains):
-    return search_judge.PROMPT.format(
-        question=question, answer_a=first_answer.strip() or "(no answer)", sources_a=format_sources(first_domains),
-        answer_b=second_answer.strip() or "(no answer)", sources_b=format_sources(second_domains))
+    first, second = ([{"url": domain} for domain in domains] for domains in (first_domains, second_domains))
+    return search_judge.prompt_for(question, first_answer, first, second_answer, second)
 
 
 def reason_of(raw):
@@ -550,19 +524,6 @@ def write_early_read(folder, questions, runs, judgments):
     lines.append("")
     (folder / "early-read.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return "\n".join(lines)
-
-
-def claude_judge(command, timeout=600):
-    def run(prompt):
-        try:
-            completed = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=timeout,
-                                       check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise search_judge.JudgeError(f"The judge command didn't finish: {error}") from error
-        if completed.returncode != 0:
-            raise search_judge.JudgeError(f"The judge command exited with {completed.returncode}.")
-        return completed.stdout
-    return run
 
 
 # MARK: Answers from the installed model
@@ -933,8 +894,8 @@ def main(argv=None):
     if not args.no_judge:
         command = shlex.split(args.judge_command) if args.judge_command else search_judge.claude_code_command(
             args.judge_model)
-        judgments = run_judge(questions, runs, answers, claude_judge(command), args.workers, folder,
-                              limit=args.judge_limit)
+        judgments = run_judge(questions, runs, answers, search_judge.command_judge(command, timeout=600),
+                              args.workers, folder, limit=args.judge_limit)
         if args.judge_limit is not None:
             print(write_early_read(folder, questions, runs, judgments))
     else:

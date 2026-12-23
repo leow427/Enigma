@@ -347,11 +347,9 @@ real settings.
   `chatgpt-codex:gpt-5.6-luna` or `claude-code:sonnet`. The API providers
   (`openai`, `anthropic`, `gemini`) take their key from
   `TEST_RUNNER_ENIGMA_OPENAI_KEY`, `TEST_RUNNER_ENIGMA_ANTHROPIC_KEY` or
-  `TEST_RUNNER_ENIGMA_GEMINI_KEY`, as the probes do, and skip without it; the
+  `TEST_RUNNER_ENIGMA_GEMINI_KEY`, and skip without it; the
   test host never reads the keys saved in Enigma. See
   [Local-Model-Selection.md](Local-Model-Selection.md#native-tools).
-  `NativeToolsProbeTests` holds F32's earlier probes, which record raw provider
-  streams into a folder named by `TEST_RUNNER_ENIGMA_F32_PROBE`.
 
   On a route whose provider has its own search (ChatGPT and Claude Code, F30),
   the eval uses the provider's real search instead of the stub, counts each of

@@ -154,19 +154,19 @@ final class NativeToolsTests: XCTestCase {
     let link = scratch.appending(path: "Link")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: repository)
 
-    XCTAssertTrue(NativeToolsProbeTests.isInside(repository, repository))
-    XCTAssertTrue(NativeToolsProbeTests.isInside(repository.appending(path: "not/yet/made"), repository))
-    XCTAssertTrue(NativeToolsProbeTests.isInside(link.appending(path: "out"), repository), "through a symbolic link")
-    XCTAssertTrue(NativeToolsProbeTests.isInside(scratch.appending(path: "REPO/out"), repository), "APFS ignores case")
+    XCTAssertTrue(TestHost.isInside(repository, repository))
+    XCTAssertTrue(TestHost.isInside(repository.appending(path: "not/yet/made"), repository))
+    XCTAssertTrue(TestHost.isInside(link.appending(path: "out"), repository), "through a symbolic link")
+    XCTAssertTrue(TestHost.isInside(scratch.appending(path: "REPO/out"), repository), "APFS ignores case")
     // /tmp is a link to /private/tmp; a folder that doesn't exist yet keeps whichever spelling it was given.
     let tmp = URL(fileURLWithPath: "/tmp").appending(path: "NativeToolsTests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tmp) }
-    XCTAssertTrue(NativeToolsProbeTests.isInside(URL(fileURLWithPath: "/private" + tmp.path).appending(path: "new"), tmp))
-    XCTAssertTrue(NativeToolsProbeTests.isInside(tmp.appending(path: "new"), URL(fileURLWithPath: "/private" + tmp.path)))
+    XCTAssertTrue(TestHost.isInside(URL(fileURLWithPath: "/private" + tmp.path).appending(path: "new"), tmp))
+    XCTAssertTrue(TestHost.isInside(tmp.appending(path: "new"), URL(fileURLWithPath: "/private" + tmp.path)))
 
-    XCTAssertFalse(NativeToolsProbeTests.isInside(scratch.appending(path: "Repository-probes"), repository), "a sibling sharing the prefix")
-    XCTAssertFalse(NativeToolsProbeTests.isInside(scratch, repository))
+    XCTAssertFalse(TestHost.isInside(scratch.appending(path: "Repository-probes"), repository), "a sibling sharing the prefix")
+    XCTAssertFalse(TestHost.isInside(scratch, repository))
   }
 
   private func model(_ descriptor: LocalModelDescriptor) -> LocalModel {
