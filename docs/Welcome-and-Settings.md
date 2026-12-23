@@ -193,10 +193,7 @@ Rarely needed settings are under a page's **› Advanced**.
   [design/UI-Style.md](design/UI-Style.md)); **New chats → Start mode** (Auto,
   Local, or Cloud), **Open with ⌥⌃** (**Panel** or **Window** for a new question;
   see [Opening Enigma](#opening-enigma)) and **Show sidebar**, used at launch, for each new chat, and
-  for each selection chat; **Commands → Recognize commands from your wording**
-  (off by default; see
-  [Slash-Commands.md](Slash-Commands.md#recognized-commands)); **Welcome →
-  Replay**.
+  for each selection chat; **Welcome → Replay**.
 - **Shortcuts:** every shortcut, changeable (see [Keyboard
   shortcuts](#keyboard-shortcuts)).
 - **On this Mac:** installed models, then **For this Mac**, **All models**, **Files** (the **Engine for imported models** and
@@ -359,8 +356,7 @@ Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, `location.enabled`, and
-`composer.inferCommands`. Invalid saved values fall back to the defaults.
+`startup.preferredMode`, `startup.showSidebar`, and `location.enabled`. Invalid saved values fall back to the defaults.
 Settings pages can be opened programmatically by posting `.settingsRequested`
 with a `SettingsView.SettingsDestination`, or a `SettingsView.SettingsRequest`
 to open the page's Advanced too.

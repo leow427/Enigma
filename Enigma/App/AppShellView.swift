@@ -60,7 +60,6 @@ struct AppShellView: View {
   /// The compact panel sits too low on its screen for lists and menus to open
   /// under it, so they open above its input.
   @State private var compactOpensOverlaysAbove = false
-  @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
   /// Recognized commands turned off for the current draft. Cleared when the draft empties.
   @State private var dismissedInferences: Set<SlashCommand> = []
   /// **Sign in…** on the empty page's question was pressed, no provider is connected yet, and nothing
@@ -1795,7 +1794,7 @@ struct AppShellView: View {
     var context = ComposerIntent.Context(
       draft: draft, hasSelection: hasSelectedText,
       hasFileSelection: hasFileSelection, hasScreenshot: hasScreenshot,
-      previousTurnUsedMessages: localChat.previousTurnUsedMessages, infersCommands: infersCommands,
+      previousTurnUsedMessages: localChat.previousTurnUsedMessages,
       searchesAutomatically: searchSettings.automaticallySearch, dismissed: dismissed)
     context.nativeTools = composerChoosesTools
     return context

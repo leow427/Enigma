@@ -92,8 +92,7 @@ set up, a message that asks for a web lookup ("search the web", "look this up",
 "latest news", "current price" and similar) isn't sent. Enigma keeps the capture
 and draft and says "Use /search in your message to look this up on the web."
 See [How Auto decides](Cloud-Model-Selection.md#how-auto-decides).
-The chip follows the automatic-search setting, not **Recognize commands from
-your wording**. See [Slash commands](Slash-Commands.md#recognized-commands).
+The chip follows the automatic-search setting. See [Slash commands](Slash-Commands.md#recognized-commands).
 
 ## Explicit search with /search
 

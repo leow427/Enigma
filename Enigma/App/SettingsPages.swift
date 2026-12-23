@@ -142,19 +142,17 @@ struct SettingsAdvanced<Content: View>: View {
 
 // MARK: General
 
-/// Appearance, how new chats start, recognized commands, and the welcome.
+/// Appearance, how new chats start, and the welcome.
 struct GeneralSettingsPage: View {
   @ObservedObject var appearance: EnigmaAppearancePreference
   @ObservedObject var startPreferences: StartPreferences
   /// Only Replay reads it, through `ReplayWelcomeButton`.
   let chat: LocalChatViewModel
-  @AppStorage(ComposerIntent.inferCommandsKey, store: EnigmaStorage.defaults) private var infersCommands = ComposerIntent.infersCommandsByDefault
 
   @ShortcutKeys(.summon) private var summonKeys
 
   static let summonNote = "The panel is a small window for a new question; the answer opens in the full window. With a chat used in the last five minutes, a draft or a reply to come back to, the full window opens either way."
   static let newChatsNote = "Used at launch, for each new chat, and for each selection chat."
-  static let inferCommandsNote = "Turns on Messages, Think, Edit, and Translate when your wording asks for them, shown as a chip you can remove. Screen and Snapshot always need their command."
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -176,12 +174,6 @@ struct GeneralSettingsPage: View {
       }
       EnigmaRow("Show sidebar") {
         EnigmaSwitch("Show sidebar", isOn: $startPreferences.showsSidebar)
-      }
-      EnigmaHairline()
-      EnigmaSectionHeader("Commands")
-      EnigmaRow("Recognize commands from your wording", subtitle: "Smaller models otherwise need a /.",
-                info: Self.inferCommandsNote) {
-        EnigmaSwitch("Recognize commands from your wording", isOn: $infersCommands)
       }
       EnigmaHairline()
       EnigmaSectionHeader("Welcome")
