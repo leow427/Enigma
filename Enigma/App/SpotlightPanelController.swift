@@ -222,8 +222,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private var captureHiddenWindows: [NSWindow] = []
   private let now: @MainActor () -> Date
   private let chatState: @MainActor () -> ChatReturnState
-  private let readUnfinishedWork: @MainActor () -> UnfinishedWork
-  var unfinishedWork: UnfinishedWork { readUnfinishedWork() }
+  let unfinishedWork: @MainActor () -> UnfinishedWork
   private let captureSelection: @MainActor (_ isSummon: Bool) async -> SelectionCapture
   private let activeVisibleFrame: @MainActor () -> NSRect?
   /// When the user last hid the panel, for `ChatReturnPolicy`; nil while it's shown.
@@ -264,7 +263,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // by a test brings its own state.
     let screen = contentView == nil ? ScreenComposerCoordinator() : nil
     self.chatState = chatState ?? { ChatReturnState(chat: .shared, screen: screen) }
-    readUnfinishedWork = { ChatReturnState.unfinishedWork(chat: .shared, screen: screen) }
+    unfinishedWork = { ChatReturnState.unfinishedWork(chat: .shared, screen: screen) }
     self.reduceMotion = reduceMotion
     self.visibleFrame = visibleFrame
     panel = SpotlightPanel(
@@ -757,11 +756,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     hiddenAt = hiddenAt ?? now()
     panel.orderOut(nil)
     NotificationCenter.default.post(name: .panelHidden, object: nil)
-  }
-
-  func toggle() {
-    guard !isCapturingScreen else { return }
-    isInFront ? hide() : show()
   }
 
   /// A resize started while the panel moves into the window starts from the

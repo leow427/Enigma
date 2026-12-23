@@ -18,7 +18,7 @@ final class ShellPresentationTests: XCTestCase {
     shell.isWhatsNewPresented = true
     shell.isSelectionDetailsPresented = true
 
-    shell.beginSelectionComposer(mode: .local, showsSidebar: true)
+    shell.beginSelectionComposer(mode: .local)
 
     XCTAssertTrue(shell.isSelectionComposer)
     XCTAssertFalse(shell.isSelectionDetailsPresented)
@@ -32,7 +32,7 @@ final class ShellPresentationTests: XCTestCase {
 
   func testNewChatLeavesSelectionPanelAndRestoresPreferences() {
     var shell = ShellPresentation(mode: .auto, showsSidebar: false)
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: false)
+    shell.beginSelectionComposer(mode: .auto)
     shell.isModePalettePresented = true
     shell.isHelpPresented = true
 
@@ -52,7 +52,7 @@ final class ShellPresentationTests: XCTestCase {
   /// chat there: the window's own layout, with the details closed.
   func testRestoringTheNormalPanelLeavesTheSelectionPanel() {
     var shell = ShellPresentation(mode: .auto, showsSidebar: false)
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: false)
+    shell.beginSelectionComposer(mode: .auto)
     shell.isSelectionDetailsPresented = true
 
     shell.leaveSelectionPanel()
@@ -64,7 +64,7 @@ final class ShellPresentationTests: XCTestCase {
 
   func testCyclingRecentChatsLeavesTheSelectionPanel() {
     var shell = ShellPresentation(mode: .auto, showsSidebar: false)
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: false)
+    shell.beginSelectionComposer(mode: .auto)
     shell.isSelectionDetailsPresented = true
     let before = shell
 
@@ -80,7 +80,7 @@ final class ShellPresentationTests: XCTestCase {
     var shell = ShellPresentation(mode: .auto, showsSidebar: false)
     XCTAssertFalse(shell.sessionChanged(isTemporaryChat: false), "No panel to reset")
 
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: false)
+    shell.beginSelectionComposer(mode: .auto)
     XCTAssertFalse(shell.sessionChanged(isTemporaryChat: true), "Still the panel's own temporary chat")
     XCTAssertTrue(shell.isSelectionComposer)
 
@@ -94,7 +94,7 @@ final class ShellPresentationTests: XCTestCase {
   func testOpeningTheSelectionChatInTheWindowFollowsTheSidebarPreference() {
     for showsSidebar in [false, true] {
       var shell = ShellPresentation(mode: .auto, showsSidebar: !showsSidebar)
-      shell.beginSelectionComposer(mode: .auto, showsSidebar: showsSidebar)
+      shell.beginSelectionComposer(mode: .auto)
       shell.isSelectionDetailsPresented = true
       shell.isModePalettePresented = true
       XCTAssertTrue(shell.isSelectionComposer)
@@ -114,7 +114,7 @@ final class ShellPresentationTests: XCTestCase {
     shell.revealSelectionProblem()
     XCTAssertFalse(shell.isSelectionDetailsPresented)
 
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: true)
+    shell.beginSelectionComposer(mode: .auto)
     shell.revealSelectionProblem()
     XCTAssertTrue(shell.isSelectionDetailsPresented)
   }

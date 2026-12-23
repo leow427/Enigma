@@ -67,16 +67,16 @@ final class EnigmaCompactPanelTests: XCTestCase {
   func testPresentationShowsThePanelOnlyWhileComposing() {
     var shell = ShellPresentation(mode: .auto, showsSidebar: true)
     XCTAssertFalse(shell.isSelectionComposer)
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: true)
+    shell.beginSelectionComposer(mode: .auto)
     XCTAssertTrue(shell.isSelectionComposer)
     shell.isSidebarVisible = true
     XCTAssertTrue(shell.isSelectionComposer, "The panel has no history to show")
     shell.openSelectionChatInWindow(showsSidebar: true)
     XCTAssertFalse(shell.isSelectionComposer, "Sending, ⌘O or Open in window moves the chat to the window")
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: true)
+    shell.beginSelectionComposer(mode: .auto)
     XCTAssertTrue(shell.sessionChanged(isTemporaryChat: false))
     XCTAssertFalse(shell.isSelectionComposer, "A saved chat replacing the temporary one ends the panel")
-    shell.beginSelectionComposer(mode: .auto, showsSidebar: true)
+    shell.beginSelectionComposer(mode: .auto)
     shell.isSelectionDetailsPresented = true
     shell.leaveSelectionPanel()
     XCTAssertFalse(shell.isSelectionComposer, "Back at the window's normal frame, the window's layout")
