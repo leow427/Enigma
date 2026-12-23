@@ -22,8 +22,17 @@ enum WorkspaceDocument {
     return text
   }
 
+  /// Where a new file at this path really goes: a type Enigma can't make, or one that runs when
+  /// opened, becomes Markdown (F39).
+  static func newFilePath(_ path: String) -> String {
+    guard case .markdownFallback = SaveFileType.resolve(name: (path as NSString).lastPathComponent, in: .attachedFolder) else { return path }
+    return SaveFileType.markdownName(for: path)
+  }
+
   static func create(path: String, content: String) throws -> Data {
     try validateContent(content)
+    let type = SaveFileType.resolve(name: (path as NSString).lastPathComponent, in: .attachedFolder)
+    if type == .docx || type == .pdf { return try SaveDocumentRenderer.document(type, markdown: content) }
     guard !isStructured(path: path) else { throw FileModeError.unsupportedNewFile }
     if isRTF(path: path) {
       return try encode(NSAttributedString(string: content), attributes: [:])

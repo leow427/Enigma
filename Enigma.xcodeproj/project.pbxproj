@@ -26,6 +26,8 @@
 		675349EA0E0E4A6291B9385E /* EnigmaTests/Acceptance/SaveTestChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA5F56AB2A96AB13A11324EA /* EnigmaTests/Acceptance/SaveTestChat.swift */; };
 		2900B015427AC2DEBC9174D1 /* EnigmaTests/Acceptance/SaveTestFolders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09E433742582F83093D210E1 /* EnigmaTests/Acceptance/SaveTestFolders.swift */; };
 		4FB4B68145BBF2CB80496C99 /* EnigmaTests/Acceptance/SaveToolAcceptanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ADDDCF0BADB32F0C5223DE7 /* EnigmaTests/Acceptance/SaveToolAcceptanceTests.swift */; };
+		B59E51B8002B707EE0AE23A8 /* EnigmaTests/SaveServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A2744C42FF9BA9DFDF24C /* EnigmaTests/SaveServiceTests.swift */; };
+		5ECBA441C3F34B08A6B26D78 /* EnigmaTests/SaveSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8EE057D5D1C3E0C70E9CDE /* EnigmaTests/SaveSnapshotTests.swift */; };
 		2B4D6297296D33B185A6DDFF /* EnigmaTests/WeatherCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B140E3B77B422B61B304713D /* EnigmaTests/WeatherCardTests.swift */; };
 		155304E6FA7871D103301197 /* Enigma/Chat/MapCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E64FDC93482DCA1A062E229 /* Enigma/Chat/MapCard.swift */; };
 		7A86FC428CFAE912CA243608 /* Enigma/Chat/WeatherSky.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73FCFDE2F5957F6ED8FA12A /* Enigma/Chat/WeatherSky.swift */; };
@@ -93,6 +95,7 @@
 		B9513191C1832A185B80B298 /* Enigma/Files/SaveDocumentRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACD377EBC7B158D78AB3273 /* Enigma/Files/SaveDocumentRenderer.swift */; };
 		832D233F4CE24D6DE6CC172E /* Enigma/Files/SaveCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B92E9EBFB7301D7F12F81B6B /* Enigma/Files/SaveCards.swift */; };
 		65CFB5AA6AB062430D435C09 /* Enigma/Files/SaveService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53A8D3B3FD7B3C02A958B895 /* Enigma/Files/SaveService.swift */; };
+		4147B69B5F1A3AC3B4CE50D4 /* Enigma/Files/SaveTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350A52F8D8C58DA0B577C7FB /* Enigma/Files/SaveTools.swift */; };
 		85951778BEFF4293A002C497 /* Enigma/Chat/SelectionCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65E31444F25F2D3405D575EC /* Enigma/Chat/SelectionCards.swift */; };
 		A31A2072CEF101FE62A501B9 /* Enigma/Screen/ScreenCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79B85E17D7F80C05D2080DD4 /* Enigma/Screen/ScreenCards.swift */; };
 		2D700E8CB9DDEE52A9470528 /* Enigma/Messages/MessagesCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BDBA75798D7DBF83CB666F /* Enigma/Messages/MessagesCards.swift */; };
@@ -361,6 +364,8 @@
 		FA5F56AB2A96AB13A11324EA /* EnigmaTests/Acceptance/SaveTestChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/Acceptance/SaveTestChat.swift"; sourceTree = SOURCE_ROOT; };
 		09E433742582F83093D210E1 /* EnigmaTests/Acceptance/SaveTestFolders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/Acceptance/SaveTestFolders.swift"; sourceTree = SOURCE_ROOT; };
 		5ADDDCF0BADB32F0C5223DE7 /* EnigmaTests/Acceptance/SaveToolAcceptanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/Acceptance/SaveToolAcceptanceTests.swift"; sourceTree = SOURCE_ROOT; };
+		F10A2744C42FF9BA9DFDF24C /* EnigmaTests/SaveServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/SaveServiceTests.swift"; sourceTree = SOURCE_ROOT; };
+		FA8EE057D5D1C3E0C70E9CDE /* EnigmaTests/SaveSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/SaveSnapshotTests.swift"; sourceTree = SOURCE_ROOT; };
 		B140E3B77B422B61B304713D /* EnigmaTests/WeatherCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnigmaTests/WeatherCardTests.swift"; sourceTree = SOURCE_ROOT; };
 		9E64FDC93482DCA1A062E229 /* Enigma/Chat/MapCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Chat/MapCard.swift"; sourceTree = SOURCE_ROOT; };
 		B73FCFDE2F5957F6ED8FA12A /* Enigma/Chat/WeatherSky.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Chat/WeatherSky.swift"; sourceTree = SOURCE_ROOT; };
@@ -426,6 +431,7 @@
 		AACD377EBC7B158D78AB3273 /* Enigma/Files/SaveDocumentRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/SaveDocumentRenderer.swift"; sourceTree = SOURCE_ROOT; };
 		B92E9EBFB7301D7F12F81B6B /* Enigma/Files/SaveCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/SaveCards.swift"; sourceTree = SOURCE_ROOT; };
 		53A8D3B3FD7B3C02A958B895 /* Enigma/Files/SaveService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/SaveService.swift"; sourceTree = SOURCE_ROOT; };
+		350A52F8D8C58DA0B577C7FB /* Enigma/Files/SaveTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Files/SaveTools.swift"; sourceTree = SOURCE_ROOT; };
 		65E31444F25F2D3405D575EC /* Enigma/Chat/SelectionCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Chat/SelectionCards.swift"; sourceTree = SOURCE_ROOT; };
 		79B85E17D7F80C05D2080DD4 /* Enigma/Screen/ScreenCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Screen/ScreenCards.swift"; sourceTree = SOURCE_ROOT; };
 		A2BDBA75798D7DBF83CB666F /* Enigma/Messages/MessagesCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Enigma/Messages/MessagesCards.swift"; sourceTree = SOURCE_ROOT; };
@@ -715,6 +721,8 @@
 				FA5F56AB2A96AB13A11324EA /* EnigmaTests/Acceptance/SaveTestChat.swift */,
 				09E433742582F83093D210E1 /* EnigmaTests/Acceptance/SaveTestFolders.swift */,
 				5ADDDCF0BADB32F0C5223DE7 /* EnigmaTests/Acceptance/SaveToolAcceptanceTests.swift */,
+				F10A2744C42FF9BA9DFDF24C /* EnigmaTests/SaveServiceTests.swift */,
+				FA8EE057D5D1C3E0C70E9CDE /* EnigmaTests/SaveSnapshotTests.swift */,
 				B140E3B77B422B61B304713D /* EnigmaTests/WeatherCardTests.swift */,
 				9E64FDC93482DCA1A062E229 /* Enigma/Chat/MapCard.swift */,
 				B73FCFDE2F5957F6ED8FA12A /* Enigma/Chat/WeatherSky.swift */,
@@ -785,6 +793,7 @@
 				AACD377EBC7B158D78AB3273 /* Enigma/Files/SaveDocumentRenderer.swift */,
 				B92E9EBFB7301D7F12F81B6B /* Enigma/Files/SaveCards.swift */,
 				53A8D3B3FD7B3C02A958B895 /* Enigma/Files/SaveService.swift */,
+				350A52F8D8C58DA0B577C7FB /* Enigma/Files/SaveTools.swift */,
 				65E31444F25F2D3405D575EC /* Enigma/Chat/SelectionCards.swift */,
 				79B85E17D7F80C05D2080DD4 /* Enigma/Screen/ScreenCards.swift */,
 				A2BDBA75798D7DBF83CB666F /* Enigma/Messages/MessagesCards.swift */,
@@ -1252,6 +1261,7 @@
 				B9513191C1832A185B80B298 /* Enigma/Files/SaveDocumentRenderer.swift in Sources */,
 				832D233F4CE24D6DE6CC172E /* Enigma/Files/SaveCards.swift in Sources */,
 				65CFB5AA6AB062430D435C09 /* Enigma/Files/SaveService.swift in Sources */,
+				4147B69B5F1A3AC3B4CE50D4 /* Enigma/Files/SaveTools.swift in Sources */,
 				85951778BEFF4293A002C497 /* Enigma/Chat/SelectionCards.swift in Sources */,
 				A31A2072CEF101FE62A501B9 /* Enigma/Screen/ScreenCards.swift in Sources */,
 				2D700E8CB9DDEE52A9470528 /* Enigma/Messages/MessagesCards.swift in Sources */,
@@ -1427,6 +1437,8 @@
 				675349EA0E0E4A6291B9385E /* EnigmaTests/Acceptance/SaveTestChat.swift in Sources */,
 				2900B015427AC2DEBC9174D1 /* EnigmaTests/Acceptance/SaveTestFolders.swift in Sources */,
 				4FB4B68145BBF2CB80496C99 /* EnigmaTests/Acceptance/SaveToolAcceptanceTests.swift in Sources */,
+				B59E51B8002B707EE0AE23A8 /* EnigmaTests/SaveServiceTests.swift in Sources */,
+				5ECBA441C3F34B08A6B26D78 /* EnigmaTests/SaveSnapshotTests.swift in Sources */,
 				2B4D6297296D33B185A6DDFF /* EnigmaTests/WeatherCardTests.swift in Sources */,
 				FC9A8E269D8CBE2A5D1000FD /* EnigmaTests/OnDeviceSearchTests.swift in Sources */,
 				5E0F1A2B3C4D5E6F7A8B9C01 /* EnigmaTests/WebSearchEvaluationTests.swift in Sources */,

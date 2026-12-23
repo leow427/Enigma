@@ -3,7 +3,7 @@ import SwiftUI
 // The styling layer for replies. Parsing stays in `ChatMarkdown`;
 // this file only decides how each parsed block looks: serif text with roomy
 // lines, links in `accentText`, and code in monospace on an opaque `surface`
-// with a `border` edge, under a header with its language and a Copy button.
+// with a `border` edge, under a header with its language, and Save and Copy buttons.
 // Code in a language `CodeHighlighter` knows is coloured with the syntax tokens.
 
 /// How a parsed block's inline text is styled.
@@ -137,11 +137,12 @@ struct ChatMarkdownView: View {
     let parts = ChatMarkdownStyle.parts(stream.blocks(content))
     VStack(alignment: .leading, spacing: ChatMarkdownStyle.blockSpacing) {
       // By position: every HTML block has the ID 0, and a streaming reply only gains parts at the end.
-      ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+      ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
         switch part {
         case .table(let rows): ChatMarkdownTable(rows: rows)
         case .block(let block, let marker, let continuesItem):
-          ChatMarkdownBlockView(block: block, marker: marker, continuesItem: continuesItem)
+          ChatMarkdownBlockView(block: block, marker: marker, continuesItem: continuesItem,
+                                textAbove: ChatMarkdownStyle.isCode(block) && index > 0 ? Self.text(of: parts[index - 1]) : nil)
         }
       }
     }
@@ -151,13 +152,22 @@ struct ChatMarkdownView: View {
     .tint(palette.accentText.color)
     .textSelection(.enabled)
   }
+
+  /// A paragraph's text, which may name the file in the code block under it.
+  private static func text(of part: ChatMarkdownStyle.Part) -> String? {
+    guard case .block(let block, _, _) = part, !ChatMarkdownStyle.isCode(block) else { return nil }
+    return SaveName.marked(block.text)
+  }
 }
 
 private struct ChatMarkdownBlockView: View {
   let block: ChatMarkdownBlock
   let marker: String?
   let continuesItem: Bool
+  /// The text just above a code block.
+  let textAbove: String?
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.saveCode) private var saveCode
   @Environment(\.colorSchemeContrast) private var contrast
   /// Keeps a streamed code block's finished lines highlighted between updates.
   @State private var highlights = CodeHighlightCache()
@@ -189,8 +199,13 @@ private struct ChatMarkdownBlockView: View {
       let code = ChatMarkdownStyle.displayedCode(block)
       let language = ChatMarkdownStyle.languageHint(block)
       let known = CodeLanguage(hint: language)
-      let copy = ChatCopyButton(label: "Copy code") {
-        ChatCopyPayload(plain: ChatCopy.copyableCode(code, language: language))
+      let buttons = HStack(spacing: 2) {
+        if let saveCode {
+          SaveCodeButton { await saveCode(code, language, textAbove) }
+        }
+        ChatCopyButton(label: "Copy code") {
+          ChatCopyPayload(plain: ChatCopy.copyableCode(code, language: language))
+        }
       }
       VStack(spacing: 0) {
         if let language {
@@ -206,7 +221,7 @@ private struct ChatMarkdownBlockView: View {
               .foregroundStyle(palette.textSecondary.color)
               .lineLimit(1)
             Spacer(minLength: 0)
-            copy
+            buttons
           }
           .padding(.leading, 12)
           .padding(.trailing, 4)
@@ -226,8 +241,8 @@ private struct ChatMarkdownBlockView: View {
           .foregroundStyle(palette.textPrimary.color)
           .fixedSize(horizontal: true, vertical: true)
           .padding(12)
-          // Clear of the copy button once a long line is scrolled to its end.
-          .padding(.trailing, language == nil ? 28 : 0)
+          // Clear of the buttons once a long line is scrolled to its end.
+          .padding(.trailing, language == nil ? (saveCode == nil ? 28 : 56) : 0)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .accessibilityLabel("Code")
@@ -236,7 +251,7 @@ private struct ChatMarkdownBlockView: View {
       // Without a language there's no header, only the button over the code's corner.
       .overlay(alignment: .topTrailing) {
         if language == nil {
-          copy.background(palette.surface.color, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).padding(6)
+          buttons.background(palette.surface.color, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).padding(6)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)

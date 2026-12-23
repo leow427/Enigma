@@ -170,7 +170,7 @@ final class NativeToolRequestTests: XCTestCase {
     let inference = NativeScriptedInference(steps: [.text("Hello there.")])
     let chat = makeChat(inference: inference, writesTitles: true)
     await chat.refreshInstalledModel()
-    try await send("Read this. " + String(repeating: "word ", count: 2_616), to: chat)
+    try await send("Read this. " + String(repeating: "word ", count: 2_350), to: chat)
     try await Task.sleep(for: .milliseconds(50))
     let summaries = await inference.completeCalls
     XCTAssertEqual(summaries, 1, "The first exchange was summarized")
@@ -384,9 +384,9 @@ final class NativeToolRequestTests: XCTestCase {
     let unloads = await inference.unloads
     XCTAssertEqual(unloads, 0, "A flagged turn keeps the server and its prompt cache")
     XCTAssertTrue(requests[0].messages[0].content?.contains(AssistantToolbox.untrustedDataInstruction) == true)
-    // F29 CP6: find_places and get_weather come with web_search.
+    // F29 CP6: find_places and get_weather come with web_search. F39: save_file always comes.
     XCTAssertEqual(Set(requests[0].tools), ["list_conversations", "get_messages", "search_messages", "search_contacts",
-                                            "send_message", "web_search", "find_places", "get_weather"])
+                                            "send_message", "web_search", "find_places", "get_weather", "save_file"])
     XCTAssertEqual(chat.messages.last?.origin?.mode, .local)
   }
 

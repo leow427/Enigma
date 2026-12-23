@@ -42,6 +42,8 @@ struct WorkspaceChange: Codable, Equatable, Sendable, Identifiable {
   var previousHash: Data? = nil
   /// Where this task moved the file that was here.
   var movedTo: String? = nil
+  /// True when Enigma made the folder this file is in, which Undo removes once it is empty (F39).
+  var createdFolder: Bool? = nil
   static func hash(_ data: Data?) -> Data { data.map { Data(SHA256.hash(data: $0)) } ?? Data() }
   /// The file as it was before the task, for when Undo can't put it back.
   func saveOriginal(to url: URL) throws { try before.data?.write(to: url, options: .atomic) }
@@ -72,6 +74,9 @@ enum WorkspaceMutation: Sendable {
   case patch(path: String, old: String, new: String)
   case move(from: String, to: String)
   case delete(path: String)
+  /// Ready-made bytes for a new file, or for this chat's own earlier save that nobody has changed
+  /// since. Only the app makes one of these: no model tool does (F39).
+  case saveData(path: String, data: Data, replacingSaved: Bool)
 }
 
 /// One folder's entries; a folder's name ends in a slash.
@@ -105,6 +110,8 @@ actor WorkspaceService {
   /// The contents this task's record has on disk; nil while it has no record.
   private var stored: Set<String>?
   private var journal: WorkspaceChangeSet
+  /// The folder `save` made for the file it is about to write.
+  private var madeFolder = false
   private var active = true
   private var mutationInProgress = false
   private var observedHashes: [String: Data] = [:]
@@ -354,6 +361,31 @@ actor WorkspaceService {
     return count == 0 || observedRanges[key]?.contains(integersIn: 0..<count) == true
   }
 
+  static let oneFolderOnly = FileModeError.operation("Enigma can save into one new folder at most.")
+
+  /// Writes one file into the attached folder, or a folder just inside it, and returns its path.
+  /// Throws `alreadyExists` where anything but this chat's own unchanged save has the name (F39).
+  func save(_ data: Data, named name: String, in folder: String?, replacingSaved: Bool) async throws -> String {
+    try checkActive()
+    guard let folder else {
+      try await apply([.saveData(path: name, data: data, replacingSaved: replacingSaved)])
+      return name
+    }
+    // The disk compares names without capitals, so `Scripts` is the `scripts` that is there.
+    let existing = try access.names(access.location(".")).names.first { $0.compare(folder, options: .caseInsensitive) == .orderedSame }
+    let parent = try access.location(existing ?? folder, writing: true)
+    if existing != nil, try !access.isFolder(parent) { throw Self.oneFolderOnly }
+    let made = existing == nil ? try access.createFolder(parent) : false
+    madeFolder = made || store.madeFolder(access.absolutePath(parent))
+    defer { madeFolder = false }
+    let path = (existing ?? folder) + "/" + name
+    do { try await apply([.saveData(path: path, data: data, replacingSaved: replacingSaved)]) } catch {
+      if made { access.removeEmptyFolder(parent) }
+      throw error
+    }
+    return path
+  }
+
   func apply(_ mutations: [WorkspaceMutation],
              requireObservedPatch: Bool = false,
              requireFullRead: Bool = false,
@@ -433,17 +465,42 @@ actor WorkspaceService {
         let value = try current(path)
         guard value.data != nil else { throw FileModeError.invalidArguments }
         after[path] = WorkspaceFileState(data: nil, mode: 0o600)
+      case .saveData(let path, let data, let replacingSaved):
+        let location = try access.location(path, writing: true)
+        var attributes: [String: Data] = [:]
+        if try access.isTaken(location) {
+          // A link, a folder or a name in other capitals can't be read here, so it is someone else's.
+          guard replacingSaved, let chat = journal.conversationID, let value = try? current(path), let saved = value.data,
+                store.isUnchangedSave(saved, at: access.absolutePath(location), conversationID: chat) else { throw FileModeError.alreadyExists }
+          attributes = value.attributes
+        } else {
+          _ = try current(path)
+        }
+        // A fresh mode, so a replaced script that was made executable isn't any more.
+        after[path] = WorkspaceFileState(data: data, mode: WorkspaceAccess.newFileMode, attributes: attributes, permissions: .newFile,
+          createdBySpotlight: true, hidden: false)
+        fullyRead.insert(path)
       }
     }
     guard after.values.allSatisfy({ ($0.data?.count ?? 0) <= WorkspaceAccess.fileLimit }) else {
       throw FileModeError.tooLarge
     }
+    let created = Set(mutations.compactMap { mutation -> String? in
+      switch mutation {
+      case .create(let path, _), .saveData(let path, _, _): path
+      default: nil
+      }
+    })
     let protectedPaths = try after.keys.sorted().filter { path in
       let classificationPath = access.absolutePath(try access.location(path, writing: true))
       let original = before[path]!
       let proposed = after[path]!
       // Classify both versions. A note cannot be rewritten as structured data, or moved into
-      // a source/config path, to bypass a protected-write decision. New files have no provenance yet.
+      // a source/config path, to bypass a protected-write decision. A file created here replaces
+      // nothing, so only its name counts.
+      if original.data == nil, created.contains(path) {
+        return WorkspaceWriteClassifier.classifyNewFile(path: classificationPath) == .protectedWrite
+      }
       let versions = [original.data, proposed.data].compactMap { $0 }
       return versions.contains { WorkspaceWriteClassifier.classify(path: classificationPath, data: $0,
         createdBySpotlight: original.createdBySpotlight == true) == .protectedWrite }
@@ -484,7 +541,8 @@ actor WorkspaceService {
         journal.changes[index].after = after[path]!
       } else {
         journal.changes.append(WorkspaceChange(path: path, before: before[path]!, after: after[path]!,
-          absolutePath: access.absolutePath(try access.location(path, writing: true))))
+          absolutePath: access.absolutePath(try access.location(path, writing: true)),
+          createdFolder: madeFolder ? true : nil))
       }
     }
     for mutation in mutations {
@@ -496,7 +554,7 @@ actor WorkspaceService {
         }
       case .delete(let path):
         for index in journal.changes.indices where journal.changes[index].movedTo == path { journal.changes[index].movedTo = nil }
-      case .create, .write, .append, .patch: break
+      case .create, .write, .append, .patch, .saveData: break
       }
     }
     guard journal.changes.reduce(0, { $0 + ($1.before.data?.count ?? 0) + ($1.after.data?.count ?? 0)
@@ -574,6 +632,10 @@ actor WorkspaceService {
         }
       }
       try store.delete(saved.id)
+      for change in saved.changes where change.createdFolder == true && change.before.data == nil {
+        let parent = (change.path as NSString).deletingLastPathComponent
+        if !parent.isEmpty, let location = try? access.location(parent, writing: true) { access.removeEmptyFolder(location) }
+      }
       if saved.id == journal.id { stored = nil }
       var undone = saved
       undone.isUndone = true

@@ -310,6 +310,39 @@ final class WorkspaceAccess: @unchecked Sendable {
     }
   }
 
+  /// Whether anything has this name, even in other capitals: a file, a folder or a link.
+  func isTaken(_ location: Location) throws -> Bool {
+    try withParent(location) { fd, name in
+      var value = stat()
+      if fstatat(fd, name, &value, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+      guard errno == ENOENT else { throw posixError() }
+      return false
+    }
+  }
+
+  /// A real folder, not a link to one.
+  func isFolder(_ location: Location) throws -> Bool {
+    try withParent(location) { fd, name in
+      var value = stat()
+      guard fstatat(fd, name, &value, AT_SYMLINK_NOFOLLOW) == 0 else { throw posixError() }
+      return value.st_mode & S_IFMT == S_IFDIR
+    }
+  }
+
+  /// Makes a folder only this person can open. False if something has the name already.
+  func createFolder(_ location: Location) throws -> Bool {
+    try withParent(location) { fd, name in
+      if mkdirat(fd, name, 0o700) == 0 { return true }
+      guard errno == EEXIST else { throw posixError() }
+      return false
+    }
+  }
+
+  /// Never removes a folder with something in it: the system refuses.
+  func removeEmptyFolder(_ location: Location) {
+    try? withParent(location) { fd, name in _ = unlinkat(fd, name, AT_REMOVEDIR) }
+  }
+
   func read(_ location: Location) throws -> Data {
     try readWithPath(location).data
   }

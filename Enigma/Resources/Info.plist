@@ -38,6 +38,8 @@
   <string>When you use /messages, Enigma shows contact names instead of phone numbers and finds the people you ask to message.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Enigma saves the files you ask for in Documents › Enigma.</string>
   <key>NSLocationUsageDescription</key>
   <string>Enigma uses your location when you ask about local weather or nearby places. The AI model answering gets your exact location; web search gets only your city, and Apple Maps and weather get it rounded to about 1 km.</string>
   <key>NSPrincipalClass</key>

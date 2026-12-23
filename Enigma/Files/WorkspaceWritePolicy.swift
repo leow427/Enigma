@@ -14,19 +14,27 @@ enum WorkspaceWriteClassifier {
     path.folding(options: .caseInsensitive, locale: nil).split(separator: "/").map(String.init)
   }
 
-  static func classify(path: String, data: Data?, createdBySpotlight: Bool) -> WorkspaceWriteClass {
+  /// Creating a file changes nothing that exists, and Undo removes it, so only its name matters: a
+  /// hidden, agent, secret or configuration name can change how other software behaves (F39).
+  static func classifyNewFile(path: String) -> WorkspaceWriteClass {
     let components = folded(path)
-    guard let name = components.last else { return .protectedWrite }
-    let stem = (name as NSString).deletingPathExtension
+    return components.isEmpty || hasProtectedName(components) ? .protectedWrite : .safeWrite
+  }
+
+  private static func hasProtectedName(_ components: [String]) -> Bool {
+    let stem = ((components.last ?? "") as NSString).deletingPathExtension
     if ["config", "configuration", "settings", "manifest", "package", "project", "database"].contains(stem)
       || components.dropLast().contains(where: { ["config", "configuration", "settings"].contains($0) }) {
-      return .protectedWrite
+      return true
     }
     // Credential/configuration names remain protected even when they have a document extension.
-    if components.contains(where: { $0.hasPrefix(".") || sensitiveNames.contains($0)
-      || ["secret", "credential", "password", "private-key", "private_key"].contains(where: $0.contains) }) {
-      return .protectedWrite
-    }
+    return components.contains { $0.hasPrefix(".") || sensitiveNames.contains($0)
+      || ["secret", "credential", "password", "private-key", "private_key"].contains(where: $0.contains) }
+  }
+
+  static func classify(path: String, data: Data?, createdBySpotlight: Bool) -> WorkspaceWriteClass {
+    let components = folded(path)
+    guard let name = components.last, !hasProtectedName(components) else { return .protectedWrite }
     guard let data, !data.contains(0), let text = String(data: data, encoding: .utf8) else { return .protectedWrite }
     if createdBySpotlight { return .safeWrite }
     let suffix = (name as NSString).pathExtension
@@ -38,11 +46,6 @@ enum WorkspaceWriteClassifier {
     }
     return .safeWrite
   }
-}
-
-extension WorkspaceWriteClassifier {
-  /// Whether creating a file at this path asks first (F39 spec §3.3). Not built yet.
-  static func classifyNewFile(path: String) -> WorkspaceWriteClass { .protectedWrite }
 }
 
 /// A change that waits for the user's answer, whichever model asked for it.
@@ -122,6 +125,8 @@ actor FileEditingCloudProbe {
 enum WorkspaceWritePolicy: Sendable {
   typealias CloudCheck = @Sendable () async -> FileEditingCloudAvailability
   case cloud
+  /// The app has already decided, as for a saved answer (F39).
+  case approved
   case local(cloudAvailability: CloudCheck, notice: @Sendable (ProtectedWriteNotice) async -> Void)
 
   func authorize(protectedPaths: [String]) async throws {

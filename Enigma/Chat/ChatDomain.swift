@@ -132,13 +132,13 @@ struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   var messageReceipts: [MessagesReceipt]? = nil
   /// Session-only: the files this reply saved (F39).
   var saveCards: [SaveCard]? = nil
-  /// The Read & Edit folders sent with a user message, where this chat's files go (F39). Not saved or set yet.
+  /// The Read & Edit folders sent with a user message, where this chat's files go (F39).
   var saveFolders: [WorkspaceAttachment]? = nil
   /// Session-only: the turn a user message started, for Regenerate (F3).
   var turnKind: TurnKind? = nil
 
   private enum CodingKeys: String, CodingKey {
-    case id, role, content, searchSources, createdAt, attachments
+    case id, role, content, searchSources, createdAt, attachments, saveFolders
   }
 
   init(id: UUID = UUID(), role: Role, content: String, createdAt: Date = .now, searchSources: [WebSearchSource]? = nil) {

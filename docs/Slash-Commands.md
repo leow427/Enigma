@@ -119,6 +119,8 @@ route, every message offers the model the tools that apply:
   [Web Search](Web-Search.md#places-and-weather));
 - the Messages tools; without Full Disk Access, a call to one ends the request
   with the card that opens its settings;
+- `save_file`, on every message without files or a screenshot attached (see
+  [Saving files](Saving-Files.md));
 - `propose_edit` and `propose_translation`, when Selection Context is attached.
 
 The model picks a tool, writes its own arguments, or answers without one.
