@@ -22,6 +22,7 @@ struct AppShellView: View {
   @ObservedObject private var files: FileModeCoordinator
   @ObservedObject private var messages: MessagesCoordinator
   @ObservedObject private var toolPermissions: ToolPermissionCoordinator
+  @ObservedObject private var saves: SaveService
   /// Whether a selection chat stays private when opened in the window.
   @ObservedObject private var selectionEditing: SelectionEditingSettings
   @State private var isFileCloudConsentPresented = false
@@ -122,6 +123,7 @@ struct AppShellView: View {
     self.files = chat.files
     self.messages = chat.appleMessages
     self.toolPermissions = chat.toolPermissions
+    self.saves = chat.saves
     self.selectionEditing = chat.selectionEditingSettings
   }
 
@@ -256,6 +258,11 @@ struct AppShellView: View {
       .id(request.id)
       .transition(askTransition)
     }
+    if let approval = saves.approval {
+      SaveApprovalCard(approval: approval, slot: askSlot) { saves.answer($0, to: approval.id) }
+        .id(approval.id)
+        .transition(askTransition)
+    }
   }
 
   /// It rises 6 pt as it fades in, and only fades away.
@@ -383,6 +390,7 @@ struct AppShellView: View {
     if let choice = messages.pendingChoice { return MessagesRecipientCard.ask(choice) }
     if let approval = messages.pendingSend { return MessagesSendApprovalCard.ask(approval) }
     if let request = toolPermissions.pending { return request.ask }
+    if let approval = saves.approval { return SaveApprovalCard.ask(approval) }
     if let provider = messages.cloudDisclosure { return MessagesFirstUseCard.ask(provider) }
     if let codexQuestion { return CodexFilesCard.ask(codexQuestion.attachments.map(\.name)) }
     return nil
@@ -399,7 +407,7 @@ struct AppShellView: View {
 
   /// A card the character asks from is open.
   private var isCharacterAsking: Bool {
-    messages.pendingChoice != nil || messages.pendingSend != nil || toolPermissions.pending != nil || asksBeforeSending
+    messages.pendingChoice != nil || messages.pendingSend != nil || toolPermissions.pending != nil || saves.approval != nil || asksBeforeSending
   }
 
   /// A card asks about the draft before it is sent, so the draft waits as it is.
@@ -1561,6 +1569,7 @@ struct AppShellView: View {
                       takeReturnedEdit: { _ = localChat.takeReturnedEdit(for: $0) },
                       failure: shownFailure, failureSlot: failureSlot, canAnswerFailure: canAnswerFailure,
                       answerFailure: answerFailure,
+                      saving: saving, isUndoDisabled: files.isWorking,
                       revisionState: revisionState) {
       revisionCard($0)
     }
@@ -1568,6 +1577,14 @@ struct AppShellView: View {
     .onPreferenceChange(EditsMessage.self) { isEditingMessage = $0 }
     .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
     .environment(\.characterIsAsking, (isCharacterAsking || failureSlot != nil) && !shell.isSelectionComposer)
+  }
+
+  /// The Save buttons and saved-file cards. The tour's replies aren't kept, so they have none.
+  private var saving: ChatSaving? {
+    guard !guidedTour.isActive else { return nil }
+    return ChatSaving(reply: { reply, format in Task { await localChat.saveReply(reply, as: format) } },
+                      code: { await localChat.saveCode($0, language: $1, textAbove: $2, in: $3) },
+                      card: { action, card in Task { await localChat.perform(action, onSaveCard: card) } })
   }
 
   /// The one-time line under a chat just opened in the window from the panel:

@@ -29,6 +29,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case reconnecting
     /// `find_places` and `get_weather` (F29): searching, with their own text (D82).
     case findingPlaces, checkingWeather
+    /// `save_file` (F39).
+    case savingFile
     case completed, cancelled, failed
 
     var label: String {
@@ -42,6 +44,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       case .readingMessages: "Reading Messages…"
       case .findingPlaces: "Finding places…"
       case .checkingWeather: "Checking the weather…"
+      case .savingFile: "Saving file…"
       case .awaitingApproval: "Waiting for your approval…"
       case .reconnecting: "Reconnecting…"
       case .summarizing: "Summarizing earlier messages…"

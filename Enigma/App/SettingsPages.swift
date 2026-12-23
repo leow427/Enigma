@@ -259,14 +259,29 @@ struct SelectionSettingsPage: View {
 
 // MARK: Files
 
-/// Nothing to set yet: what attaching does, and where it's explained.
+/// What attaching does, and where saved answers go.
 struct FilesSettingsPage: View {
+  @ObservedObject var saveFolder = SaveFolder.shared
   @ShortcutKeys(.panel(.fileMode)) private var attachKeys
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("Attach", subtitle: attachKeys.map { "+ in the composer, or \($0)." } ?? "+ in the composer.")
       EnigmaRow("Changes", subtitle: "Notes and text change at once; code asks first. Every change can be undone.")
+      EnigmaRow("Save folder", subtitle: saveFolder.notice ?? saveFolder.path,
+                info: "Files you save from a chat go here, unless you attached a folder to it with Read & Edit.") {
+        HStack(spacing: 8) {
+          if saveFolder.isCustom {
+            Button("Use Default") { saveFolder.useDefault() }
+              .enigmaButtonStyle(.text)
+              .enigmaTestMarker("Use Default")
+          }
+          Button("Change…") { Task { _ = await saveFolder.change() } }
+            .enigmaButtonStyle(.secondary)
+            .accessibilityLabel("Change the save folder")
+            .enigmaTestMarker("Change…")
+        }
+      }
       EnigmaHairline()
     }
   }

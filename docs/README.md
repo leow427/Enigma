@@ -14,6 +14,7 @@ works in the code, its limitations, and which tests cover it.
 | [Screen](Screen-Skill.md) | `/screen` and `/snapshot`, screenshot consent, and keeping Enigma out of screen sharing |
 | [Selection Context](Selection-Context.md) | Asking about, editing, or translating text selected in another app |
 | [File Mode](File-Mode.md) | Attaching files and folders, reviewed local edits, and undo |
+| [Saving files](Saving-Files.md) | Saving a reply or a code block as a file, asking a model for one, where files go, and undo |
 | [Web Search](Web-Search.md) | On-device web search, places and weather, sources and blocked sites |
 | [Messages](Messages.md) | Reading, searching, and sending Apple Messages, with setup, and the cards that ask before a model reads a chat |
 | [Slash commands](Slash-Commands.md) | Every composer command, how commands combine, models that choose their own tools, and commands recognized from your wording |

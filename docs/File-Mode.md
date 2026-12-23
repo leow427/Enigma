@@ -90,8 +90,8 @@ change before writing it. Any other local model reads only.
 
 | Kind | Examples | What happens |
 | --- | --- | --- |
-| **Safe** | Plain `.md`, `.markdown`, `.txt` and `.text` files; files named note(s), plan(s), checklist(s), todo or readme; files Enigma created and that haven't changed since | The local model edits them directly. |
-| **Protected** | Source code, project and configuration files, JSON, XML, scripts, RTF, unknown formats, hidden files, agent instruction files such as `AGENTS.md`, and names containing secret, credential or password | Enigma checks whether Codex is available, then asks. |
+| **Safe** | Plain `.md`, `.markdown`, `.txt` and `.text` files; files named note(s), plan(s), checklist(s), todo or readme; files Enigma created and that haven't changed since; a new file, unless its name is protected (below) | The local model edits them directly. |
+| **Protected** | Changes to source code, project and configuration files, JSON, XML, scripts, RTF, unknown formats, hidden files, agent instruction files such as `AGENTS.md`, and names containing secret, credential or password | Enigma checks whether Codex is available, then asks. |
 
 When a protected edit comes up and Codex is available, the local task stops
 without changing that file and the card shows **Protected edit: …** with **Use
@@ -105,7 +105,11 @@ compatible model), the local model may make the edit anyway, and the card shows 
 **Local fallback** notice with the reason. Local edits to protected files can be
 less reliable, so review the result.
 
-A file is judged by both its old and new contents and its full path, so renaming
+A new file replaces nothing, so only its name and folders count: hidden files, agent instruction
+files, configuration files such as `config.json`, and names containing secret, credential or
+password are protected. A new `main.py` isn't.
+
+A file that exists is judged by both its old and new contents and its full path, so renaming
 a note to a source file or writing JSON into a `.txt` file still counts as
 protected. Cloud requests through Codex skip this check: you already chose to use
 Codex.
@@ -234,7 +238,7 @@ flowchart TD
   safe or protected; `WorkspaceWritePolicy` checks Codex availability once per
   task and raises the notices.
 - `Enigma/Files/WorkspaceDocument.swift`: reading and editing UTF-8 and text-only
-  RTF. RTF tools work on the visible text and keep the formatting of unchanged
+  RTF, and making new Word and PDF files. RTF tools work on the visible text and keep the formatting of unchanged
   text; Undo restores the original bytes.
 - `Enigma/Files/CodexFileMode.swift`: Codex File Mode settings. It uses its own
   app-server connection with built-in file and shell environments turned off
@@ -280,8 +284,11 @@ with their date.
   edited; PDF text (up to 200 pages) can be read but not edited, and searched up to
   2 MiB; a search says how many larger files it left out. A PDF that is locked, damaged, too long or only a scan says so. Office and
   other binary formats aren't supported; attach a text export instead.
-- Text isn't saved under an Office, iWork, PDF or image name, since such a file
-  wouldn't open. The model is told to use `.rtf`, `.md` or `.txt`.
+- A new `.docx` or `.pdf` is made from Markdown, and can't be edited afterwards. Other Office,
+  iWork and image files can't be made: a new one is saved as Markdown (`Budget.xlsx` as
+  `Budget.md`), and so is a file that would open or run something when double-clicked, such as a
+  `.command`. A name without an extension, such as `.prettierignore`, is kept. The model is told the name that was written. See
+  [Saving files](Saving-Files.md#file-types).
 - RTF with images, embedded objects, fields or tables can't be edited.
 - `read_file` returns up to 2,000 characters per call to a local model, 16,000 to
   Codex. Listings return up to 500 entries; search stops at 100 matches, 2,000

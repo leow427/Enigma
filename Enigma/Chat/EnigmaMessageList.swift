@@ -45,6 +45,10 @@ struct EnigmaMessageList<Revision: View>: View {
   var failureSlot: EnigmaCharacterSlotID? = nil
   var canAnswerFailure = false
   var answerFailure: (ReplyFailure.Answer) -> Void = { _ in }
+  /// The Save buttons and the saved-file cards (F39); nil draws no buttons.
+  var saving: ChatSaving? = nil
+  /// File Mode is changing files, so a saved file can't be undone yet.
+  var isUndoDisabled = false
   /// What that card shows, so its row is drawn again when it changes.
   var revisionState: (ChatMessage) -> SelectionRevisionState? = { _ in nil }
   /// The /edit revision card under a reply, if it has one.
@@ -131,13 +135,15 @@ struct EnigmaMessageList<Revision: View>: View {
         key.failureSlot = failureSlot
         key.canAnswerFailure = canAnswerFailure
       }
+      key.isUndoDisabled = isUndoDisabled && reply.message?.saveCards != nil
+      key.saves = saving != nil
       key.runsIn = reply.isInProgress ? runsIn : nil
       key.keyboardCopies = copied.flatMap { $0.messageID == reply.message?.id ? $0.count : nil } ?? 0
       expansion = binding
     case .summaryMarker: break
     }
     return EnigmaMessageRow(key: key, expandedActivity: expansion, regenerate: regenerate, edit: edit,
-                            takeReturnedEdit: takeReturnedEdit, answerFailure: answerFailure, revision: revision)
+                            takeReturnedEdit: takeReturnedEdit, answerFailure: answerFailure, saving: saving, revision: revision)
       .equatable()
       .transition(transition(for: row))
   }
@@ -166,6 +172,8 @@ struct EnigmaMessageRowKey: Equatable, Sendable {
   var failure: ReplyFailure?
   var failureSlot: EnigmaCharacterSlotID?
   var canAnswerFailure = false
+  var saves = false
+  var isUndoDisabled = false
 }
 
 /// What the /edit card under a reply shows.
@@ -188,6 +196,7 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
   let edit: ((UUID, String) -> Void)?
   let takeReturnedEdit: (UUID) -> Void
   let answerFailure: (ReplyFailure.Answer) -> Void
+  let saving: ChatSaving?
   let revision: (ChatMessage) -> Revision
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
@@ -210,7 +219,7 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
                       failure: key.failure.map { failure in
                         EnigmaFailureCard(failure: failure, slot: key.failureSlot, isEnabled: key.canAnswerFailure,
                                           answer: answerFailure)
-                      }) {
+                      }, saving: saving, isUndoDisabled: key.isUndoDisabled) {
         if let message = reply.message { revision(message) }
       }
     }
@@ -492,6 +501,8 @@ struct EnigmaReplyView<Revision: View>: View {
   var keyboardCopies = 0
   /// The card for a reply that failed, in place of its status line.
   var failure: EnigmaFailureCard?
+  var saving: ChatSaving?
+  var isUndoDisabled = false
   @ViewBuilder var revision: () -> Revision
   @Environment(\.enigmaPalette) private var palette
   /// Whether the pointer is over the reply, which brightens its copy and regenerate buttons.
@@ -501,7 +512,7 @@ struct EnigmaReplyView<Revision: View>: View {
   init(reply: ConversationTranscript.Reply, expandedActivity: Binding<Bool>? = nil,
        regenerate: ((UUID) -> Void)? = nil, canRegenerate: Bool = false,
        runsIn: ChatMode? = nil, keyboardCopies: Int = 0, failure: EnigmaFailureCard? = nil,
-       @ViewBuilder revision: @escaping () -> Revision) {
+       saving: ChatSaving? = nil, isUndoDisabled: Bool = false, @ViewBuilder revision: @escaping () -> Revision) {
     self.reply = reply
     self.expandedActivity = expandedActivity
     self.regenerate = regenerate
@@ -509,6 +520,8 @@ struct EnigmaReplyView<Revision: View>: View {
     self.runsIn = runsIn
     self.keyboardCopies = keyboardCopies
     self.failure = failure
+    self.saving = saving
+    self.isUndoDisabled = isUndoDisabled
     self.revision = revision
   }
 
@@ -530,6 +543,7 @@ struct EnigmaReplyView<Revision: View>: View {
         ForEach(reply.message?.messageReceipts ?? []) { MessagesReceiptCard(receipt: $0) }
         if !reply.content.isEmpty {
           ChatMarkdownView(content: reply.content)
+            .environment(\.saveCode, saveCode)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Enigma's reply")
             .enigmaTestMarker("Reply")
@@ -537,6 +551,9 @@ struct EnigmaReplyView<Revision: View>: View {
         revision()
         if let pins = reply.mapPins {
           MapCardView(pins: pins)
+        }
+        ForEach(reply.message?.saveCards ?? []) { card in
+          SavedFileCard(card: card, isUndoDisabled: isUndoDisabled) { saving?.card($0, card.id) }
         }
         // Under the text, where the meta line goes once the reply is done, so nothing above it moves.
         // A failure's card says how it ended; the line stays only for the steps and sources it opens.
@@ -554,6 +571,9 @@ struct EnigmaReplyView<Revision: View>: View {
               ChatCopyButton(label: "Copy reply", isEmphasized: isHovered, size: CGSize(width: 24, height: 18),
                              keyboardCopies: keyboardCopies) {
                 .reply(reply.content)
+              }
+              if let saving {
+                SaveReplyButton(isEmphasized: isHovered) { saving.reply(message.id, $0) }
               }
             }
             if let regenerate, let question = reply.regeneratesFrom {
@@ -590,6 +610,11 @@ struct EnigmaReplyView<Revision: View>: View {
       EnigmaReplySlot(reply: reply)
     }
   }
+
+  private var saveCode: ((String, String?, String?) async -> Bool)? {
+    guard !reply.isInProgress, let saving, let id = reply.message?.id else { return nil }
+    return { await saving.code($0, $1, $2, id) }
+  }
 }
 
 /// Regenerate reply (F3), beside Copy reply and styled like it: dimmed until hover or focus.
@@ -612,11 +637,14 @@ struct ChatIconButton: View {
   var isEmphasized = true
   var size: CGFloat = 11.5
   var weight: Font.Weight = .regular
+  var width: CGFloat = 24
   var height: CGFloat = 18
+  /// Drawn in `accentText`, as a check mark is.
+  var isActive = false
   /// Shown only while emphasized or focused, rather than dimmed.
   var isHiddenAtRest = false
   let action: () -> Void
-  private var frame: CGSize { CGSize(width: 24, height: height) }
+  private var frame: CGSize { CGSize(width: width, height: height) }
   /// Too faint to see. At zero it couldn't be clicked and would leave the accessibility tree.
   private static let hidden = 0.01
   @FocusState private var isFocused: Bool
@@ -628,7 +656,7 @@ struct ChatIconButton: View {
         .font(EnigmaTypography.symbol(size))
         .fontWeight(weight)
     }
-    .buttonStyle(EnigmaIconButtonStyle(size: frame, isFocused: isFocused))
+    .buttonStyle(EnigmaIconButtonStyle(isActive: isActive, size: frame, isFocused: isFocused))
     .enigmaIconHitArea(frame)
     .focused($isFocused)
     .focusEffectDisabled()

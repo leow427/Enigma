@@ -97,7 +97,7 @@ struct AgentFileTools: Sendable {
           properties: ["path": string, "content": string], required: ["path", "content"]),
         AgentToolDefinition(name: "append_file", description: "Append exact text to an existing UTF-8 or RTF file. Read first to check whether it already ends with a newline. Include only the added text, with the requested newlines. Undo is available.",
           properties: ["path": string, "content": string], required: ["path", "content"]),
-        AgentToolDefinition(name: "create_file", description: "Create a new UTF-8 file (or a rich-text document for .rtf) in an existing directory; never overwrite a file.",
+        AgentToolDefinition(name: "create_file", description: "Create a new file in an existing directory; never overwrite a file. Write .docx and .pdf content as Markdown; other types are saved exactly as written.",
           properties: ["path": string, "content": string], required: ["path", "content"]),
         AgentToolDefinition(name: "move_file", description: "Move or rename a regular file within attached locations; destination must not exist. Undo restores both paths.",
           properties: ["from": string, "to": string], required: ["from", "to"]),
@@ -156,6 +156,7 @@ struct AgentFileTools: Sendable {
         try await workspace.apply([.append(path: path, content: arguments["content"].string!)], confirm: confirm)
         output = try await editReceipt(path: path, status: "appended", fromEnd: true)
       case "create_file":
+        let path = WorkspaceDocument.newFilePath(path)
         try await workspace.apply([.create(path: path, content: arguments["content"].string!)], confirm: confirm)
         output = try await editReceipt(path: path, status: "created")
       case "move_file":
@@ -325,6 +326,8 @@ struct LocalFileAgent: Sendable {
   var maximumSteps = 16
   var maximumRecoveries = 2
   var diagnostics: (@Sendable (CodexValue) async -> Void)? = nil
+  /// Said before a reply that changed nothing.
+  static let unchangedNotice = "No files were changed.\n\n"
 
   private static func systemPrompt(_ workspace: WorkspaceService) -> String {
     ChatResponseStyle.instructions + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions
@@ -392,7 +395,7 @@ struct LocalFileAgent: Sendable {
         }
         try await tools.workspace.verifyChanges()
         let changes = await tools.workspace.changeSet()
-        if changes.count == 0 { await onText("No files were changed.\n\n") }
+        if changes.count == 0 { await onText(Self.unchangedNotice) }
         if let content = response.content, !content.isEmpty { await onText(content) }
         return
       }

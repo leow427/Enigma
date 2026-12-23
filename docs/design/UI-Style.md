@@ -155,8 +155,8 @@ glyph is Stop, on the solid Send button.
   an edit pencil in the left margin that shows on hover or focus.
   Replies are serif text with the character in a 30 pt slot to their left and
   a monospace meta line under them: `model · where it ran · time`, with a
-  dimmed copy and regenerate icons at its start that brighten when the pointer
-  is over the reply. A code block has a header with its language and a Copy icon, and its code
+  dimmed copy, save and regenerate icons at its start that brighten when the pointer
+  is over the reply. A code block has a header with its language and Save and Copy icons, and its code
   is coloured with the `code…` tokens; a terminal block's header has a
   terminal glyph. Earlier
   replies keep the outline mark where the character stood. Request activity

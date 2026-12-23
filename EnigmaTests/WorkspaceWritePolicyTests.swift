@@ -108,7 +108,9 @@ final class WorkspaceWritePolicyTests: XCTestCase {
     let audit = WritePolicyAudit()
     let workspace = try service(audit.policy(.available(modelID: "codex")))
     try await workspace.apply([.create(path: "scratch.txt", content: "created here")])
-    for mutation in [WorkspaceMutation.create(path: "new.swift", content: "source"), .move(from: "scratch.txt", to: "moved.swift"),
+    // F39: a new source file needs no Codex, and a new settings file still does.
+    try await workspace.apply([.create(path: "new.swift", content: "source")])
+    for mutation in [WorkspaceMutation.create(path: "config.json", content: "{}"), .move(from: "scratch.txt", to: "moved.swift"),
       .write(path: "notes.md", content: "{\"config\":true}")] {
       do { try await workspace.apply([mutation]); XCTFail() }
       catch { XCTAssertEqual(error as? FileModeError, .protectedWriteRequiresCloud) }
@@ -231,13 +233,14 @@ final class WorkspaceWritePolicyTests: XCTestCase {
 
   func testPlainTextIsNotSavedAsAnOfficeOrPDFFile() async throws {
     let workspace = try service(.cloud)
-    for name in ["report.docx", "report.PDF", "sheet.xlsx", "photo.png"] {
+    // F39: Word and PDF files are real documents, and the others are saved as Markdown.
+    for (name, written, start) in [("report.docx", "report.docx", "PK"), ("report.PDF", "report.PDF", "%PDF"),
+                                   ("sheet.xlsx", "sheet.md", "text"), ("photo.png", "photo.md", "text")] {
       let result = await AgentFileTools(workspace: workspace).execute(name: "create_file",
         arguments: .object(["path": .string(name), "content": .string("text")]))
-      XCTAssertFalse(result.success, name)
-      XCTAssertFalse(result.terminal, "The model can use another format")
-      XCTAssertTrue(result.text.contains(".rtf"), result.text)
-      XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path))
+      XCTAssertTrue(result.success, name)
+      XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(written)).prefix(start.utf8.count), Data(start.utf8))
+      XCTAssertTrue(name == written || !FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path))
     }
     do { try await workspace.apply([.move(from: "notes.md", to: "notes.docx")]); XCTFail() }
     catch { XCTAssertEqual(error as? FileModeError, .unsupportedNewFile) }

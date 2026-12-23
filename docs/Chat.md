@@ -178,6 +178,9 @@ closes an open menu or, with none open, hides the window.
   Copy reply copies the reply's own text only: after `/edit`, the revised
   text in the revision card under it isn't included, and a reply with only
   whitespace has no Copy reply icon.
+- **Save buttons.** A finished reply's code blocks have **Save code** beside **Copy code**, and its
+  meta line has **Save reply** beside **Copy reply**, a menu of **Word Document**, **PDF**,
+  **Markdown** and **Plain Text**. See [Saving files](Saving-Files.md).
 - **Syntax colours.** Code in Swift, Python, JavaScript or TypeScript, shell,
   JSON, HTML or XML, CSS and SQL has its keywords, strings, numbers, comments,
   types and variables in different colours (the `code…` tokens in

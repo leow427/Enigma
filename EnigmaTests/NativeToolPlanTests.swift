@@ -204,6 +204,19 @@ final class NativeToolPlanTests: XCTestCase {
     XCTAssertEqual(plan("/search cafes").parts, [.search(.enigma), .messages])
   }
 
+  /// F39: `save_file` comes with every plan but the empty one, whatever the search settings.
+  func testSavingIsOfferedOnEveryPlanButTheEmptyOne() {
+    for draft in ["hello", "/search cafes", "/messages Sam", "/maps bookshops"] {
+      XCTAssertTrue(plan(draft).offeredParts.contains(.saving), draft)
+      XCTAssertTrue(plan(draft).withoutSearch().offeredParts.contains(.saving), draft)
+    }
+    for (files, screenshot) in [(true, false), (false, true)] {
+      let attached = NativeToolPlan.make(.init(typed: ComposerCommands("hello"), hasSelection: false, hasFiles: files,
+                                               hasScreenshot: screenshot, searchesAutomatically: true))
+      XCTAssertEqual(attached.offeredParts, [])
+    }
+  }
+
   func testMapsRequiresFindPlaces() {
     let maps = plan("/maps bookshops")
     XCTAssertEqual(maps.requiredTool, "find_places")

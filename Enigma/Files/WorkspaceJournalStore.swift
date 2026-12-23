@@ -74,6 +74,7 @@ struct WorkspaceJournalStore: Sendable {
     var after: State
     var previousHash: Data?
     var movedTo: String?
+    var createdFolder: Bool?
   }
 
   private struct State: Codable, Equatable {
@@ -116,7 +117,7 @@ struct WorkspaceJournalStore: Sendable {
       temporary: set.isTemporary == true, finished: finished, selection: set.selection,
       changes: try set.changes.map {
         Change(path: $0.path, absolutePath: $0.absolutePath, before: try state($0.before), after: try state($0.after),
-          previousHash: $0.previousHash, movedTo: $0.movedTo)
+          previousHash: $0.previousHash, movedTo: $0.movedTo, createdFolder: $0.createdFolder)
       })
     try write(index)
     for name in stored.subtracting(index.contents) {
@@ -144,7 +145,7 @@ struct WorkspaceJournalStore: Sendable {
     }
     return WorkspaceChangeSet(id: index.id, selection: index.selection, changes: try index.changes.map {
       WorkspaceChange(path: $0.path, before: try state($0.before), after: try state($0.after),
-        absolutePath: $0.absolutePath, previousHash: $0.previousHash, movedTo: $0.movedTo)
+        absolutePath: $0.absolutePath, previousHash: $0.previousHash, movedTo: $0.movedTo, createdFolder: $0.createdFolder)
     }, conversationID: index.conversationID, createdAt: index.createdAt, isTemporary: index.temporary ? true : nil)
   }
 
@@ -209,6 +210,27 @@ struct WorkspaceJournalStore: Sendable {
       }
     }
     return origins
+  }
+
+  /// Whether `data` is what this chat left in a file Enigma made there (F39).
+  func isUnchangedSave(_ data: Data, at path: String, conversationID: UUID) -> Bool {
+    let name = Self.name(of: data)
+    return indexes().contains { index in
+      index.conversationID == conversationID && index.changes.contains {
+        $0.absolutePath == path && $0.after.hash == name && $0.after.createdBySpotlight == true
+      }
+    }
+  }
+
+  /// Whether Enigma made this folder for a save that can still be undone.
+  func madeFolder(_ path: String) -> Bool {
+    indexes().contains { index in
+      index.changes.contains { $0.createdFolder == true && ($0.absolutePath as NSString?)?.deletingLastPathComponent == path }
+    }
+  }
+
+  private func indexes() -> some Sequence<Index> {
+    entries().lazy.compactMap { if case .record(let id) = $0 { try? index(in: folder(id)) } else { nil } }
   }
 
   /// Once at launch: rewrites old records, and clears what a crash or a temporary chat left behind,

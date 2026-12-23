@@ -90,7 +90,7 @@ struct SettingsView: View {
       case .search: "Web search, places and weather."
       case .selection: "Ask about text you select in any app."
       case .screen: "Ask about what’s on your screen."
-      case .files: "Attach files and folders to a chat."
+      case .files: "Attach files and folders, and save files from a chat."
       case .messages: "Read and send your texts, in your own words."
       case .permissions: "Everything Enigma can ask macOS for, in one place."
       case .approvals: "What you’ve allowed Enigma to do without asking."
@@ -129,7 +129,7 @@ struct SettingsView: View {
       case .search: ["web", "brave", "location", "weather", "places", "maps", "blocked sites"]
       case .selection: ["edit", "replace", "revision", "private"]
       case .screen: ["screenshot", "snapshot", "screen recording", "cloud"]
-      case .files: ["attach", "folder", "undo", "codex"]
+      case .files: ["attach", "folder", "undo", "codex", "save", "documents"]
       case .messages: ["imessage", "sms", "texts", "full disk access", "contacts"]
       case .permissions: ["accessibility", "screen recording", "full disk access", "contacts", "automation", "location", "privacy"]
       case .approvals: ["always", "allowed", "grants", "privacy"]
@@ -159,7 +159,7 @@ struct SettingsView: View {
       case .selection:
         rows(["Automatically replace selected text", SelectionEditingSettings.privateChatsTitle, MacPermission.accessibility.title])
       case .screen: rows(["Allow screenshots to be sent to cloud models", MacPermission.screenRecording.title])
-      case .files: rows(["Attach", "Changes"])
+      case .files: rows(["Attach", "Changes", "Save folder"])
       case .messages: rows([MacPermission.fullDiskAccess.title, MacPermission.contacts.title, "Always allowed"])
       case .permissions: rows(MacPermission.allCases.map(\.title) + ["Location"])
       case .approvals: []

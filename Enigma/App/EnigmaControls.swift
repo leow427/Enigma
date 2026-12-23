@@ -1759,9 +1759,14 @@ struct EnigmaMoreRowsStrip: View {
 
 /// How a menu's trigger looks: outlined like a secondary button in Settings
 /// rows, or plain text for places like the composer.
-enum EnigmaMenuTriggerStyle: Sendable {
+enum EnigmaMenuTriggerStyle: Equatable, Sendable {
   case field
   case plain
+  /// Only the label's symbol, like the small buttons under a reply: dimmed unless `isEmphasized` or focused.
+  case icon(isEmphasized: Bool)
+
+  static let iconSize = CGSize(width: 24, height: 18)
+  var isIcon: Bool { if case .icon = self { true } else { false } }
 }
 
 /// A trigger that opens an opaque menu from itself, springing with
@@ -1821,15 +1826,18 @@ struct EnigmaMenu<Label: View>: View {
       Button(action: toggle) {
         HStack(spacing: 6) {
           label()
-          Image(systemName: "chevron.up.chevron.down")
-            .font(EnigmaTypography.disclosureSymbol)
-            .foregroundStyle(palette.textTertiary.color)
-            .accessibilityHidden(true)
+          if !style.isIcon {
+            Image(systemName: "chevron.up.chevron.down")
+              .font(EnigmaTypography.disclosureSymbol)
+              .foregroundStyle(palette.textTertiary.color)
+              .accessibilityHidden(true)
+          }
         }
         .modifier(EnigmaMenuTriggerChrome(style: style, isFocused: isFocused))
       }
       .buttonStyle(.plain)
       .focusable(false)
+      .enigmaIconHitArea(style.isIcon ? EnigmaMenuTriggerStyle.iconSize : CGSize(width: 24, height: 24))
     }
     // All interactions, not just activation, which would follow the
     // keyboard navigation setting like a Button.
@@ -1998,9 +2006,29 @@ private struct EnigmaMenuTriggerChrome: ViewModifier {
   @Environment(\.isEnabled) private var isEnabled
   @State private var isHovered = false
 
-  func body(content: Content) -> some View {
+  @ViewBuilder func body(content: Content) -> some View {
+    if case .icon(let isEmphasized) = style { icon(content, isEmphasized: isEmphasized) } else { text(content) }
+  }
+
+  private func icon(_ content: Content, isEmphasized: Bool) -> some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-    content
+    let size = EnigmaMenuTriggerStyle.iconSize
+    return content
+      .font(EnigmaTypography.symbol(11.5))
+      .foregroundStyle(EnigmaIconButtonStyle.glyphColor(isActive: false, isHovered: isHovered && isEnabled, in: palette).color)
+      .frame(width: size.width, height: size.height)
+      .background { if isHovered && isEnabled { shape.fill(palette.hover.color) } }
+      .opacity(isEnabled ? ChatCopyButton.opacity(isEmphasized: isEmphasized, isFocused: isFocused, copied: false)
+               : EnigmaControlStyle.disabledOpacity)
+      .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 8, outset: 1)
+      .padding(EnigmaIconButtonStyle.hitPadding(size))
+      .contentShape(Rectangle())
+      .onHover { isHovered = $0 }
+  }
+
+  private func text(_ content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    return content
       .font(EnigmaTypography.ui(12.5, weight: .medium))
       .foregroundStyle(palette.textPrimary.color)
       .padding(.vertical, style == .field ? 5 : 3)

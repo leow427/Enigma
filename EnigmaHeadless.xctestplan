@@ -49,6 +49,7 @@
         "FileModeUITests\/testInactiveFileButtonHasVisibleHitTarget()",
         "FileModeUITests\/testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping()",
         "LocalModelSelectionTests\/testChatBecomesEditableImmediatelyAfterEveryWelcomeExit()",
+        "SaveButtonsAcceptanceTests",
         "ScreenCaptureTests\/testOverlappingCaptureIsRejectedAndCancellationBalancesPanelNotifications()",
         "ScreenCaptureTests\/testPanelIsRemovedDuringCaptureAndRestoresItsContentAndFrame()",
         "ScreenViewTests",

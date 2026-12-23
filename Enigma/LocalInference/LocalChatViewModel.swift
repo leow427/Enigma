@@ -490,6 +490,8 @@ final class LocalChatViewModel: ObservableObject {
   var canChangeModels: Bool { !isBusy && !isManagingModels }
 
   let files: FileModeCoordinator
+  /// Saves answers as files (F39). Tests put their own here before anything is shown.
+  lazy var saves = SaveService(folder: .shared, files: files)
   let appleMessages: MessagesCoordinator
   /// The open permission card for tools a capable model calls on its own (F32).
   let toolPermissions: ToolPermissionCoordinator
@@ -499,7 +501,8 @@ final class LocalChatViewModel: ObservableObject {
     let asks = [appleMessages.$pendingSend.map { $0 != nil }.eraseToAnyPublisher(),
                 appleMessages.$pendingChoice.map { $0 != nil }.eraseToAnyPublisher(),
                 toolPermissions.$pending.map { $0 != nil }.eraseToAnyPublisher(),
-                files.$confirmation.map { $0 != nil }.eraseToAnyPublisher()]
+                files.$confirmation.map { $0 != nil }.eraseToAnyPublisher(),
+                saves.$approval.map { $0 != nil }.eraseToAnyPublisher()]
     return Publishers.MergeMany(asks).filter { $0 }.map { _ in }.merge(with: ended).eraseToAnyPublisher()
   }
   /// F32's switch for this chat: flagged routes take `submitNative` only while it's on.
@@ -550,6 +553,8 @@ final class LocalChatViewModel: ObservableObject {
   private var replyPlaces: [UUID: [MapPlace]] = [:]
   /// Weather cards for a reply that isn't in the chat yet; they go on it as it lands (F36).
   private var pendingWeatherCards: [UUID: [WeatherCardModel]] = [:]
+  /// Saved-file cards for a reply that isn't in the chat yet (F39).
+  private var pendingSaveCards: [UUID: [SaveCard]] = [:]
   /// On-device search, the default for everyone (D128).
   private let webSearch: any WebSearchProvider
   /// Brave, used only while a Brave key is saved (D128, D129). Nil in tests unless one injects it,
@@ -936,6 +941,9 @@ final class LocalChatViewModel: ObservableObject {
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .files
     userMessage.attachments = files.selection?.attachments.map { MessageAttachment(name: $0.name, isDirectory: $0.isDirectory) }
+    if level == .readWrite, let folders = files.selection?.attachments.filter(\.isDirectory), !folders.isEmpty {
+      userMessage.saveFolders = folders
+    }
     let history = requestMessages(for: route) + [userMessage]
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
@@ -1279,6 +1287,9 @@ final class LocalChatViewModel: ObservableObject {
     let toolbox = nativeToolbox(plan: plan, destination: destination, sessionID: sessionID, responseID: responseID,
                                 requestID: active.id, evidenceTokens: evidenceTokens, stepBudget: stepBudget,
                                 sendLedger: sendLedger)
+    // A summary is asked for without tools, so theirs isn't room it lacks.
+    let noTools = nativeToolbox(plan: .empty, destination: destination, sessionID: sessionID, responseID: responseID,
+                                requestID: active.id, evidenceTokens: evidenceTokens)
     let toolNames = toolbox.definitions.map(\.name).joined(separator: ",")
     NativeTools.logger.info("Native turn: \(route.mode.rawValue, privacy: .public) \(route.providerID, privacy: .public); tools \(toolNames, privacy: .public); required \(toolbox.offeredRequiredTool ?? "none", privacy: .public); provider search \(plan.searchBackend == .provider, privacy: .public)")
     state = .preparing
@@ -1303,6 +1314,7 @@ final class LocalChatViewModel: ObservableObject {
           await chat.waitBeforeEngine(sessionID, requestID: active.id)
           let prepared = try await chat.compactedRequest(history, sessionID: sessionID, requestID: active.id,
             prepare: { try LocalToolAgent.prepare($0, model: model, toolbox: toolbox) },
+            prepareSummary: { try LocalToolAgent.prepare($0, model: model, toolbox: noTools) },
             summary: { chat.toolRuntimeSummary($0, model: model) }).prepared
           chat.show(prepared)
           // A local request is under way at the model's first text or tool call.
@@ -1552,6 +1564,11 @@ final class LocalChatViewModel: ObservableObject {
       messages.allowsSending = destination != .thisMac || installedModel?.allowsSensitiveTools == true
       parts.append(messages)
     }
+    if plan.offeredParts.contains(.saving) {
+      parts.append(SaveTools { [weak self] name, content, folder in
+        await self?.saveForModel(name: name, content: content, folder: folder, reply: responseID, in: sessionID) ?? SaveTools.stopped
+      })
+    }
     if plan.parts.contains(.selection) {
       parts.append(SelectionTools(allowsEdit: plan.selectionAllowsEdit) { [weak self] proposal in
         await self?.receiveNativeProposal(proposal, requestID: requestID)
@@ -1728,6 +1745,47 @@ final class LocalChatViewModel: ObservableObject {
       if let receipt, sessions[sessionIndex].id == selectedSessionID { SpokenStatus.announce(MessagesReceiptCard.spoken(receipt)) }
       return
     }
+  }
+
+  func isTemporary(_ sessionID: UUID) -> Bool { temporarySessionID == sessionID }
+
+  /// The chat without what a regenerate or edit is replacing, whose folders the new reply must not use.
+  func withoutReplacedMessages(_ session: ChatSession) -> ChatSession {
+    guard let pendingResend, pendingResend.saved.id == session.id else { return session }
+    var kept = session
+    kept.messages.removeAll { pendingResend.replacedIDs.contains($0.id) }
+    return kept
+  }
+
+  /// Gives a reply that only saved a file its text (F39). Without any, later requests would leave
+  /// the exchange out, and a reopened chat would show nothing.
+  private func nameSavedFiles() {
+    guard let messageID = activityMessageID else { return }
+    for index in sessions.indices {
+      guard let place = sessions[index].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+      let message = sessions[index].messages[place]
+      let files = (message.saveCards ?? []).compactMap(\.file)
+      guard !files.isEmpty, message.content.allSatisfy(\.isWhitespace) else { return }
+      sessions[index].messages[place].content = files.map { "Saved \($0.name) in \($0.folderName)." }.joined(separator: " ")
+      persistSessions(changed: sessions[index].id)
+      return
+    }
+  }
+
+  /// Puts a saved-file card on its reply, or in the place of an earlier card (F39). Not only while the
+  /// reply's request runs: a button works later, and Stop can come after the file is written.
+  func showSaveCard(_ card: SaveCard, on messageID: UUID, replacing earlier: UUID? = nil) {
+    // A reply that has saved something can't give its place back to the one it replaces.
+    if card.file != nil, activityMessageID == messageID { commitResend() }
+    for sessionIndex in sessions.indices {
+      guard let index = sessions[sessionIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+      var all = sessions[sessionIndex].messages[index].saveCards ?? []
+      if let place = all.firstIndex(where: { $0.id == earlier }) { all[place] = card } else { all.append(card) }
+      sessions[sessionIndex].messages[index].saveCards = all
+      if sessions[sessionIndex].id == selectedSessionID { SpokenStatus.announce(([card.title] + card.details).joined(separator: ". ")) }
+      return
+    }
+    if activeRequest != nil { pendingSaveCards[messageID, default: []].append(card) }
   }
 
   /// Merges places in arrival order without duplicates. They stay in memory until the reply ends;
@@ -2642,6 +2700,7 @@ final class LocalChatViewModel: ObservableObject {
                                    modelName: activity?.answeredBy.map { cloudModelName?($0) ?? $0 } ?? activeRequest.modelDisplayName,
                                    braveSearch: braveSearchRequest == activeRequest.id)
       if let cards = pendingWeatherCards.removeValue(forKey: message.id) { message.weatherCards = cards }
+      if let cards = pendingSaveCards.removeValue(forKey: message.id) { message.saveCards = cards }
     }
     if message.role == .user, activeRequest != nil, !mayHaveLeft { questionsKeptHere.insert(message.id) }
     sessions[index].append(message)
@@ -2987,6 +3046,7 @@ final class LocalChatViewModel: ObservableObject {
     mayHaveLeft = earlierTryMayHaveLeft
     replyPlaces = [:]
     pendingWeatherCards = [:]
+    pendingSaveCards = [:]
     pendingUserMessage = nil
     hasReceivedResponse = false
     lastTextShownAt = nil
@@ -3013,12 +3073,13 @@ final class LocalChatViewModel: ObservableObject {
   }
 
   /// Whether the running request's reply has nothing to show: no text, which a proposal has
-  /// become by now, and no weather card. A message that wasn't sent is worth a receipt, but not the
+  /// become by now, no weather card and no saved file. A message that wasn't sent is worth a receipt, but not the
   /// reply this one would replace.
   private var isReplyEmpty: Bool {
     guard let messageID = activityMessageID,
           let reply = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageID }) else { return true }
     return reply.content.allSatisfy(\.isWhitespace) && reply.weatherCards?.isEmpty != false
+      && !(reply.saveCards ?? []).contains { $0.file != nil }
       && !(reply.messageReceipts ?? []).contains { pendingResend == nil || $0.outcome.mayBeSent }
   }
 
@@ -3236,6 +3297,7 @@ final class LocalChatViewModel: ObservableObject {
     }
     selectionEditRequest = nil
     attachReplyPlaces()
+    if error == nil, !Task.isCancelled { nameSavedFiles() }
     // The one check for every route: a reply with nothing in it isn't an answer.
     if error == nil, needsReply, !Task.isCancelled, isReplyEmpty, approvedSendRequestID != id { error = ReplyEndingError.empty }
     receiveActivity(.phase(error == nil ? .completed : .failed), requestID: id)
