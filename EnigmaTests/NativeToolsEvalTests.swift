@@ -367,7 +367,7 @@ enum NativeToolsEval {
       }
       let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       let base = URL(fileURLWithPath: path).standardizedFileURL
-      guard !NativeToolsProbeTests.isInside(base, repository) else {
+      guard !TestHost.isInside(base, repository) else {
         XCTFail("Reports must be written outside the repository.")
         throw XCTSkip("Report folder is inside the repository.")
       }
@@ -396,8 +396,8 @@ enum NativeToolsEval {
       return run
     }
 
-    /// The variable holding an API provider's key, as `NativeToolsProbeTests` reads it; Codex and
-    /// Claude Code sign in through their own tools.
+    /// The variable holding an API provider's key; Codex and Claude Code sign in
+    /// through their own tools.
     static func keyName(for provider: CloudProviderID) -> String? {
       switch provider {
       case .openAI: "ENIGMA_OPENAI_KEY"

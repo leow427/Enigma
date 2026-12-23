@@ -3,7 +3,6 @@
 Run with: python3 -I -B -m unittest discover -s scripts/tests
 """
 
-import importlib.util
 import io
 import json
 import struct
@@ -14,17 +13,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from script_loader import load
+
 sys.dont_write_bytecode = True
-SCRIPTS = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "search-lists"
-
-
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 
 lists = load("update_search_lists", "update-search-lists.py")
 

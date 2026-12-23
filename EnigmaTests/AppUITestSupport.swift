@@ -325,6 +325,22 @@ extension TestHost {
   static func requireRealData() throws {
     try XCTSkipIf(isIsolated, "Also set TEST_RUNNER_ENIGMA_LIVE_TESTS=1, so the test can use this Mac's own models and accounts.")
   }
+
+  /// Whether `folder` is `repository` or inside it, after resolving symbolic links (such
+  /// as /tmp → /private/tmp) through the nearest folder that exists. APFS ignores case.
+  static func isInside(_ folder: URL, _ repository: URL) -> Bool {
+    func canonical(_ url: URL) -> String {
+      var existing = url.standardizedFileURL, rest: [String] = []
+      while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" {
+        rest.insert(existing.lastPathComponent, at: 0)
+        existing.deleteLastPathComponent()
+      }
+      let resolved = realpath(existing.path, nil).map { path in defer { free(path) }; return String(cString: path) } ?? existing.path
+      return ([resolved] + rest).joined(separator: "/").replacingOccurrences(of: "//", with: "/").lowercased()
+    }
+    let folder = canonical(folder), repository = canonical(repository)
+    return folder == repository || folder.hasPrefix(repository + "/")
+  }
 }
 
 extension ToolPermissionCoordinator {

@@ -3,7 +3,6 @@
 Run with: python3 -I -B -m unittest discover -s scripts/tests
 """
 
-import importlib.util
 import io
 import json
 import random
@@ -13,17 +12,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from script_loader import SCRIPTS, load
+
 sys.dont_write_bytecode = True
-SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-
-
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 
 evaluate = load("evaluate_native_search", "evaluate-native-search.py")
 judge_module = evaluate.search_judge  # the same module the script imports
