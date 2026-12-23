@@ -101,6 +101,13 @@ enum EnigmaSnapshot {
     return image
   }
 
+  /// Draws a view that is already in a window and saves it as `<name>.png`.
+  static func write(_ view: NSView, to folder: URL, name: String) throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let png = try XCTUnwrap(try capture(view).representation(using: .png, properties: [:]))
+    try png.write(to: folder.appending(path: "\(name).png"))
+  }
+
   /// The sRGB color at `point`, in points, of a bitmap from `render` or `capture`.
   /// It reads the bytes directly, since `colorAt` would label them Generic RGB.
   nonisolated static func pixel(_ image: NSBitmapImageRep, at point: CGPoint) throws -> EnigmaColor {

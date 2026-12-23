@@ -13,8 +13,8 @@ character, and the conversation is saved to the sidebar's **Recents**.
 - **Sidebar.** The Enigma mark, **New chat** (**⌘N**), **Recents**, and at the
   bottom **Help** and **Settings** (**⌘,**); Debug builds also show **Developer
   Tools**. The open chat
-  has a small dot. The sidebar starts hidden unless **Show sidebar** is on in
-  **Settings → General → New chats**. Hide or show it with the sidebar button or
+  has a small dot. The sidebar starts hidden unless **Show the sidebar** is on in
+  **Settings → General**. Hide or show it with the sidebar button or
   with **⌃⌘S**. While it's hidden, a slim bar at the top keeps
   show-sidebar, **New chat**, **Help** and **Settings** in reach.
 - **What's new?** After an update, an outlined **What's new?** button sits at
@@ -104,7 +104,7 @@ route can run). The empty page and the compact panel don't show it.
     **/messages** for a cloud model that hasn't been approved for Messages
     holds the queue: approve Messages by sending a **/messages** request from
     the field, then choose **Send now** on it.
-  - With **Recognize commands from your wording** on, a queued message's
+  - With **Understand commands from your wording** on, a queued message's
     commands are recognized again when it sends, so a follow-up to a queued
     **/messages** request can use Messages without having shown its chip.
     Chips you dismissed before queueing stay off.
@@ -424,7 +424,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
   deleted when the chat ends or Enigma quits (or, after a crash, at the next
   launch). A task cut short partway keeps it, and is listed in Settings. Sending its first question, or ⌘O, moves it to the main window and
   lists it at the top of Recents, written once its first question lands, unless
-  **Keep selection chats private** is on in **Settings → Selection**. A private chat stays temporary, stays out of
+  **Never save these chats** is on in **Settings → Abilities**, under **Ask about text you select**. A private chat stays temporary, stays out of
   Recents, and is gone when you start another chat.
 - **Ghost mode (F10).** The small ghost button in the main window's top-right
   corner (`TemporaryChatButton`, beside Report a bug, with the sidebar shown or
@@ -804,8 +804,8 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
 
 - The context window is the one chosen for this Mac (F35): the largest of
   8K, 16K or 32K that the model's trained maximum and this Mac's memory allow,
-  or the size picked under **Settings → On this Mac → › Advanced → Context
-  size** (see [Local-Model-Selection.md](Local-Model-Selection.md#context-size)).
+  or the size picked as **Chat memory** in **Settings → Models**, in the row of the model in
+  use (see [Local-Model-Selection.md](Local-Model-Selection.md#chat-memory)).
   Imported models ask for 8K, and get what they were trained on when that's less: the
   model file says how much, and the server confirms it (`/props`).
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server

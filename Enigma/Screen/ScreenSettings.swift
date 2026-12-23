@@ -31,9 +31,9 @@ final class ScreenSettings: ObservableObject {
     allowCloudScreenshots = allow
   }
 
-  static let savedPermissionExplanation = "This saves permission for future region and full-desktop screenshots, including all displays, and attached images to whichever cloud provider you select in Auto or Cloud. Turn it off in Settings → Screen. Local mode keeps images on this Mac."
-  static let ocrExplanation = "OCR reads text on this Mac. In Auto or Cloud, extracted text may go to your text model without uploading an image."
-  static let modelPickerNote = "The normal model picker selects the model for text and images. Install a recommended package in Settings → On this Mac for private visual analysis."
+  static let cloudPicturesTitle = "Let cloud models see pictures"
+  static let savedPermissionExplanation = "Every later screenshot, of all your displays or a part, and attached images, with whichever cloud provider answers. Local mode keeps pictures on this Mac."
+  static let ocrExplanation = "Off, pictures stay on this Mac. Text read from them here can still go with your question in Auto or Cloud."
 }
 
 @MainActor
@@ -58,6 +58,6 @@ struct ScreenUploadConsent: Identifiable {
     "\(provider.recipientName) will see this picture\(attachment.source == .fullDesktop ? " of all your displays" : ""), under its own data policy."
       + (provider == .free ? " On the free tier, Google may use it to improve its products." : "")
   }
-  static let lasts = "Enigma won't ask again for screenshots or attached images, with any cloud provider. You can turn this off in Settings → Screen."
+  static let lasts = "Enigma won't ask again for screenshots or attached images, with any cloud provider. You can turn this off in Settings → Privacy."
   static let otherModes = "Local mode never sends images. In Auto or Cloud, text read from a screenshot may be sent even if the image isn't."
 }

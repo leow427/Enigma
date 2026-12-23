@@ -17,14 +17,14 @@ search instead; see [Cloud models' own search](#cloud-models-own-search).
 None. Search works from the first launch, in Local, Cloud and Auto.
 
 **Brave Search, optional.** If you have a Brave Search API key with **LLM
-Context** access, you can paste it into **Settings → Search and maps → Advanced
-→ Use Brave Search instead** and choose **Save key**. While a key is
-saved, web searches go to Brave instead of running on this Mac, and the status
-row reads **Brave in use**; places and weather still use Apple Maps and
+Context** access, you can paste it into **Settings → Abilities**: open **Search the web
+and find places**, choose **Add key…** beside **Search with Brave instead**, and **Save**. While a key is
+saved, web searches go to Brave instead of running on this Mac, and the
+row reads **key saved**; places and weather still use Apple Maps and
 Open-Meteo. Brave bills its usage separately, and the key is stored in the macOS
-Keychain. **Remove key** goes back to on-device search from the next search.
+Keychain. **Remove** goes back to on-device search from the next search.
 
-![Settings → Search and maps, with Advanced open](design/ui-revamp/screenshots/f14/settings-search-advanced-paper.png)
+![Settings → Abilities, with web search open](design/ui-revamp/screenshots/f14/settings-abilities-search-paper.png)
 
 ## Automatic search
 
@@ -92,7 +92,7 @@ set up, a message that asks for a web lookup ("search the web", "look this up",
 "latest news", "current price" and similar) isn't sent. Enigma keeps the capture
 and draft and says "Use /search in your message to look this up on the web."
 See [How Auto decides](Cloud-Model-Selection.md#how-auto-decides).
-The chip follows the automatic-search setting, not **Recognize commands from
+The chip follows the automatic-search setting, not **Understand commands from
 your wording**. See [Slash commands](Slash-Commands.md#recognized-commands).
 
 ## Explicit search with /search
@@ -317,8 +317,8 @@ search the web in this chat?** *‹provider› writes the searches and runs them
 ‹company›'s servers. This chat includes text from your messages* (or what else it
 holds)*, and I can't check each search.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code; a grant covers that provider
-only, and **Always** grants are listed, and removable, under **Settings →
-Approvals**. **Don't allow** sends the question with
+only, and **Always** grants are listed, and removable, in **Settings →
+Privacy**. **Don't allow** sends the question with
 no search at all, not even Enigma's. With a grant, a read in that reply goes
 straight to the provider.
 
@@ -355,8 +355,8 @@ coordinates.*, with **Don't allow**, **For this conversation** and
 region, country and time zone go with that question (Codex's search location
 setting; on Claude Code, a sentence in the instructions); coordinates never
 do. A grant covers that provider only: allowing ChatGPT doesn't allow Claude
-Code, or the OpenAI API. **Always** grants are listed, and removable, under
-**Settings → Approvals**. **Don't allow**, or
+Code, or the OpenAI API. **Always** grants are listed, and removable, in
+**Settings → Privacy**. **Don't allow**, or
 location off or unavailable, sends nothing, and the model asks which city you
 mean.
 
@@ -410,7 +410,7 @@ whichever search runs (Brave's results are filtered on this Mac too), and the
 reply already written doesn't change. Apple Maps and Open-Meteo sources can't be
 blocked. A Google News headlines source links Google News itself, so blocking it
 stops the headlines. Blocked sites, at most 500, are listed with **Remove** under
-**Settings → Search and maps → Advanced → Blocked sites**.
+**Blocked sites** in **Settings → Abilities**, in the web search row.
 
 If searching fails, Enigma doesn't quietly answer without evidence. It shows an
 error and keeps your draft: search sites limiting requests, no connection, an
@@ -491,10 +491,10 @@ and the answer.
 
 ### Location
 
-**Settings → Search and maps → Use location for nearby questions** is on by
+**Use my location for nearby questions**, in **Settings → Abilities** and on the location line in **Settings → Privacy**, is on by
 default. It's used only for a nearby question without a named place: places and
 weather near you. macOS asks for permission the first time, or when you choose
-**Turn on…** for Location in Settings → Permissions. The area is used for that
+**Turn on…** for Location in Settings → Privacy. The area is used for that
 question only and is not saved. A location within 100 m is used at once, otherwise
 the best one of the next 2 seconds; finding its city may take 2 seconds more, after
 which the answer goes on without it. Requests give up after 20 seconds (a minute

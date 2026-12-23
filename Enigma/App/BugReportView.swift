@@ -27,7 +27,7 @@ struct BugReportView: View {
   static func composedNote(recipient: String) -> String {
     "The email is open in your mail app. If none opened, send the text under What will be sent to \(recipient)."
   }
-  static let subtitle = "Sent straight from Enigma. It’s anonymous unless you add your email."
+  static let subtitle = "A report is anonymous unless you add your email."
   /// Who gets the report and what is in it, as the switches stand.
   /// `byEmail` is from the person's own address, which the developer sees.
   static func place(_ report: BugReport, hasChat: Bool, byEmail: Bool = false) -> String {

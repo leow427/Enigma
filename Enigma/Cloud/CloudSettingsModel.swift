@@ -490,9 +490,10 @@ final class CloudSettingsModel: ObservableObject {
   }
 
   /// Uses a model ID typed by hand, exactly as typed. An empty one goes back to the provider's default.
-  func useTypedModel(_ modelID: String) {
+  /// Nothing when it was typed for a `provider` that's no longer the one in use.
+  func useTypedModel(_ modelID: String, for provider: CloudProviderID? = nil) {
     let modelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard modelID != preferredModelID else { return }
+    guard provider ?? preferredProvider == preferredProvider, modelID != preferredModelID else { return }
     preferredModelID = modelID
     preferences.setIsTyped(!modelID.isEmpty, for: preferredProvider)
     if modelID.isEmpty { selectDefaultModelIfNeeded() }
@@ -606,6 +607,18 @@ final class CloudSettingsModel: ObservableObject {
   }
 
   var hasAnyCloudAccess: Bool { CloudProviderID.allCases.contains(where: hasCloudAccess) }
+
+  /// Whether Settings offers to stop using Claude. The others can be signed out of or lose their key, but
+  /// this sign-in is Claude Code's own, and with nothing else connected there is no other account to use.
+  var canStopUsingClaude: Bool {
+    preferredProvider == .claudeCode && !CloudProviderID.allCases.contains { $0 != .claudeCode && hasCloudAccess(for: $0) }
+  }
+
+  /// Back to the account Enigma starts with. It isn't connected, so nothing goes to a cloud model until one is.
+  func stopUsingClaude() {
+    guard canStopUsingClaude else { return }
+    preferredProvider = .chatGPT
+  }
 
   func hasCloudAccess(for provider: CloudProviderID) -> Bool {
     switch provider {

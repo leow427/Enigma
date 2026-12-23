@@ -9,17 +9,9 @@ import XCTest
 final class EnigmaSettingsTests: XCTestCase {
   private let gib = LocalHardwareProfile.gib
   /// Tall enough to show a whole page without scrolling.
-  private static let tall = CGSize(width: 820, height: 3000)
+  @MainActor private static let tall = CGSize(width: SettingsView.windowSize.width, height: 3000)
 
   // MARK: Mac capabilities
-
-  @MainActor
-  func testSettingsCardsGroupRowsBetweenHeadingsAndClosingLines() {
-    // A heading (end), two rows, a closing line, a stray line, then one row closed by the next heading.
-    let cards = SettingsCardsBackground.cards([(.end, 0), (.row, 50), (.row, 10), (.end, 90),
-                                               (.end, 91), (.row, 120), (.end, 160)])
-    XCTAssertEqual(cards, [.init(top: 10, bottom: 90, dividers: [50]), .init(top: 120, bottom: 160, dividers: [])])
-  }
 
   @MainActor
   func testHardwareDetailsNameCPUsAndMetal() {
@@ -28,14 +20,14 @@ final class EnigmaSettingsTests: XCTestCase {
       availableDiskBytes: 200 * gib, metalRecommendedWorkingSet: 12 * gib, metalMaximumBufferLength: 8 * gib,
       lowPowerMode: false)
     XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware),
-                   "10 CPUs · Metal · \((12 * gib).formatted(.byteCount(style: .memory))) Metal working set · memory bandwidth not measured")
+                   "10 CPUs, Metal, \((12 * gib).formatted(.byteCount(style: .memory))) Metal working set, memory bandwidth not measured")
     XCTAssertEqual(LocalModelSettingsLogic.hardwareSummary(hardware),
-                   "Fixture chip · \(hardware.inferenceMemoryBudget.formatted(.byteCount(style: .memory))) for models · \((200 * gib).formatted(.byteCount(style: .file))) free")
+                   "Fixture chip, \(hardware.inferenceMemoryBudget.formatted(.byteCount(style: .memory))) for models, \((200 * gib).formatted(.byteCount(style: .file))) free")
     hardware.measuredBandwidth = 267.4
     hardware.metalRecommendedWorkingSet = nil
-    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs · Metal · 267 GB/s memory bandwidth")
+    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs, Metal, 267 GB/s memory bandwidth")
     hardware.hasMetal = false
-    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs · CPU inference · 267 GB/s memory bandwidth")
+    XCTAssertEqual(LocalModelSettingsLogic.hardwareDetails(hardware), "10 CPUs, CPU inference, 267 GB/s memory bandwidth")
   }
 
   // MARK: Appearance setting
@@ -91,7 +83,7 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertTrue(window.titlebarAppearsTransparent)
     XCTAssertEqual(window.sharingType, .none)
     XCTAssertEqual(window.contentLayoutRect.size, SettingsWindowController.contentSize,
-                   "The area below the title bar is 820 × 680")
+                   "The area below the title bar is 880 × 720")
     let frame = window.frame
 
     appearance.appearance = .paper
@@ -224,9 +216,9 @@ final class EnigmaSettingsTests: XCTestCase {
     for destination in SettingsView.SettingsDestination.allCases {
       let image = try EnigmaSnapshot.render(fixture.settings(destination, size: size).enigmaTheme(.paper),
                                             size: size, scale: 1)
-      // Cards reach 14 pt into the 30 pt margins.
-      let left = SettingsView.navigationWidth + 10
-      let right = size.width - 10
+      // Opened cards reach 15 pt into the 40 pt margins.
+      let left = SettingsView.navigationWidth + 20
+      let right = size.width - 20
       for y in stride(from: 4.0, to: size.height - 4, by: 6) {
         for x in [left, right] {
           let color = try EnigmaSnapshot.pixel(image, at: CGPoint(x: x, y: y))
@@ -243,15 +235,18 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testDeepLinksSelectTheRequestedDestination() async throws {
     let fixture = try await Fixture(test: self)
-    let host = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
+    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     try await waitForUI("General", in: host.view) { host.shows("Settings page General") }
-    for destination in [SettingsView.SettingsDestination.cloud, .local, .selection, .general] {
+    // An old page's place, and something only its opened row shows.
+    let places: [(SettingsView.SettingsDestination, String)] = [
+      (.cloud, "In the cloud"), (.local, "On this Mac"), (.selection, SelectionEditingSettings.privateChatsTitle),
+      (.files, "Save folder"), (.approvals, "What you always allow"), (.general, "Show the sidebar"),
+    ]
+    for (destination, shown) in places {
       NotificationCenter.default.post(name: .settingsDestinationRequested, object: destination)
-      // The page before it fades out, then only the requested page is left.
+      // The page before it goes, then only the requested page is left.
       try await waitForUI("only the \(destination) page", in: host.view) {
-        SettingsView.SettingsDestination.allCases.allSatisfy {
-          host.shows("Settings page \($0.title)") == ($0 == destination)
-        }
+        host.shows(shown) && SettingsPage.allCases.allSatisfy { host.shows("Settings page \($0.title)") == ($0 == destination.page) }
       }
     }
     NotificationCenter.default.post(name: .settingsDestinationRequested, object: "not a destination")
@@ -264,100 +259,102 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(EnigmaTypography.detail(11.5, settings: false), EnigmaTypography.mono(11.5))
   }
 
-  /// Each plan is one row; its longer explanation is behind the row's ⓘ.
+  /// Each account is one row, and opening it shows how to sign in, in one card at a time.
   @MainActor
   func testCloudSignInIsOneRowPerPlan() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("both plans", in: host.view) { host.shows("ChatGPT") && host.shows("Claude") }
-    XCTAssertTrue(host.shows("About ChatGPT"))
-    XCTAssertTrue(host.shows("About Claude"))
+    try await waitForUI("every kind of account", in: host.view) {
+      ["ChatGPT", "Claude", "Free models", "API keys"].allSatisfy(host.shows)
+    }
+    XCTAssertFalse(host.shows("Already signed in?"))
+    try await host.open("ChatGPT", showing: "Already signed in?")
+    try await host.open("API keys", showing: "Add OpenAI API key")
+    XCTAssertFalse(host.shows("Already signed in?"), "One card at a time")
     XCTAssertEqual(ChatGPTConnectionControls.info.contains("Codex allowance"), true)
     XCTAssertEqual(ClaudeCodeConnectionControls.info.contains("claude auth logout"), true)
   }
 
-  /// The model menu's Advanced settings… lands on Cloud with Advanced open; Cloud alone keeps it closed.
+  /// The model menu's Advanced settings… opens the account in use at its model; Cloud alone opens nothing.
   @MainActor
-  func testAdvancedSettingsOpensCloudWithAdvancedOpen() async throws {
+  func testAdvancedSettingsOpensTheAccountInUse() async throws {
     typealias Request = SettingsView.SettingsRequest
     XCTAssertEqual(SettingsView.SettingsDestination.requested(Request(destination: .cloud, opensAdvanced: true)), .cloud)
     XCTAssertTrue(SettingsView.SettingsDestination.opensAdvanced(Request(destination: .cloud, opensAdvanced: true)))
     XCTAssertFalse(SettingsView.SettingsDestination.opensAdvanced(SettingsView.SettingsDestination.cloud))
-    let fixture = try await Fixture(test: self)
+    let fixture = try await Fixture(test: self, cloudCredentials: ScreenTestCredentialStore(keys: [.openAI: "key"]))
+    fixture.cloud.preferredProvider = .openAI
     let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     NotificationCenter.default.post(name: .settingsDestinationRequested, object: SettingsView.SettingsDestination.cloud)
-    try await waitForUI("Cloud", in: host.view) { host.shows("Advanced") }
-    XCTAssertFalse(host.shows("Save OpenAI API key"))
+    try await waitForUI("the accounts", in: host.view) { host.shows("API keys") }
+    XCTAssertFalse(host.shows("Model ID"))
     NotificationCenter.default.post(name: .settingsDestinationRequested,
                                     object: Request(destination: .cloud, opensAdvanced: true))
-    try await waitForUI("Cloud with Advanced open", in: host.view) { host.shows("Save OpenAI API key") }
-  }
-
-  /// Search goes word by word, so plurals, hyphens and the words people use
-  /// find their page; Return prefers the page a word names.
-  func testSettingsSearchFindsWhatPeopleType() {
-    typealias Destination = SettingsView.SettingsDestination
-    let expected: [String: Destination] = [
-      "api keys": .cloud, "keys": .cloud, "keychain": .cloud, "model id": .cloud, "preferred model": .cloud,
-      "thinking capacity": .cloud, "sign in": .cloud, "brave search": .search, "double tap": .shortcuts,
-      "hotkeys": .shortcuts, "theme": .general, "accessibility": .permissions, "local models": .local,
-      "cloud and search": .cloud, "gpt": .cloud, "context size": .local,
-    ]
-    for (query, page) in expected {
-      XCTAssertTrue(page.matches(query), "\(query) should find \(page)")
-      XCTAssertEqual(Destination.firstMatch(query), page, query)
+    try await waitForUI("the account in use, open at its model", in: host.view) {
+      host.shows("Model ID") && host.shows("Landed on Model")
     }
   }
 
-  func testSettingsSearchFindsWordsFromDetailsAndAdvanced() {
-    typealias Destination = SettingsView.SettingsDestination
-    XCTAssertEqual(Destination.allCases.filter { $0.matches("brave") }, [.search])
-    XCTAssertTrue(Destination.allCases.filter { $0.matches("api key") }.contains(.cloud))
-    XCTAssertTrue(Destination.allCases.filter { $0.matches("zzz") }.isEmpty)
-    XCTAssertEqual(Destination.firstMatch("messages"), .messages)
-    XCTAssertEqual(Destination.firstMatch("  Accessibility "), .permissions)
-    XCTAssertNil(Destination.firstMatch("zzz"))
+  /// Search goes word by word, so plurals, hyphens and the words people use find the setting itself.
+  func testSettingsSearchFindsWhatPeopleType() {
+    let expected: [String: String] = [
+      "api keys": "API keys", "keys": "API keys", "keychain": "API keys", "model id": "Cloud model", "preferred model": "Cloud model",
+      "thinking capacity": "Thinking", "sign in": "ChatGPT", "brave search": "Search with Brave instead",
+      "double tap": "Double-tap speed", "hotkeys": "Open or hide Enigma", "theme": "How Enigma looks",
+      "accessibility": "Accessibility", "local models": "On this Mac", "cloud and search": "In the cloud", "gpt": "ChatGPT",
+      "context size": "Chat memory", "messages": "Read and send your texts", "  Accessibility ": "Accessibility",
+    ]
+    for (query, title) in expected { XCTAssertEqual(SettingsEntry.matches(query).first?.title, title, query) }
   }
 
-  @MainActor
+  func testSettingsSearchFindsWordsFromInsideARow() {
+    XCTAssertEqual(SettingsEntry.matches("brave").map(\.title), ["Search with Brave instead"])
+    XCTAssertEqual(SettingsEntry.matches("brave").first?.row, .search, "It opens the row it's in")
+    XCTAssertTrue(SettingsEntry.matches("api key").contains { $0.row == .apiKeys })
+    for nothing in ["zzz", "", "  "] { XCTAssertTrue(SettingsEntry.matches(nothing).isEmpty, nothing) }
+  }
+
   func testSettingsSearchFindsRowsByTheirTitles() {
-    typealias Destination = SettingsView.SettingsDestination
-    XCTAssertEqual(Destination.general.matchingRows("sideb").map(\.title), ["Show sidebar"])
-    XCTAssertEqual(Destination.search.matchingRows("blocked").map(\.inAdvanced), [true])
-    XCTAssertEqual(Destination.cloud.matchingRows("api").count, 3)
-    XCTAssertTrue(Destination.shortcuts.matchingRows("e").count <= 3, "Three at most")
-    XCTAssertTrue(Destination.general.matchingRows("  ").isEmpty)
-    XCTAssertTrue(Destination.allCases.allSatisfy { $0.matchingRows("zzz").isEmpty })
+    XCTAssertEqual(SettingsEntry.matches("sideb").map(\.title), ["Show the sidebar"])
+    XCTAssertEqual(SettingsEntry.matches("blocked").map(\.title), ["Blocked sites"])
+    XCTAssertEqual(SettingsEntry.matches("e").count, SettingsEntry.limit, "Never a longer list than that")
+    XCTAssertEqual(SettingsEntry.matches("bonsai", models: [("b", "Bonsai 2 9B")]).map(\.row), [.model("b")])
+    XCTAssertEqual(Set(SettingsEntry.all.map(\.title)).count, SettingsEntry.all.count, "Each title once: it's the entry's ID")
   }
 
-  /// Every row the search offers is on its page under that title, or choosing it would land nowhere.
+  /// Every line the search offers is on its page under that title, or choosing it would land nowhere.
   @MainActor
   func testEveryRowTheSearchOffersIsOnItsPage() async throws {
-    let fixture = try await Fixture(test: self)
-    for page in SettingsView.SettingsDestination.allCases where !page.rows.isEmpty {
-      let host = Host(fixture.settings(page, size: Self.tall, opensAdvanced: true).enigmaTheme(.paper), size: Self.tall, test: self)
-      for row in page.rows {
-        try await waitForUI("\(row.title) on \(page.title)", in: host.view) { host.shows(row.title) }
+    let (fixture, host) = try await contextSizeHost(cloudCredentials: ScreenTestCredentialStore(keys: [.openAI: "key"]))
+    fixture.cloud.preferredProvider = .openAI
+    for entry in SettingsEntry.all {
+      try await search(entry.title, in: host)
+      try await waitForUI("\(entry.title) found", in: host.view) { host.shows("Found \(entry.title)") }
+      try host.press("Found \(entry.title)")
+      // An API key's models have no thinking to choose, so that one lands on the model.
+      let target = entry.title == "Thinking" ? "Model" : entry.target
+      try await waitForUI("\(entry.title) on \(entry.page.title)", in: host.view) {
+        host.shows("Settings page \(entry.page.title)") && host.shows("Landed on \(target)")
       }
     }
   }
 
   @MainActor
-  func testChoosingAFoundRowOpensItsPageAndAdvancedAndLightsIt() async throws {
+  func testChoosingAFoundRowOpensItsPageAndRowAndLightsIt() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     try await search("blocked", in: host)
-    try await waitForUI("the row under its page", in: host.view) { host.shows("Found Blocked sites") }
+    try await waitForUI("the setting, with its page", in: host.view) { host.shows("Found Blocked sites") }
     try await clickTestControl("Found Blocked sites", in: host.view)
-    try await waitForUI("the row, inside Advanced", in: host.view) {
-      host.shows("Settings page Search and maps") && host.shows("Blocked sites") && host.shows("Landed on Blocked sites")
+    try await waitForUI("the setting, inside its row", in: host.view) {
+      host.shows("Settings page Abilities") && host.shows("Blocked sites") && host.shows("Landed on Blocked sites")
     }
     try await waitForUI("its light gone", in: host.view) { !host.shows("Landed on Blocked sites") }
-    // Closed by hand, Advanced opens again for the next row found in it.
-    try await clickTestControl("Advanced", in: host.view)
-    try await waitForUI("Advanced closed", in: host.view) { !host.shows("Blocked sites") }
+    // Closed by hand, the row opens again for the next setting found in it.
+    try await clickTestControl("Search the web and find places", in: host.view)
+    try await waitForUI("the row closed", in: host.view) { !host.shows("Blocked sites") }
     try await clickTestControl("Found Blocked sites", in: host.view)
-    try await waitForUI("the row again", in: host.view) { host.shows("Landed on Blocked sites") }
+    try await waitForUI("the setting again", in: host.view) { host.shows("Landed on Blocked sites") }
   }
 
   /// A check of the account that gets no answer leaves "connected", so it leaves the way out too.
@@ -385,7 +382,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let host = Host(fixture.settings(.general).enigmaTheme(.paper), size: SettingsView.windowSize, test: self)
     let field = try XCTUnwrap(host.frame(of: "Search Settings"))
     try await search("a", in: host)
-    try await waitForUI("rows found", in: host.view) { host.shows("Found Appearance") }
+    try await waitForUI("rows found", in: host.view) { host.shows("Found Check for updates once a day") }
     XCTAssertEqual(host.frame(of: "Search Settings"), field)
   }
 
@@ -399,28 +396,30 @@ final class EnigmaSettingsTests: XCTestCase {
   /// Messages elsewhere in the app name the pages as they are now.
   @MainActor
   func testAppMessagesUseTheNewPageNames() {
-    let messages = [KeyboardShortcutsHelp.searchNote, ScreenSettings.modelPickerNote,
+    let messages = [KeyboardShortcutsHelp.searchNote, ScreenUploadConsent.lasts,
                     WebSearchError.missingAPIKey.localizedDescription, WebSearchError.invalidAPIKey.localizedDescription,
                     CloudProviderError.missingAPIKey(.openAI).localizedDescription]
     for message in messages {
-      XCTAssertFalse(message.contains("Cloud and search") || message.contains("Local models"), message)
+      for old in ["Cloud and search", "Local models", "Search and maps", "On this Mac", "Permissions", "Advanced"] {
+        XCTAssertFalse(message.contains(old), message)
+      }
     }
   }
 
+  /// The places other parts of the app open by name.
   func testSettingsPagesKeepTheirNamesAndOrder() {
     typealias Destination = SettingsView.SettingsDestination
     XCTAssertEqual(Destination.allCases.map(\.rawValue),
       ["general", "shortcuts", "local", "cloud", "search", "selection", "screen", "files", "messages", "permissions", "approvals", "about"])
   }
 
-
   @MainActor
   func testNavigationClickSelectsAPage() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
-    try await waitForUI("the navigation", in: host.view) { host.shows("Settings section Selection") }
-    try host.press("Settings section Selection")
-    try await waitForUI("the Selection page", in: host.view) { host.shows("Settings page Selection") }
+    try await waitForUI("the navigation", in: host.view) { host.shows("Settings section Abilities") }
+    try host.press("Settings section Abilities")
+    try await waitForUI("the Abilities page", in: host.view) { host.shows("Settings page Abilities") }
   }
 
   // MARK: Settings take effect
@@ -435,37 +434,36 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(fixture.defaults.string(forKey: EnigmaAppearancePreference.appearanceKey), "ink")
 
     XCTAssertFalse(fixture.start.showsSidebar)
-    try host.press("Show sidebar switch")
+    try host.press("Show the sidebar switch")
     try await waitForUI("the sidebar switch", in: host.view) { fixture.start.showsSidebar }
 
     XCTAssertEqual(fixture.start.summonOpens, .panel, "A new question opens in the panel unless this says otherwise")
-    try host.press("Open Enigma as: Window")
+    try host.press("Open Enigma as: The full window")
     try await waitForUI("the window chosen", in: host.view) { fixture.start.summonOpens == .window }
     XCTAssertEqual(StartPreferences(defaults: fixture.defaults).summonOpens, .window)
 
-    try host.press("Prefer Start Mode")
-    try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Cloud") }
-    try host.press("Menu item Cloud")
+    try host.press("Settings section Models")
+    try await waitForUI("the question", in: host.view) { host.shows("New chats: Cloud") }
+    try host.press("New chats: Cloud")
     try await waitForUI("Cloud chosen", in: host.view) { fixture.start.mode == .cloud }
-    try await waitForUI("the menu to close", in: host.view) { !host.shows("Menu item Cloud") }
+    XCTAssertEqual(StartPreferences(defaults: fixture.defaults).mode, .cloud)
   }
 
   @MainActor
   func testRecognizeCommandsSwitchIsOffByDefaultAndSavesOn() async throws {
     let fixture = try await Fixture(test: self)
     let defaults = try emptyAppDefaults()
-    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper),
+    let host = Host(fixture.settings(.search, size: Self.tall).enigmaTheme(.paper),
                     size: Self.tall, test: self)
-    try await waitForUI("the recognize switch", in: host.view) {
-      host.shows("Recognize commands from your wording switch")
-    }
+    let control = "\(AbilitiesSettingsPage.inferCommandsTitle) switch"
+    try await waitForUI("the recognize switch", in: host.view) { host.shows(control) }
     XCTAssertNil(defaults.object(forKey: ComposerIntent.inferCommandsKey), "Off by default, with nothing saved")
     XCTAssertFalse(ComposerIntent.infersCommandsByDefault)
-    try host.press("Recognize commands from your wording switch")
+    try host.press(control)
     try await waitForUI("recognition on", in: host.view) {
       defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == true
     }
-    try host.press("Recognize commands from your wording switch")
+    try host.press(control)
     try await waitForUI("recognition off", in: host.view) {
       defaults.object(forKey: ComposerIntent.inferCommandsKey) as? Bool == false
     }
@@ -497,9 +495,9 @@ final class EnigmaSettingsTests: XCTestCase {
   func testSelectionSwitchTurnsOnAutomaticReplace() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.selection).enigmaTheme(.paper), test: self)
-    try await waitForUI("the switch", in: host.view) { host.shows("Automatically replace selected text") }
-    XCTAssertFalse(host.shows("Screen Recording"), "Selection lists Accessibility only")
-    try host.press("Automatically replace selected text switch")
+    try await waitForUI("the switch", in: host.view) { host.shows("Put edits straight back") }
+    XCTAssertFalse(host.shows("Turn on Screen Recording"), "The open row is about selections only")
+    try host.press("Put edits straight back switch")
     try await waitForUI("automatic replace", in: host.view) { fixture.selection.automaticallyReplace }
   }
 
@@ -529,9 +527,10 @@ final class EnigmaSettingsTests: XCTestCase {
     let credentials = ScreenTestCredentialStore()
     let fixture = try await Fixture(test: self, cloudCredentials: credentials)
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await host.openAdvanced()
-    // Field 0 is the Free models row's Gemini key; the OpenAI key field comes next.
-    try await type("  sk-test-key ", intoFieldAt: 1, of: host)
+    try await host.open("API keys", showing: "Add OpenAI API key")
+    XCTAssertTrue(host.secureFields.isEmpty, "No field until it's asked for")
+    try await host.open("Add OpenAI API key", showing: "Save OpenAI API key")
+    try await type("  sk-test-key ", intoFieldAt: 0, of: host)
     try host.press("Save OpenAI API key")
     try await waitForUI("the key in the Keychain", in: host.view) {
       (try? credentials.apiKey(for: .openAI)) == "sk-test-key"
@@ -554,49 +553,52 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testMenuKeysPickAndCloseAndFocusReturnsToTheTrigger() async throws {
     let fixture = try await Fixture(test: self)
-    let host = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
-    let trigger = "Prefer Start Mode"
+    let defaults = try emptyAppDefaults()
+    var speed: Double { defaults.object(forKey: SelectionShortcutMonitor.intervalKey) as? Double ?? 0.35 }
+    let host = Host(fixture.settings(.shortcuts).enigmaTheme(.paper), test: self)
+    let trigger = "Tap speed"
+    try await host.open("More for selected text", showing: trigger)
     func open() async throws {
       try await waitForUI("the trigger", in: host.view) { host.shows(trigger) }
       try host.press(trigger)
-      try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Local") }
+      try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Relaxed") }
       try await waitForOpenMenuToTakeFocus(in: host.view)
     }
     func assertClosedWithFocusOnTrigger(_ how: String) async throws {
-      try await waitForUI("the menu to close after \(how)", in: host.view) { !host.shows("Menu item Local") }
+      try await waitForUI("the menu to close after \(how)", in: host.view) { !host.shows("Menu item Relaxed") }
       try await waitForUI("focus back on the trigger after \(how)", in: host.view) {
         host.showsFocusRing(around: trigger, palette: .paper)
       }
     }
-    XCTAssertEqual(fixture.start.mode, .auto)
+    XCTAssertEqual(speed, 0.35)
 
     try await open()
-    try host.key(125, "\u{F701}")  // ↓ from Auto to Local
+    try host.key(125, "\u{F701}")  // ↓ from Normal to Relaxed
     try host.key(36, "\r")
-    try await waitForUI("Return to pick Local", in: host.view) { fixture.start.mode == .local }
+    try await waitForUI("Return to pick Relaxed", in: host.view) { speed == 0.5 }
     try await assertClosedWithFocusOnTrigger("Return")
 
     try await open()
-    try host.key(126, "\u{F700}")  // ↑ from Local to Auto
+    try host.key(126, "\u{F700}")  // ↑ from Relaxed to Normal
     try host.key(49, " ")
-    try await waitForUI("Space to pick Auto", in: host.view) { fixture.start.mode == .auto }
+    try await waitForUI("Space to pick Normal", in: host.view) { speed == 0.35 }
     try await assertClosedWithFocusOnTrigger("Space")
 
     try await open()
     try host.key(125, "\u{F701}")
     try host.key(53, "\u{1B}")
     try await assertClosedWithFocusOnTrigger("Escape")
-    XCTAssertEqual(fixture.start.mode, .auto, "Escape picks nothing")
+    XCTAssertEqual(speed, 0.35, "Escape picks nothing")
 
     try await open()
-    try host.press("Menu item Cloud")
-    try await waitForUI("a click to pick Cloud", in: host.view) { fixture.start.mode == .cloud }
+    try host.press("Menu item Fast")
+    try await waitForUI("a click to pick Fast", in: host.view) { speed == 0.25 }
     try await assertClosedWithFocusOnTrigger("an item click")
 
     try await open()
-    try host.press("Settings page General")
+    try host.press("Settings page Shortcuts")
     try await assertClosedWithFocusOnTrigger("a click outside")
-    XCTAssertEqual(fixture.start.mode, .cloud)
+    XCTAssertEqual(speed, 0.25)
   }
 
   /// An open menu follows its trigger, shows rows that change while it's open,
@@ -676,15 +678,17 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(downloads, [recommended.id])
   }
 
-  // MARK: F35 CP2: Context size under Advanced
+  // MARK: F35 CP2: Chat memory, in the card of the model in use
 
   /// Gemma 4 31B on the fixture's 32 GB Mac: 16K is over the comfortable line, 32K over the budget.
   @MainActor
-  private func contextSizeHost(saved: LocalContextWindowPreference? = nil) async throws -> (Fixture, Host) {
+  private func contextSizeHost(saved: LocalContextWindowPreference? = nil,
+                               cloudCredentials: any CloudCredentialStore = ScreenTestCredentialStore()) async throws -> (Fixture, Host) {
     let descriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-31b-iq3_xxs" })
     let model = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
                            fileURL: URL(fileURLWithPath: "/tmp/m.gguf"), catalogDescriptor: descriptor)
-    let fixture = try await Fixture(test: self, engine: SettingsRecordingEngine(installed: [model], selected: model))
+    let fixture = try await Fixture(test: self, cloudCredentials: cloudCredentials,
+                                    engine: SettingsRecordingEngine(installed: [model], selected: model))
     await fixture.chat.refreshInstalledModel()
     let defaults = try emptyAppDefaults()
     if let saved { defaults.set(saved.rawValue, forKey: LocalContextWindowPreference.key) }
@@ -693,35 +697,58 @@ final class EnigmaSettingsTests: XCTestCase {
     return (fixture, host)
   }
 
+  private static let memoryMenu = "Chat memory size"
+
+  /// Opens the model in use, where Chat memory is.
   @MainActor
-  func testContextSizeShowsOnlyUnderAdvanced() async throws {
-    let (_, host) = try await contextSizeHost()
-    try await waitForUI("the page", in: host.view) { host.shows("Check this Mac") }
-    XCTAssertFalse(host.shows("Context size: Automatic"))
-    try await host.openAdvanced()
-    try await waitForUI("the Context size row", in: host.view) { host.shows("Context size: Automatic") }
-    for preference in LocalContextWindowPreference.allCases {
-      XCTAssertTrue(host.shows("Context size: \(preference.title)"), preference.title)
-    }
-    XCTAssertEqual(LocalContextSizeRow.title, "Context size")
+  private func openModelInUse(_ fixture: Fixture, in host: Host) async throws {
+    try await host.open(try XCTUnwrap(fixture.chat.installedModel).displayName, showing: Self.memoryMenu)
+  }
+
+  /// Picks a size in the Chat memory menu, as a person would.
+  @MainActor
+  private func chooseMemory(_ preference: LocalContextWindowPreference, in host: Host) async throws {
+    let item = "Menu item \(preference.title)"
+    try host.press(Self.memoryMenu)
+    try await waitForUI("the sizes", in: host.view) { host.shows(item) }
+    try host.press(item)
+    try await waitForUI("the menu to close", in: host.view) { !host.shows(item) }
+  }
+
+  @MainActor
+  func testChatMemoryShowsOnlyForTheModelInUse() async throws {
+    let (fixture, host) = try await contextSizeHost()
+    try await waitForUI("the page", in: host.view) { host.shows("On this Mac") }
+    XCTAssertFalse(host.shows(Self.memoryMenu))
+    try await openModelInUse(fixture, in: host)
+    XCTAssertTrue(host.shows(LocalContextSizeRow.title))
+    XCTAssertEqual(LocalContextSizeRow.title, "Chat memory")
     XCTAssertEqual(LocalContextSizeRow.detail,
-                   "Larger sizes remember more of a long chat but use more memory and answer a little slower.")
+                   "Larger remembers more of a long chat, uses more memory and answers a little slower.")
     XCTAssertEqual(LocalContextWindowPreference.allCases.map(\.accessibilityLabel),
                    ["Smaller, 4,096 tokens", "Automatic", "Larger, 16,384 tokens", "Max, 32,768 tokens"])
     XCTAssertEqual(LocalContextSizeRow.options(model: nil, hardware: nil).compactMap(\.accessibilityLabel),
                    LocalContextWindowPreference.allCases.map(\.accessibilityLabel))
-    // A preset this Mac's memory rules out is disabled.
-    XCTAssertEqual(host.isEnabled("Context size: Max (32K)"), false)
-    XCTAssertEqual(host.isEnabled("Context size: Larger (16K)"), true)
-    XCTAssertEqual(host.isEnabled("Context size: Smaller (4K)"), false, "Too small for a screenshot")
+    try host.press(Self.memoryMenu)
+    try await waitForUI("every size", in: host.view) {
+      LocalContextWindowPreference.allCases.allSatisfy { host.shows("Menu item \($0.title)") }
+    }
+    // A size this Mac's memory rules out is disabled.
+    XCTAssertEqual(host.isEnabled("Menu item Max (32K)"), false)
+    XCTAssertEqual(host.isEnabled("Menu item Larger (16K)"), true)
+    XCTAssertEqual(host.isEnabled("Menu item Smaller (4K)"), false, "Too small for a screenshot")
+    // Another model's card has no chat memory: only the one in use runs.
+    try host.key(53, "\u{1B}")
+    let other = try XCTUnwrap(LocalModelManagerSection.listed(advisor: fixture.advisor, chat: fixture.chat).last)
+    try await host.open(other.name, showing: "Facts \(other.name)")
+    XCTAssertFalse(host.shows(Self.memoryMenu))
   }
 
   @MainActor
   func testContextSizeWarnsBeforeAnUncomfortableSize() async throws {
     let (fixture, host) = try await contextSizeHost()
-    try await host.openAdvanced()
-    try await waitForUI("the Context size row", in: host.view) { host.shows("Context size: Larger (16K)") }
-    try host.press("Context size: Larger (16K)")
+    try await openModelInUse(fixture, in: host)
+    try await chooseMemory(.larger, in: host)
     try await waitForUI("the warning", in: host.view) { host.shows("Use It") }
     XCTAssertEqual(LocalContextSizeRow.warning, "This size may not fit in this Mac's memory alongside other apps. Use it anyway?")
     XCTAssertTrue(host.shows("Cancel"))
@@ -729,7 +756,7 @@ final class EnigmaSettingsTests: XCTestCase {
     try host.press("Cancel")
     try await waitForUI("the warning gone", in: host.view) { !host.shows("Use It") }
     XCTAssertNil(EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key))
-    try host.press("Context size: Larger (16K)")
+    try await chooseMemory(.larger, in: host)
     try await waitForUI("the warning again", in: host.view) { host.shows("Use It") }
     try host.press("Use It")
     try await waitForUI("the choice saved", in: host.view) {
@@ -741,7 +768,7 @@ final class EnigmaSettingsTests: XCTestCase {
     // A size not measured yet gets the performance check; the row waits for it.
     try await waitForUI("the check finished", in: host.view) { fixture.chat.canChangeModels }
     // A comfortable size applies at once.
-    try host.press("Context size: Automatic")
+    try await chooseMemory(.automatic, in: host)
     try await waitForUI("Automatic saved", in: host.view) {
       EnigmaStorage.defaults.string(forKey: LocalContextWindowPreference.key) == "automatic"
     }
@@ -751,8 +778,8 @@ final class EnigmaSettingsTests: XCTestCase {
   /// The preset is global: a model selected after it was chosen is asked before it runs over the line.
   @MainActor
   func testContextSizeAsksAgainForAModelNotYetAnswered() async throws {
-    let (_, host) = try await contextSizeHost(saved: .larger)
-    try await host.openAdvanced()
+    let (fixture, host) = try await contextSizeHost(saved: .larger)
+    try await openModelInUse(fixture, in: host)
     try await waitForUI("the warning", in: host.view) { host.shows("Use It") }
     XCTAssertEqual(LocalContextSizeRow.waitingNote, "Until you choose Use It, this model runs at Automatic.")
     try host.press("Cancel")
@@ -764,8 +791,8 @@ final class EnigmaSettingsTests: XCTestCase {
 
   @MainActor
   func testContextSizeUseItForAModelNotYetAnswered() async throws {
-    let (_, host) = try await contextSizeHost(saved: .larger)
-    try await host.openAdvanced()
+    let (fixture, host) = try await contextSizeHost(saved: .larger)
+    try await openModelInUse(fixture, in: host)
     try await waitForUI("the warning", in: host.view) { host.shows("Use It") }
     try host.press("Use It")
     try await waitForUI("the warning answered", in: host.view) { !host.shows("Use It") }
@@ -777,23 +804,29 @@ final class EnigmaSettingsTests: XCTestCase {
   /// A saved preset the selected model rules out says why it runs at Automatic.
   @MainActor
   func testContextSizeExplainsARuledOutPreset() async throws {
-    let (_, host) = try await contextSizeHost(saved: .maximum)
-    try await host.openAdvanced()
-    try await waitForUI("the note", in: host.view) { host.shows("Context size ruled out") }
+    let (fixture, host) = try await contextSizeHost(saved: .maximum)
+    try await openModelInUse(fixture, in: host)
+    try await waitForUI("the note", in: host.view) { host.shows("Chat memory ruled out") }
     XCTAssertEqual(LocalContextSizeRow.ruledOutNote(.maximum),
                    "This model can't use Max (32K) on this Mac, so it runs at Automatic.")
     XCTAssertFalse(host.shows("Use It"))
   }
 
   @MainActor
-  func testContextSizeRendersInPaperAndInk() async throws {
+  func testAnOpenModelRendersInPaperAndInk() async throws {
     let (fixture, _) = try await contextSizeHost()
     let size = SettingsView.windowSize
     for (appearance, palette) in [(EnigmaAppearance.paper, EnigmaPalette.paper), (.ink, .ink)] {
-      let image = try EnigmaSnapshot.render(fixture.settings(.local, size: size, opensAdvanced: true)
-        .enigmaTheme(appearance), size: size)
+      let host = Host(fixture.settings(.local, size: size).enigmaTheme(appearance), size: size, test: self)
+      try await openModelInUse(fixture, in: host)
+      let image = try EnigmaSnapshot.capture(host.view)
       try assertPixel(image, at: CGPoint(x: SettingsView.navigationWidth + 12, y: size.height / 2),
                       is: palette.background, "\(appearance)")
+      // The card is a lighter surface that reaches past the lines around it.
+      let row = try XCTUnwrap(host.frame(of: Self.memoryMenu))
+      try assertPixel(image, at: CGPoint(x: SettingsView.navigationWidth + SettingsView.pagePadding - 8, y: row.midY),
+                      is: palette.surface, "\(appearance) card")
+      host.close()
     }
   }
 
@@ -805,13 +838,18 @@ final class EnigmaSettingsTests: XCTestCase {
     try await waitForUI("the recommended package", in: host.view) {
       host.shows("Install \(recommended.model.displayName)")
     }
-    for shown in ["For this Mac", "All models", "Check this Mac", "This Mac", "Facts \(recommended.model.displayName)"] {
+    let listed = LocalModelManagerSection.listed(advisor: fixture.advisor, chat: fixture.chat)
+    XCTAssertEqual(listed.first?.id, recommended.id, "The one to pick comes first")
+    XCTAssertEqual(Set(listed.map(\.id)).count, listed.count, "Each model once")
+    for shown in listed.map(\.name) + ["On this Mac", "Use your own model file", "This Mac"] {
       XCTAssertTrue(host.shows(shown), shown)
     }
-    for gone in ["Check performance", "Hardware details", "Detect Mac capabilities", "Refresh recommendations", "Download files", "Lightweight",
-                 "Models for other memory sizes", "On this Mac"] {
+    for gone in ["For this Mac", "All models", "Check performance", "Hardware details", "Check this Mac", "Facts \(recommended.model.displayName)",
+                 "Detect Mac capabilities", "Refresh recommendations", "Download files", "Lightweight", "Models for other memory sizes"] {
       XCTAssertFalse(host.shows(gone), gone)
     }
+    try await host.open(recommended.model.displayName, showing: "Facts \(recommended.model.displayName)")
+    try await host.open("This Mac", showing: "Hardware details")
   }
 
   @MainActor
@@ -822,6 +860,7 @@ final class EnigmaSettingsTests: XCTestCase {
     await fixture.advisor.start(installedModels: [], presentOnboarding: false)
     let checks = fixture.probe.checks
     let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
+    try await host.open("This Mac", showing: "Check this Mac")
     try await waitForUI("the page's own check to end", in: host.view) {
       fixture.probe.checks > checks && !fixture.advisor.isDetecting && host.isEnabled("Check this Mac") == true
     }
@@ -841,10 +880,11 @@ final class EnigmaSettingsTests: XCTestCase {
       LocalModelSettingsLogic.facts(LocalModelAssessment(model: model, fit: fit, reason: "Why", tokensPerSecond: 25.6,
                                                          timeToFirstToken: 1, isMeasured: measured))
     }
-    XCTAssertEqual(facts(.excellent), "\(size) · about 26 tokens a second · fits well")
-    XCTAssertEqual(facts(.good, measured: true), "\(size) · 26 tokens a second · fits")
-    XCTAssertEqual(facts(.slow), "\(size) · about 26 tokens a second · may be slow")
-    for fit in [LocalModelFit.memory, .disk, .unsupported] { XCTAssertEqual(facts(fit), size) }
+    let package = "\(size), by \(model.maker), \(model.license). Can see images, change files and send messages."
+    XCTAssertEqual(facts(.excellent), "About 26 tokens a second. Fits this Mac well. \(package)")
+    XCTAssertEqual(facts(.good, measured: true), "Measured at 26 tokens a second. Fits this Mac. \(package)")
+    XCTAssertEqual(facts(.slow), "About 26 tokens a second. May be slow on this Mac. \(package)")
+    for fit in [LocalModelFit.memory, .disk, .unsupported] { XCTAssertEqual(facts(fit), package) }
   }
 
   /// An installed model is listed once, with its details, and its performance check is there.
@@ -862,11 +902,12 @@ final class EnigmaSettingsTests: XCTestCase {
     await fixture.chat.refreshInstalledModel()
     let roles = fixture.advisor.recommendations(installedModels: fixture.chat.installedModels).roles
     XCTAssertTrue(roles.contains { $0.id == installed.id })
-    XCTAssertFalse(LocalModelSettingsLogic.notInstalled(roles, installed: [installed]).contains { $0.id == installed.id })
+    let listed = LocalModelManagerSection.listed(advisor: fixture.advisor, chat: fixture.chat)
+    XCTAssertEqual(listed.first?.id, installed.id)
+    XCTAssertEqual(listed.filter { $0.id == installed.id }.count, 1)
     let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the installed model", in: host.view) {
-      host.shows("On this Mac") && host.shows("Facts \(installed.displayName)") && host.shows("Delete \(installed.displayName)")
-    }
+    try await host.open(installed.displayName, showing: "Delete \(installed.displayName)")
+    XCTAssertTrue(host.shows("Facts \(installed.displayName)"))
     XCTAssertFalse(host.shows("Install \(installed.displayName)"))
   }
 
@@ -882,7 +923,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let host = Host(fixture.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     try await waitForUI("the installed package", in: host.view) { host.shows("Use Google Gemma 4 12B") }
     XCTAssertTrue(host.shows("On this Mac"))
-    XCTAssertTrue(host.shows("Delete Google Gemma 4 12B"))
+    try await host.open("Google Gemma 4 12B", showing: "Delete Google Gemma 4 12B")
     XCTAssertEqual(LocalModelSettingsLogic.installedSubtitle(for: legacy, inCatalogue: false),
                    "Imported or older model")
     let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
@@ -899,11 +940,11 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertFalse(LocalModelSettingsLogic.suggestsCloud(roles: small.advisor.recommendations(installedModels: []).roles,
                                                         cloudConnected: false))
     let host = Host(small.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the 8 GB picks", in: host.view) { host.shows("For this Mac") || host.shows("Check this Mac") }
+    try await waitForUI("the 8 GB picks", in: host.view) { host.shows("This Mac") }
     XCTAssertFalse(host.shows("Small model cloud note"))
     let large = try await Fixture(test: self)
     let largeHost = Host(large.settings(.local, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("the picks", in: largeHost.view) { largeHost.shows("For this Mac") || largeHost.shows("Check this Mac") }
+    try await waitForUI("the picks", in: largeHost.view) { largeHost.shows("This Mac") }
     XCTAssertFalse(largeHost.shows("Small model cloud note"))
   }
 
@@ -927,7 +968,7 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testInstalledPackageNeedingUpdateCanStillBeUsed() async throws {
     // The fixture Mac (32 GB at 267 GB/s) recommends Bonsai 2.5 27B, so its stale
-    // copy shows Update under For this Mac.
+    // copy shows Update.
     let mac = hardware(memory: 32, bandwidth: 267)
     let assessment = try XCTUnwrap(LocalModelSelector.select(manifest: .bundled, hardware: mac).assessments
       .first { $0.id == "bonsai-2-27b-q2_0" })
@@ -961,9 +1002,8 @@ final class EnigmaSettingsTests: XCTestCase {
     }
     XCTAssertEqual(selections, [recommended.id])
 
-    try await waitForUI("Delete, once the selection settles", in: host.view) {
-      host.shows("Delete \(name)") && !fixture.chat.isBusy
-    }
+    try await host.open(name, showing: "Delete \(name)")
+    try await waitForUI("the selection to settle", in: host.view) { !fixture.chat.isBusy }
     try host.press("Delete \(name)")
     var confirm: NSButton?
     try await waitForUI("the delete confirmation", in: host.view) {
@@ -998,18 +1038,23 @@ final class EnigmaSettingsTests: XCTestCase {
   func testCloudPageShowsTheAnthropicAPIKeyRouteWhenClaudeCodeIsMissing() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await waitForUI("one button and its help", in: host.view) { host.shows("Having trouble?") }
+    try await waitForUI("the row", in: host.view) { host.shows("Claude") }
     XCTAssertFalse(host.shows("Anthropic API key note"), "Out of the way until it's needed")
+    // What a failed check found shows on the row even while it's closed.
     await fixture.cloud.checkClaudeCodeSignIn()
-    try await waitForUI("the help, opened by the failed check", in: host.view) { host.shows("Anthropic API key note") }
+    let check = try XCTUnwrap(fixture.cloud.claudeCodeCheck)
+    let problem = SignInCheckResult.message(check, product: "Claude Code", lookedIn: fixture.cloud.claudeCodeLookedIn).1
+    try await waitForUI("what's wrong", in: host.view) { host.shows(problem) }
+    try await host.open("Claude", showing: "Anthropic API key note")
   }
 
   @MainActor
   func testFailedKeySaveShowsTheSameErrorAndKeepsTheKey() async throws {
     let fixture = try await Fixture(test: self, cloudCredentials: FailingCloudCredentials())
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await host.openAdvanced()
-    let field = try await type("sk-test-key", intoFieldAt: 1, of: host)
+    try await host.open("API keys", showing: "Add OpenAI API key")
+    try await host.open("Add OpenAI API key", showing: "Save OpenAI API key")
+    let field = try await type("sk-test-key", intoFieldAt: 0, of: host)
     try host.press("Save OpenAI API key")
     let message = FailingCloudCredentials.Failure().localizedDescription
     try await waitForUI("the error line", in: host.view) { host.shows(message) }
@@ -1027,8 +1072,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let fixture = try await Fixture(test: self, cloudCredentials: ScreenTestCredentialStore(keys: [.openAI: "bad"]),
                                     transport: transport)
     let host = Host(fixture.settings(.cloud, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await host.openAdvanced()
-    try await waitForUI("the test button", in: host.view) { host.shows("Test OpenAI API connection") }
+    try await host.open("API keys", showing: "Test OpenAI API connection")
     try host.press("Test OpenAI API connection")
     try await waitForUI("the failed test", in: host.view) {
       if case .failed = fixture.cloud.connectionState(for: .openAI) { return true }
@@ -1058,40 +1102,37 @@ final class EnigmaSettingsTests: XCTestCase {
   func testFailedBraveKeySaveShowsTheError() async throws {
     let fixture = try await Fixture(test: self, searchCredentials: FailingSearchCredentials())
     let host = Host(fixture.settings(.search, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await host.openAdvanced()
+    try await host.open("Add Brave key", showing: "Save Brave key")
     let field = try await type("brave-key", intoFieldAt: 0, of: host)
     try host.press("Save Brave key")
     let message = FailingSearchCredentials.Failure().localizedDescription
     try await waitForUI("the error line", in: host.view) { host.shows(message) }
     XCTAssertEqual(field.stringValue, "brave-key")
-    XCTAssertTrue(host.shows("not used"), "Retargeted (CP8): the optional Brave row reads not used")
-    XCTAssertTrue(host.shows("ready"), "On-device search stays ready")
+    XCTAssertFalse(host.shows("key saved"))
+    XCTAssertFalse(fixture.search.hasAPIKey, "On-device search stays in use")
   }
 
-  /// CP8 (Task 8.3, D133): the Web search section's text, and the Brave row as an optional extra.
+  /// CP8 (Task 8.3, D133): the web search card's text, and the Brave row as an optional extra.
   @MainActor
   func testWebSearchSectionText() async throws {
     typealias Section = WebSearchSettingsSection
-    XCTAssertEqual(Section.header, "Web search")
-    XCTAssertEqual(Section.automaticSubtitle, "On by default. Questions about news, recent events and changing facts search automatically, in every mode. Turn this off to search only when you type /search.")
-    XCTAssertEqual(Section.statusTitle, "Web search")
-    XCTAssertEqual(Section.statusSubtitle, "Runs on this Mac. No account or key needed.")
-    XCTAssertEqual(Section.searchStatus(hasAPIKey: false).1, "ready")
-    XCTAssertEqual(Section.searchStatus(hasAPIKey: true).1, "Brave in use")
-    XCTAssertEqual(Section.keyStatus(hasAPIKey: false).1, "not used")
-    XCTAssertEqual(Section.keyStatus(hasAPIKey: true).1, "key saved")
+    XCTAssertEqual(Section.automaticSubtitle, "When a question needs fresh information. Off, only /search does.")
+    XCTAssertTrue(Section.braveSubtitle.contains("your own") && Section.braveSubtitle.contains("bills you") && Section.braveSubtitle.contains("Keychain"))
     XCTAssertEqual(Section.blockedTitle, "Blocked sites")
-    XCTAssertEqual(Section.blockedEmptyNote, "Use Never use this site in a reply's sources to stop Enigma using a site.")
+    XCTAssertTrue(Section.blockedEmptyNote.contains("Never use this site"), "Names the button that blocks one")
+    XCTAssertTrue(Section.sitesNote.hasPrefix("No account needed."))
     XCTAssertTrue(Section.sitesNote.contains("DuckDuckGo") && Section.sitesNote.contains("Wikipedia"))
     XCTAssertFalse(Section.sitesNote.contains("Mojeek") || Section.sitesNote.contains("Startpage"),
                    "Only the sites the lineup kept")
     let fixture = try await Fixture(test: self)
     let host = Host(fixture.settings(.search, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await host.openAdvanced()
-    for text in ["Web search", "ready", "Use Brave Search instead", "not used", "Blocked sites", "No blocked sites"] {
+    for text in [Section.automaticTitle, Section.locationTitle, Section.braveTitle, "Add Brave key", "Blocked sites", "No blocked sites"] {
       try await waitForUI(text, in: host.view) { host.shows(text) }
     }
-    XCTAssertFalse(host.shows("Web search · Brave"))
+    XCTAssertFalse(host.shows("key saved"))
+    var key = "brave-key"
+    XCTAssertNil(fixture.search.saveAPIKey(from: &key))
+    try await waitForUI("the key saved", in: host.view) { host.shows("key saved") && host.shows("Remove Brave key") }
   }
 
   /// CP8 (Tasks 8.3, 8.5b): one row per blocked site, Remove unblocks it, and the list notes
@@ -1102,7 +1143,6 @@ final class EnigmaSettingsTests: XCTestCase {
     fixture.search.block(URL(string: "https://example.com/a")!)
     fixture.search.block(URL(string: "https://www.sample.org/b")!)
     let host = Host(fixture.settings(.search, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
-    try await host.openAdvanced()
     try await waitForUI("two blocked rows", in: host.view) { host.shows("example.com") && host.shows("sample.org") }
     XCTAssertFalse(host.shows("No blocked sites"))
     try host.press("Remove example.com")
@@ -1134,8 +1174,6 @@ final class EnigmaSettingsTests: XCTestCase {
 
   @MainActor
   func testDeniedPermissionsReadAsActionNeeded() {
-    XCTAssertEqual(MacPermissionRows.status(isEnabled: false).1, "action needed")
-    XCTAssertEqual(MacPermissionRows.status(isEnabled: true).1, "enabled")
     struct Denied: Error {}
     XCTAssertEqual(MessagesPermissionStatus.fullDiskAccess(check: { throw Denied() }), false)
     XCTAssertNil(MessagesPermissionStatus.fullDiskAccess(check: { throw MessagesError.databaseMissing }))
@@ -1143,6 +1181,29 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(MessagesPermissionStatus.fullDiskAccessDetail(nil), "Messages has no history on this Mac yet.")
     XCTAssertTrue(MessagesPermissionStatus.fullDiskAccessDetail(false).hasPrefix("Required to read"))
     XCTAssertEqual(MessagesPrivacyPane.automation.settingsButtonTitle, "Open Automation Settings…")
+  }
+
+  /// A permission that's off has Turn on… wherever it matters: on Privacy, and on the ability it keeps from working.
+  @MainActor
+  func testAMissingPermissionCanBeTurnedOnWhereItMatters() async throws {
+    let fixture = try await Fixture(test: self)
+    fixture.granted = [.accessibility, .contacts]
+    fixture.permissions.refresh()
+    let host = Host(fixture.settings(.permissions, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
+    try await waitForUI("Turn on… for each that's off", in: host.view) {
+      host.shows("Turn on Screen Recording") && host.shows("Turn on Full Disk Access")
+    }
+    XCTAssertFalse(host.shows("Turn on Accessibility"))
+    XCTAssertFalse(host.shows("Turn on Contacts"))
+    let missing = try XCTUnwrap(host.frame(of: "Full Disk Access")), working = try XCTUnwrap(host.frame(of: "Accessibility"))
+    XCTAssertLessThan(missing.minY, working.minY, "The ones that keep something from working come first")
+    try host.press("Settings section Abilities")
+    try await waitForUI("the same on its ability", in: host.view) {
+      host.shows("Settings page Abilities") && host.shows("Turn on Screen Recording") && host.shows("Turn on Full Disk Access")
+    }
+    fixture.granted.insert(.screenRecording)
+    fixture.permissions.refresh()
+    try await waitForUI("the screen ready", in: host.view) { !host.shows("Turn on Screen Recording") }
   }
 
   /// An update from a differently signed copy clears, once, only the
@@ -1219,8 +1280,8 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(Form.connectionStatus(state: .failed("Nope"), hasAPIKey: true),
                    Form.ConnectionStatus(kind: .failed, text: "Nope"))
     XCTAssertEqual(APIKeyRow.status(Form.ConnectionStatus(kind: .failed, text: "x")), .problem)
-    XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.unsupported), .attention)
-    XCTAssertEqual(AdvancedCloudSettings.compatibilityStatus(.compatible), .on)
+    XCTAssertEqual(CloudModelRows.compatibilityStatus(.unsupported), .attention)
+    XCTAssertEqual(CloudModelRows.compatibilityStatus(.compatible), .on)
   }
 
   @MainActor
@@ -1232,8 +1293,6 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(CloudSettingsForm.modelChoices(models: models, preferredModelID: "a").map(\.id), ["a", "b"])
     XCTAssertEqual(CloudSettingsForm.modelChoices(models: models, preferredModelID: "custom").last,
                    CloudSettingsForm.ModelChoice(id: "custom", title: "Manual · custom"))
-    XCTAssertEqual(CloudSettingsForm.refreshTitle(isDiscovering: true), "Refreshing…")
-    XCTAssertEqual(CloudSettingsForm.refreshTitle(isDiscovering: false), "Refresh Models")
   }
 
   @MainActor
@@ -1333,48 +1392,20 @@ final class EnigmaSettingsTests: XCTestCase {
 
   // MARK: Screenshots
 
+  /// An open menu, opened by a real click. `SettingsSnapshotTests` draws the pages.
   @MainActor
-  func testSaveSettingsScreenshots() async throws {
-    _ = try EnigmaSnapshot.directory()
+  func testSaveMenuScreenshot() async throws {
+    let folder = try EnigmaSnapshot.directory()
     let fixture = try await Fixture(test: self)
-    for destination in SettingsView.SettingsDestination.allCases {
-      try await EnigmaSnapshot.save("settings-\(destination.rawValue.lowercased().split(separator: " ").first!)",
-                                    size: SettingsView.windowSize, until: { !fixture.advisor.isDetecting }) {
-        fixture.settings(destination)
-      }
-    }
-    // Whole pages: Cloud and search's web search, advanced settings, and API
-    // keys; General's location, Messages and Updates.
-    // Every Advanced section, open: its rows sit on cards like the rest.
-    for destination in [SettingsView.SettingsDestination.cloud, .search] {
-      let size = CGSize(width: SettingsView.windowSize.width, height: 1680)
-      try await EnigmaSnapshot.save("settings-\(destination)-advanced", size: size, until: { !fixture.advisor.isDetecting }) {
-        fixture.settings(destination, size: size, opensAdvanced: true)
-      }
-    }
-    for (destination, height) in [(SettingsView.SettingsDestination.cloud, 1680.0), (.general, 1400.0)] {
-      let size = CGSize(width: SettingsView.windowSize.width, height: height)
-      try await EnigmaSnapshot.save("settings-\(destination.rawValue.lowercased().split(separator: " ").first!)-full",
-                                    size: size, until: { !fixture.advisor.isDetecting }) {
-        fixture.settings(destination, size: size)
-      }
-    }
-    // An open menu, opened by a real click.
     for appearance in [EnigmaAppearance.paper, .ink] {
-      let host = Host(fixture.settings(.general).enigmaTheme(appearance), test: self)
-      try await waitForUI("the start mode menu", in: host.view) { host.shows("Prefer Start Mode") }
-      try host.press("Prefer Start Mode")
-      try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Local") }
+      let host = Host(fixture.settings(.shortcuts).enigmaTheme(appearance), test: self)
+      try await host.open("More for selected text", showing: "Tap speed")
+      try host.press("Tap speed")
+      try await waitForUI("the open menu", in: host.view) { host.shows("Menu item Fast") }
       try await Task.sleep(for: .milliseconds(400))
-      try save(try EnigmaSnapshot.capture(host.view), name: "settings-menu-\(appearance.rawValue)")
+      try EnigmaSnapshot.write(host.view, to: folder, name: "settings-menu-\(appearance.rawValue)")
       host.close()
     }
-  }
-
-  @MainActor
-  private func save(_ image: NSBitmapImageRep, name: String) throws {
-    let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-    try png.write(to: try EnigmaSnapshot.directory().appending(path: "\(name).png"))
   }
 
   // MARK: Helpers
@@ -1383,30 +1414,6 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   private func mainQueueTurn() async {
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
-  }
-
-  @MainActor
-  private func makeDefaults() throws -> UserDefaults {
-    let name = "EnigmaSettingsTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
-    return defaults
-  }
-
-  private func hardware(memory: Int, bandwidth: Double? = nil) -> LocalHardwareProfile {
-    LocalHardwareProfile(physicalMemory: Int64(memory) * gib, isAppleSilicon: true, hasMetal: true,
-      hasUnifiedMemory: true, chip: "Apple M3 Pro", device: "MacBook Pro", cpuCount: 12, performanceCPUCount: 6,
-      availableDiskBytes: 212 * gib, metalRecommendedWorkingSet: nil, metalMaximumBufferLength: 8 * gib,
-      lowPowerMode: false, measuredBandwidth: bandwidth)
-  }
-
-  private func installedModel(for assessment: LocalModelAssessment) -> LocalModel {
-    let descriptor = assessment.model
-    let file = URL(fileURLWithPath: "/tmp/enigma-settings-fixture.gguf")
-    return LocalModel(id: assessment.id, displayName: descriptor.displayName, fileURL: file,
-      catalogDescriptor: descriptor, visionConfiguration: LocalVisionConfiguration(projectorURL: file,
-        serverExecutableURL: URL(fileURLWithPath: "/bin/echo"), contextWindow: descriptor.recommendedContextSize,
-        packageRevision: descriptor.packageRevision))
   }
 
   private func matches(_ color: NSColor, under name: NSAppearance.Name, _ expected: EnigmaColor) -> Bool {
@@ -1432,6 +1439,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let field = try XCTUnwrap(host.plainFields.first)
     XCTAssertTrue(host.window.makeFirstResponder(field))
     try await waitForUI("the field's editor", in: host.view) { field.currentEditor() != nil }
+    field.currentEditor()?.selectAll(nil)
     field.currentEditor()?.insertText(text)
   }
 
@@ -1453,7 +1461,7 @@ final class EnigmaSettingsTests: XCTestCase {
   /// Real Settings models with offline fixtures: a 32 GB Mac with no models,
   /// no Codex or Claude Code, and the given key stores.
   @MainActor
-  private final class Fixture {
+  fileprivate final class Fixture {
     let defaults: UserDefaults
     let advisor: LocalModelAdvisor
     let chat: LocalChatViewModel
@@ -1466,10 +1474,13 @@ final class EnigmaSettingsTests: XCTestCase {
     let appearance: EnigmaAppearancePreference
     let updaterBackend = FakeUpdaterBackend()
     let updater: AppUpdater
+    /// What macOS has let the fixture do. `permissions.refresh()` after changing it.
+    var granted: Set<MacPermission> = []
+    private(set) lazy var permissions = MacPermissionState { [unowned self] in granted.contains($0) }
     /// Counts the hardware checks and the bandwidth tests; each test reads 267 GB/s.
     let probe = BandwidthProbeCounter()
 
-    init(test: EnigmaSettingsTests, cloudCredentials: any CloudCredentialStore = ScreenTestCredentialStore(),
+    init(test: XCTestCase, cloudCredentials: any CloudCredentialStore = ScreenTestCredentialStore(),
          transport: ScreenTestTransport = ScreenTestTransport(),
          searchCredentials: any WebSearchCredentialStore = MemorySearchCredentials(),
          engine: any LocalModelEngine = SettingsTestEngine(), memory: Int = 32) async throws {
@@ -1506,11 +1517,13 @@ final class EnigmaSettingsTests: XCTestCase {
 
     func settings(_ destination: SettingsView.SettingsDestination = .general,
                   appearance: EnigmaAppearancePreference? = nil,
-                  size: CGSize = SettingsView.windowSize, opensAdvanced: Bool = false) -> SettingsView {
+                  size: CGSize = SettingsView.windowSize, opensAdvanced: Bool = false,
+                  openRow: SettingsRowID? = nil) -> SettingsView {
       SettingsView(settings: cloud, appearance: appearance ?? self.appearance, initialDestination: destination,
                          advisor: advisor, chat: chat, search: search, screen: screen,
                          startPreferences: start, selectionEditing: selection, location: location,
-                         updater: updater, size: size, opensAdvanced: opensAdvanced)
+                         updater: updater, permissions: self.permissions, size: size, opensAdvanced: opensAdvanced,
+                         openRow: openRow)
     }
   }
 
@@ -1586,10 +1599,11 @@ final class EnigmaSettingsTests: XCTestCase {
 
     func shows(_ name: String) -> Bool { marker(name) != nil }
 
-    /// Opens the page's "› Advanced" disclosure.
-    func openAdvanced(file: StaticString = #filePath, line: UInt = #line) async throws {
-      try await waitForUI("the Advanced disclosure", in: view) { self.shows("Advanced") }
-      try press("Advanced", file: file, line: line)
+    /// Presses a row or button that opens something, and waits for what it opens.
+    func open(_ name: String, showing shown: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+      try await waitForUI(name, in: view, file: file, line: line) { self.shows(name) }
+      try press(name, file: file, line: line)
+      try await waitForUI("\(shown), from \(name)", in: view, file: file, line: line) { self.shows(shown) }
     }
 
     /// Whether SwiftUI has control `name` enabled, or nil when it isn't shown.
@@ -1794,5 +1808,244 @@ private final class BandwidthProbeCounter: @unchecked Sendable {
   func measure() -> Double? {
     lock.withLock { calls += 1 }
     return 267
+  }
+}
+
+private extension XCTestCase {
+  @MainActor
+  func makeDefaults() throws -> UserDefaults {
+    let name = "EnigmaSettingsTests-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+    return defaults
+  }
+
+  func hardware(memory: Int, bandwidth: Double? = nil) -> LocalHardwareProfile {
+    let gib = LocalHardwareProfile.gib
+    return LocalHardwareProfile(physicalMemory: Int64(memory) * gib, isAppleSilicon: true, hasMetal: true,
+      hasUnifiedMemory: true, chip: "Apple M3 Pro", device: "MacBook Pro", cpuCount: 12, performanceCPUCount: 6,
+      availableDiskBytes: 212 * gib, metalRecommendedWorkingSet: nil, metalMaximumBufferLength: 8 * gib,
+      lowPowerMode: false, measuredBandwidth: bandwidth)
+  }
+
+  func installedModel(for assessment: LocalModelAssessment) -> LocalModel {
+    let descriptor = assessment.model
+    let file = URL(fileURLWithPath: "/tmp/enigma-settings-fixture.gguf")
+    return LocalModel(id: assessment.id, displayName: descriptor.displayName, fileURL: file,
+      catalogDescriptor: descriptor, visionConfiguration: LocalVisionConfiguration(projectorURL: file,
+        serverExecutableURL: URL(fileURLWithPath: "/bin/echo"), contextWindow: descriptor.recommendedContextSize,
+        packageRevision: descriptor.packageRevision))
+  }
+}
+
+/// What the pages do as things change around them, on real pages. Shows no window.
+@MainActor
+final class SettingsPageTests: XCTestCase {
+  /// `view` laid out in a window that is never shown.
+  private func host<Content: View>(_ view: Content, size: CGSize = CGSize(width: SettingsView.windowSize.width, height: 2000)) -> NSView {
+    let host = NSHostingView(rootView: view.enigmaTheme(.paper).transaction { $0.disablesAnimations = true })
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    addTeardownBlock { @MainActor in window.contentView = nil }
+    return host
+  }
+
+  private func fieldTexts(in view: NSView) -> [String] {
+    ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(fieldTexts)
+  }
+
+  func testTheWindowFitsThePages() async throws {
+    _ = try emptyAppDefaults()
+    let fixture = try await EnigmaSettingsTests.Fixture(test: self)
+    let controller = SettingsWindowController(contentView: SettingsWindowController.hostingView(fixture.settings()), appearance: fixture.appearance)
+    let window = try XCTUnwrap(controller.window)
+    addTeardownBlock { @MainActor in window.contentView = nil }
+    XCTAssertEqual(window.contentLayoutRect.size, SettingsView.windowSize)
+    XCTAssertEqual(window.maxSize.width, SettingsView.windowSize.width)
+  }
+
+  /// The model's lines belong to the account in use, so they go when another is chosen. That isn't typing its ID.
+  func testChoosingAnotherAccountLeavesItsModelAlone() async throws {
+    let fixture = try await EnigmaSettingsTests.Fixture(test: self,
+      cloudCredentials: ScreenTestCredentialStore(keys: [.openAI: "one", .anthropic: "two"]))
+    let cloud = fixture.cloud
+    cloud.preferredProvider = .anthropic
+    cloud.chooseModel("claude-opus-5-6")
+    cloud.preferredProvider = .openAI
+    cloud.chooseModel("gpt-5.6-luna")
+    let view = host(fixture.settings(.cloud, size: CGSize(width: SettingsView.windowSize.width, height: 2000), openRow: .apiKeys))
+    try await waitForUI("OpenAI's model", in: view) { fieldTexts(in: view).contains("gpt-5.6-luna") }
+    cloud.preferredProvider = .anthropic
+    // OpenAI's lines close a turn or more after the account changes, and save what they hold as they do.
+    try await Task.sleep(for: .milliseconds(500))
+    try await waitForUI("one account's lines", in: view) { fieldTexts(in: view).contains(cloud.preferredModelID) }
+    XCTAssertEqual(cloud.preferredModelID, "claude-opus-5-6")
+    XCTAssertEqual(CloudPreferencesStore(defaults: fixture.defaults).preferredModel(for: .openAI), "gpt-5.6-luna")
+  }
+
+  private final class OpenRow: ObservableObject {
+    @Published var id: SettingsRowID?
+    init(_ id: SettingsRowID?) { self.id = id }
+  }
+
+  private struct Shortcuts: View {
+    @ObservedObject var row: OpenRow
+    let recorder: ShortcutRecorder
+    var body: some View { ShortcutEditor(recorder: recorder).environment(\.settingsOpenRow, $row.id) }
+  }
+
+  /// A recorder takes every key in the window, so it never runs with its line out of sight.
+  func testClosingOrChangingTheOpenLineStopsRecording() async throws {
+    let store = ShortcutStore(defaults: try makeDefaults())
+    let recorder = ShortcutRecorder(store: store)
+    addTeardownBlock { @MainActor in recorder.stop() }
+    for next in [nil, SettingsRowID.moreForSelection] {
+      let row = OpenRow(.commandShortcuts)
+      let view = host(Shortcuts(row: row, recorder: recorder))
+      recorder.start(.command(.edit), in: view.window)
+      XCTAssertTrue(store.isRecording)
+      row.id = next
+      try await waitForUI("recording to stop", in: view) { recorder.recording == nil }
+      XCTAssertFalse(store.isRecording)
+    }
+  }
+
+  /// An installed copy that needs an update still works, so the update's limits aren't its own.
+  func testAnOutdatedCopyIsDescribedByItself() throws {
+    var full = hardware(memory: 32)
+    full.availableDiskBytes = 1_000_000_000
+    let model = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.displayName == "Bonsai 2 9B" })
+    var stale = installedModel(for: LocalModelSelector.assess(model, hardware: hardware(memory: 32)))
+    stale.visionConfiguration?.packageRevision = "old"
+    XCTAssertTrue(model.requiresUpdate(stale))
+    let recommendations = LocalModelSelector.select(manifest: .bundled, hardware: full)
+    let listed = try XCTUnwrap(LocalModelSettingsLogic.listed(recommendations, installed: [stale], activeID: stale.id).first)
+    XCTAssertEqual(listed.id, stale.id)
+    XCTAssertNil(listed.assessment, "The newer package's fit isn't this copy's")
+    let update = try XCTUnwrap(listed.update)
+    XCTAssertEqual(update.fit, .disk)
+    let problem = try XCTUnwrap(LocalModelManagerSection.problem(listed, isInUse: true))
+    XCTAssertTrue(problem.text.hasPrefix("Its update can’t be installed yet."), problem.text)
+    // One that reads only text says so first, whatever its update needs.
+    var textOnly = stale
+    textOnly.visionConfiguration = nil
+    let old = try XCTUnwrap(LocalModelSettingsLogic.listed(recommendations, installed: [textOnly], activeID: stale.id).first)
+    XCTAssertEqual(LocalModelManagerSection.problem(old, isInUse: true)?.text.hasPrefix("Reads only the text in pictures"), true)
+    XCTAssertTrue(LocalModelSettingsLogic.abilities(of: textOnly).hasPrefix("Reads only the text in pictures."))
+    // With room, the copy and its update have nothing wrong; once current, the catalogue describes it.
+    let roomy = LocalModelSelector.select(manifest: .bundled, hardware: hardware(memory: 32))
+    let fine = try XCTUnwrap(LocalModelSettingsLogic.listed(roomy, installed: [stale], activeID: stale.id).first)
+    XCTAssertNotNil(fine.update)
+    XCTAssertNil(LocalModelManagerSection.problem(fine, isInUse: true))
+    let current = installedModel(for: LocalModelSelector.assess(model, hardware: hardware(memory: 32)))
+    let same = try XCTUnwrap(LocalModelSettingsLogic.listed(roomy, installed: [current], activeID: current.id).first)
+    XCTAssertNotNil(same.assessment)
+    XCTAssertNil(same.update)
+  }
+
+  /// The backup shortcut is in a line that starts closed, so the line says when another app has it.
+  func testAFailedBackupShortcutShowsOnItsClosedLine() {
+    XCTAssertNil(ShortcutEditor.backupProblem([ShortcutAction.summon.id]))
+    XCTAssertEqual(ShortcutEditor.backupProblem([ShortcutStore.selectionBackupID])?.text, ShortcutEditor.backupFailureNote)
+  }
+
+  /// Claude's sign-in is Claude Code's own, so with no other account to choose, Settings has a way to stop using it.
+  func testClaudeCanBePutDownWhenItIsTheOnlyAccount() async throws {
+    let credentials = ScreenTestCredentialStore()
+    let fixture = try await EnigmaSettingsTests.Fixture(test: self, cloudCredentials: credentials)
+    let cloud = fixture.cloud
+    CloudPreferencesStore(defaults: fixture.defaults).setIsSignedIn(true, to: .claudeCode)
+    cloud.preferredProvider = .claudeCode
+    XCTAssertTrue(cloud.canStopUsingClaude)
+    cloud.stopUsingClaude()
+    XCTAssertFalse(cloud.hasCloudAccess(for: cloud.preferredProvider), "Nothing goes to a cloud model")
+    XCTAssertNil(cloud.autoCloudConfiguration())
+    XCTAssertTrue(cloud.hasCloudAccess(for: .claudeCode), "Still signed in, so Use brings it back")
+    XCTAssertFalse(cloud.canStopUsingClaude)
+    cloud.preferredProvider = .claudeCode
+    try cloud.saveAPIKey("key", for: .openAI)
+    cloud.preferredProvider = .claudeCode
+    XCTAssertFalse(cloud.canStopUsingClaude, "The other account has Use")
+  }
+}
+
+/// Every page whole, and every row that opens, in light and dark, for the docs and for looking at.
+/// Shows no window. Written only when `ENIGMA_SNAPSHOT_DIR` is set.
+@MainActor
+final class SettingsSnapshotTests: XCTestCase {
+  /// The row open on each page, and how tall the page is then.
+  private typealias Shot = (name: String, page: SettingsView.SettingsDestination, row: SettingsRowID?, height: CGFloat)
+
+  func testSavePagesAndOpenRows() async throws {
+    let folder = try EnigmaSnapshot.directory()
+    _ = try emptyAppDefaults()
+    let model = try XCTUnwrap(LocalModelManifest.bundled.models.first { $0.displayName == "Bonsai 2 9B" })
+    let installed = installedModel(for: LocalModelSelector.assess(model, hardware: hardware(memory: 32)))
+    let transport = ScreenTestTransport(dataHandler: { _ in
+      CloudDataResponse(data: Data(#"{"data":[{"id":"gpt-5.6-luna"},{"id":"gpt-5.6-sol"}]}"#.utf8), statusCode: 200)
+    })
+    let fixture = try await EnigmaSettingsTests.Fixture(test: self, cloudCredentials: ScreenTestCredentialStore(keys: [.openAI: "key"]),
+      transport: transport, engine: SettingsRecordingEngine(installed: [installed], selected: installed))
+    await fixture.chat.refreshInstalledModel()
+    fixture.cloud.preferredProvider = .openAI
+    let listed = await fixture.cloud.refreshModelsQuietly(for: .openAI)
+    XCTAssertTrue(listed)
+    fixture.granted = [.accessibility, .fullDiskAccess, .contacts]
+    fixture.permissions.refresh()
+    fixture.search.block(URL(string: "https://example.com/a")!)
+    let normal = SettingsView.windowSize.height
+    // Abilities by itself names a row it doesn't have.
+    try await save([
+      ("general", .general, nil, normal), ("models", .local, nil, 1000), ("abilities", .files, .thisMac, normal),
+      ("privacy", .permissions, nil, 1130), ("shortcuts", .shortcuts, nil, 940), ("about", .about, nil, normal),
+      ("models-in-use", .local, .model(model.id), 1500), ("models-own-file", .local, .ownModel, 1400),
+      ("models-this-mac", .local, .thisMac, 1400), ("models-chatgpt", .cloud, .chatGPT, 1500), ("models-claude", .cloud, .claude, 1600),
+      ("models-free", .cloud, .freeModels, 1500), ("models-api-keys", .cloud, .apiKeys, 1400),
+      ("abilities-search", .search, nil, 940), ("abilities-selection", .selection, nil, 900), ("abilities-screen", .screen, nil, 900),
+      ("abilities-files", .files, nil, 900), ("abilities-messages", .messages, nil, 1100),
+      ("shortcuts-selection", .shortcuts, .moreForSelection, 1200), ("shortcuts-commands", .shortcuts, .commandShortcuts, 1900),
+    ], fixture, to: folder)
+  }
+
+  /// A new Mac: no model, no account and no permission. Then Privacy with ChatGPT answering everything.
+  func testSaveNothingSetUp() async throws {
+    let folder = try EnigmaSnapshot.directory()
+    _ = try emptyAppDefaults()
+    let fixture = try await EnigmaSettingsTests.Fixture(test: self, cloudCredentials: ScreenTestCredentialStore())
+    fixture.granted = []
+    fixture.permissions.refresh()
+    try await save([("new-models", .local, nil, 1000), ("new-abilities", .files, .thisMac, SettingsView.windowSize.height),
+                    ("new-privacy", .permissions, nil, 1130)], fixture, to: folder)
+    CloudPreferencesStore(defaults: fixture.defaults).setIsSignedIn(true, to: .chatGPT)
+    fixture.cloud.preferredProvider = .chatGPT
+    fixture.start.mode = .cloud
+    try await save([("chatgpt-privacy", .permissions, nil, 1130)], fixture, to: folder)
+  }
+
+  private func save(_ shots: [Shot], _ fixture: EnigmaSettingsTests.Fixture, to folder: URL) async throws {
+    var views: [(name: String, view: NSView, window: NSWindow)] = []
+    for appearance in [EnigmaAppearance.paper, .ink] {
+      let look = EnigmaAppearancePreference(defaults: try makeDefaults())
+      look.appearance = appearance
+      for shot in shots {
+        let size = CGSize(width: SettingsView.windowSize.width, height: shot.height)
+        let view = NSHostingView(rootView: fixture.settings(shot.page, appearance: look, size: size, openRow: shot.row).enigmaTheme(appearance))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.colorSpace = .sRGB
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        views.append(("settings-\(shot.name)-\(appearance.rawValue)", view, window))
+      }
+    }
+    // Past the pages' own checks, and the light on the line each opened at.
+    try await waitForUI("the checks to finish") { !fixture.advisor.isDetecting }
+    try await Task.sleep(for: .seconds(2))
+    for shot in views {
+      try EnigmaSnapshot.write(shot.view, to: folder, name: shot.name)
+      shot.window.contentView = nil
+    }
   }
 }

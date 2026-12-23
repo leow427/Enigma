@@ -183,9 +183,9 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
   var errorDescription: String? {
     switch self {
     case .missingAPIKey(let provider):
-      "Add an API key for \(provider.displayName) in Settings → Cloud."
+      "Add an API key for \(provider.displayName) in Settings → Models."
     case .unsupportedModel(let provider, let modelID):
-      "\(modelID) cannot be used for text chat with \(provider.displayName) in Enigma. Choose a compatible model in Settings → Cloud."
+      "\(modelID) cannot be used for text chat with \(provider.displayName) in Enigma. Choose a compatible model in Settings → Models."
     case .offline:
       "The cloud provider could not be reached. Check your internet connection."
     case .connectionLost:
@@ -195,7 +195,7 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
     case .outOfCredit(let provider):
       "Your \(provider.displayName) account is out of credit or has reached its spending limit. Check its billing page, then try again."
     case .authenticationFailed(let provider):
-      "\(provider.displayName) rejected the API key. Check it in Settings → Cloud."
+      "\(provider.displayName) rejected the API key. Check it in Settings → Models."
     case .rateLimited(.free):
       "The free models are busy right now. Try again in a moment."
     case .rateLimited(let provider):

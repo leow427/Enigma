@@ -2033,7 +2033,7 @@ struct AppShellView: View {
     return decision == .needsCloudPermission || decision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage)
   }
 
-  private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings."
+  private static let screenshotKeptMessage = "Screenshot kept on this Mac. Use a local vision model, or let cloud models see pictures in Settings → Privacy."
 
   private func reviewScreenPermission(recognizesCommands: Bool = true) {
     guard shell.selectedMode != .local, let attachment = screen.attachment else { return }

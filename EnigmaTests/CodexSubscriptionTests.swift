@@ -640,8 +640,8 @@ final class CodexSubscriptionTests: XCTestCase {
     let model = try XCTUnwrap(models.first)
     XCTAssertEqual(model.thinkingLevels?.map(\.rawValue), ["low", "medium", "brisk"])
     XCTAssertEqual(try JSONDecoder().decode(CloudModel.self, from: JSONEncoder().encode(model)), model, "The cached list keeps them")
-    XCTAssertEqual(AdvancedCloudSettings.thinkingOptions(for: model).map(\.title), ["Model Default (Low)", "Low", "Medium", "Brisk"])
-    XCTAssertEqual(AdvancedCloudSettings.thinkingOptions(for: nil).count, 9, "Before a list, every known level")
+    XCTAssertEqual(CloudModelRows.thinkingOptions(for: model).map(\.title), ["Model Default (Low)", "Low", "Medium", "Brisk"])
+    XCTAssertEqual(CloudModelRows.thinkingOptions(for: nil).count, 9, "Before a list, every known level")
 
     func level(_ saved: CodexThinkingCapacity?, thinks: Bool = false, _ model: CloudModel?) -> CodexThinkingCapacity? {
       CodexThinkingCapacity.level(saved: saved, isThinking: thinks, model: model)

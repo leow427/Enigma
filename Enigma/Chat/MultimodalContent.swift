@@ -17,7 +17,7 @@ enum ScreenRequestError: LocalizedError, Equatable {
   case cloudUploadNotAllowed, textOnlyModel, invalidImage, invalidLocalEndpoint
   var errorDescription: String? {
     switch self {
-    case .cloudUploadNotAllowed: "Screenshot upload is disabled. Use local vision or allow screenshots in Screen settings."
+    case .cloudUploadNotAllowed: "Cloud models may not see pictures. Allow it in Settings → Privacy, or use local vision."
     case .textOnlyModel: "This model cannot process images. Select a model with image support in the normal model picker."
     case .invalidImage: "The screenshot payload is invalid. Please retake it."
     case .invalidLocalEndpoint: "Local vision must use a loopback address on this Mac."

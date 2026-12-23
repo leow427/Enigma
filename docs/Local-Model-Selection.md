@@ -39,48 +39,42 @@ appear in:
   read images. With none installed it offers **Find a model for this Mac…** (a
   sheet with the same three roles). **Manage models…** opens Settings, where you
   can also import a text GGUF.
-- **Settings → On this Mac**, described below.
+- **Settings → Models**, described below.
 
 One selected model handles local chat, screenshots and search answers. Every
 catalogue package includes image support.
 
-### Settings → On this Mac
+### Settings → Models
 
-![Settings → On this Mac](design/ui-revamp/screenshots/f14/settings-local-paper.png)
+![Settings → Models](design/ui-revamp/screenshots/f14/settings-models-paper.png)
 
-The page is the one place to choose and manage local models. From the top:
+**On this Mac** is the one place to choose and manage local models. Every model is in one list, once: the
+one in use (**✓ in use**), the other installed ones (**Use**), then the choices for this Mac, tagged
+**recommended**, **faster** and **smarter, slower replies**, and one package for each other catalogue
+family, with **Install** and its size. An installed package that needs an update has **Update** beside **Use**, and
+stays usable: its line describes the copy you have, and says so when its update can't be installed yet. Imported GGUFs and packages that have left the catalogue say **Imported or older model**.
+A model that can't run says why on its line. One over the memory budget keeps its memory warning and can
+still be installed (**Install anyway**).
 
-1. **On this Mac**: every installed model, from the catalogue or not, with
-   **Use** (or **Selected**) and **Delete**. One that is also a choice for this
-   Mac keeps its tag. Imported GGUFs and packages that have left the catalogue
-   say **Imported or older model**. An installed package that needs an update
-   stays usable here while For this Mac or All models offers **Update**.
-2. **For this Mac**: the choices tagged **recommended**, **faster** and
-   **smarter, slower replies** that aren't installed yet, with **Install** or
-   **Update**. With all of them installed there is nothing to list. A note says
-   each one can also see images, as it does under All models.
-3. **All models** (collapsed): one row per catalogue family. A package over
-   the memory budget keeps its memory warning and can still be installed.
-4. **Files** holds **Engine for imported models** and **Saved file changes** for File Mode
-   (see [File-Mode.md](File-Mode.md)), then **Advanced: Import text GGUF…**, which
-   offers that engine (13 MB) first when nothing on this Mac can run the file.
-5. **This Mac in one line**: chip, memory for models and free disk space.
-   **Check again** checks the Mac again, measures its memory bandwidth again,
-   and re-reads the catalogue.
-6. **› Advanced** (closed until opened) holds **Context size** (see below), the
-   CPU count, Metal support, Metal's working set, the memory bandwidth, and the
-   catalogue version (currently 10).
+A line opens into a card with:
 
-A model's row says what it is in a sentence, then its size, its speed and how
-well it fits: `6.6 GB · about 23 tokens a second · fits well`. "About" goes once
-the speed has been measured here. A further line appears only when it matters:
-why it can't run, or that it can't change files or send messages.
+- how fast it is and how well it fits ("About 26 tokens a second. Fits this Mac well."), its size, publisher and
+  license, and whether it can see images, change files and send messages. "About" becomes "Measured at" once the speed has
+  been measured here;
+- estimated memory (at the package's 8,192-token size), the quantization, and the context size it runs at on
+  this Mac (see [Chat memory](#chat-memory));
+- for the model in use, **Chat memory** and **Speed on this Mac**, with **Check** and what the last check
+  measured;
+- a **Model card and license** link, and **Delete…** for one that's installed.
 
-**Model details** adds whether the speed is estimated or measured, the
-quantization, the context size it runs at on this Mac (see [Context
-size](#context-size)), estimated memory (at the package's 8,192-token size), the
-publisher, and a **Model card and license** link. The selected model's details
-also have **Check performance** and what the last check measured.
+Below the models:
+
+- **Use your own model file** imports a text GGUF. It offers the engine imported models need (13 MB) first when
+  nothing on this Mac can run the file, and shows whether that engine is ready.
+- **This Mac** says the chip, memory for models and free disk space. Opened, it adds the
+  CPU count, Metal support, Metal's working set, the memory bandwidth and the
+  catalogue version (currently 10), and **Check again** checks the Mac again, measures its memory
+  bandwidth again, and re-reads the catalogue.
 
 **Delete** asks first and removes the model and its support files. Deleting the
 selected model selects another installed one, if any.
@@ -144,8 +138,8 @@ the model's status, apart from chat errors, until the next model action.
 
 After an install, Enigma runs a short performance check (**checking performance
 on this Mac…**, cancellable) and shows first-token time, generation and prompt
-speed, and peak app memory. **Check performance**, in the selected model's
-details, repeats it at any time. If
+speed, and peak app memory. **Check**, beside **Speed on this Mac** in the
+row of the model in use, repeats it at any time. If
 the model ran well below its estimate, Enigma suggests a faster package. A
 failed check never undoes an install. Welcome setup checks this Mac before
 it recommends anything, so installs from setup skip this check.
@@ -154,7 +148,7 @@ Packages installed above the memory budget skip the automatic check; Enigma
 says **Installed. Memory use may be high; choose Check Performance when you are
 ready to test it.**
 
-### Context size
+### Chat memory
 
 Each local model runs at the largest of 8K, 16K or 32K tokens that its trained
 maximum and this Mac's memory allow (`LocalContextWindowChoice`, F35): the
@@ -169,7 +163,7 @@ It's a runtime choice, not a package change. It reaches llama-server's
 `--ctx-size` and every context budget, and is never
 written into the installed package, so it never shows **Update**.
 
-**Settings → On this Mac → › Advanced → Context size** overrides it: **Smaller
+**Chat memory**, in the row of the model in use in **Settings → Models**, overrides it: **Smaller
 (4K)**, **Automatic**, **Larger (16K)** or **Max (32K)**. A preset the model's
 trained maximum or this Mac's memory rules out is disabled, and so is Smaller
 for vision packages (every catalogue package today): a screenshot's image
@@ -178,10 +172,10 @@ Automatic's, asks first: **This size may not fit in this Mac's memory alongside
 other apps. Use it anyway?** with **Use It** and **Cancel**. A new size applies
 at the next request, which starts the local runtime again; nothing is
 downloaded. When the size the selected model runs at changes and it hasn't
-been measured at the new size, **Check performance** runs for it, as after an
+been measured at the new size, the performance check runs for it, as after an
 install. Benchmarks from before F35 were measured at 8,192, so on a Mac where
-Automatic is now larger, the speed shown is an estimate until **Check
-performance** runs again.
+Automatic is now larger, the speed shown is an estimate until the
+check runs again.
 
 The preset is one setting for every model, but **Use It** is remembered per
 model (`localContextWindowAccepted`). A model selected later that the saved
@@ -205,7 +199,7 @@ a disk-space failure. Packages over budget are never recommended.
 Three models, reviewed 2026-12-22 (owner's choice: the smallest set that covers
 every Mac, all of them able to see images). Every package is built for an
 8,192-token context, runs at the size chosen for this Mac (see [Context
-size](#context-size)), and is Apache-2.0 licensed.
+size](#chat-memory)), and is Apache-2.0 licensed.
 
 They are PrismML's ternary builds of Qwen3.5 4B, Qwen3.5 9B and Qwen3.8 27B, with
 the same architecture as their bases. Each ships one package, `PTQ1_0`, the
@@ -734,11 +728,11 @@ unloads the engine, just before the atomic install in `LocalModelCatalog`.
 
 - Decode speed treats I-quants (IQ3_XXS, IQ3_S, IQ4_XS) like K-quants, as
   purely limited by memory bandwidth. I-quants cost more to decode, so their
-  estimates may be optimistic until that package's own **Check performance**
+  estimates may be optimistic until that package's own performance check
   runs.
 - The ternary models' paces come from one Mac, a 24 GB M5 Pro (267 GB/s
   measured), where ordinary answers ran at 115, 72 and 28 tokens per second. How other
-  chips compare is unknown until **Check performance** runs. Chips with fewer GPU cores
+  chips compare is unknown until the performance check runs. Chips with fewer GPU cores
   may fall short of their bandwidth: one report has the first 27B at about 7 tokens per
   second on an M5 MacBook Air. So the 27B's pace is set for 23 instead of 28, which
   keeps it from being recommended on a 24 GB base M2 or M3. Ternary packages run on
@@ -747,7 +741,7 @@ unloads the engine, just before the atomic install in `LocalModelCatalog`.
 - An installed model that hasn't been updated keeps its older runtime, and its checks
   count for that model only while it does.
 - Memory and speed figures are estimates, not measurements, until you run
-  **Check performance**. A model inside the budget can still be slow when other
+  the performance check. A model inside the budget can still be slow when other
   apps use memory, and an over-budget install may swap or fail to load. Newer
   chips are underestimated for prompt speed until measured.
 - A runtime update changes every catalogue package's revision, so installed
@@ -802,7 +796,7 @@ The suites are offline and deterministic; none touches the GPU:
   the response checks, a long time offline, replacing slow connections, the log
   lines, and the memory a checksum uses.
 - `EnigmaWelcomeTests` and `EnigmaSettingsTests` cover the welcome step and the
-  Settings pages, including **On this Mac**, the hardware line and the removed
+  Settings pages, including the models **On this Mac**, the hardware line and the removed
   Discover destination.
 
 Run one suite with

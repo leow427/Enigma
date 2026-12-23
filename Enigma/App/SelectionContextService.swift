@@ -813,7 +813,7 @@ enum SelectionCaptureNotice {
   /// In the main window, when its chat had something unsent or running and stayed open.
   static let chatKept = "No selected text was found, so this chat is unchanged."
   static let chatKeptWithoutAccess =
-    "Enigma needs Accessibility to read selected text. Turn it on in Settings → Permissions. This chat is unchanged."
+    "Enigma needs Accessibility to read selected text. Turn it on in Settings → Privacy. This chat is unchanged."
 
   static let tooLarge = "The selection is too large to attach. Select a smaller passage and try again."
   /// Whether a chat's notice is one of these, which the compact panel's hint row shows too.

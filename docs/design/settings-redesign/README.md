@@ -1,7 +1,8 @@
 # Settings redesign mockup
 
 Open [settings.html](settings.html) in a browser. It is a clickable drawing with sample data, not
-the app. Nothing in Enigma has changed yet.
+the app. Enigma's Settings has been built from it: [Welcome-and-Settings.md](../../Welcome-and-Settings.md#settings)
+describes the app as it is now, and the rest of this page describes the design as it was proposed.
 
 A link can open a page, a row and a theme: `settings.html#abilities,screen,dark`.
 
@@ -60,9 +61,9 @@ A link can open a page, a row and a theme: `settings.html#abilities,screen,dark`
 | Approvals | Privacy, What you always allow |
 | About | About |
 
-Old links would keep working: each former page name opens its new page at the right row.
+Old links keep working: each former page name opens its new page at the right row.
 
-## Rules in UI-Style.md this would change
+## Rules in UI-Style.md this changed
 
 - Settings groups sit on cards → only an opened row, the question and the privacy drawing do.
 - Settings uses SF Pro only → commands and route lines are monospace, and the one question is serif.
@@ -76,3 +77,9 @@ Old links would keep working: each former page name opens its new page at the ri
 A download in progress, an update that is ready, a failed sign-in or key test, **Reset** beside a
 changed shortcut, the lists of blocked sites and more than one approval, and a Mac with no model yet.
 Buttons that would leave Settings do nothing.
+
+## Where the app differs
+
+- **Chat memory** is a menu, not a row of buttons, so it can say which sizes this Mac rules out.
+- A key's field opens from **Add key…**, so no page starts with empty password fields.
+- Switches and buttons keep the app's own sizes.

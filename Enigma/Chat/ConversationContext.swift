@@ -244,9 +244,9 @@ final class SelectionEditingSettings: ObservableObject {
     keepsChatsPrivate = defaults.bool(forKey: Self.privateChatsKey)
   }
 
-  static let privateChatsTitle = "Keep selection chats private"
+  static let privateChatsTitle = "Never save these chats"
   static func privateChatsSubtitle(isOn: Bool, openKeys: String?) -> String {
-    isOn ? "Chats you start from a selection are never saved, even after they move to the window."
-      : "A selection chat is saved to history once it moves to the window, when you send a question or \(openKeys.map { "press \($0)" } ?? "open it there")."
+    isOn ? "Not even after they move to the window."
+      : "Off, a chat joins your history once it moves to the window, when you send a question or \(openKeys.map { "press \($0)" } ?? "open it there")."
   }
 }

@@ -28,7 +28,7 @@ edit. Typed commands still work there, as firm requests. See
 [Models that choose their own tools](#models-that-choose-their-own-tools).
 
 On other models you don't always have to type the command either. Once you turn
-on **Recognize commands from your wording**, Enigma also recognizes some commands
+on **Understand commands from your wording**, Enigma also recognizes some commands
 from the wording of your message and shows them as chips before you send. See
 [Recognized commands](#recognized-commands).
 
@@ -136,7 +136,7 @@ Typed commands still work, and turn a choice into a request:
 | `/search` | `web_search` is offered even with automatic search off, and the model must call it first |
 | `/maps` | `find_places` is offered even with automatic search off, and the model must call it first |
 | `/messages` | The model is told you asked to use Messages. In Auto it still goes to the local model |
-| `/edit` | The model must call `propose_edit`. Only a typed `/edit` replaces the selection automatically when **Automatically replace selected text** is on |
+| `/edit` | The model must call `propose_edit`. Only a typed `/edit` replaces the selection automatically when **Put edits straight back** is on |
 | `/translate` | The model must call `propose_translation`; the translation appears in the reply |
 | `/think` | Unchanged |
 | `/screen`, `/snapshot` | Unchanged: the capture is sent with no tools, as on other models |
@@ -155,7 +155,7 @@ today's screen path with no tools. The conflicts in
 ## Recognized commands
 
 This section applies to models without native tools, such as an imported GGUF; a
-flagged model chooses its own tools instead. With **Recognize commands from your
+flagged model chooses its own tools instead. With **Understand commands from your
 wording** on (it's off until you turn it on, see [The setting](#the-setting)),
 Enigma reads the wording of the message you're
 typing and turns on the matching command for you, as if you'd typed it. It checks fixed English rules on this
@@ -220,11 +220,11 @@ The conflicts between typed commands still show the errors described in
 
 ### The setting
 
-**Settings → General → Commands → Recognize commands from your wording** controls
+**Settings → Abilities → Understand commands from your wording** controls
 `messages`, `think`, `edit` and `translate` on models without native tools. It's off by default, so a new user's
 wording never turns on a command by surprise; turn it on to get these chips. With
 it off, only `search` can still be recognized, and that follows the
-automatic-search setting in **Settings → Search and maps**.
+automatic-search switch in **Settings → Abilities**, under **Search the web and find places**.
 
 ## Screen captures
 

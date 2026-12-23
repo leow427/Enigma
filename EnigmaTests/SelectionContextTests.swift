@@ -2390,7 +2390,7 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertFalse(settings.keepsChatsPrivate)
     settings.keepsChatsPrivate = true
     XCTAssertTrue(SelectionEditingSettings(defaults: defaults).keepsChatsPrivate)
-    XCTAssertEqual(SelectionEditingSettings.privateChatsTitle, "Keep selection chats private")
+    XCTAssertEqual(SelectionEditingSettings.privateChatsTitle, "Never save these chats")
     XCTAssertNotEqual(SelectionEditingSettings.privateChatsSubtitle(isOn: true, openKeys: "⌘O"),
                       SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O"))
     // Off, the subtitle says when the chat is saved: once it moves to the window.

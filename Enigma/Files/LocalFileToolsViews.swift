@@ -24,6 +24,7 @@ struct LocalFileToolsRow: View {
         Button("Cancel") { installation.cancel() }
           .enigmaButtonStyle(.text)
           .accessibilityLabel("Cancel engine install")
+          .settingsTrailingText()
       } else if checked == false {
         Button("Install · 13 MB") { installation.start() }
           .enigmaButtonStyle(.secondary)
