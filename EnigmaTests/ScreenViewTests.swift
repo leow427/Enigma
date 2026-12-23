@@ -99,16 +99,16 @@ final class ScreenViewTests: XCTestCase {
       let view = NSHostingView(rootView: SettingsView(settings: settings, initialDestination: destination,
         advisor: advisor, chat: chat, search: .offline(defaults: EnigmaStorage.defaults),
         updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.ink))
-      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 680), styleMask: [.borderless], backing: .buffered, defer: false)
+      let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsView.windowSize), styleMask: [.borderless], backing: .buffered, defer: false)
       window.contentView = view
       defer { window.contentView = nil }
       view.layoutSubtreeIfNeeded()
-      XCTAssertEqual(view.fittingSize, NSSize(width: 820, height: 680))
+      XCTAssertEqual(view.fittingSize, SettingsView.windowSize)
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-      attachment.name = "Settings · \(destination.title)"
+      attachment.name = "Settings · \(destination.rawValue)"
       attachment.lifetime = .keepAlways
       add(attachment)
     }
@@ -794,7 +794,7 @@ final class ScreenViewTests: XCTestCase {
     // This was the exact second-send reflow observed in the signed app.
     _ = await screen.capture()
     screen.draft = "Describe the image."
-    screen.error = "Visual analysis requires a local vision model or screenshot-upload permission in Screen settings."
+    screen.error = "Visual analysis requires a local vision model or screenshot-upload permission in Settings → Privacy."
     try await assertPanelControls(view, phase: "blocked vision")
     XCTAssertEqual(engine.requests.count, 2)
     XCTAssertNotNil(screen.attachment)
@@ -1055,7 +1055,7 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertEqual(consent.scope, "an image you attached")
     XCTAssertEqual(consent.explanation, "Gemini will see this picture, under its own data policy.")
     XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("and attached images"))
-    XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("Settings → Screen"), "Where the switch is")
+    XCTAssertTrue(ScreenUploadConsent.lasts.contains("Settings → Privacy"), "Where the switch is")
     let region = ScreenUploadConsent(attachment: try ScreenAttachment(image: image, source: .screenRegion), provider: .gemini)
     XCTAssertEqual(region.scope, "part of your screen")
     let free = ScreenUploadConsent(attachment: attached, provider: .free)
@@ -1199,7 +1199,7 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertTrue(fixture.settings.hasExplainedCloudPermission)
     XCTAssertEqual(fixture.screen.attachment?.id, attachmentID)
     XCTAssertEqual(fixture.screen.draft, "What color is this?")
-    XCTAssertEqual(fixture.screen.error, "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings.")
+    XCTAssertEqual(fixture.screen.error, "Screenshot kept on this Mac. Use a local vision model, or let cloud models see pictures in Settings → Privacy.")
     try submitComposer(in: fixture.view)
     XCTAssertEqual(fixture.screen.attachment?.routingDecision, .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage))
     XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)

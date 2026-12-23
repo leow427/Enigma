@@ -315,7 +315,7 @@ final class LocalVisionTests: XCTestCase {
     let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
     XCTAssertNoThrow(try LlamaServerVisionEngine.prepare(messages: [ChatMessage(role: .user, content: "Define serendipity.")], image: nil, model: restored))
     XCTAssertThrowsError(try LlamaServerVisionEngine.prepare(messages: [ChatMessage(role: .user, content: "Describe the shapes.")], image: image, model: restored)) { error in
-      XCTAssertTrue(error.localizedDescription.contains("Settings → On this Mac"))
+      XCTAssertTrue(error.localizedDescription.contains("Settings → Models"))
       XCTAssertTrue(error.localizedDescription.contains("draft has been kept"))
     }
     var repaired = restored
@@ -979,9 +979,9 @@ final class LocalVisionTests: XCTestCase {
     let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, detect: { _ in profile })
     await advisor.detectHardware()
     let view = NSHostingView(rootView: localModelsPage(advisor: advisor, chat: chat, height: 950))
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 950), styleMask: [.borderless], backing: .buffered, defer: false)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 950), styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = view
-    view.frame = NSRect(x: 0, y: 0, width: 680, height: 950)
+    view.frame = NSRect(x: 0, y: 0, width: 880, height: 950)
     await Task.yield()
     view.layoutSubtreeIfNeeded()
     // CI can render at a lower backing scale than a Retina Mac, making exact
@@ -1001,12 +1001,15 @@ final class LocalVisionTests: XCTestCase {
     let text = try await ScreenOCRService().recognize(try XCTUnwrap(bitmap.cgImage)).text
     XCTAssertTrue(text.contains("On this Mac"), text)
     XCTAssertFalse(text.contains("Image understanding"), text)
-    XCTAssertTrue(text.contains("For this Mac"), text)
-    XCTAssertTrue(text.contains("All models"), text)
+    for assessment in advisor.recommendations(installedModels: []).allFamilies {
+      XCTAssertTrue(text.contains(assessment.model.displayName), "\(assessment.model.displayName) isn't in: \(text)")
+      XCTAssertTrue(LocalModelSettingsLogic.facts(assessment).contains("Can see images"))
+    }
+    XCTAssertTrue(text.contains("recommended"), text)
     XCTAssertFalse(text.contains("Lightweight"), text)
     XCTAssertFalse(text.contains("Middleweight"), text)
-    XCTAssertTrue(text.contains("Check again"), text)
-    XCTAssertTrue(text.contains("see images"), text)
+    XCTAssertTrue(text.contains("Use your own model file"), text)
+    XCTAssertTrue(text.contains("This Mac"), text)
     XCTAssertFalse(text.contains("Detect Mac"), text)
     XCTAssertFalse(text.contains("Download files"), text)
     XCTAssertFalse(text.contains("Models for other memory sizes"), text)
@@ -1021,7 +1024,7 @@ final class LocalVisionTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let source = try fixture(in: directory)
     // The legacy files sit under the ID of the package this Mac is offered,
-    // so its row in For this Mac must offer an update.
+    // so its row must offer an update.
     let profile = LocalHardwareProfile(physicalMemory: 24 * LocalHardwareProfile.gib,
       isAppleSilicon: true, hasMetal: true, hasUnifiedMemory: true,
       chip: "Apple Silicon (24 GB fixture)", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 6,
@@ -1037,10 +1040,10 @@ final class LocalVisionTests: XCTestCase {
     let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, detect: { _ in profile })
     await advisor.detectHardware()
     let view = NSHostingView(rootView: localModelsPage(advisor: advisor, chat: chat, height: 1200))
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 1200),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 1200),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = view
-    view.frame = NSRect(x: 0, y: 0, width: 680, height: 1200)
+    view.frame = NSRect(x: 0, y: 0, width: 880, height: 1200)
     await Task.yield()
     view.layoutSubtreeIfNeeded()
     // CI can render at a lower backing scale than a Retina Mac, making exact
@@ -1053,11 +1056,10 @@ final class LocalVisionTests: XCTestCase {
     view.cacheDisplay(in: view.bounds, to: bitmap)
     XCTAssertEqual(bitmap.pixelsWide, Int(view.bounds.width * 3))
     let text = try await ScreenOCRService().recognize(try XCTUnwrap(bitmap.cgImage)).text
-    // Update beside Delete verifies the button, not just the explanatory
-    // caption. CI OCR can confuse the similar l/I glyphs in this brand name;
-    // normalize only that spelling while retaining the full model/version check.
-    XCTAssertNotNil(text.range(of: #"\bUpdate (?:\| )?Delete\b"#, options: .regularExpression), text)
-    XCTAssertTrue(text.contains(String(descriptor.displayName.prefix(5))), text)
+    // The size after Update verifies the button, not just a sentence. The row has the
+    // installed copy's name.
+    XCTAssertNotNil(text.range(of: #"\bUpdate, \d"#, options: .regularExpression), text)
+    XCTAssertTrue(text.contains("SmolVLM"), text)
     XCTAssertFalse(text.contains("Ready for Screen"), text)
     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
@@ -1077,7 +1079,7 @@ final class LocalVisionTests: XCTestCase {
       codexAvailable: { false })
     return SettingsView(settings: cloud, initialDestination: .local, advisor: advisor, chat: chat,
                         search: .offline(defaults: EnigmaStorage.defaults),
-                        size: CGSize(width: 680, height: height)).enigmaTheme(.paper)
+                        size: CGSize(width: SettingsView.windowSize.width, height: height)).enigmaTheme(.paper)
   }
 
   func testServerPreparationUsesRealTokenCountsAndReusesPreparedContextForGeneration() async throws {
@@ -1231,7 +1233,7 @@ final class LocalVisionTests: XCTestCase {
     do {
       _ = try await LlamaServerVisionEngine().prepare(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model)
       XCTFail("Nothing can run it")
-    } catch { XCTAssertEqual(error.localizedDescription, "This model's engine is missing. Reinstall the model in Settings → On this Mac.") }
+    } catch { XCTAssertEqual(error.localizedDescription, "This model's engine is missing. Reinstall the model in Settings → Models.") }
   }
 
   func testAModelWithoutAChatTemplateNeverStarts() async throws {
@@ -1261,10 +1263,10 @@ final class LocalVisionTests: XCTestCase {
 
   /// Nothing a local reply does uses the internet or a provider, so its errors name neither.
   func testAFailedLocalReplyBlamesTheModelNotTheInternet() async throws {
-    let cases = [("crash", "The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → On this Mac."),
+    let cases = [("crash", "The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → Models."),
                  ("break", "The local model stopped before finishing its reply. Try again."),
-                 ("error", "The local model returned an error. Try again, or choose another model in Settings → On this Mac."),
-                 ("refuse", "The local model returned an error. Try again, or choose another model in Settings → On this Mac.")]
+                 ("error", "The local model returned an error. Try again, or choose another model in Settings → Models."),
+                 ("refuse", "The local model returned an error. Try again, or choose another model in Settings → Models.")]
     for (mode, expected) in cases {
       let directory = try temporaryDirectory()
       defer { try? FileManager.default.removeItem(at: directory) }
@@ -1293,7 +1295,7 @@ final class LocalVisionTests: XCTestCase {
       XCTFail("Expected a time-out")
     } catch {
       XCTAssertEqual(error.localizedDescription,
-                     "The local model took too long to answer. Try again, or choose a smaller model in Settings → On this Mac.")
+                     "The local model took too long to answer. Try again, or choose a smaller model in Settings → Models.")
     }
     let left = await runtime.runtimeProcessIdentifier()
     XCTAssertNil(left)

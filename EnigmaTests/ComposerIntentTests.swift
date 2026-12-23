@@ -433,20 +433,19 @@ final class ComposerIntentChipsTests: XCTestCase {
     XCTAssertTrue(ThinkCommand.enabled(in: try XCTUnwrap(fixture.engine.lastRequest).messages), "Send runs what the chip showed")
   }
 
-  func testGeneralSettingsHaveNoCommandsSection() async throws {
+  func testSettingsHaveNoSwitchForWording() async throws {
     let fixture = try await Fixture(test: self)
     let page = GeneralSettingsPage(appearance: fixture.appearance, startPreferences: fixture.start, chat: fixture.chat)
       .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
       .enigmaTheme(.paper)
     let (view, window) = layOut(page, size: CGSize(width: 640, height: 900))
     defer { window.contentView = nil }
-    try await waitForUI("the page's sections", in: view) {
-      ["Look", "New chats", "Welcome"].allSatisfy { Host.marker($0, in: view) != nil }
-    }
+    try await waitForUI("the page's switch", in: view) { Host.marker("Show the sidebar switch", in: view) != nil }
     XCTAssertNil(Host.marker("Commands", in: view))
-    XCTAssertEqual(SettingsView.SettingsDestination.general.rows.map(\.title),
-                   ["Appearance", "Start mode", "Show sidebar", "Welcome and tour"], "Search offers only rows the page has")
-    XCTAssertFalse(SettingsView.SettingsDestination.general.matches("commands"))
+    XCTAssertNil(Host.marker("Recognize commands from your wording switch", in: view))
+    XCTAssertEqual(SettingsEntry.all.filter { $0.page == .general }.map(\.title),
+                   ["How Enigma looks", "What the shortcut opens", "Show the sidebar", "Welcome and tour"], "Search offers only rows the page has")
+    XCTAssertTrue(SettingsEntry.matches("commands from your wording").isEmpty, "On no page")
   }
 
   /// `view` in a window that is never shown, so these tests run everywhere.

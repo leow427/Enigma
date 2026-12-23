@@ -16,15 +16,15 @@ your selection.
    **⌥⇧Space**.
 
 The panel opens beside the selection, on the side that doesn't cover it and
-closest to the pointer. It starts in the mode set under **Start mode** in
-**Settings → General → New chats**. Each captured selection starts a fresh temporary
+closest to the pointer. It starts in the mode chosen in
+**Settings → Models → Who should answer new chats?** Each captured selection starts a fresh temporary
 chat; what was unsent in the composer is set aside for **Restore draft** (see
 [Chat](Chat.md)).
 
 When nothing was selected, the panel still opens, empty, unless the open chat has
 something unsent, queued or running: then Enigma's window comes forward with that chat
 unchanged and a line saying so. A cancelled capture, or the shortcut pressed in one of
-Enigma's own windows, does nothing. With **Same as summon**, the summon shortcut opens
+Enigma's own windows, does nothing. With **Use one shortcut for both**, the summon shortcut opens
 the window in all these cases, and also when the open chat already has this same
 selection: you come back to that chat, unless you've been away long enough for a new one.
 
@@ -185,7 +185,7 @@ let go of Return first, so a held key never reaches the other app.
 it. A sent replacement is never retried. To replace again, select the text and
 invoke Enigma again.
 
-**Settings → Selection → Automatically replace selected text** (off by default)
+**Put edits straight back** (off by default), in **Settings → Abilities → Ask about text you select**,
 skips the card: a completed **/edit** revision is pasted straight away. It applies
 only to **/edit** requests that start while it's on. On models that choose their
 own tools, only a typed **/edit** (or an `edit` chip in Auto) pastes on its own; a
@@ -212,11 +212,11 @@ The chat moves into the main window once you **send your first question**. You
 can also move it before sending: press **⌘O** while the panel is focused, or
 click the **Open in window** button. Either way the panel travels to the window's
 normal size, centered on its screen, with the sidebar as
-**Settings → General → Show sidebar** sets it, and the chat keeps the selection
+**Settings → General → Show the sidebar** sets it, and the chat keeps the selection
 for **/edit** and **Replace text**.
 
 What happens to the chat depends on
-**Settings → Selection → Keep selection chats private** (off by default):
+**Never save these chats** (off by default), in **Settings → Abilities → Ask about text you select**:
 
 - **Off**: the chat is an ordinary chat once it's in the window. It goes to the
   top of Recents as "New Chat", and is saved and titled from your first question
@@ -259,8 +259,8 @@ Without permission the panel still opens a temporary chat, explains what's
 missing, and offers **Open Accessibility Settings…**. That button asks macOS for
 access and opens **Privacy & Security → Accessibility** directly, in case macOS
 doesn't show its prompt again. Enable **Enigma** there. The permission's status,
-with a button that opens the same pane, is also in **Settings → Permissions**
-(linked from **Settings → Selection**), the welcome tour, and **Help**. Enigma checks again whenever you switch apps or show the
+with a button that opens the same pane, is also in **Settings → Privacy**
+and on its line in **Settings → Abilities**, the welcome tour, and **Help**. Enigma checks again whenever you switch apps or show the
 panel, so no restart is needed. If an older copy of Enigma is listed, remove it
 and add the app you're running.
 
@@ -345,7 +345,7 @@ another selection, press the shortcut with nothing selected and nothing unsent i
 chat, start a new chat, switch to another chat, or quit.
 Closing the panel before sending saves nothing. Once the chat moves to the
 window it's listed at the top of Recents and written once its first question
-lands, unless **Keep selection chats private** is on. A private chat kept in the
+lands, unless **Never save these chats** is on. A private chat kept in the
 window is also discarded when you summon Enigma after more than 5 minutes away
 from it (see [Chat.md](Chat.md)).
 
@@ -353,7 +353,7 @@ The selected text itself is never written to disk, even in a saved chat: the
 saved chat keeps your messages and the replies. Replies can still quote parts of
 the selection, such as an **/edit** draft or a translation, and so can the notes
 a long chat is summarized into (see [Compaction](Chat.md#compaction)); turn on
-**Keep selection chats private** to save nothing from selection chats. Once you
+**Never save these chats** to save nothing from selection chats. Once you
 leave a saved selection chat, its selection and **Replace text** are gone, and
 earlier revisions show as quoted text.
 
@@ -505,7 +505,7 @@ selection may shape the query.
 - With nothing selected, an app that doesn't share its selection is sent ⌘C
   twice, so the panel opens about 0.4 s later, and an app whose Copy command is
   unavailable may play the alert sound for each. A native text field that
-  reports an empty selection gets none. With **Same as summon** on, this happens
+  reports an empty selection gets none. With **Use one shortcut for both** on, this happens
   on every summon with nothing selected, and saving the clipboard first makes an
   app that offered its copy lazily (a large spreadsheet range, say) produce it
   then.

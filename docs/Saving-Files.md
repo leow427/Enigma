@@ -30,7 +30,7 @@ above the composer.
   The most recent wins, also after you reopen the chat. If it was moved, renamed or deleted, the file
   goes to Documents › Enigma and the card says why. Folders sent with **Read Only** are never used.
 
-**Settings → Files → Save folder** changes the first one. **Use Default** goes back. If the chosen
+**Save folder**, in **Settings → Abilities → Attach, change and save files**, changes the first one. **Use Default** goes back. If the chosen
 folder is missing, files go to Documents › Enigma and Settings says so.
 
 A model may also name one subfolder ("in scripts"), which Enigma makes if it isn't there. Deeper

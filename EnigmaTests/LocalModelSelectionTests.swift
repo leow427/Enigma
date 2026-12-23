@@ -619,12 +619,12 @@ final class LocalModelSelectionTests: XCTestCase {
                                fileURL: URL(fileURLWithPath: "/tmp/m.gguf"), catalogDescriptor: descriptor)
     installed.runtimeContextWindow = 32_768
     XCTAssertEqual(LocalModelSettingsLogic.contextDetail(for: descriptor, installed: [installed]),
-                   "\(descriptor.quantization) · 32768 token context · \(descriptor.performanceClass)")
+                   "\(descriptor.quantization), 32768 token context, \(descriptor.performanceClass)")
     // Not installed: the size it would run at here.
     XCTAssertEqual(LocalModelSettingsLogic.contextDetail(for: descriptor, installed: [], runtimeSize: { _ in 16_384 }),
-                   "\(descriptor.quantization) · 16384 token context · \(descriptor.performanceClass)")
+                   "\(descriptor.quantization), 16384 token context, \(descriptor.performanceClass)")
     XCTAssertEqual(LocalModelSettingsLogic.contextDetail(for: descriptor, installed: [], runtimeSize: { _ in nil }),
-                   "\(descriptor.quantization) · \(descriptor.recommendedContextSize) token context · \(descriptor.performanceClass)")
+                   "\(descriptor.quantization), \(descriptor.recommendedContextSize) token context, \(descriptor.performanceClass)")
   }
 
   func testFastRealMeasurementsCanPromoteASmarterModelWithoutOverridingMemorySafety() throws {
@@ -1267,10 +1267,10 @@ extension LocalModelSelectionTests {
       }
     }
     try render(SettingsView(settings: cloud, advisor: advisor, chat: chat, search: search, updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
-               size: NSSize(width: 820, height: 680), name: "settings-permissions")
+               size: SettingsView.windowSize, name: "settings-permissions")
     try render(SettingsView(settings: cloud, initialDestination: .selection, advisor: advisor, chat: chat, search: search,
                             updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
-               size: NSSize(width: 820, height: 680), name: "selection-permissions")
+               size: SettingsView.windowSize, name: "selection-permissions")
     setup.step = .welcome
     let shell = AppShellView(cloudSettings: cloud,
       localChat: chat, modelAdvisor: advisor, searchSettings: search,

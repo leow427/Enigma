@@ -199,9 +199,6 @@ final class EnigmaIconTests: XCTestCase {
   func testSymbolsExistAndKeepTheLineStyle() throws {
     let regex = try NSRegularExpression(pattern: #""([a-z0-9]+(?:\.[a-z0-9]+)*)""#)
     var symbols: [String: String] = [:]
-    for destination in SettingsView.SettingsDestination.allCases {
-      symbols[destination.symbol] = "SettingsView.swift"
-    }
     for (file, text) in try Self.appSources() {
       for line in text.split(separator: "\n") where line.contains("systemName") || line.contains("systemImage") {
         let line = String(line)

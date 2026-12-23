@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-// The Settings window: plain-text navigation with a dot on the selected
-// section, and pages of hairline-divided rows.
+// The Settings window: six pages in a sidebar that says how each one is set, and a search that
+// lands on the setting itself.
 
 /// The Settings window's content, in the saved appearance. Tests pass views
 /// with fixtures; the app uses the shared models.
@@ -28,184 +28,81 @@ extension SettingsWindowContent where Settings == SettingsView {
   }
 }
 
-/// Settings. The window it sits in applies the theme.
 struct SettingsView: View {
-  /// A page with its "› Advanced" already open, like the model menu's Manage models… in Cloud.
+  /// A place to open, for the buttons and messages elsewhere that send people here.
   struct SettingsRequest {
     let destination: SettingsDestination
-    let opensAdvanced: Bool
+    /// Opens the model settings of the account in use.
+    var opensAdvanced = false
   }
 
-  /// A Settings page. `.settingsDestinationRequested` with one of these opens it.
   enum SettingsDestination: String, CaseIterable, Identifiable {
-    // Grouped as Enigma, Models, Abilities, Privacy, then About.
     case general, shortcuts, local, cloud, search, selection, screen, files, messages, permissions, approvals, about
 
-    var id: Self { self }
+    var id: String { rawValue }
+
+    /// The place a notification asks for, or nil for any other object.
+    static func requested(_ object: Any?) -> SettingsDestination? {
+      object as? SettingsDestination ?? (object as? SettingsRequest)?.destination
+    }
 
     static func opensAdvanced(_ object: Any?) -> Bool { (object as? SettingsRequest)?.opensAdvanced == true }
 
-    /// A destination, or a request's. Anything else is nil.
-    static func requested(_ object: Any?) -> SettingsDestination? {
-      if let destination = object as? SettingsDestination { return destination }
-      return (object as? SettingsRequest)?.destination
-    }
-
-    /// The sidebar's groups, in order. About stands alone at the bottom.
-    static let groups: [(title: String?, items: [SettingsDestination])] = [
-      ("Enigma", [.general, .shortcuts]),
-      ("Models", [.local, .cloud]),
-      ("Abilities", [.search, .selection, .screen, .files, .messages]),
-      ("Privacy", [.permissions, .approvals]),
-      (nil, [.about]),
-    ]
-
-    var title: String {
+    var page: SettingsPage {
       switch self {
-      case .general: "General"
-      case .shortcuts: "Shortcuts"
-      case .local: "On this Mac"
-      case .cloud: "Cloud"
-      case .search: "Search and maps"
-      case .selection: "Selection"
-      case .screen: "Screen"
-      case .files: "Files"
-      case .messages: "Messages"
-      case .permissions: "Permissions"
-      case .approvals: "Approvals"
-      case .about: "About"
+      case .general: .general
+      case .shortcuts: .shortcuts
+      case .local, .cloud: .models
+      case .search, .selection, .screen, .files, .messages: .abilities
+      case .permissions, .approvals: .privacy
+      case .about: .about
       }
     }
 
-    /// The one short line under the page's heading.
+    /// The row it opens.
+    var row: SettingsRowID? {
+      switch self {
+      case .search: .search
+      case .selection: .selection
+      case .screen: .screen
+      case .files: .files
+      case .messages: .messages
+      case .general, .shortcuts, .local, .cloud, .permissions, .approvals, .about: nil
+      }
+    }
+
+    /// The line on its page to show, unless that's the top.
+    var target: String? {
+      switch self {
+      case .general, .shortcuts, .about: nil
+      case .local: "On this Mac"
+      case .cloud: "In the cloud"
+      case .search: "Search the web and find places"
+      case .selection: "Ask about text you select"
+      case .screen: "Ask about what’s on your screen"
+      case .files: "Attach, change and save files"
+      case .messages: "Read and send your texts"
+      case .permissions: PrivacySettingsPage.permissionsTitle
+      case .approvals: "What you always allow"
+      }
+    }
+
+    /// The line under an ability's title.
     var subtitle: String {
       switch self {
-      case .general: "How Enigma looks and starts."
-      case .shortcuts: "Enigma works from the keyboard. Change any shortcut."
-      case .local: "Models that run on this Mac, with nothing sent anywhere."
-      case .cloud: "Optional ChatGPT and Claude, for harder questions."
-      case .search: "Web search, places and weather."
-      case .selection: "Ask about text you select in any app."
-      case .screen: "Ask about what’s on your screen."
+      case .search: "News, facts, weather, somewhere to eat."
+      case .selection: "In any app: explain, edit or translate it."
+      case .screen: "All of it, or a part with /snapshot."
       case .files: "Attach files and folders, and save files from a chat."
-      case .messages: "Read and send your texts, in your own words."
-      case .permissions: "Everything Enigma can ask macOS for, in one place."
-      case .approvals: "What you’ve allowed Enigma to do without asking."
-      case .about: "Version and updates."
-      }
-    }
-
-    var symbol: String {
-      switch self {
-      case .general: "slider.horizontal.3"
-      case .shortcuts: "keyboard"
-      case .local: "cpu"
-      case .cloud: "cloud"
-      case .search: "magnifyingglass"
-      case .selection: "text.cursor"
-      case .screen: "rectangle.dashed"
-      case .files: "folder"
-      case .messages: "message"
-      case .permissions: "lock"
-      case .approvals: "checkmark.shield"
-      case .about: "info.circle"
-      }
-    }
-
-    /// Words the sidebar's search finds this page by, besides its title.
-    var keywords: [String] {
-      switch self {
-      // Old page names stay as keywords, so they still find the new pages.
-      case .general: ["appearance", "theme", "dark mode", "light", "start mode", "auto", "sidebar", "welcome", "replay",
-                      "tour"]
-      case .shortcuts: ["keyboard", "keybinds", "double-tap", "option", "control", "hotkey", "summon", "interval", "speed"]
-      case .local: ["local models", "download", "install", "gguf", "memory", "performance", "import", "context size"]
-      case .cloud: ["cloud and search", "chatgpt", "gpt", "claude", "codex", "openai", "anthropic", "gemini", "api key", "keychain",
-                    "provider", "preferred model", "model id", "manual", "subscription", "plan", "sign in", "sign out",
-                    "effort", "thinking capacity"]
-      case .search: ["web", "brave", "location", "weather", "places", "maps", "blocked sites"]
-      case .selection: ["edit", "replace", "revision", "private"]
-      case .screen: ["screenshot", "snapshot", "screen recording", "cloud"]
-      case .files: ["attach", "folder", "undo", "codex", "save", "documents"]
-      case .messages: ["imessage", "sms", "texts", "full disk access", "contacts"]
-      case .permissions: ["accessibility", "screen recording", "full disk access", "contacts", "automation", "location", "privacy"]
-      case .approvals: ["always", "allowed", "grants", "privacy"]
-      case .about: ["version", "update", "check for updates", "bug", "report a bug", "feedback"]
-      }
-    }
-
-    /// The page's rows, by the titles they show, for search to land on. `inAdvanced` are under its "› Advanced".
-    @MainActor
-    var rows: [(title: String, inAdvanced: Bool)] {
-      func rows(_ titles: [String], advanced: [String] = []) -> [(title: String, inAdvanced: Bool)] {
-        titles.map { ($0, false) } + advanced.map { ($0, true) }
-      }
-      return switch self {
-      case .general:
-        rows(["Appearance", "Start mode", "Show sidebar", "Welcome and tour"])
-      case .shortcuts:
-        rows([ShortcutAction.summon.title, ShortcutAction.selection.title, "Same as summon", "Backup for selected text",
-              "Double-tap speed"] + ShortcutAction.window.map(\.title))
-      case .local: []
-      case .cloud:
-        rows(["ChatGPT", "Claude", "Free models"],
-             advanced: ["Preferred provider", "Preferred model", "Manual model ID", "Model list", "OpenAI API", "Anthropic API", "Gemini API"])
-      case .search:
-        rows([WebSearchSettingsSection.statusTitle, "Search automatically", "Use location for nearby questions"],
-             advanced: [WebSearchSettingsSection.braveTitle, WebSearchSettingsSection.blockedTitle])
-      case .selection:
-        rows(["Automatically replace selected text", SelectionEditingSettings.privateChatsTitle, MacPermission.accessibility.title])
-      case .screen: rows(["Allow screenshots to be sent to cloud models", MacPermission.screenRecording.title])
-      case .files: rows(["Attach", "Changes", "Save folder"])
-      case .messages: rows([MacPermission.fullDiskAccess.title, MacPermission.contacts.title, "Always allowed"])
-      case .permissions: rows(MacPermission.allCases.map(\.title) + ["Location"])
-      case .approvals: []
-      case .about: rows(["Version", "Check for updates automatically", "Install updates automatically", "Report a bug"])
-      }
-    }
-
-    /// Up to three of the page's rows whose titles match, for the list under it.
-    @MainActor
-    func matchingRows(_ query: String) -> [(title: String, inAdvanced: Bool)] {
-      let words = Self.words(query)
-      guard !words.isEmpty else { return [] }
-      return Array(rows.filter { row in
-        let own = Self.words(row.title)
-        return words.allSatisfy { word in own.contains { $0.hasPrefix(word) } }
-      }.prefix(3))
-    }
-
-    /// What Return in the search field opens: the page whose own words match best.
-    static func firstMatch(_ query: String) -> SettingsDestination? {
-      allCases.filter { $0.matches(query) }.max { $0.score(query) < $1.score(query) }
-    }
-
-    /// Every word of the query starts a word of the page's title or keywords.
-    func matches(_ query: String) -> Bool {
-      let words = Self.words(query)
-      let own = Self.words(([title] + keywords).joined(separator: " "))
-      return words.allSatisfy { word in own.contains { $0.hasPrefix(word) } }
-    }
-
-    /// Whole words beat prefixes, and the title beats keywords; ties keep the sidebar's order.
-    private func score(_ query: String) -> Int {
-      let titleWords = Self.words(title), keywordWords = Self.words(keywords.joined(separator: " "))
-      return Self.words(query).reduce(0) { total, word in
-        total + (titleWords.contains(word) ? 3 : keywordWords.contains(word) ? 2 : 0)
-      }
-    }
-
-    /// Lowercased words, split at anything but letters and digits, with a plural "s" dropped.
-    private static func words(_ text: String) -> [String] {
-      text.lowercased().split { !$0.isLetter && !$0.isNumber }.map { word in
-        word.count > 3 && word.hasSuffix("s") ? String(word.dropLast()) : String(word)
+      case .messages: "Asks before it reads a chat or sends anything."
+      case .general, .shortcuts, .local, .cloud, .permissions, .approvals, .about: ""
       }
     }
   }
 
-  static let windowSize = CGSize(width: 820, height: 680)
-  static let navigationWidth: CGFloat = 200
-  static let pagePadding: CGFloat = 30
+  static let windowSize = CGSize(width: 880, height: 720)
+  static let navigationWidth: CGFloat = 232
+  static let pagePadding: CGFloat = 40
 
   // Passed down to the pages, which observe what they read. Observing them
   // here would redraw every page on each streamed chat update.
@@ -220,17 +117,17 @@ struct SettingsView: View {
   private let location: LocationService
   private let updater: AppUpdater
   private let size: CGSize
-  @State private var destination: SettingsDestination
+  @StateObject private var permissions: MacPermissionState
+  @State private var place: SettingsPlace
   @State private var query = ""
-  /// The page asked for opens its Advanced; any other navigation closes it again.
-  @State private var opensAdvanced = false
-  /// The row the search was last sent to.
+  /// The line the search or a link was last sent to.
   @State private var landing: SettingsLanding?
-  /// The landing whose row is on the page and lit.
+  /// The landing whose line is on the page and lit.
   @State private var landed: UUID?
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// Settings on the app's own accounts, models and preferences.
   static func live(appearance: EnigmaAppearancePreference = .shared,
@@ -247,7 +144,8 @@ struct SettingsView: View {
        search: WebSearchSettings, screen: ScreenSettings = .shared,
        startPreferences: StartPreferences = .shared, selectionEditing: SelectionEditingSettings = .shared,
        location: LocationService = .shared, updater: AppUpdater = .shared,
-       size: CGSize = SettingsView.windowSize, opensAdvanced: Bool = false) {
+       permissions: @autoclosure @escaping () -> MacPermissionState = MacPermissionState(),
+       size: CGSize = SettingsView.windowSize, opensAdvanced: Bool = false, openRow: SettingsRowID? = nil) {
     self.settings = settings
     self.appearance = appearance
     self.advisor = advisor
@@ -259,8 +157,23 @@ struct SettingsView: View {
     self.location = location
     self.updater = updater
     self.size = size
-    _destination = State(initialValue: initialDestination)
-    _opensAdvanced = State(initialValue: opensAdvanced)
+    _permissions = StateObject(wrappedValue: permissions())
+    let start = Self.opening(initialDestination, opensAdvanced: opensAdvanced, settings: settings)
+    _place = State(initialValue: SettingsPlace(page: initialDestination.page, openRow: openRow ?? start.row))
+    _landing = State(initialValue: start.target.map { SettingsLanding(title: $0) })
+  }
+
+  /// The row a place opens, and the line to show.
+  private static func opening(_ destination: SettingsDestination, opensAdvanced: Bool,
+                              settings: CloudSettingsModel) -> (row: SettingsRowID?, target: String?) {
+    if destination == .cloud, opensAdvanced { return accountInUse("Model", settings: settings) }
+    return (destination.row, destination.target)
+  }
+
+  /// The account in use and a line of its model settings, which show once it's connected.
+  private static func accountInUse(_ target: String, settings: CloudSettingsModel) -> (row: SettingsRowID?, target: String?) {
+    let row = SettingsRowID(settings.preferredProvider)
+    return (row, settings.hasCloudAccess(for: settings.preferredProvider) ? target : SettingsEntry.all.first { $0.row == row }?.title)
   }
 
   var body: some View {
@@ -275,76 +188,80 @@ struct SettingsView: View {
     .background(palette.background.color)
     .tint(palette.accent.color)
     .enigmaMenuHost()
+    .refreshesPermissions(permissions)
     .onReceive(NotificationCenter.default.publisher(for: .settingsDestinationRequested)) { notification in
       if let requested = SettingsDestination.requested(notification.object) {
-        select(requested)
-        opensAdvanced = SettingsDestination.opensAdvanced(notification.object)
+        let opening = Self.opening(requested, opensAdvanced: SettingsDestination.opensAdvanced(notification.object),
+                                   settings: settings)
+        query = ""
+        show(requested.page, row: opening.row, target: opening.target)
       }
     }
   }
 
   /// At once, as Mac settings do.
-  private func select(_ item: SettingsDestination, row: (title: String, inAdvanced: Bool)? = nil) {
-    destination = item
-    opensAdvanced = row?.inAdvanced == true
-    landing = row.map { SettingsLanding(title: $0.title) }
+  private func show(_ page: SettingsPage, row: SettingsRowID? = nil, target: String? = nil) {
+    // Set before the page changes, so opening the row doesn't scroll to its top first.
+    landing = target.map { SettingsLanding(title: $0) }
+    place.page = page
+    if let row { place.openRow = row }
+  }
+
+  private func show(_ entry: SettingsEntry) {
+    switch entry.row {
+    case .modelInUse:
+      guard let model = chat.installedModel else { return show(entry.page, target: entry.otherwise) }
+      show(entry.page, row: .model(model.id), target: entry.target)
+    case .accountInUse:
+      let hasTarget = entry.otherwise == nil || CloudModelRows.hasThinking(settings)
+      let account = Self.accountInUse(hasTarget ? entry.target : entry.otherwise ?? entry.target, settings: settings)
+      show(entry.page, row: account.row, target: account.target)
+    case let row: show(entry.page, row: row, target: entry.target)
+    }
   }
 
   // MARK: Navigation
 
   private var navigation: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      // Finds a page by its name or what's on it; Return opens the first match.
-      EnigmaTextField("Search", text: $query, accessibilityLabel: "Search Settings", onSubmit: {
-        if let first = SettingsDestination.firstMatch(query) {
-          select(first)
-        } else if let page = SettingsDestination.allCases.first(where: { !$0.matchingRows(query).isEmpty }) {
-          select(page, row: page.matchingRows(query).first)
-        }
+    let found = SettingsEntry.matches(query, models: LocalModelManagerSection.listed(advisor: advisor, chat: chat))
+    let isSearching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+    return VStack(alignment: .leading, spacing: 10) {
+      EnigmaTextField("Search settings", text: $query, accessibilityLabel: "Search Settings", onSubmit: {
+        if let first = found.first { show(first) }
       })
-      .padding(.horizontal, 12)
-      .padding(.bottom, 6)
+      .overlay(alignment: .trailing) { if isSearching { clearButton } }
+      .onExitCommand { query = "" }
       .enigmaTestMarker("Search Settings")
       // What's found can be taller than the window.
       ScrollView {
         VStack(alignment: .leading, spacing: 2) {
-          ForEach(Array(SettingsDestination.groups.enumerated()), id: \.offset) { _, group in
-            let items = group.items.filter { $0.matches(query) || !$0.matchingRows(query).isEmpty }
-            if !items.isEmpty {
-              if let title = group.title {
-                Text(title)
-                  .font(EnigmaTypography.ui(12, weight: .semibold))
-                  .foregroundStyle(palette.textSecondary.color)
-                  .padding(.horizontal, 4)
-                  .padding(.top, 14)
-                  .padding(.bottom, 3)
-                  .accessibilityAddTraits(.isHeader)
-              } else {
-                Spacer().frame(height: 10)
-              }
-              ForEach(items) { item in
-                SettingsNavigationItem(item: item, isSelected: destination == item) { select(item) }
-                ForEach(item.matchingRows(query), id: \.title) { row in
-                  SettingsFoundRow(title: row.title) { select(item, row: row) }
-                }
-              }
+          if !isSearching {
+            ForEach(SettingsPage.allCases) { page in
+              SettingsNavigationItem(title: page.title, isSelected: place.page == page, action: { show(page) }) { line(page) }
+                .enigmaTestMarker("Settings section \(page.title)")
+            }
+          } else if found.isEmpty {
+            Text("Nothing matches “\(query)”.")
+              .font(EnigmaTypography.ui(13))
+              .foregroundStyle(palette.textSecondary.color)
+              .padding(.horizontal, 22)
+              .padding(.top, 6)
+              .enigmaTestMarker("Nothing found")
+          } else {
+            ForEach(found) { entry in
+              SettingsNavigationItem(title: entry.title, isSelected: false, action: { show(entry) }) { Text(entry.page.title) }
+                .help(entry.title)
+                .enigmaTestMarker("Found \(entry.title)")
             }
           }
-          if SettingsDestination.allCases.allSatisfy({ !$0.matches(query) && $0.matchingRows(query).isEmpty }) {
-            Text("No matches")
-              .font(EnigmaTypography.ui(12.5))
-              .foregroundStyle(palette.textTertiary.color)
-              .padding(.horizontal, 4)
-              .padding(.top, 8)
-          }
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .scrollBounceBehavior(.basedOnSize)
     }
+    .padding(.horizontal, 12)
     .padding(.top, 14)
+    .padding(.bottom, 16)
     .frame(width: Self.navigationWidth)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(palette.sidebar.color)
@@ -359,17 +276,50 @@ struct SettingsView: View {
     .accessibilityLabel("Settings sections")
   }
 
+  private var clearButton: some View {
+    Button { query = "" } label: {
+      Image(systemName: "xmark")
+        .font(EnigmaTypography.disclosureSymbol)
+        .foregroundStyle(palette.textSecondary.color)
+        .frame(width: 28, height: 28)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Clear search")
+    .enigmaTestMarker("Clear search")
+  }
+
+  /// How a page is set, under its name. Each observes only what it says.
+  @ViewBuilder private func line(_ page: SettingsPage) -> some View {
+    switch page {
+    case .general: GeneralLine(appearance: appearance, start: startPreferences)
+    case .models: ModelsLine(chat: chat, settings: settings, start: startPreferences)
+    case .abilities: AbilitiesLine(permissions: permissions)
+    case .privacy: PrivacyLine(screen: screen)
+    case .shortcuts: ShortcutsLine()
+    case .about: AboutLine(updater: updater)
+    }
+  }
+
   // MARK: Page
 
   private var page: some View {
     ScrollViewReader { scroll in
       pageScroll
+        .onAppear { if let landing { land(on: landing, with: scroll) } }
         .onReceive(NotificationCenter.default.publisher(for: .settingsRowLanded)) { notification in
           guard let landing, notification.object as? UUID == landing.id else { return }
-          scroll.scrollTo(landing.id, anchor: .center)
-          landed = landing.id
+          land(on: landing, with: scroll)
         }
-        // Over once it has shown, so opening Advanced by hand later doesn't go back to it.
+        // A row opened near the bottom would open out of sight.
+        .onChange(of: place) { old, new in
+          guard old.page == new.page, let row = new.openRow, row != old.openRow, landing == nil else { return }
+          Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(reduceMotion ? nil : EnigmaMotion.pageChange.animation) { scroll.scrollTo(row) }
+          }
+        }
+        // Over once it has shown, so opening a row by hand later doesn't go back to it.
         .task(id: landed) {
           guard let landed else { return }
           try? await Task.sleep(for: SettingsLandingFill.hold + .seconds(SettingsLandingFill.fade * 2))
@@ -378,160 +328,149 @@ struct SettingsView: View {
     }
   }
 
+  private func land(on landing: SettingsLanding, with scroll: ScrollViewProxy) {
+    scroll.scrollTo(landing.id, anchor: UnitPoint(x: 0.5, y: 0.2))
+    landed = landing.id
+  }
+
   private var pageScroll: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 0) {
-        SettingsPageHeader(destination: destination)
-          // A page that starts with a card, not a heading, still clears the subtitle.
-          .padding(.bottom, 16)
-        pageContent
-      }
-      .settingsCards(inset: 14)
-      .padding(.horizontal, Self.pagePadding)
-      .padding(.top, 16)
-      .padding(.bottom, 24)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      VStack(alignment: .leading, spacing: 0) { pageContent }
+        .padding(.horizontal, Self.pagePadding)
+        .padding(.top, 30)
+        .padding(.bottom, 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .enigmaTestMarker("Settings page \(place.page.title)")
     }
     .scrollBounceBehavior(.basedOnSize)
-    .environment(\.settingsOpensAdvanced, opensAdvanced)
+    .environment(\.settingsOpenRow, $place.openRow)
     .environment(\.settingsLanding, landing)
     // Each page gets its own scroll position.
-    .id(destination)
+    .id(place.page)
   }
 
   @ViewBuilder private var pageContent: some View {
-    switch destination {
+    switch place.page {
     case .general:
       GeneralSettingsPage(appearance: appearance, startPreferences: startPreferences, chat: chat)
+    case .models:
+      ModelsSettingsPage(startPreferences: startPreferences, advisor: advisor, chat: chat, settings: settings)
+    case .abilities:
+      AbilitiesSettingsPage(search: search, location: location, selection: selectionEditing, screen: screen,
+                            files: chat.files, permissions: permissions)
+    case .privacy:
+      PrivacySettingsPage(startPreferences: startPreferences, chat: chat, settings: settings, screen: screen, search: search,
+                          location: location, permissions: permissions)
     case .shortcuts:
       ShortcutEditor()
-    case .local:
-      LocalModelManagerSection(advisor: advisor, chat: chat, cloud: settings)
-    case .cloud:
-      CloudSettingsPage(settings: settings)
-    case .search:
-      SearchSettingsPage(search: search, location: location)
-    case .selection:
-      SelectionSettingsPage(selectionEditing: selectionEditing)
-    case .screen:
-      ScreenSettingsSection(settings: screen)
-      SettingsPermissionRow(.screenRecording, subtitle: "Needed for /screen and /snapshot.")
-      // Closes the links' card.
-      EnigmaHairline()
-    case .files:
-      FilesSettingsPage()
-    case .messages:
-      MessagesSettingsSection(part: .about)
-      SettingsPermissionRow(.fullDiskAccess, subtitle: "Needed to read your chats.")
-      SettingsPermissionRow(.contacts, subtitle: "Needed to show names instead of numbers.")
-      SettingsLink("Always allowed", subtitle: "Chats you let Enigma read without asking.", to: .approvals)
-      EnigmaHairline()
-    case .permissions:
-      PermissionsSettingsPage()
-    case .approvals:
-      MessagesSettingsSection(part: .approvals)
     case .about:
       AboutSettingsPage(updater: updater)
     }
   }
 }
 
-/// A section in the navigation: its glyph and name, darker with a dot when selected.
-private struct SettingsNavigationItem: View {
-  let item: SettingsView.SettingsDestination
+/// A page, or something the search found: its name, one quiet line, and a dot when it's the one shown.
+private struct SettingsNavigationItem<Line: View>: View {
+  let title: String
   let isSelected: Bool
   let action: () -> Void
+  @ViewBuilder let line: () -> Line
   @Environment(\.enigmaPalette) private var palette
   @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
-    let emphasized = isSelected || isHovered
     Button(action: action) {
-      HStack(spacing: 0) {
-        Image(systemName: item.symbol)
-          .font(EnigmaTypography.navigationSymbol)
-          .frame(width: 18)
-          .foregroundStyle((isSelected ? palette.accentText : emphasized ? palette.textPrimary : palette.textSecondary).color)
-          .padding(.trailing, 8)
-          .accessibilityHidden(true)
-        Text(item.title)
-          .font(EnigmaTypography.ui(13, weight: isSelected ? .medium : .regular))
-          .foregroundStyle((emphasized ? palette.textPrimary : palette.textSecondary).color)
-          .lineLimit(1)
-        Spacer(minLength: 2)
-        EnigmaSelectionDot(isSelected: isSelected)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(title)
+          .font(EnigmaTypography.ui(14, weight: isSelected ? .semibold : .medium))
+          .foregroundStyle(palette.textPrimary.color)
+        line()
+          .font(EnigmaTypography.ui(12.5))
+          .foregroundStyle(palette.textSecondary.color)
       }
-      .padding(.vertical, 6)
-      .padding(.horizontal, 4)
+      .lineLimit(1)
+      .truncationMode(.tail)
+      .padding(.leading, 22)
+      .padding(.trailing, 9)
+      .padding(.vertical, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .overlay(alignment: .topLeading) { EnigmaSelectionDot(isSelected: isSelected).padding(.leading, 8).padding(.top, 14) }
+      .background {
+        if isHovered { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.hover.color) }
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .focused($isFocused)
     .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 6, outset: 0)
+    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 9, outset: 0)
     .onHover { isHovered = $0 }
-    .accessibilityLabel(item.title)
-    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    .enigmaTestMarker("Settings section \(item.title)")
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }
 }
 
-/// A row the search found, under its page.
-private struct SettingsFoundRow: View {
-  let title: String
-  let action: () -> Void
-  @Environment(\.enigmaPalette) private var palette
-  @FocusState private var isFocused: Bool
-  @State private var isHovered = false
+// MARK: How each page is set
+
+private struct GeneralLine: View {
+  @ObservedObject var appearance: EnigmaAppearancePreference
+  @ObservedObject var start: StartPreferences
 
   var body: some View {
-    Button(action: action) {
-      Text(title)
-        .font(EnigmaTypography.ui(12))
-        .foregroundStyle((isHovered ? palette.textPrimary : palette.textSecondary).color)
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.leading, 30)
-        .padding(.trailing, 4)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 6, outset: 0)
-    .onHover { isHovered = $0 }
-    .help(title)
-    .enigmaTestMarker("Found \(title)")
+    let look = appearance.appearance == .system ? "Matches your Mac" : appearance.appearance.title
+    Text("\(look), opens as a \(start.summonOpens == .panel ? "panel" : "window")")
   }
 }
 
-/// A page's semibold heading and its one secondary line.
-struct SettingsPageHeader: View {
-  let title: String
-  let subtitle: String
-  @Environment(\.enigmaPalette) private var palette
+private struct ModelsLine: View {
+  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var settings: CloudSettingsModel
+  @ObservedObject var start: StartPreferences
 
-  init(destination: SettingsView.SettingsDestination) {
-    title = destination.title
-    subtitle = destination.subtitle
-  }
+  var body: some View { Text(SettingsAnswers(mode: start.mode, chat: chat, settings: settings).line) }
+}
+
+private struct AbilitiesLine: View {
+  @ObservedObject var permissions: MacPermissionState
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(title)
-        .font(EnigmaTypography.ui(20, weight: .semibold))
-        .tracking(-0.3)
-        .foregroundStyle(palette.textPrimary.color)
-        .accessibilityAddTraits(.isHeader)
-      Text(subtitle)
-        .font(EnigmaTypography.ui(13))
-        .foregroundStyle(palette.textSecondary.color)
-        .fixedSize(horizontal: false, vertical: true)
+    Text(SettingsAbility.line(ready: SettingsAbility.allCases.filter { $0.missing(permissions) == nil }.count))
+  }
+}
+
+private struct PrivacyLine: View {
+  @ObservedObject var screen: ScreenSettings
+
+  var body: some View { Text(SettingsRoutes.pictures(allowed: screen.allowCloudScreenshots, answered: screen.hasExplainedCloudPermission).line) }
+}
+
+private struct ShortcutsLine: View {
+  @ShortcutKeys(.summon) private var keys
+
+  var body: some View { Text(keys.map { "\($0) opens Enigma" } ?? "No shortcut opens Enigma") }
+}
+
+private struct AboutLine: View {
+  @ObservedObject var updater: AppUpdater
+
+  var body: some View {
+    let state = switch updater.pendingUpdate?.stage {
+    case .readyToInstall: "update ready"
+    case .available: "update available"
+    case nil: updater.automaticallyChecksForUpdates ? "checks once a day" : "doesn’t check for updates"
     }
-    .enigmaTestMarker("Settings page \(title)")
+    Text("\(AboutSettingsPage.version), \(state)")
+  }
+}
+
+extension SettingsAnswers {
+  @MainActor init(mode: ChatMode, chat: LocalChatViewModel, settings: CloudSettingsModel) {
+    let provider = settings.preferredProvider
+    let isConnected = settings.hasCloudAccess(for: provider)
+    self.init(mode: mode, localModel: chat.installedModel?.displayName, cloud: isConnected ? provider.shortName : nil,
+              autoUsesCloud: isConnected && settings.autoCloudConfiguration() != nil,
+              recipient: provider == .free ? "Google" : nil)
   }
 }
 

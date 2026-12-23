@@ -71,7 +71,7 @@ extension CloudModel {
 }
 
 enum ScreenRoutingPolicy {
-  static let screenshotUploadDisabledMessage = "Screenshot upload is disabled. Enable it in Screen settings or select a local text-and-image model. Your draft has been kept."
+  static let screenshotUploadDisabledMessage = "Cloud models may not see pictures. Allow it in Settings → Privacy, or choose a local text-and-image model. Your draft has been kept."
 
   struct Request: Sendable {
     let prompt: String
@@ -146,7 +146,7 @@ enum ScreenRoutingPolicy {
     if !needsImage { return .text(selected) }
     if selected.isLocal {
       if selected.canUseVision { return .vision(selected) }
-      return .blocked("The selected local model is text-only. Install and select a recommended text-and-image package in Settings → On this Mac. Your screenshot and draft have been kept.")
+      return .blocked("The selected local model is text-only. Install and select a recommended text-and-image package in Settings → Models. Your screenshot and draft have been kept.")
     }
     if selected.canUseVision && request.allowCloudScreenshots && request.hasExplainedCloudPermission {
       return .vision(selected)

@@ -17,7 +17,7 @@ app instead.
   covers a message or a code block's Copy button. It isn't in the compact
   selection panel or during the guided tour.
 - **Help** (the sidebar's Help button): **Report a Bug…** at the bottom left.
-- **Settings → About → Feedback**: **Report a Bug…**. Searching Settings for
+- **Settings → About → Something wrong?**: **Report a bug…**. Searching Settings for
   "bug" or "feedback" finds it.
 - The **menu-bar menu**: **Report a Bug…**.
 

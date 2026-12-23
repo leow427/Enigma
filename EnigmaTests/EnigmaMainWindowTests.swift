@@ -598,13 +598,13 @@ final class EnigmaMainWindowTests: XCTestCase {
   /// Settings pages do ("Selection", "Web search"), not by old names.
   func testHelpAndSettingsUseTheCurrentPageNames() {
     let texts = [KeyboardShortcutsHelp.selectionBackup.title, KeyboardShortcutsHelp.searchNote,
-                 GeneralSettingsPage.newChatsNote]
+                 WhoAnswersCard.note]
     for text in texts {
       XCTAssertFalse(text.contains("Selection Context"), text)
       XCTAssertFalse(text.contains("Web Search settings"), text)
     }
     XCTAssertEqual(KeyboardShortcutsHelp.selectionBackup.title, "Backup for selected text", "As Settings → Shortcuts names it")
-    XCTAssertTrue(GeneralSettingsPage.newChatsNote.contains("selection chat"))
+    XCTAssertTrue(WhoAnswersCard.note.contains("selection chat"))
   }
 
   // MARK: Upgrading

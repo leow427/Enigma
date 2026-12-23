@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Local models in Settings, the one place to choose a model: installed models first, then the
-/// choices picked for this Mac, every catalogue family, the engine for imports, and this Mac's numbers.
+/// The models on this Mac in Settings, the one place to choose one: every model in one list, each
+/// opening into its details, then a model file of your own and this Mac's numbers.
 struct LocalModelManagerSection: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
@@ -13,82 +13,25 @@ struct LocalModelManagerSection: View {
   @State private var pendingImport: URL?
   @AppStorage(LocalContextWindowPreference.key, store: EnigmaStorage.defaults) private var contextPreference = LocalContextWindowPreference.automatic
   @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var contextAccepted = ""
-  @Environment(\.enigmaPalette) private var palette
+
+  /// What Settings' search can name.
+  static func listed(advisor: LocalModelAdvisor, chat: LocalChatViewModel) -> [(id: String, name: String)] {
+    LocalModelSettingsLogic.listed(advisor.recommendations(installedModels: chat.installedModels), installed: chat.installedModels,
+                                   activeID: chat.installedModel?.id).map { ($0.id, $0.name) }
+  }
 
   var body: some View {
     let recommendations = advisor.recommendations(installedModels: chat.installedModels)
-    let suggestsCloud = LocalModelSettingsLogic.suggestsCloud(roles: recommendations.roles, cloudConnected: cloud.hasAnyCloudAccess)
-    let suggested = LocalModelSettingsLogic.notInstalled(recommendations.roles, installed: chat.installedModels)
     VStack(alignment: .leading, spacing: 0) {
+      SettingsHeading("On this Mac", staysHere: true)
       if LocalModelSettingsLogic.showsOperation(chat: chat, advisor: advisor) {
-        LocalModelOperationView(chat: chat, advisor: advisor, showsMetrics: false).padding(.top, 14)
+        LocalModelOperationView(chat: chat, advisor: advisor, showsMetrics: false).padding(.vertical, 10)
       }
-
-      if !chat.installedModels.isEmpty {
-        EnigmaSectionHeader("On this Mac")
-        if chat.installedModels.count > 1 {
-          EnigmaNote("The selected model answers chat, screenshots and searches.")
-        }
-        ForEach(chat.installedModels) { model in installedRow(model, in: recommendations) }
-        EnigmaHairline()
-      }
-
-      if !suggested.isEmpty || suggestsCloud || recommendations.needsDiskNote != nil || recommendations.roles.isEmpty {
-        EnigmaSectionHeader("For this Mac")
-        if !suggested.isEmpty { EnigmaNote("Picked for this Mac's memory and speed. Each one can also see images.") }
-        if suggestsCloud {
-          EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
-        }
-        if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
-          VStack(alignment: .leading, spacing: 4) {
-            EnigmaStatusLine(.attention, "No suitable model found")
-            Text("No supported text-and-image model fits this Mac's memory or disk budget. All models below shows the specific limits. Cloud is also available.")
-              .font(EnigmaTypography.ui(12))
-              .foregroundStyle(palette.textSecondary.color)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          .padding(.vertical, 10)
-        }
-        if let note = recommendations.needsDiskNote { EnigmaNote(note).enigmaTestMarker("Better model needs disk") }
-        ForEach(suggested) { choice in modelRow(choice.assessment, badge: choice.tag) }
-        EnigmaHairline()
-      }
-
-      if !recommendations.allFamilies.isEmpty {
-        EnigmaDisclosure("All models") {
-          VStack(alignment: .leading, spacing: 0) {
-            EnigmaNote("Each one can also see images.")
-            ForEach(recommendations.allFamilies) { assessment in modelRow(assessment) }
-            EnigmaHairline()
-          }
-        }
-        .padding(.top, 12)
-      }
-
-      EnigmaSectionHeader("Files")
-      LocalFileToolsRow(model: chat.installedModel)
-      FileRecoveryRow(files: chat.files)
-      EnigmaHairline()
-      Button("Advanced: Import text GGUF…") { isImporterPresented = true }
-        .enigmaButtonStyle(.text)
-        .disabled(!chat.canChangeModels)
-        .padding(.leading, -8)
-        .padding(.top, 8)
-        .alert("Install the engine for imported models?", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }),
-               presenting: pendingImport) { url in
-          Button("Install and Import") { chat.installModel(from: url, installsEngine: true) }
-          Button("Cancel", role: .cancel) { }
-        } message: { url in
-          Text("“\(url.deletingPathExtension().lastPathComponent)” needs it to run. It is a 13 MB download, once, and sends nothing from this Mac.")
-        }
-      if let hardware = advisor.hardware { thisMac(hardware).padding(.top, 6) }
-      SettingsAdvanced {
-        LocalContextSizeRow(advisor: advisor, chat: chat)
-        if let hardware = advisor.hardware {
-          EnigmaNote(LocalModelSettingsLogic.hardwareDetails(hardware)).enigmaTestMarker("Hardware details")
-        }
-        EnigmaHint("approved model catalog · version \(advisor.manifest.version)").padding(.top, 6)
-      }
+      notes(recommendations)
+      ForEach(LocalModelSettingsLogic.listed(recommendations, installed: chat.installedModels,
+                                             activeID: chat.installedModel?.id)) { row($0) }
+      ownModel
+      if let hardware = advisor.hardware { thisMac(hardware) }
     }
     .task { await LocalModelSettingsLogic.prepare(advisor: advisor, chat: chat) }
     .fileImporter(isPresented: $isImporterPresented,
@@ -110,140 +53,181 @@ struct LocalModelManagerSection: View {
     }
   }
 
-  /// This Mac in one line, with the button that measures it again.
-  private func thisMac(_ hardware: LocalHardwareProfile) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 4) {
-      line(LocalModelSettingsLogic.hardwareSummary(hardware))
-        .enigmaTestMarker("This Mac")
-      Button("Check again") {
-        Task { await advisor.detectHardware(remeasureBandwidth: true) }
+  /// What to know before choosing, when the list alone doesn't say it.
+  @ViewBuilder private func notes(_ recommendations: LocalModelRecommendations) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if LocalModelSettingsLogic.suggestsCloud(roles: recommendations.roles, cloudConnected: cloud.hasAnyCloudAccess) {
+        EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
       }
-      .enigmaButtonStyle(.text)
-      .disabled(!chat.canChangeModels || advisor.isDetecting)
-      .accessibilityLabel("Check this Mac again")
-      .enigmaTestMarker("Check this Mac")
+      if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
+        EnigmaStatusLine(.attention, "No suitable model found")
+        EnigmaNote("No supported text-and-image model fits this Mac’s memory or disk budget. Each one below says why. A cloud account works too.")
+      }
+      if let note = recommendations.needsDiskNote { EnigmaNote(note).enigmaTestMarker("Better model needs disk") }
     }
   }
 
-  /// What choosing needs: what it is, whether it fits, how fast it is. The rest is under Model details.
-  private func modelRow(_ assessment: LocalModelAssessment, badge: String? = nil) -> some View {
-    let model = assessment.model
-    let installed = chat.installedModels.first { $0.id == assessment.id }
-    return EnigmaRow(model.displayName, badge: badge, subtitle: model.summary) {
-      VStack(alignment: .leading, spacing: 2) {
-        line(LocalModelSettingsLogic.facts(assessment)).enigmaTestMarker("Facts \(model.displayName)")
-        if !assessment.fit.canRun {
-          EnigmaStatusLine(.attention, "\(assessment.fit.rawValue). \(assessment.reason)")
-          if assessment.permitsMemoryOverride { line(LocalModelSettingsLogic.memoryWarning) }
-        }
-        if model.allowsSensitiveTools != true { line(LocalModelSettingsLogic.noSensitiveToolsLine) }
-        EnigmaDisclosure("Model details") {
-          VStack(alignment: .leading, spacing: 2) {
-            if assessment.fit.canRun { line(assessment.performanceDescription) }
-            line(LocalModelSettingsLogic.contextDetail(for: model, installed: chat.installedModels) { descriptor in
-              advisor.hardware.map { LocalContextWindowChoice.runtimeSize(for: descriptor, preference: contextPreference,
-                                                                                     accepted: contextAccepted, hardware: $0) }
-            })
-            line("Estimated memory \(model.estimatedRuntimeMemory.formatted(.byteCount(style: .memory))) · Minimum Mac memory \(model.minimumMemory.formatted(.byteCount(style: .memory)))")
-            if model.modelSupportsAudio == true { line("Vision + Audio model · Audio is not yet available in Enigma.") }
-            line("\(model.maker) · \(model.license)")
-            Link("Model card and license", destination: model.downloadURL
-              .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
-              .enigmaButtonStyle(.text)
-              .padding(.leading, -8)
-            if let installed, installed.id == chat.installedModel?.id { performance(of: installed) }
-          }
-        }
+  // MARK: A model
+
+  private func row(_ model: LocalModelSettingsLogic.ListedModel) -> some View {
+    let isInUse = model.installed != nil && chat.installedModel?.id == model.id
+    let inCatalogue = advisor.manifest.models.contains { $0.id == model.id }
+    let subtitle = model.assessment?.model.summary
+      ?? model.installed.map { LocalModelSettingsLogic.installedSubtitle(for: $0, inCatalogue: inCatalogue) }
+    return SettingsOpenRow(model.name, id: .model(model.id), tag: model.tag, subtitle: subtitle, problem: Self.problem(model, isInUse: isInUse)) {
+      HStack(spacing: 10) {
+        if isInUse { SettingsInUse() }
+        if let installed = model.installed, !isInUse { useButton(installed) }
+        if let assessment = model.assessment ?? model.update { installButton(assessment) }
       }
-      .padding(.top, 1)
-    } trailing: {
-      HStack(spacing: 6) {
-        actionButton(for: assessment)
-        if let installed { deleteButton(installed) }
+    } content: {
+      if let assessment = model.assessment { details(assessment, installed: model.installed) }
+      else if let installed = model.installed { SettingsNote(LocalModelSettingsLogic.abilities(of: installed)) }
+      if let update = model.update { SettingsNote("Its update: \(LocalModelSettingsLogic.facts(update))") }
+      if isInUse, let installed = model.installed {
+        LocalContextSizeRow(advisor: advisor, chat: chat)
+        speed(of: installed)
       }
+      footer(model)
     }
   }
 
-  /// The selected model's last performance check, and the button that runs it.
-  @ViewBuilder private func performance(of model: LocalModel) -> some View {
-    if let benchmark = advisor.latestBenchmark(for: model) { LocalModelMetricsView(metrics: benchmark.metrics) }
-    Button("Check performance") { chat.runModelBenchmark() }
+  /// What the line says is wrong, whether it's open or closed.
+  static func problem(_ model: LocalModelSettingsLogic.ListedModel, isInUse: Bool) -> (status: EnigmaStatusLine.Status, text: String)? {
+    if let assessment = model.assessment, !assessment.fit.canRun { return (.attention, "\(assessment.fit.rawValue). \(assessment.reason)") }
+    if isInUse, model.installed?.supportsVision == false {
+      return (.attention, "Reads only the text in pictures. Choose another model for questions about them.")
+    }
+    return model.update.flatMap(LocalModelSettingsLogic.updateNote).map { (.attention, $0) }
+  }
+
+  private func useButton(_ model: LocalModel) -> some View {
+    Button("Use") { chat.selectModel(id: model.id) }
       .enigmaButtonStyle(.secondary)
-      .disabled(!chat.canChangeModels || advisor.isDetecting)
-      .enigmaTestMarker("Check performance")
-      .padding(.top, 4)
+      .disabled(!chat.canChangeModels)
+      .accessibilityLabel("Use \(model.displayName)")
+      .enigmaTestMarker("Use \(model.displayName)")
   }
 
-  @ViewBuilder private func actionButton(for assessment: LocalModelAssessment) -> some View {
+  /// Install with its size, or Update for a copy that's out of date. Nothing for one that's here and current.
+  @ViewBuilder private func installButton(_ assessment: LocalModelAssessment) -> some View {
     let state = LocalModelSettingsLogic.managerAction(for: assessment, installed: chat.installedModels,
                                                       activeID: chat.installedModel?.id, isBusy: !chat.canChangeModels)
-    let title = switch state.action {
-    case .use(let isSelected): isSelected ? "Selected" : "Use"
-    case .update: assessment.permitsMemoryOverride ? "Update anyway" : "Update"
+    let name = assessment.model.displayName
+    let verb: String? = switch state.action {
+    case .use: nil
+    case .update: "Update"
     case .install: "Install"
     }
-    Button(title) {
-      switch state.action {
-      case .use: chat.selectModel(id: assessment.id)
-      case .update, .install: chat.downloadModel(assessment.model)
+    if let verb {
+      let bytes = assessment.downloadByteCount > 0 ? assessment.downloadByteCount : assessment.model.downloadByteCount
+      Button("\(verb)\(assessment.permitsMemoryOverride ? " anyway" : ""), \(bytes.formatted(.byteCount(style: .file)))") {
+        chat.downloadModel(assessment.model)
       }
+      .enigmaButtonStyle(.secondary)
+      .disabled(!state.isEnabled)
+      .accessibilityHint(name)
+      .enigmaTestMarker("\(verb) \(name)")
     }
-    .enigmaButtonStyle(.secondary)
-    .disabled(!state.isEnabled)
-    .accessibilityHint(assessment.model.displayName)
-    .enigmaTestMarker("\(title) \(assessment.model.displayName)")
   }
 
-  /// An installed model. One the catalogue still offers as it is gets the full row; an imported,
-  /// retired or outdated one stays usable, while For this Mac or All models offers an update.
-  @ViewBuilder private func installedRow(_ model: LocalModel, in recommendations: LocalModelRecommendations) -> some View {
-    if let assessment = recommendations.assessments.first(where: { $0.id == model.id && !$0.model.requiresUpdate(model) }) {
-      modelRow(assessment, badge: recommendations.roles.first { $0.id == model.id }?.tag)
-    } else {
-      let selected = chat.installedModel?.id == model.id
-      let inCatalogue = advisor.manifest.models.contains { $0.id == model.id }
-      EnigmaRow(model.displayName,
-                subtitle: LocalModelSettingsLogic.installedSubtitle(for: model, inCatalogue: inCatalogue)) {
-        VStack(alignment: .leading, spacing: 2) {
-          if !model.allowsSensitiveTools { line(LocalModelSettingsLogic.noSensitiveToolsLine) }
-          if selected {
-            if !model.supportsVision {
-              EnigmaStatusLine(.attention, "Reads only the text in pictures. Choose another model for questions about them.")
-            }
-            EnigmaDisclosure("Model details") { VStack(alignment: .leading, spacing: 2) { performance(of: model) } }
+  @ViewBuilder private func details(_ assessment: LocalModelAssessment, installed: LocalModel?) -> some View {
+    let model = assessment.model
+    SettingsNote(LocalModelSettingsLogic.facts(assessment)).enigmaTestMarker("Facts \(model.displayName)")
+    if assessment.permitsMemoryOverride { SettingsNote(LocalModelSettingsLogic.memoryWarning) }
+    let context = LocalModelSettingsLogic.contextDetail(for: model, installed: chat.installedModels) { descriptor in
+      advisor.hardware.map { LocalContextWindowChoice.runtimeSize(for: descriptor, preference: contextPreference,
+                                                                  accepted: contextAccepted, hardware: $0) }
+    }
+    // The bundled models need no more than what they use.
+    let minimum = model.minimumMemory > model.estimatedRuntimeMemory
+      ? ", on a Mac with at least \(model.minimumMemory.formatted(.byteCount(style: .memory)))" : ""
+    SettingsNote([
+      "Uses about \(model.estimatedRuntimeMemory.formatted(.byteCount(style: .memory))) of memory\(minimum).",
+      context + ".",
+      model.modelSupportsAudio == true ? "It can also hear, which Enigma doesn’t use yet." : nil,
+    ].compactMap(\.self).joined(separator: " "))
+  }
+
+  /// The model in use's last performance check, and the button that runs it.
+  private func speed(of model: LocalModel) -> some View {
+    EnigmaRow("Speed on this Mac", subtitle: "Times a short reply from this model.") {
+      if let benchmark = advisor.latestBenchmark(for: model) { LocalModelMetricsView(metrics: benchmark.metrics).padding(.top, 4) }
+    } trailing: {
+      Button("Check") { chat.runModelBenchmark() }
+        .enigmaButtonStyle(.secondary)
+        .disabled(!chat.canChangeModels || advisor.isDetecting)
+        .accessibilityLabel("Check performance")
+        .enigmaTestMarker("Check performance")
+    }
+  }
+
+  @ViewBuilder private func footer(_ model: LocalModelSettingsLogic.ListedModel) -> some View {
+    if model.assessment != nil || model.installed != nil {
+      HStack(spacing: 4) {
+        if let descriptor = (model.assessment ?? model.update)?.model {
+          Link("Model card and license", destination: descriptor.downloadURL
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
+            .enigmaButtonStyle(.text)
+        }
+        if let installed = model.installed {
+          Button("Delete…") { pendingDeletion = installed }
+            .enigmaButtonStyle(.text)
+            .disabled(!chat.canChangeModels)
+            .accessibilityLabel("Delete \(installed.displayName)")
+            .enigmaTestMarker("Delete \(installed.displayName)")
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.leading, -8)
+      .padding(.vertical, 8)
+      .settingsCardLine()
+    }
+  }
+
+  // MARK: Your own model, and this Mac
+
+  private var ownModel: some View {
+    SettingsOpenRow("Use your own model file", id: .ownModel, subtitle: "A text GGUF you already have.") {
+      LocalFileToolsRow(model: chat.installedModel)
+      Button("Choose a file…") { isImporterPresented = true }
+        .enigmaButtonStyle(.secondary)
+        .disabled(!chat.canChangeModels)
+        .enigmaTestMarker("Import a model file")
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsCardLine()
+        .alert("Install the engine for imported models?", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }),
+               presenting: pendingImport) { url in
+          Button("Install and Import") { chat.installModel(from: url, installsEngine: true) }
+          Button("Cancel", role: .cancel) { }
+        } message: { url in
+          Text("“\(url.deletingPathExtension().lastPathComponent)” needs it to run. It is a 13 MB download, once, and sends nothing from this Mac.")
+        }
+    }
+  }
+
+  private func thisMac(_ hardware: LocalHardwareProfile) -> some View {
+    SettingsOpenRow("This Mac", id: .thisMac, subtitle: LocalModelSettingsLogic.hardwareSummary(hardware) + ".") {
+      SettingsNote("\(LocalModelSettingsLogic.hardwareDetails(hardware)). This decides which model is recommended.")
+        .enigmaTestMarker("Hardware details")
+      EnigmaRow("Look at this Mac again", subtitle: "And for new models. The list here is version \(advisor.manifest.version).") {
+        Button("Check again") {
+          Task {
+            await advisor.detectHardware(remeasureBandwidth: true)
           }
         }
-        .padding(.top, 1)
-      } trailing: {
-        HStack(spacing: 6) {
-          Button(selected ? "Selected" : "Use") { chat.selectModel(id: model.id) }
-            .enigmaButtonStyle(.secondary)
-            .disabled(!chat.canChangeModels || selected)
-            .enigmaTestMarker("\(selected ? "Selected" : "Use") \(model.displayName)")
-          deleteButton(model)
-        }
+        .enigmaButtonStyle(.secondary)
+        .disabled(!chat.canChangeModels || advisor.isDetecting)
+        .accessibilityLabel("Check this Mac again")
+        .enigmaTestMarker("Check this Mac")
       }
     }
-  }
-
-  private func deleteButton(_ model: LocalModel) -> some View {
-    Button("Delete") { pendingDeletion = model }
-      .enigmaButtonStyle(.text)
-      .disabled(!chat.canChangeModels)
-      .accessibilityLabel("Delete \(model.displayName)")
-      .enigmaTestMarker("Delete \(model.displayName)")
-  }
-
-  private func line(_ text: String) -> some View {
-    Text(text)
-      .font(EnigmaTypography.ui(12))
-      .foregroundStyle(palette.textSecondary.color)
-      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
-/// Settings → On this Mac → › Advanced: the window local models run at (F35). A size over the
-/// comfortable memory line asks first; one the model or memory rules out is disabled.
+/// How much of a chat the model in use remembers: the window local models run at (F35). A size over
+/// the comfortable memory line asks first; one the model or memory rules out is disabled.
 struct LocalContextSizeRow: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
@@ -251,8 +235,8 @@ struct LocalContextSizeRow: View {
   @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var accepted = ""
   @State private var pending: LocalContextWindowPreference?
 
-  static let title = "Context size"
-  static let detail = "Larger sizes remember more of a long chat but use more memory and answer a little slower."
+  static let title = "Chat memory"
+  static let detail = "Larger remembers more of a long chat, uses more memory and answers a little slower."
   static let warning = "This size may not fit in this Mac's memory alongside other apps. Use it anyway?"
   static let waitingNote = "Until you choose Use It, this model runs at Automatic."
 
@@ -264,9 +248,8 @@ struct LocalContextSizeRow: View {
     let asking = pending ?? unanswered
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow(Self.title, subtitle: Self.detail) {
-        EnigmaSegmentedControl(Self.title, selection: Binding(get: { pending ?? preference }, set: { choose($0) }),
-                               options: Self.options(model: chat.installedModel, hardware: advisor.hardware))
-          .fixedSize()
+        EnigmaMenu("Chat memory size", selection: Binding(get: { pending ?? preference }, set: { choose($0) }),
+                   options: Self.options(model: chat.installedModel, hardware: advisor.hardware))
       }
       if let asking {
         VStack(alignment: .leading, spacing: 8) {
@@ -283,9 +266,8 @@ struct LocalContextSizeRow: View {
         .padding(.bottom, 10)
       } else if let model = chat.installedModel, let hardware = advisor.hardware,
                 LocalContextWindowChoice.size(for: preference, model: model, hardware: hardware) == nil {
-        EnigmaNote(Self.ruledOutNote(preference)).padding(.bottom, 10).enigmaTestMarker("Context size ruled out")
+        EnigmaNote(Self.ruledOutNote(preference)).padding(.bottom, 10).enigmaTestMarker("Chat memory ruled out")
       }
-      EnigmaHairline()
     }
     // Until this Mac's memory is known nothing can be ruled out or warned about.
     .disabled(!chat.canChangeModels || advisor.hardware == nil)

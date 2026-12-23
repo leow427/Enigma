@@ -136,7 +136,7 @@ Typed commands still work, and turn a choice into a request:
 | `/search` | `web_search` is offered even with automatic search off, and the model must call it first |
 | `/maps` | `find_places` is offered even with automatic search off, and the model must call it first |
 | `/messages` | The model is told you asked to use Messages. In Auto it still goes to the local model |
-| `/edit` | The model must call `propose_edit`. Only a typed `/edit` replaces the selection automatically when **Automatically replace selected text** is on |
+| `/edit` | The model must call `propose_edit`. Only a typed `/edit` replaces the selection automatically when **Put edits straight back** is on |
 | `/translate` | The model must call `propose_translation`; the translation appears in the reply |
 | `/think` | Unchanged |
 | `/screen`, `/snapshot` | Unchanged: the capture is sent with no tools, as on other models |
@@ -220,8 +220,8 @@ The conflicts between typed commands still show the errors described in
 
 ### Automatic search
 
-`search` is recognized only while **Search automatically** is on in
-**Settings → Search and maps**. The other recognized commands don't depend on it.
+`search` is recognized only while **Search without being asked** is on in
+**Settings → Abilities**, under **Search the web and find places**. The other recognized commands don't depend on it.
 
 ## Screen captures
 

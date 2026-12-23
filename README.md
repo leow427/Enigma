@@ -62,7 +62,7 @@ scripts/install-app.sh
 
 Some features need macOS permissions: Accessibility for the shortcuts and
 selected text, Screen Recording for `/screen`, and Full Disk Access for
-`/messages`. Setup and **Settings → General** show their status. See
+`/messages`. The tour and **Settings → Privacy** show their status. See
 [docs/Distribution.md](docs/Distribution.md) for signing and installing, and
 [docs/Welcome-and-Settings.md](docs/Welcome-and-Settings.md) for first-run
 setup.
