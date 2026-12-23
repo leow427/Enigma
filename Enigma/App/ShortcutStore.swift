@@ -156,8 +156,8 @@ enum ShortcutAction: Hashable, Identifiable {
   /// The double tap the old Settings chose, or none when it was turned off.
   private static var legacySelectionBinding: KeyBinding? {
     let defaults = EnigmaStorage.defaults
-    guard defaults.object(forKey: SelectionShortcutMonitor.enabledKey) as? Bool ?? true else { return nil }
-    let modifier = SelectionModifier(rawValue: defaults.string(forKey: SelectionShortcutMonitor.modifierKey) ?? "") ?? .option
+    guard defaults.object(forKey: ModifierShortcutMonitor.enabledKey) as? Bool ?? true else { return nil }
+    let modifier = SelectionModifier(rawValue: defaults.string(forKey: ModifierShortcutMonitor.modifierKey) ?? "") ?? .option
     return KeyBinding(kind: .doubleTap, modifiers: modifier.flags.rawValue)
   }
 }

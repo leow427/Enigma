@@ -5,11 +5,7 @@ import SwiftUI
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   private var menuBarController: MenuBarController?
   private var panelController: SpotlightPanelController?
-  private var panelShortcut: PanelShortcutMonitor?
-  private var selectionShortcut: SelectionShortcutMonitor?
-  /// The other kinds each action can be set to in Settings → Shortcuts.
-  private var selectionChord: PanelShortcutMonitor?
-  private var summonDoubleTap: SelectionShortcutMonitor?
+  private var modifierShortcuts: ModifierShortcutMonitor?
   private var shortcutHotKeys: ShortcutHotKeys?
   private var settingsWindowController: SettingsWindowController?
   private(set) var bugReportWindowController: SettingsWindowController?
@@ -129,23 +125,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     // Settings → Shortcuts gave it. With "Same as summon", the summon
     // shortcut asks about a fresh selection and otherwise opens Enigma.
     let summon: @MainActor () -> Void = { [weak self] in
-      self?.selectionShortcut?.reset()
+      self?.modifierShortcuts?.reset()
       if ShortcutStore.shared.selectionSameAsSummon { panelController.summonOrSelect() } else { panelController.summon() }
     }
     let select: @MainActor () -> Void = { panelController.summonSelectionContext() }
-    let panelShortcut = PanelShortcutMonitor(action: .summon, handler: summon)
-    panelShortcut.start()
-    self.panelShortcut = panelShortcut
-
-    let selectionShortcut = SelectionShortcutMonitor(action: .selection, handler: select)
-    selectionShortcut.start()
-    self.selectionShortcut = selectionShortcut
-    let selectionChord = PanelShortcutMonitor(action: .selection, handler: select)
-    selectionChord.start()
-    let summonDoubleTap = SelectionShortcutMonitor(action: .summon, handler: summon)
-    summonDoubleTap.start()
-    self.selectionChord = selectionChord
-    self.summonDoubleTap = summonDoubleTap
+    let modifierShortcuts = ModifierShortcutMonitor(summon: summon, selection: select)
+    modifierShortcuts.start()
+    self.modifierShortcuts = modifierShortcuts
     let shortcutHotKeys = ShortcutHotKeys(handlers: [.summon: summon, .selection: select])
     shortcutHotKeys.start()
     self.shortcutHotKeys = shortcutHotKeys
@@ -172,10 +158,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     if !TestHost.isActive { ClaudeCodeRuntime.live.removePromptFiles() }
     NotificationCenter.default.removeObserver(self)
     subscriptionRefreshTask?.cancel()
-    panelShortcut?.stop()
-    selectionShortcut?.stop()
-    selectionChord?.stop()
-    summonDoubleTap?.stop()
+    modifierShortcuts?.stop()
     shortcutHotKeys?.stop()
     // Without this line, the last launch in the log ended some other way.
     EnigmaLog.event("Enigma quit")
