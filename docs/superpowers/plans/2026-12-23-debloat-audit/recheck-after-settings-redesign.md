@@ -135,6 +135,9 @@ Counts (52 findings): 44 still apply, 7 apply with changes (B-7, C-1, D-4, E-8, 
 - B-1 still applies. GlobalHotKeyMonitor.swift:185-259; SelectionShortcut.swift:85-157; ApplicationDelegate.swift:7-11,
   135-147. Renaming must also update ShortcutEditor.swift:109, ShortcutStore.swift:162-165 and EnigmaSettingsTests:510.
   The finding's doc line numbers are stale (the redesign rewrote those pages).
+- B-1 is wrong that two actions can't share a shortcut: Reset, or switching off "Use one shortcut for both", can leave
+  both on the same one, and then the order the monitors run in matters. So step 17 uses one monitor for both actions,
+  which checks them in the order macOS called the old four.
 
 ## Code the redesign left unused
 

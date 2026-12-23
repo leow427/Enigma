@@ -356,7 +356,7 @@ command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 | Settings pages, links and Advanced | `Enigma/App/SettingsPages.swift` |
 | Settings cards | `Enigma/App/SettingsCards.swift` |
 | Shortcuts you choose | `Enigma/App/ShortcutStore.swift` (`KeyBinding`, `ShortcutAction`, `ShortcutStore`), `Enigma/App/ShortcutEditor.swift` |
-| Global shortcuts | `Enigma/App/GlobalHotKeyMonitor.swift` (`PanelShortcutMonitor`, `ShortcutHotKeys`), `Enigma/App/SelectionShortcut.swift`, registered in `Enigma/App/ApplicationDelegate.swift` |
+| Global shortcuts | `Enigma/App/ModifierShortcutMonitor.swift`, `Enigma/App/GlobalHotKeyMonitor.swift` (`PanelShortcutChord`, `ShortcutHotKeys`), `Enigma/App/SelectionShortcut.swift`, started in `Enigma/App/ApplicationDelegate.swift` |
 | Help sheet | `Enigma/App/KeyboardShortcutsHelpView.swift`, `KeyboardShortcutsHelp` in `Enigma/App/EnigmaMainWindowLogic.swift` |
 | Appearance, start mode and sidebar | `Enigma/App/EnigmaAppearancePreference.swift`, `Enigma/App/StartPreferences.swift` |
 | Mac permission rows | `Enigma/Screen/MacPermissionRows.swift` |
@@ -403,6 +403,8 @@ to open the page's Advanced too.
   the tour from every stop, resuming after a restart, saved key names, default
   and changed shortcuts, refused and warned clashes, Help listing a changed
   shortcut, and a shortcut that fails to register.
+- `EnigmaTests/ModifierShortcutMonitorTests.swift`: which modifier presses set off
+  the two global shortcuts and which don't, with a pretend keyboard.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
   Light and Dark, with Advanced open on Cloud and Search; old destination
   names; Manage models… opening Cloud with Advanced open; search; cards;

@@ -498,7 +498,7 @@ final class EnigmaSettingsTests: XCTestCase {
   func testMenuKeysPickAndCloseAndFocusReturnsToTheTrigger() async throws {
     let fixture = try await Fixture(test: self)
     let defaults = try emptyAppDefaults()
-    var speed: Double { defaults.object(forKey: SelectionShortcutMonitor.intervalKey) as? Double ?? 0.35 }
+    var speed: Double { defaults.object(forKey: ModifierShortcutMonitor.intervalKey) as? Double ?? 0.35 }
     let host = Host(fixture.settings(.shortcuts).enigmaTheme(.paper), test: self)
     let trigger = "Tap speed"
     try await host.open("More for selected text", showing: trigger)
