@@ -1,7 +1,7 @@
 # F32 stream fixtures
 
-Streams for the F32 tool-loop parsers (CP2, CP3), from the CP0 probes in
-`NativeToolsProbeTests`. Every file is scrubbed: IDs are replaced with
+Streams for the F32 tool-loop parsers (CP2, CP3), from the CP0 probes, which
+were deleted once F32 was done. Every file is scrubbed: IDs are replaced with
 placeholders (`msg-0`, `toolu-0`, `response-0`, `fc-0`, `call-0`,
 `chatcmpl-0`), times with `0`, and local paths with `/tmp/probe/…`.
 
@@ -22,8 +22,7 @@ arguments). Anthropic and `llama` add `thinking-call`.
 Streams from docs haven't been checked against a live recording: CP5 switched
 the feature on without API keys, so the OpenAI, Anthropic and Gemini API tool
 streams are known only from these fixtures (the same model families were
-evaluated through Codex and Claude Code). `NativeToolsProbeTests` records them
-when a key is available.
+evaluated through Codex and Claude Code).
 
 `eval.jsonl` is CP5's tool-use eval: 60 invented prompts, each with the tool a
 capable model should call first (or `none`), read by `NativeToolsEvalTests`.

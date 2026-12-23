@@ -164,7 +164,7 @@ final class SearchEngineTests: XCTestCase {
   }
 
   func testDuckDuckGoChangedLayoutIsUnrecognized() {
-    XCTAssertEqual(DuckDuckGoEngine.parse(page("duckduckgo-changed.html")), .unrecognized)
+    XCTAssertEqual(DuckDuckGoEngine.parse(page(html: SearchFixture.changedDuckDuckGoPage)), .unrecognized)
     XCTAssertEqual(DuckDuckGoEngine.parse(page(html: "")), .unrecognized)
     // Items whose links moved are a layout change too, not an empty search.
     let linkless = SearchFixture.string("duckduckgo-results.html").replacingOccurrences(of: "result__snippet", with: "x")

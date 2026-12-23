@@ -284,7 +284,7 @@ final class SearchSiteRunnerTests: XCTestCase {
 
   func testUnrecognizedPageIsLoggedWithoutQuery() async {
     let client = FakeSearchHTTPClient()
-    let body = SearchFixture.data("duckduckgo-changed.html")
+    let body = Data(SearchFixture.changedDuckDuckGoPage.utf8)
     client.stub(DuckDuckGoEngine.request(for: query).url!, .response(status: 200, body: body))
     let log = RecordingSearchLog()
     let result = await runner(engine: DuckDuckGoEngine(), client: client, health: EngineHealth(), log: log,
