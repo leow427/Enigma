@@ -1,225 +1,6 @@
 import AppKit
 import Combine
 
-/// A choice moved to a newer version of its model: what it was, for the line that says so and in case the
-/// provider refuses the newer one.
-struct CloudModelMove: Codable, Equatable {
-  let from: String
-  let fromName: String
-  let to: String
-  let toName: String
-  var isAnnounced = false
-  var isConfirmed = false
-}
-
-struct CloudPreferencesStore: @unchecked Sendable {
-  private enum Key {
-    static let preferredProvider = "aiSpotlight.cloud.preferredProvider"
-    static let didAdoptLunaDefault = "aiSpotlight.cloud.didAdoptLunaDefault"
-    static let didAdoptCodexDefault = "aiSpotlight.cloud.didAdoptCodexDefault"
-    static let preferredCodexThinkingCapacity = "aiSpotlight.cloud.preferredCodexThinkingCapacity"
-    static let preferredClaudeCodeEffort = "aiSpotlight.cloud.preferredClaudeCodeEffort"
-    static func signedIn(_ provider: CloudProviderID) -> String { "aiSpotlight.cloud.signedIn.\(provider.rawValue)" }
-    static let autoMayUseFreeGemini = "aiSpotlight.cloud.autoMayUseFreeGemini"
-    static func preferredModel(_ provider: CloudProviderID) -> String {
-      "aiSpotlight.cloud.preferredModel.\(provider.rawValue)"
-    }
-    static func typedModel(_ provider: CloudProviderID) -> String { "aiSpotlight.cloud.typedModel.\(provider.rawValue)" }
-    static func modelMove(_ provider: CloudProviderID) -> String { "aiSpotlight.cloud.modelMove.\(provider.rawValue)" }
-    static func refusedMoves(_ provider: CloudProviderID) -> String { "aiSpotlight.cloud.refusedMoves.\(provider.rawValue)" }
-    static let refusedMovesForgotten = "aiSpotlight.cloud.refusedMovesForgotten"
-    static let freeModelsBefore = "aiSpotlight.cloud.freeModelsBefore"
-    static let freeModelsChecked = "aiSpotlight.cloud.freeModelsChecked"
-  }
-
-  private let defaults: UserDefaults
-
-  init(defaults: UserDefaults = EnigmaStorage.defaults) {
-    self.defaults = defaults
-    if !defaults.bool(forKey: Key.didAdoptCodexDefault) {
-      let previousModel = defaults.string(forKey: Key.preferredModel(.chatGPT))?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      // A saved ChatGPT model is the person's choice; none means Codex's default. Older
-      // versions saved models nobody chose: the first discovered model (usually Sol) before
-      // the Luna migration, then the built-in Luna default whenever no choice was made.
-      // Clear those once, so a later explicit choice of either is still respected.
-      let lunaMigrationRan = defaults.bool(forKey: Key.didAdoptLunaDefault)
-      if previousModel == CodexSubscriptionClient.defaultModelID || (!lunaMigrationRan && previousModel == "gpt-5.6-sol") {
-        defaults.removeObject(forKey: Key.preferredModel(.chatGPT))
-      }
-      defaults.set(true, forKey: Key.didAdoptLunaDefault)
-      defaults.set(true, forKey: Key.didAdoptCodexDefault)
-    }
-  }
-
-  func preferredProvider() -> CloudProviderID {
-    storedPreferredProvider() ?? .chatGPT
-  }
-
-  /// The provider saved by choosing one, or nil while the built-in default applies.
-  func storedPreferredProvider() -> CloudProviderID? {
-    defaults.string(forKey: Key.preferredProvider).flatMap(CloudProviderID.init(rawValue:))
-  }
-
-  func setPreferredProvider(_ provider: CloudProviderID) {
-    defaults.set(provider.rawValue, forKey: Key.preferredProvider)
-  }
-
-  /// The saved model, or the built-in default when none is saved. For ChatGPT, prefer
-  /// `chosenModel(for:)` with Codex's own default (`CodexSubscriptionClient.automaticModelID`).
-  func preferredModel(for provider: CloudProviderID) -> String {
-    if let model = chosenModel(for: provider) { return model }
-    switch provider {
-    case .chatGPT: return CodexSubscriptionClient.defaultModelID
-    case .claudeCode: return ClaudeCodeSubscriptionClient.defaultModelID
-    case .openAI, .anthropic, .gemini, .free: return ""
-    }
-  }
-
-  /// The model the person chose for `provider`, or nil when none is saved.
-  func chosenModel(for provider: CloudProviderID) -> String? {
-    let model = defaults.string(forKey: Key.preferredModel(provider)) ?? ""
-    return model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : model
-  }
-
-  /// A different model ends what was known about the last one, and choosing a refused one tries it again.
-  func setPreferredModel(_ modelID: String, for provider: CloudProviderID) {
-    if modelID != defaults.string(forKey: Key.preferredModel(provider)) {
-      defaults.removeObject(forKey: Key.typedModel(provider))
-      defaults.removeObject(forKey: Key.modelMove(provider))
-      save(refused: refusedMoves(for: provider).filter { $0.to != modelID }, for: provider)
-    }
-    defaults.set(modelID, forKey: Key.preferredModel(provider))
-  }
-
-  // MARK: Following the newest version
-
-  /// A model ID typed by hand stays exactly as typed; one picked from the list follows its line.
-  func setIsTyped(_ isTyped: Bool, for provider: CloudProviderID) {
-    if isTyped { defaults.set(chosenModel(for: provider), forKey: Key.typedModel(provider)) }
-    else { defaults.removeObject(forKey: Key.typedModel(provider)) }
-  }
-
-  /// Moves the chosen model to the newest version of its line in `models`. Requests already running keep
-  /// their own model. True when it moved.
-  @discardableResult
-  func followNewest(for provider: CloudProviderID, in models: [CloudModel], isAnnounced: Bool = false) -> Bool {
-    guard let chosen = chosenModel(for: provider), chosen != defaults.string(forKey: Key.typedModel(provider)) else { return false }
-    let refused = refusedMoves(for: provider).map(\.to)
-    let ids = models.map(\.id).filter { !refused.contains($0) }
-    guard let newest = CloudModelLine.newest(of: chosen, provider: provider, in: ids) else { return false }
-    func name(_ id: String) -> String {
-      provider == .free ? FreeModelCatalog.displayName(id) : models.first { $0.id == id }?.displayName ?? id
-    }
-    // Until the newer model has answered, the one before it is the one known to work.
-    let earlier = modelMove(for: provider).flatMap { $0.to == chosen && !$0.isConfirmed ? $0 : nil }
-    setPreferredModel(newest, for: provider)
-    save(CloudModelMove(from: earlier?.from ?? chosen, fromName: earlier?.fromName ?? name(chosen),
-                        to: newest, toName: name(newest), isAnnounced: isAnnounced), for: provider)
-    return true
-  }
-
-  func modelMove(for provider: CloudProviderID) -> CloudModelMove? {
-    defaults.data(forKey: Key.modelMove(provider)).flatMap { try? JSONDecoder().decode(CloudModelMove.self, from: $0) }
-  }
-
-  private func save(_ move: CloudModelMove, for provider: CloudProviderID) {
-    // Once said and answered, there is nothing left to remember.
-    let data = move.isAnnounced && move.isConfirmed ? nil : try? JSONEncoder().encode(move)
-    defaults.set(data, forKey: Key.modelMove(provider))
-  }
-
-  /// The one line about a move, for the first reply on the newer model; nil after that.
-  func takeMoveNotice(for route: Route) -> String? {
-    guard route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID),
-          var move = modelMove(for: provider), move.to == route.modelID, !move.isAnnounced else { return nil }
-    move.isAnnounced = true
-    save(move, for: provider)
-    return "Now using \(move.toName), the newest version of \(move.fromName)."
-  }
-
-  func confirmMove(for provider: CloudProviderID, to modelID: String) {
-    guard var move = modelMove(for: provider), move.to == modelID, !move.isConfirmed else { return }
-    move.isConfirmed = true
-    save(move, for: provider)
-  }
-
-  /// Goes back to the version before `modelID`, which isn't tried again until the next daily refresh.
-  func undoMove(for provider: CloudProviderID, to modelID: String) {
-    guard let move = modelMove(for: provider), move.to == modelID else { return }
-    save(refused: refusedMoves(for: provider) + [move], for: provider)
-    if chosenModel(for: provider) == modelID { setPreferredModel(move.from, for: provider) }
-  }
-
-  /// The moves undone since the last daily refresh.
-  func refusedMoves(for provider: CloudProviderID) -> [CloudModelMove] {
-    defaults.data(forKey: Key.refusedMoves(provider)).flatMap { try? JSONDecoder().decode([CloudModelMove].self, from: $0) } ?? []
-  }
-
-  private func save(refused moves: [CloudModelMove], for provider: CloudProviderID) {
-    defaults.set(moves.isEmpty ? nil : try? JSONEncoder().encode(moves), forKey: Key.refusedMoves(provider))
-  }
-
-  /// The daily refresh tries refused models again. One that failed runs again within the hour, which doesn't.
-  func forgetRefusedMoves(now: Date = Date()) {
-    guard startsNewDay(Key.refusedMovesForgotten, now: now) else { return }
-    CloudProviderID.allCases.forEach { save(refused: [], for: $0) }
-  }
-
-  /// True once a day for `key`. Just under a day, so a refresh a little early still counts.
-  private func startsNewDay(_ key: String, now: Date) -> Bool {
-    if let last = defaults.object(forKey: key) as? Date, now >= last, now < last.addingTimeInterval(23 * 60 * 60) { return false }
-    defaults.set(now, forKey: key)
-    return true
-  }
-
-  /// The free models chosen because a newer one was quick, by the newer one's ID, to go back to.
-  var freeModelsBefore: [String: String] {
-    get { defaults.dictionary(forKey: Key.freeModelsBefore) as? [String: String] ?? [:] }
-    nonmutating set { defaults.set(newValue, forKey: Key.freeModelsBefore) }
-  }
-
-  /// A check costs one of a new model's few free requests, so a failed refresh's retry doesn't repeat it.
-  func startFreeModelCheck(now: Date = Date()) -> Bool { startsNewDay(Key.freeModelsChecked, now: now) }
-
-  /// Whether a plan's last definite answer was "signed in". A check that fails, as offline, says neither.
-  func isSignedIn(to provider: CloudProviderID) -> Bool { defaults.bool(forKey: Key.signedIn(provider)) }
-
-  func setIsSignedIn(_ isSignedIn: Bool, to provider: CloudProviderID) { defaults.set(isSignedIn, forKey: Key.signedIn(provider)) }
-
-  /// Nil uses each model's own default.
-  func preferredCodexThinkingCapacity() -> CodexThinkingCapacity? {
-    defaults.string(forKey: Key.preferredCodexThinkingCapacity).map(CodexThinkingCapacity.init(rawValue:))
-  }
-
-  func setPreferredCodexThinkingCapacity(_ capacity: CodexThinkingCapacity?) {
-    defaults.set(capacity?.rawValue, forKey: Key.preferredCodexThinkingCapacity)
-  }
-
-  func preferredClaudeCodeEffort() -> ClaudeCodeEffort {
-    defaults.string(forKey: Key.preferredClaudeCodeEffort)
-      .flatMap(ClaudeCodeEffort.init(rawValue:)) ?? .automatic
-  }
-
-  func setPreferredClaudeCodeEffort(_ effort: ClaudeCodeEffort) {
-    defaults.set(effort.rawValue, forKey: Key.preferredClaudeCodeEffort)
-  }
-
-  /// Off by default: on Google's free tier, prompts may be used to improve Google's products (F34).
-  func autoMayUseFreeGemini() -> Bool { defaults.bool(forKey: Key.autoMayUseFreeGemini) }
-
-  func setAutoMayUseFreeGemini(_ allowed: Bool) { defaults.set(allowed, forKey: Key.autoMayUseFreeGemini) }
-
-  /// A Claude Code the person chose with "Choose Claude Code…", the only path saved.
-  func chosenClaudeCodePath() -> String? {
-    defaults.string(forKey: ClaudeCodeRuntime.chosenPathKey)
-  }
-
-  func setChosenClaudeCodePath(_ path: String?) {
-    defaults.set(path, forKey: ClaudeCodeRuntime.chosenPathKey)
-  }
-}
-
 @MainActor
 final class CloudSettingsModel: ObservableObject {
   enum ConnectionState: Equatable {
@@ -311,7 +92,6 @@ final class CloudSettingsModel: ObservableObject {
   private var hasCheckedOtherAccounts = false
   @Published private(set) var discoveryError: String?
   @Published private(set) var isDiscovering = false
-  @Published private(set) var credentialRevision = 0
   @Published private(set) var connectionStates: [CloudProviderID: ConnectionState] = [:]
   private var connectionTests: [CloudProviderID: UUID] = [:]
   @Published private(set) var chatGPTAccount: CodexAccount?
@@ -702,14 +482,14 @@ final class CloudSettingsModel: ObservableObject {
   /// Claude Code owns its browser sign-in, so it runs in Terminal while Enigma
   /// checks the shared login status until it is complete.
   func signInToClaudeCode(openScript: @escaping @MainActor (URL) -> Bool) {
-    startClaudeCodeTerminal(script: { try $0.runtimeSignInScript() }, openScript: openScript,
+    startClaudeCodeTerminal(script: { try $0.runtime.signInScript() }, openScript: openScript,
                             attempts: Self.claudeCodeSignInAttempts, installs: false)
   }
 
   /// Runs Anthropic's official installer in Terminal, which then signs in, and
   /// waits as sign-in does: Enigma never downloads or bundles Claude Code.
   func installClaudeCode(openScript: @escaping @MainActor (URL) -> Bool) {
-    startClaudeCodeTerminal(script: { try $0.runtimeInstallScript() }, openScript: openScript,
+    startClaudeCodeTerminal(script: { try $0.runtime.installScript() }, openScript: openScript,
                             attempts: Self.claudeCodeInstallAttempts, installs: true)
   }
 
@@ -912,27 +692,21 @@ final class CloudSettingsModel: ObservableObject {
     guard !trimmedAPIKey.isEmpty else { return }
     knownKeys[provider] = nil
     try credentialStore.setAPIKey(trimmedAPIKey, for: provider)
-    credentialRevision += 1
-    forgetModelList(of: provider)
-    connectionStates[provider] = .idle
-    connectionTests[provider] = nil
-    if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
-    if provider == .gemini, preferredProvider == .free { showFreeModels() }
+    keyChanged(for: provider)
   }
 
   func removeAPIKey(for provider: CloudProviderID) throws {
     knownKeys[provider] = nil
     try credentialStore.removeAPIKey(for: provider)
-    credentialRevision += 1
-    forgetModelList(of: provider)
+    keyChanged(for: provider)
+  }
+
+  /// The model list and the last connection check came with the old key, and so may one being fetched.
+  private func keyChanged(for provider: CloudProviderID) {
     connectionStates[provider] = .idle
     connectionTests[provider] = nil
     if provider == .gemini { FreeModelUsage.shared.forgetGemini() }
     if provider == .gemini, preferredProvider == .free { showFreeModels() }
-  }
-
-  /// The list came with the old key, and so may one being fetched.
-  private func forgetModelList(of provider: CloudProviderID) {
     clearingLists = Task { [catalog, clearingLists] in
       await clearingLists?.value
       try? await catalog.clearCache(for: provider)
@@ -975,9 +749,7 @@ final class CloudSettingsModel: ObservableObject {
       )
       followNewest(for: provider, in: discovered)
       guard preferredProvider == provider, discoveryID == id else { return }
-      models = discovered
-      hasLoadedModelList = true
-      selectDefaultModelIfNeeded()
+      show(discovered)
     } catch {
       let known = Self.endsAccess(error) ? [] : await catalog.lastModels(for: provider)
       guard preferredProvider == provider, discoveryID == id else { return }
@@ -1001,9 +773,14 @@ final class CloudSettingsModel: ObservableObject {
 
   /// Free models are listed from what is set up on this Mac, without a network call.
   private func showFreeModels() {
-    models = FreeModelCatalog.available(hasGeminiKey: hasAPIKey(for: .gemini), appleAvailable: isApplePCCAvailable)
+    let models = FreeModelCatalog.available(hasGeminiKey: hasAPIKey(for: .gemini), appleAvailable: isApplePCCAvailable)
     // A free model dropped from the catalogue stops being the choice.
     if preferredProvider == .free, !models.isEmpty, !models.contains(where: { $0.id == preferredModelID }) { preferredModelID = "" }
+    show(models)
+  }
+
+  private func show(_ models: [CloudModel]) {
+    self.models = models
     hasLoadedModelList = true
     discoveryError = nil
     selectDefaultModelIfNeeded()
@@ -1038,26 +815,14 @@ final class CloudSettingsModel: ObservableObject {
     }
     followNewest(for: provider, in: discovered)
     guard provider == preferredProvider else { return true }
-    models = discovered
-    hasLoadedModelList = true
-    discoveryError = nil
-    selectDefaultModelIfNeeded()
+    show(discovered)
     return true
   }
 
-  /// A cheap, local sign that the person may use ChatGPT in Enigma, checked before the daily
-  /// refresh starts Codex: ChatGPT was chosen as the provider, a ChatGPT model was chosen,
-  /// or a ChatGPT list is cached (only a signed-in Codex lists models).
-  func mayUseChatGPT() async -> Bool {
-    await mayUse(.chatGPT)
-  }
-
-  /// The same sign for Claude Code, checked before the daily refresh runs its CLI.
-  func mayUseClaudeCode() async -> Bool {
-    await mayUse(.claudeCode)
-  }
-
-  private func mayUse(_ provider: CloudProviderID) async -> Bool {
+  /// A cheap, local sign that the person may use a plan in Enigma, checked before the daily refresh
+  /// starts its tool: it was chosen as the provider, one of its models was chosen, or its list is
+  /// cached (only a signed-in tool lists models).
+  func mayUse(_ provider: CloudProviderID) async -> Bool {
     if preferences.storedPreferredProvider() == provider || preferences.chosenModel(for: provider) != nil { return true }
     return await catalog.hasCachedModels(for: provider)
   }
@@ -1072,12 +837,7 @@ final class CloudSettingsModel: ObservableObject {
       // A newer check, or a changed or removed key, has the last word.
       guard connectionTests[provider] == id else { return }
       connectionStates[provider] = .connected(discovered.count)
-      if provider == preferredProvider {
-        models = discovered
-        hasLoadedModelList = true
-        discoveryError = nil
-        selectDefaultModelIfNeeded()
-      }
+      if provider == preferredProvider { show(discovered) }
     } catch {
       guard connectionTests[provider] == id else { return }
       connectionStates[provider] = .failed(error.localizedDescription)
@@ -1137,31 +897,5 @@ final class CloudSettingsModel: ObservableObject {
     } else {
       showWithoutSaving(modelID)
     }
-  }
-}
-
-/// Getting Codex failed; Sign in can try again.
-struct CodexInstallFailure: LocalizedError, Equatable {
-  enum Stage: Equatable { case download, install, start }
-
-  let stage: Stage
-  let message: String
-
-  init(_ error: Error) {
-    switch error as? CodexRuntimeError {
-    case .cannotStart?: stage = .start
-    case .some: stage = .install
-    case nil: stage = .download
-    }
-    message = error.localizedDescription
-  }
-
-  var errorDescription: String? {
-    let what = switch stage {
-    case .download: "Codex could not be downloaded from OpenAI."
-    case .install: "Codex was downloaded but could not be installed."
-    case .start: "Codex was downloaded but could not be started."
-    }
-    return "\(what) \(message) Choose Sign in to try again."
   }
 }

@@ -6,10 +6,15 @@ struct DownloadActivity: Sendable {
   /// Begins an activity and returns the call that ends it.
   var begin: @Sendable (_ reason: String) -> @Sendable () -> Void
 
-  static let system = DownloadActivity { reason in
-    let token = ProcessActivityToken(ProcessInfo.processInfo.beginActivity(
-      options: [.userInitiated, .idleSystemSleepDisabled], reason: reason))
-    return { token.end() }
+  static let system = processInfo([.userInitiated, .idleSystemSleepDisabled])
+  /// For work the person didn't start, such as a quiet upgrade: it lets the Mac sleep.
+  static let background = processInfo(.background)
+
+  private static func processInfo(_ options: ProcessInfo.ActivityOptions) -> DownloadActivity {
+    DownloadActivity { reason in
+      let token = ProcessActivityToken(ProcessInfo.processInfo.beginActivity(options: options, reason: reason))
+      return { token.end() }
+    }
   }
 }
 
