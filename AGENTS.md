@@ -32,6 +32,10 @@ Enigma is a native macOS app in Swift 6. `docs/README.md` lists a page for each 
   permission prompt and on-device fallback. People trust Enigma with their messages and files.
 - Use `LlamaServerVisionEngine` for local models. It runs llama.cpp as a separate program, so one
   engine serves every model; don't link llama.cpp or C++ into the app again.
+- Put a new feature in its own files, with only a small hook in `ChatViewModel`. It runs every chat
+  and is the biggest file in the app, so whatever lands there makes every later change harder.
+- If a task needs a big change to one part of `ChatViewModel`, such as local models or web search,
+  first move that part into its own type, in its own pull request that changes no behavior.
 - Ask before you add or upgrade a dependency, and give its license, upkeep, security record and
   size. It ships inside the app.
 - Update the feature's page in `docs/` when its behavior changes, and its screenshots when its
