@@ -1900,8 +1900,8 @@ final class LocalChatViewModel: ObservableObject {
     append(text, to: messageID, in: sessionID)
   }
 
-  /// The composer has already decided about automatic search from its resolved draft
-  /// (`ComposerIntent`): a dismissed search chip must stay off.
+  /// `ComposerSender` has already decided about automatic search, for a draft or an edited question,
+  /// with `ComposerIntent`: a dismissed search chip must stay off.
   func shouldSearch(_ prompt: String, explicitlyEnabled: Bool) -> Bool {
     // Source material may refine an authorized query, but cannot authorize network access.
     // A typed /maps searches like /search (spec §6.3).
@@ -2359,7 +2359,8 @@ final class LocalChatViewModel: ObservableObject {
 
   /// Sends the user message `id` again, as `text` or, when nil, as it was with its /think choice,
   /// on the route `send` picks; `send` gets the prompt and whether the replaced turn searched, which
-  /// only a regenerate repeats: an edit is new text, so it's always false and the route decides.
+  /// only a regenerate repeats. For an edit it's always false: the text is new, so the sender decides
+  /// (`ComposerSender.searches(edit:of:)`), or a model that chooses its own tools does.
   /// The message and everything after it are hidden, and left out of the request, but stay in the
   /// chat and on disk until the new reply's first token. A failure, or Stop, before that puts
   /// them back. `removed` gets the ids, and activity ids, of the messages dropped then.

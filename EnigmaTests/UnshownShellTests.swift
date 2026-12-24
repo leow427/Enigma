@@ -302,7 +302,7 @@ final class UnshownShellTests: XCTestCase {
   /// Cloud and Auto say what they're missing from the same facts about the chosen provider.
   func testCloudAndAutoSayWhatIsMissing() async throws {
     for (mode, hasKey, status, answer) in [
-      (ChatMode.cloud, false, "Add a \(CloudProviderID.gemini.displayName) API key.", "Open Settings"),
+      (ChatMode.cloud, false, "Add a Gemini API key.", "Open Settings"),
       (.cloud, true, CloudModelCompatibility.unselected.message, "Open Settings"),
       (.auto, false, "Choose a local model or connect Cloud to use Auto.", "Choose a model…"),
       (.auto, true, CloudModelCompatibility.unselected.message, "Open Settings"),
@@ -315,6 +315,17 @@ final class UnshownShellTests: XCTestCase {
       let shell = try await makeShell(fixture)
       XCTAssertNotNil(shell.find(status), "\(mode), key \(hasKey): \(shell.elements().map(\.label))")
       XCTAssertNotNil(shell.find(answer), "\(mode), key \(hasKey)")
+    }
+  }
+
+  /// "An OpenAI", but "a Gemini": in the status line, and in what VoiceOver reads on each provider's button.
+  func testAMissingKeyIsNamedWithTheRightArticle() async throws {
+    for (provider, words) in [(CloudProviderID.openAI, "Add an OpenAI API key"), (.anthropic, "Add an Anthropic API key"),
+                              (.gemini, "Add a Gemini API key")] {
+      XCTAssertEqual(ChatRouteStatus.make(.init(mode: .cloud, cloudProvider: provider))?.text, words + ".")
+      let row = UnshownWindow(AnyView(APIKeyRow(settings: .offline(defaults: scratchDefaults()), provider: provider)),
+                              size: CGSize(width: 520, height: 120), test: self)
+      try await row.element(words)
     }
   }
 

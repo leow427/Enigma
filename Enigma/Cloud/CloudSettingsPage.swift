@@ -151,7 +151,7 @@ struct APIKeyRow: View {
           if !isAddingKey {
             Button("Add key…") { isAddingKey = true }
               .enigmaButtonStyle(.secondary)
-              .accessibilityLabel("Add an \(name) API key")
+              .accessibilityLabel("Add \(provider.anAPIKey)")
               .enigmaTestMarker("Add \(name) API key")
           }
         } else if settings.preferredProvider == provider {

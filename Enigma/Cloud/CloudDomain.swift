@@ -74,6 +74,12 @@ enum CloudProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
     }
   }
 
+  /// Its API key after "Add": "an OpenAI API key", but "a Gemini API key".
+  var anAPIKey: String {
+    let startsWithVowel = displayName.first.map { "AEIOU".contains($0) } ?? false
+    return "\(startsWithVowel ? "an" : "a") \(displayName) API key"
+  }
+
   /// The providers whose own web search is on (F30), each after its live check passed: ChatGPT
   /// (CP4) and Claude Code (CP5); never `.gemini`.
   static let nativeWebSearchProviders: Set<CloudProviderID> = [.chatGPT, .claudeCode]

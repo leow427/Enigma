@@ -1598,9 +1598,7 @@ struct AppShellView: View {
   /// question there instead.
   private func resend(from questionID: UUID, text: String?, on mode: ChatMode? = nil) {
     guard mode != nil || canRegenerate else { return }
-    localChat.resend(fromUserMessage: questionID, text: text, send: { prompt, searches in
-      sender.submitChat(prompt, searchEnabled: searches, on: mode, onAccepted: {})
-    }, removed: { shell.expandedActivities.subtract($0) })
+    sender.resend(from: questionID, text: text, on: mode)
   }
 
   private var sensitiveToolsAllowed: Bool? {

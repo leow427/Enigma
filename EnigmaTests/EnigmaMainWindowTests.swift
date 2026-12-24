@@ -56,7 +56,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     context.cloudProvider = .claudeCode
     XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Sign in to Claude Code to use your Claude plan.")
     context.cloudProvider = .anthropic
-    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Add an Anthropic API key.")
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .limit,
