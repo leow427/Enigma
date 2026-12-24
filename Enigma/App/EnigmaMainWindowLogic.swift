@@ -120,7 +120,7 @@ struct ChatRouteStatus: Equatable {
       case .chatGPT: "Sign in with ChatGPT to use your Codex allowance."
       case .claudeCode: "Sign in to Claude Code to use your Claude plan."
       case .free: "Get a free Gemini key in Settings to use free models."
-      default: "Add a \(provider.displayName) API key."
+      default: "Add \(provider.anAPIKey)."
       }
       return ChatRouteStatus(kind: .missing, text: text, action: .openSettings)
     }

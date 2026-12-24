@@ -247,8 +247,10 @@ leaves the chat exactly as it was.
   kept; slash commands typed in the edit are dropped, so an edit is always a
   plain chat turn.
 - Unlike Regenerate, an edit doesn't repeat the old reply's search: it's new
-  text, so it never searches unless the route's model chooses to (as with
-  any message on a model that chooses its own tools).
+  text, so it searches when the same text typed in the message field would (see
+  [Automatic search](Web-Search.md#automatic-search)), or when a model that
+  chooses its own tools does. Search is the only thing recognized from an edit's
+  wording: it never uses Messages, `/think`, `/edit` or `/translate` by itself.
 - Nothing is removed until the new reply's first token. A failure, or Stop,
   before then leaves the chat as it was and reopens the editor with your
   edited text, until you leave that chat. Earlier versions aren't kept.
@@ -510,7 +512,9 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   `PendingResend` (the chat as it was, the ids of that message and everything
   after it, and whether that question's own reply searched), so `messages`, and with it
   `presentationMessages` and the request history, leave them out. Then
-  `ComposerSender.submitChat` runs the normal route. The first non-empty
+  `ComposerSender.submitChat` runs the normal route. For an edit,
+  `ComposerSender.searches(edit:of:)` first decides about search with
+  `ComposerIntent`, as for a draft. The first non-empty
   fragment (`commitResend`) removes them, with their `selectionRevisions` and
   any summary that covered one of them, and
   reports their ids so `shell.expandedActivities` drops them;

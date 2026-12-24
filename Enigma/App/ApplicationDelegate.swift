@@ -183,28 +183,31 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     guard panelController?.isCapturingScreen != true else { return }
     let window = bugReportWindowController?.window
     if window?.isVisible != true, window?.isMiniaturized != true {
-      // Each form closes its own window, never a newer one.
-      weak var controller: SettingsWindowController?
-      let close: @MainActor () -> Void = { controller?.close() }
-      let draft = bugReportDraft ?? BugReport()
-      // Made here: inside the content below, `self` would be held to make the weak reference.
-      let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
-      let newController = SettingsWindowController(contentView: NSHostingView(
-        rootView: SettingsWindowContent(appearance: .shared) {
-          BugReportView(chat: .shared, diagnostics: .current(),
-                        recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
-                        endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),
-                        draft: draft, close: close,
-                        composed: { controller?.window?.level = .normal },
-                        keepDraft: keepDraft)
-        }))
-      newController.window?.title = "Report a Bug"
-      newController.window?.setContentSize(BugReportView.size)
-      newController.window?.center()
-      controller = newController
-      bugReportWindowController = newController
+      bugReportWindowController = makeBugReportWindow()
     }
     bugReportWindowController?.showSettings()
+  }
+
+  /// A new form's window, not shown yet.
+  func makeBugReportWindow() -> SettingsWindowController {
+    // Each form closes its own window, never a newer one.
+    weak var controller: SettingsWindowController?
+    let close: @MainActor () -> Void = { controller?.close() }
+    let draft = bugReportDraft ?? BugReport()
+    // Made here: inside the content below, `self` would be held to make the weak reference.
+    let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
+    let newController = SettingsWindowController(contentView: NSHostingView(
+      rootView: SettingsWindowContent(appearance: .shared) {
+        BugReportView(chat: .shared, diagnostics: .current(),
+                      recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
+                      endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),
+                      draft: draft, close: close,
+                      composed: { controller?.window?.level = .normal },
+                      keepDraft: keepDraft)
+      }), size: BugReportView.size, heightKey: nil)
+    newController.window?.title = "Report a Bug"
+    controller = newController
+    return newController
   }
 
   func openSettings(destination: SettingsView.SettingsDestination? = nil, opensAdvanced: Bool = false) {

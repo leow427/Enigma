@@ -60,6 +60,40 @@ final class BugReportTests: XCTestCase {
     }
   }
 
+  /// The form's window has limits of its own, and neither takes Settings' saved height nor changes it.
+  @MainActor
+  func testTheFormsWindowKeepsItsOwnSizeAndLeavesSettingsHeightAlone() throws {
+    // With live tests on, these are the owner's own settings.
+    try XCTSkipUnless(TestHost.isIsolated)
+    let (defaults, key) = (EnigmaStorage.defaults, SettingsWindowController.heightKey)
+    defaults.set(760.0, forKey: key)
+    addTeardownBlock { EnigmaStorage.defaults.removeObject(forKey: SettingsWindowController.heightKey) }
+
+    let form = ApplicationDelegate().makeBugReportWindow()
+    let window = try XCTUnwrap(form.window)
+    defer { form.close(); window.contentView = nil }
+    XCTAssertEqual(window.contentLayoutRect.size, BugReportView.size, "The area below the title bar")
+    let size = window.frame.size
+    window.contentView?.layoutSubtreeIfNeeded()
+    XCTAssertEqual(window.frame.size, size, "The form fits as it opens")
+    XCTAssertEqual(window.minSize, size)
+    XCTAssertEqual(window.maxSize, NSSize(width: size.width, height: .greatestFiniteMagnitude))
+
+    window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: size.width, height: 700)), display: false)
+    NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+    XCTAssertEqual(defaults.double(forKey: key), 760)
+
+    // Settings still opens at the height it was left at, and saves a new one.
+    let controller = SettingsWindowController(contentView: NSView(), appearance: EnigmaAppearancePreference(defaults: scratchDefaults()))
+    let settings = try XCTUnwrap(controller.window)
+    defer { controller.close() }
+    XCTAssertEqual(settings.frame.height, max(settings.minSize.height, min(760, NSScreen.main?.visibleFrame.height ?? 760)))
+    XCTAssertEqual(settings.contentRect(forFrameRect: settings.frame).width, SettingsWindowController.contentSize.width)
+    settings.setFrame(NSRect(origin: settings.frame.origin, size: NSSize(width: settings.frame.width, height: 800)), display: false)
+    NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: settings)
+    XCTAssertEqual(defaults.double(forKey: key), 800)
+  }
+
   func testRequestIsAnonymousUnlessAReplyAddressIsGiven() throws {
     let endpoint = try XCTUnwrap(URL(string: "https://example.com/f/abc"))
     func fields(_ request: URLRequest) throws -> [String: String] {

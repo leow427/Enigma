@@ -109,12 +109,12 @@ These can't be tested automatically, so the owner tries them in a signed copy:
 
 Fixes change behaviour, so they stay out of the pull requests above.
 
-- **The bug report window shares the Settings window's size rules.** It takes Settings' minimum size, and resizing it saves its height as
-  Settings' (`AI_SpotlightApp.swift`:99-112, `ApplicationDelegate.swift`:200-222). Confirmed by reading, not tried.
+- **Fixed: the bug report window shared the Settings window's size rules.** It now has its own. It took Settings'
+  minimum size, and resizing it saved its height as Settings' (`AI_SpotlightApp.swift`:99-112, `ApplicationDelegate.swift`:200-222).
 - **Fixed: the tour's "Start fresh anytime" stop had no ring when the sidebar showed.** D-5 called the old `.tourTarget(.history)` mark dead,
   but it replaced the New chat button's own mark inside it. It went in a pull request of its own, because people see the difference.
-- **An edited question may never search by itself** on a model without native tools (A). From reading only.
-- **Cancelling a file question cancels whichever one is open** (`FileModeCoordinator.swift`:355). At worst an unwanted "no". From reading only.
+- **Fixed: an edited question never searched by itself** on a model without native tools (A). It now does when a typed one would.
+- **Fixed: cancelling a file question cancelled whichever one was open** (`FileModeCoordinator.swift`:355). It now ends only its own.
 - **Cancelling an engine install can wait up to 30 seconds** if its helper tool ignores the polite stop (F). F-7 fixes it.
 
 ## Checked by the main session

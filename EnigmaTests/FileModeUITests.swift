@@ -654,6 +654,42 @@ final class FileModeUITests: XCTestCase {
     await files.finish(workspace: tools.workspace)
   }
 
+  /// A request cancelled as its question is answered must not answer the next one, even about the same file.
+  func testACancelledRequestLeavesALaterQuestionOpen() async throws {
+    let files = coordinator(FileTestPicker([project]))
+    await files.activate(from: .menu)
+    let tools = try files.begin(access: .readWrite)
+    let question = WorkspaceConfirmation.delete(path: "a.txt")
+    let first = Task { await files.confirm(question) }
+    try await waitForUI("the first question") { files.confirmation != nil }
+    // Nothing below runs until the next `await`, and then in this order: the second question opens,
+    // the first request's cancellation arrives, and the first request ends.
+    let second = Task { await files.confirm(question) }
+    first.cancel()
+    files.answerConfirmation(false)
+    let firstAnswer = await first.value
+    XCTAssertFalse(firstAnswer)
+    XCTAssertEqual(files.confirmation, question, "The second question is still open")
+    files.answerConfirmation(true)
+    let secondAnswer = await second.value
+    XCTAssertTrue(secondAnswer, "It got its own answer")
+    await files.finish(workspace: tools.workspace)
+  }
+
+  /// Cancelling a request still ends its own question, as no.
+  func testACancelledRequestEndsItsOwnQuestion() async throws {
+    let files = coordinator(FileTestPicker([project]))
+    await files.activate(from: .menu)
+    let tools = try files.begin(access: .readWrite)
+    let request = Task { await files.confirm(.delete(path: "a.txt")) }
+    try await waitForUI("the question") { files.confirmation != nil }
+    request.cancel()
+    let answer = await request.value
+    XCTAssertFalse(answer)
+    XCTAssertNil(files.confirmation)
+    await files.finish(workspace: tools.workspace)
+  }
+
   // MARK: Auto after a file task
 
   private func session(title: String = "Files", usedLocalFiles: Bool?, attachments: [MessageAttachment]?) -> ChatSession {

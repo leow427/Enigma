@@ -128,6 +128,25 @@ struct ComposerSender {
     }
   }
 
+  /// Sends the question `questionID` again: as it was, searching if it did then, or as edited `text`,
+  /// searching if that text would as a draft.
+  func resend(from questionID: UUID, text: String?, on mode: ChatMode? = nil) {
+    let editSearches = text.map { searches(edit: $0, of: questionID) }
+    localChat.resend(fromUserMessage: questionID, text: text, send: { prompt, searchedBefore in
+      submitChat(prompt, searchEnabled: editSearches ?? searchedBefore, on: mode, onAccepted: {})
+    }, removed: { shell.expandedActivities.subtract($0) })
+  }
+
+  /// Search is all an edit takes from its wording: no chip shows what else was recognized. The draft's
+  /// files, screenshot and dismissed chips aren't the edit's.
+  func searches(edit text: String, of questionID: UUID) -> Bool {
+    var context = intentContext(draft: text, hasFileSelection: false, hasScreenshot: false, dismissed: [])
+    // The edit follows the turn before it, which later turns may have hidden from `previousTurnUsedMessages`.
+    let previous = localChat.presentationMessages.prefix { $0.id != questionID }.last { $0.role == .user }
+    if previous?.turnKind == .messages { context.previousTurnUsedMessages = true }
+    return ComposerIntent.resolve(context).search
+  }
+
   /// Sends a queued message as Send would have sent it as a draft, on the
   /// route selected now: its commands resolve now, and it never takes a
   /// screenshot or files, which belong to the field's draft. Anything that

@@ -106,7 +106,8 @@ See [Slash commands](Slash-Commands.md).
 
 Regenerating a reply searches again, for fresh sources, only if the old reply
 searched; it never adds a search the old reply didn't have. See
-[Chat](Chat.md#regenerating-a-reply).
+[Chat](Chat.md#regenerating-a-reply). An edited question is new text: it searches
+automatically when the same text typed in the message field would, with no chip shown.
 
 ## Places and weather
 

@@ -71,6 +71,8 @@ final class FileModeCoordinator: ObservableObject {
   /// Records of kept chats that still say temporary, since marking them failed.
   private var notKept: Set<UUID> = []
   private var selectionRevision = UUID()
+  /// Which question `confirmation` is: two can ask the same thing.
+  private var confirmationID: UUID?
   private var confirmationContinuation: CheckedContinuation<Bool, Never>?
   private var confirmationOpening = CardOpening()
   private var activeWorkspace: WorkspaceService?
@@ -337,15 +339,23 @@ final class FileModeCoordinator: ObservableObject {
     return (prompt, modelID)
   }
 
-  private func confirm(_ change: WorkspaceConfirmation) async -> Bool {
+  func confirm(_ change: WorkspaceConfirmation) async -> Bool {
     guard isWorking, confirmationContinuation == nil, !Task.isCancelled else { return false }
+    let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         confirmation = change
+        confirmationID = id
         confirmationOpening.start()
         confirmationContinuation = continuation
       }
-    } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingConfirmation() } }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        // This can run after the question was answered and the next one opened.
+        guard let self, confirmationID == id else { return }
+        cancelPendingConfirmation()
+      }
+    }
   }
 
   /// The user's answer to the card for `asked`. As on permission cards, a click meant for the card

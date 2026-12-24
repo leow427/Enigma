@@ -26,6 +26,9 @@ minimized, brings the same window, with its draft, to the front. Closing it
 keeps the draft in memory for the next time, until the report is sent, its email
 opens, or Enigma quits. **Include logs** always starts off.
 
+The window opens at the form's size, 520 × 580 pt below the title bar, and gets
+no smaller. It can be made taller, not wider. Its height isn't saved.
+
 ## The form
 
 A line under the title says who gets the report and what is in it, and follows
@@ -154,7 +157,8 @@ chosen, and that a failed request logs its route but never its prompt, reply or
 failure text;
 `LocalInferenceTests.testRequestLogsTheModelItSettlesOn` checks a request that
 settles its model on the way; `testScreenshots` renders the form when
-`ENIGMA_SNAPSHOT_DIR` is set. `EnigmaLogTests` covers the file's lines,
+`ENIGMA_SNAPSHOT_DIR` is set. `testTheFormsWindowKeepsItsOwnSizeAndLeavesSettingsHeightAlone` checks the window's
+limits. `EnigmaLogTests` covers the file's lines,
 rolling over, the no-file mode, and the newest-whole-lines text a sent report
 carries. `RequestTraceTests` checks the request line, that no error's text
 gets into its kind, that a stopped request is logged once, and refusals.

@@ -1210,6 +1210,100 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(queries, ["What happened today?"])
   }
 
+  // MARK: Edited questions
+
+  /// An edited question searches exactly when the same words typed in the composer would.
+  func testAnEditedQuestionSearchesAsTheSameTextTypedWould() async throws {
+    let cloudModel = (provider: CloudProviderID.openAI, id: "a-model-without-tools")
+    for (mode, cloud) in [(ChatMode.local, nil), (.cloud, cloudModel), (.auto, nil), (.auto, cloudModel)] {
+      for automatic in [true, false] {
+        for (text, isFresh) in [("What's the latest news today?", true), ("Explain Swift actors", false),
+                                ("What did Mom text me today?", false)] {
+          let name = "\(mode), cloud \(cloud != nil), automatic \(automatic): \(text)"
+          let search = SearchSpy(results: fixtureResults)
+          let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+          settings.automaticallySearch = automatic
+          let model = makeModel(search: search, settings: settings)
+          await model.refreshInstalledModel()
+          let sender = try makeSender(model, settings: settings, mode: mode, cloudModel: cloud)
+          sender.submitChat("Hello there", searchEnabled: false) {}
+          await finish(model)
+          sender.resend(from: try XCTUnwrap(model.messages.first?.id), text: text)
+          await finish(model)
+          // Auto with a cloud model asks for /search instead of sending a lookup unsearched, typed or edited.
+          let isRefused = mode == .auto && cloud != nil && isFresh && !automatic
+          XCTAssertEqual(model.messages.map(\.content), [isRefused ? "Hello there" : text, "Answer"], name)
+          XCTAssertEqual(model.returnedEdit?.text, isRefused ? text : nil, name)
+          let queries = await search.queries
+          XCTAssertEqual(queries, automatic && isFresh ? [text] : [], name)
+          XCTAssertEqual(!queries.isEmpty, searches(text, in: model, automatically: automatic), name)
+        }
+      }
+    }
+  }
+
+  /// A model that chooses its own tools decides about search itself, for an edit as for a draft.
+  func testAnEditLeavesSearchToAModelThatChoosesItsTools() async throws {
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+    let text = "What's the latest news today?"
+    let withTools = NativeToolRequestTests.flaggedModel
+    for (engine, mode, decides) in [
+      (SearchLocalEngine(model: withTools), ChatMode.local, false), (SearchLocalEngine(model: withTools), .auto, false),
+      (SearchLocalEngine(), .local, true), (SearchLocalEngine(), .auto, true), (SearchLocalEngine(), .cloud, false),
+    ] {
+      let model = makeModel(engine: engine, search: SearchSpy(), settings: settings)
+      await model.refreshInstalledModel()
+      let sender = try makeSender(model, settings: settings, mode: mode, cloudModel: (.anthropic, "claude-sonnet-4-6"))
+      XCTAssertEqual(sender.searches(edit: text, of: UUID()), decides, "\(mode), \(model.installedModel?.id ?? "")")
+    }
+  }
+
+  /// Regenerating repeats whether the old reply searched, whatever the words would decide now.
+  func testRegeneratingRepeatsTheOldRepliesSearch() async throws {
+    for searched in [true, false] {
+      let search = SearchSpy(results: fixtureResults)
+      let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+      let model = makeModel(search: search, settings: settings)
+      await model.refreshInstalledModel()
+      let sender = try makeSender(model, settings: settings)
+      let question = searched ? "Explain Swift actors" : "What's the latest news today?"
+      sender.submitChat(question, searchEnabled: searched) {}
+      await finish(model)
+      sender.resend(from: try XCTUnwrap(model.messages.first?.id), text: nil)
+      await finish(model)
+      let queries = await search.queries
+      XCTAssertEqual(queries, searched ? [question, question] : [])
+    }
+  }
+
+  /// After a Messages turn, "what about …" asks about those messages. The composer keeps it off the web,
+  /// and so does an edit there, even once later turns have followed.
+  func testAnEditAfterAMessagesTurnNeverSearchesForItsFollowUp() async throws {
+    let followUp = "What about the latest news today?"
+    for followsMessages in [true, false] {
+      let search = SearchSpy(results: fixtureResults)
+      let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+      let model = makeModel(search: search, settings: settings, messagesAccess: {})
+      await model.refreshInstalledModel()
+      let sender = try makeSender(model, settings: settings, mode: .cloud, cloudModel: (.openAI, "a-model-without-tools"))
+      if followsMessages {
+        model.submitMessages("Who texted me?", mode: .cloud, cloudProvider: .openAI, cloudModelID: "a-model-without-tools")
+      } else {
+        sender.submitChat("Hello there", searchEnabled: false) {}
+      }
+      await finish(model)
+      XCTAssertEqual(searches(followUp, in: model), !followsMessages, "Typed right after")
+      sender.submitChat("Thanks", searchEnabled: false) {}
+      await finish(model)
+      XCTAssertEqual(model.messages.count, 4)
+      sender.resend(from: model.messages[2].id, text: followUp)
+      await finish(model)
+      XCTAssertEqual(model.messages.last?.content, "Answer")
+      let queries = await search.queries
+      XCTAssertEqual(queries, followsMessages ? [] : [followUp])
+    }
+  }
+
   func testAutomaticSearchCancellationCannotPublishLateEvidence() async throws {
     let gate = SearchGate()
     let cloud = SearchCloudProvider()
@@ -2224,12 +2318,13 @@ final class WebSearchTests: XCTestCase {
     engine: SearchLocalEngine = SearchLocalEngine(), search: any WebSearchProvider,
     cloud: SearchCloudProvider = SearchCloudProvider(), store: ChatSessionStore? = nil,
     automatic: Bool = false, settings: WebSearchSettings? = nil, location: (any LocationProviding)? = nil,
-    brave: (any WebSearchProvider)? = nil
+    brave: (any WebSearchProvider)? = nil, messagesAccess: (@Sendable () throws -> Void)? = nil
   ) -> LocalChatViewModel {
     let searchSettings = settings ?? WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     if settings == nil { searchSettings.automaticallySearch = automatic }
     return LocalChatViewModel(
-      engine: engine, cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
+      engine: engine, appleMessages: MessagesCoordinator(defaults: scratchDefaults()), messagesAccess: messagesAccess,
+      cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
       webSearch: search, braveSearch: brave, searchSettings: searchSettings, locationProvider: location, sessionStore: store ?? makeStore()
     )
   }
@@ -2241,6 +2336,22 @@ final class WebSearchTests: XCTestCase {
       draft: draft, hasSelection: model.attachedContexts.contains { $0.kind == .selectedText },
       previousTurnUsedMessages: model.previousTurnUsedMessages,
       searchesAutomatically: automatically, dismissed: dismissed)).search
+  }
+
+  /// The window's sender for this chat, on `mode`, with a cloud model when there is one.
+  private func makeSender(_ model: LocalChatViewModel, settings: WebSearchSettings, mode: ChatMode = .local,
+                          cloudModel: (provider: CloudProviderID, id: String)? = nil) throws -> ComposerSender {
+    let defaults = scratchDefaults()
+    let cloud = CloudSettingsModel.offline(defaults: defaults)
+    if let cloudModel {
+      try cloud.saveAPIKey("fixture", for: cloudModel.provider)
+      cloud.preferredProvider = cloudModel.provider
+      cloud.preferredModelID = cloudModel.id
+    }
+    return ComposerSender(localChat: model, screen: ScreenComposerCoordinator(), files: model.files, messages: model.appleMessages,
+      cloudSettings: cloud, screenSettings: ScreenSettings(defaults: defaults), searchSettings: settings, connectivity: .shared,
+      shell: .constant(ShellPresentation(mode: mode, showsSidebar: true)), sentDraft: .constant(nil), lastAttempt: .constant(nil),
+      dismissedInferences: .constant([]), screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
   }
 
   private func finish(_ model: LocalChatViewModel) async {
@@ -2345,12 +2456,13 @@ private actor SearchLocalEngine: ScriptedLocalEngine {
   private func record(_ request: LocalModelRequest) { requests.append(request) }
 }
 
-private final class SearchCloudProvider: ChatProvider, @unchecked Sendable {
+private final class SearchCloudProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
   private let lock = NSLock()
   private var stored: [ChatRequest] = []
   private let output: String
   init(output: String = "Answer") { self.output = output }
   var requests: [ChatRequest] { lock.withLock { stored } }
+  func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> { stream(request) }
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     lock.withLock { stored.append(request) }
     let output = output
