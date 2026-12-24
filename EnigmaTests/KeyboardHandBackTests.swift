@@ -66,7 +66,7 @@ final class KeyboardHandBackTests: XCTestCase {
     return window
   }
 
-  func testFacts() async throws {
+  func testHidingEnigmaGivesTheKeyboardBack() async throws {
     let (controller, view) = makePanel()
     controller.show()
     try await waitForUI("the panel (\(state))") { view.window?.isKeyWindow == true }
@@ -132,20 +132,17 @@ final class KeyboardHandBackTests: XCTestCase {
   func testItWaitsWhileAnotherWindowIsOpenOrAScreenshotIsTaken() async throws {
     let (controller, _) = makePanel()
     controller.show()
-    try await note("1 first open")
+    let settings = try await openSettings()
     controller.hide()
-    try await note("2 hidden without Settings")
-    controller.show()
-    try await note("3 open again without Settings")
-    for (name, usesController) in [("with the call", true), ("without the call", false)] {
-      let settings = try await openSettings()
-      settings.close()
-      controller.hide()
-      try await note("4 hidden after Settings, \(name)")
-      if usesController { controller.show() } else { view.window?.orderFrontRegardless(); view.window?.makeKey() }
-      try await note("5 open after that, \(name)")
-    }
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertTrue(settings.isVisible, state)
+    XCTAssertFalse(NSApp.isHidden, state)
+    NotificationCenter.default.post(name: .screenCaptureBegan, object: nil)
     controller.hide()
-    XCTFail(facts.joined(separator: " | "))
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertFalse(NSApp.isHidden, "A screenshot brings its windows back itself")
+    NotificationCenter.default.post(name: .screenCaptureEnded, object: nil)
+    XCTAssertTrue(settings.isVisible, state)
+    controller.hide()
   }
 }

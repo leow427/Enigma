@@ -305,7 +305,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
 
     NotificationCenter.default.addObserver(self, selector: #selector(applicationHidden), name: NSApplication.didHideNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(giveKeyboardBackSoon), name: NSWindow.willCloseNotification, object: nil)
-    NotificationCenter.default.addObserver(self, selector: #selector(giveKeyboardBackSoon), name: .windowOrderedOut, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(beginSelectionReplacement), name: .selectionReplacementBegan, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(endSelectionReplacement(_:)), name: .selectionReplacementEnded, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(openSelectionChatInWindow), name: .selectionChatOpenInWindowRequested, object: nil)
