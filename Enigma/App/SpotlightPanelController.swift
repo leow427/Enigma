@@ -186,6 +186,7 @@ enum ChatReturnPolicy {
 final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private let panel: SpotlightPanel
   private let sizeStore: PanelSizeStore
+  private let hideApp: @MainActor () -> Void
   private let reduceMotion: @MainActor () -> Bool
   /// The visible part of the screen the panel is on. Tests set their own geometry.
   private let visibleFrame: @MainActor (NSWindow) -> NSRect?
@@ -251,8 +252,11 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     activeVisibleFrame: @escaping @MainActor () -> NSRect? = {
       let pointer = NSEvent.mouseLocation
       return (NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main)?.visibleFrame
-    }
+    },
+    // Hiding the test host would hide the windows of every later test.
+    hideApp: @escaping @MainActor () -> Void = { if !TestHost.isActive { NSApp.hide(nil) } }
   ) {
+    self.hideApp = hideApp
     self.captureSelection = captureSelection
     // Content given by a test may not have a panel to show.
     let isApp = contentView == nil
@@ -300,6 +304,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     NotificationCenter.default.addObserver(self, selector: #selector(endScreenCapture), name: .screenCaptureEnded, object: nil)
 
     NotificationCenter.default.addObserver(self, selector: #selector(applicationHidden), name: NSApplication.didHideNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(giveKeyboardBackSoon), name: NSWindow.willCloseNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(beginSelectionReplacement), name: .selectionReplacementBegan, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(endSelectionReplacement(_:)), name: .selectionReplacementEnded, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(openSelectionChatInWindow), name: .selectionChatOpenInWindowRequested, object: nil)
@@ -643,6 +648,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// Shows the window in front, with the keyboard, and no longer counts it as hidden.
   private func bringForward() {
     hiddenAt = nil
+    // Showing a window of a hidden app would also make it the active app.
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
     panel.orderFrontRegardless()
     panel.makeKey()
   }
@@ -751,6 +758,19 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     hiddenAt = hiddenAt ?? now()
     panel.orderOut(nil)
     NotificationCenter.default.post(name: .panelHidden, object: nil)
+    giveKeyboardBackSoon()
+  }
+
+  /// Settings makes Enigma the active app, and it stays so with every window gone, keeping the keyboard
+  /// from the app behind it. Hiding the app hands it back. Next turn, once a closing window has gone and
+  /// any window opened in its place is there.
+  @objc private func giveKeyboardBackSoon() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, NSApp.isActive, !NSApp.isHidden, !self.isCapturingScreen,
+            // The menu bar icon is a window too, and stays.
+            !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey && $0.level < .statusBar }) else { return }
+      self.hideApp()
+    }
   }
 
   /// A resize started while the panel moves into the window starts from the
