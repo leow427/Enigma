@@ -4,7 +4,7 @@ Enigma's main window is a chat with a local or cloud model. Type a question in
 the composer and press **Return**; the reply streams in beside the Enigma
 character, and the conversation is saved to the sidebar's **Recents**.
 
-![A chat in Light](design/ui-revamp/screenshots/phase-10/chat-paper.png)
+![A chat in Light](images/chat-paper.png)
 
 ## Using chat
 
@@ -56,7 +56,7 @@ character, and the conversation is saved to the sidebar's **Recents**.
   one; while the first one downloads, it shows the progress, and if that fails,
   why.
 
-![The empty main page](design/ui-revamp/screenshots/phase-10/main-page-paper.png)
+![The empty main page](images/main-page-paper.png)
 
 ### The composer
 
@@ -121,7 +121,7 @@ route can run). The empty page and the compact panel don't show it.
 - Slash commands such as **/search**, **/think**, **/screen** and **/snapshot**
   apply to one message. See [Slash-Commands.md](Slash-Commands.md).
 - Choosing a mode or model while a request runs applies to the next request; the
-  menu's mode section reads **Next request**. A local model picked then loads
+  line under the menu's question then ends **from your next message**. A local model picked then loads
   once the reply ends. A chat too long for the new model is compacted on it
   (see [Compaction](#compaction)) instead of losing its oldest turns.
 
@@ -300,7 +300,7 @@ which VoiceOver reads as "3 sources, collapsed". Click it to open the list: each
 when it's long. Only excerpts that fit in the model's context are listed; a
 listed source means its excerpt was sent, not that the full page was read.
 
-![A reply with its sources open](design/ui-revamp/screenshots/f11/reply-sources-paper.png)
+![A reply with its sources open](images/reply-sources-paper.png)
 
 ### When a request fails
 
@@ -361,7 +361,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
   its own bubble above it; until it's sent, the window shows it as a card over
   the composer. See [Selection-Context.md](Selection-Context.md).
 
-![A sent screenshot](design/ui-revamp/screenshots/phase-7/sent-image-paper.png)
+![A sent screenshot](images/sent-image-paper.png)
 
 ### Chat history
 
@@ -857,8 +857,8 @@ for Claude Code 2.1.312. Each reserve is that figure rounded up to the next
 
 | Provider | Context window | Output reserve | Protocol reserve | Input cap |
 |---|---:|---:|---:|---:|
-| OpenAI, Anthropic, Gemini | Reviewed model's published limit, at least 262,144; 262,144 otherwise | 4,096 (lower if the model's maximum is lower) | 512 | 65,536 |
-| ChatGPT via Codex | 1,050,000 for the reviewed GPT-5.6 models; 262,144 otherwise | 128,000; 16,384 otherwise | 3,840 | 65,536 |
+| OpenAI, Anthropic, Gemini, Free models | Reviewed model's published limit, at least 262,144; 262,144 otherwise | 4,096 (lower if the model's maximum is lower) | 512 | 65,536 |
+| ChatGPT via Codex | 1,050,000 for the reviewed GPT-5.6 models; 262,144 otherwise | 128,000; 32,000 for other models Codex lists; 16,384 otherwise | 3,840 | 65,536 |
 | Claude via Claude Code | 262,144 | 32,000; 8,192 otherwise | 1,280 | 65,536 |
 
 The API reserve only decides how much of the chat fits. The limit those requests
@@ -988,8 +988,8 @@ only.
   the selected mode has no usable model, holds the queue with no message of
   its own; the route status line says what's missing.
 - Cloud history trimming uses an estimate (three bytes a token), not the
-  provider's tokenizer. Unreviewed or manually entered models get small default
-  windows.
+  provider's tokenizer. Unreviewed or manually entered models get a default
+  window of 262,144 tokens, whatever theirs really is.
 - Every request's input is capped at 65,536 tokens for cloud models, however large
   the model's window.
 - Screenshots and request activity aren't saved, so they're gone after a relaunch.

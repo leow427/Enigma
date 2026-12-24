@@ -1,6 +1,7 @@
 # F36 weather card: design prototypes
 
-Design prototypes for F36 in `to-do.md`. Nothing here is built into the app.
+Design prototypes for F36. The app's weather card was built from them
+([Web Search](../../Web-Search.md) describes it as it is now); the files here aren't part of the app.
 
 - [weather-cards.html](weather-cards.html): the first interactive mockup, with
   every option (flat or soft sky, split or full-sky card, panel or window width,

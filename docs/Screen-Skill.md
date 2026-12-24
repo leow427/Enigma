@@ -33,7 +33,7 @@ panel it sits under the input, and the panel grows to fit it; a capture on its o
 doesn't open the conversation. If you cancel the region picker, the previous
 capture (if any) and your draft are kept.
 
-![A screenshot card above the composer, with the uploads-off and Screen Recording cards](design/ui-revamp/screenshots/phase-7/cards-screen-and-files-paper.png)
+![A screenshot card above the composer, with the uploads-off and Screen Recording cards](images/screen-cards-paper.png)
 
 After you send, the sent message shows a small preview of the image for the rest
 of the app session. A short note over the composer says how the capture was used,
@@ -55,8 +55,8 @@ the chat until you quit, never saves it (though a saved chat's replies or summar
 model on this Mac read it (the replies about it, and a summary of the chat, still go
 along like the rest of the chat). The picture itself goes with its own question only.
 
-A capture can't be combined with File Mode or **/messages**. Attaching files
-removes the screenshot, and sending `/messages` with a capture asks you to remove one.
+A capture can't be combined with File Mode, **/messages** or **/maps**. Attaching files
+removes the screenshot, and sending `/messages` or `/maps` with a capture asks you to remove one.
 
 ### Text or image
 

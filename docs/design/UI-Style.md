@@ -228,7 +228,7 @@ glyph is Stop, on the solid Send button.
 - **Tour.** Runs in the main window, which grows by a 352 pt rail on its right
   for the tour's card; the page keeps its width while the window resizes, and
   the card sits level with what the stop points at. The card is an opaque
-  `surface` card with a `1/10` counter, a checklist of the stop's steps, and
+  `surface` card with a `1/4` counter, a checklist of the stop's steps, and
   one primary button that Return also presses.
 
 Write shortcuts as the app does: `⌥⌃` opens Enigma, a double-tap of `⌥` asks
@@ -254,7 +254,8 @@ it can be interrupted. The values are in `EnigmaMotion`.
 | Window changing size: the compact panel growing into the window, the welcome and the tour | `panelToWindow` | 0.34 | 1.0 |
 | Menus opening from their trigger | `menu` | 0.22 | 1.0 |
 | Sidebar opening and closing | `sidebar` | 0.26 | 1.0 |
-| Something opening in place, such as **Advanced**, and progress | `pageChange` | 0.3 | 1.0 |
+| Something opening in place, such as a row in Settings, and progress | `pageChange` | 0.3 | 1.0 |
+| A button or row being pressed | `press` | 0.28 | 1.0 |
 | Selection moving between choices | `selectionDot` | 0.2 | 1.0 |
 | Composer moving to the bottom | `composerDock` | 0.36 | 0.9 |
 | New rows and messages arriving | `rowEnter` | 0.32 | 0.95 |
@@ -321,6 +322,8 @@ Swift code. Regenerate the committed icons with `scripts/generate-app-icons.sh`.
 
 `EnigmaSnapshot` in the test target renders a view in Light and Dark when
 `ENIGMA_SNAPSHOT_DIR` is set (pass it to the test host as
-`TEST_RUNNER_ENIGMA_SNAPSHOT_DIR`). The last full set, in
-[docs/design/ui-revamp/screenshots/phase-10/](ui-revamp/screenshots/phase-10/),
-is from before the dark theme turned charcoal.
+`TEST_RUNNER_ENIGMA_SNAPSHOT_DIR`). The feature pages use the
+pictures in [docs/images/](../images/), and the `f14` (setup and Settings) and
+`f36` (weather) folders in
+[docs/design/ui-revamp/screenshots/](ui-revamp/screenshots/). The `phase-` folders
+and `f11` there record how each step looked when it was built.

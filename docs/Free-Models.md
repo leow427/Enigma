@@ -116,9 +116,9 @@ model.
 - Gemini 3.8 Flash's free tier allows few requests a day (20 when checked on
   2026-10-31) and is often overloaded; a chat with tools uses one request per
   round trip. The 12-second wait (90 with `/think`) covers only the start of a reply.
-
-- Only checked against fixtures written from Google's documentation; a live
-  check with a real free key is still to do.
+- Only how fast and how often the models answer was checked live (2026-10-31).
+  The daily limit's error and tool use are tested against fixtures written from
+  Google's documentation; a live check of those is still to do.
 - Google sets the free limits and can change them or the models at any time.
 - Apple's cloud model needs an entitlement Enigma doesn't have yet.
 

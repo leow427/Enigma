@@ -94,7 +94,7 @@ scripts/verify-xcode.sh test -only-testing:EnigmaTests/EnigmaThemeTests \
 
 ### Tests that show windows
 
-About one test in six opens a real window and needs keyboard focus, because it checks
+About one test in seven opens a real window and needs keyboard focus, because it checks
 clicks, shortcuts or where a window goes. Those take over the screen, so a local run
 leaves them out, and so do Xcode's Test action and a plain `xcodebuild test`. They run
 on GitHub instead: all of them in every pull request's CI, or one class or test on a
@@ -270,10 +270,12 @@ Classes that show windows, such as `EnigmaMainWindowTests`, also need `--windows
 after `test`, which takes over the screen.
 
 The screenshot tests live in the `EnigmaMainWindowTests`, `EnigmaConversationTests`,
-`EnigmaSettingsTests`, `EnigmaWelcomeTests`, `EnigmaCharacterTests`,
-`EnigmaIconTests`, and `ComposerIntentChipsTests` classes. The committed
-screenshots of the redesigned UI are under `docs/design/ui-revamp/screenshots/`;
-copy new ones there when the visible UI changes materially. See
+`EnigmaSettingsTests`, `SettingsSnapshotTests`, `EnigmaWelcomeTests`,
+`EnigmaCharacterTests`, `EnigmaIconTests`, `ComposerIntentChipsTests`,
+`BugReportTests`, `WeatherCardTests` and `SaveSnapshotTests` classes. The pictures
+the feature pages use are in `docs/images/` and the `f14` and `f36` folders of
+`docs/design/ui-revamp/screenshots/`; replace them when the visible UI changes
+materially. See
 [UI-Style.md](design/UI-Style.md) for the visual reference.
 
 ## App icons
@@ -327,7 +329,8 @@ also need `TEST_RUNNER_ENIGMA_LIVE_TESTS=1`, which turns off the
 real settings.
 
 - **Screen and vision:** the `ScreenNativeSmokeTests` and
-  `ScreenSearchNativeSmokeTests` classes read JSON configuration files in `/tmp`.
+  `ScreenSearchNativeSmokeTests` classes each read a JSON configuration file named
+  in an environment variable.
   [Screen-Skill.md](Screen-Skill.md) describes the files and how to run them.
 - **File Mode:** `FileModeRuntimeTests` has opt-in local-model, Codex, and
   evaluation checks, `CodexSubscriptionTests` has one for the installed Codex
@@ -346,7 +349,7 @@ real settings.
   `TEST_RUNNER_ENIGMA_BANDWIDTH_PROBE=1 scripts/verify-xcode.sh test -only-testing:EnigmaTests/LocalBandwidthProbeTests/testMetalProbeOnThisMac`.
   It prints the measured bandwidth and checks it is in range and quick. See
   [Local-Model-Selection.md](Local-Model-Selection.md).
-- **Native tools:** `NativeToolsEvalTests/testEval` runs the 60 invented prompts
+- **Native tools:** `NativeToolsEvalTests/testEval` runs the 72 invented prompts
   in `EnigmaTests/Fixtures/F32/eval.jsonl` on one route, with a stub web search,
   invented Messages chats, every card allowed and nothing sent, and writes
   `report.json`: the share of right tool decisions per category and overall (the
@@ -357,7 +360,7 @@ real settings.
 
   ```sh
   TEST_RUNNER_ENIGMA_LIVE_TESTS=1 \
-  TEST_RUNNER_ENIGMA_F32_EVAL=local:gemma-4-12b-q5_k_m \
+  TEST_RUNNER_ENIGMA_F32_EVAL=local:bonsai-2-9b-q2_0 \
   TEST_RUNNER_ENIGMA_F32_REPORT=/tmp/f32-eval \
   scripts/verify-xcode.sh test -only-testing:EnigmaTests/NativeToolsEvalTests/testEval \
     -only-testing:EnigmaTests/NativeToolsLatencyTests/testFirstToken

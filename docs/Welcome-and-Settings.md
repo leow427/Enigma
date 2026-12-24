@@ -26,9 +26,9 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
   - **Settings → General → The full window** always opens the full window.
 - The menu bar item, which shows the Enigma character as a monochrome icon. Its
   menu has **Open**, **New Chat**, **Privacy Hide** (hides the window),
-  **Check for Updates…**, **Settings**, and **Quit**. When an update is
-  waiting, an item to install it appears above **Check for Updates…** (see
-  [Updates.md](Updates.md)).
+  **Check for Updates…**, **Report a Bug…**, **Settings**, and **Quit**. When an
+  update is waiting, an item to install it appears above **Check for Updates…**
+  (see [Updates.md](Updates.md)).
 - Enigma itself, opened again from Finder, Spotlight or Launchpad. Useful when a
   notch hides the menu bar item.
 - Selected text in another app, then the selection shortcut (Option twice by
@@ -51,8 +51,8 @@ whatever you click. Each step has one primary button, which Return presses.
    questions on its own, from "cafes near me" to `/think plan my week`. Choose
    **Get started**.
 2. **Pick a brain for me.** Enigma shows this Mac's memory, free storage, and
-   chip, then up to three models: the same roles as **Settings → On this
-   Mac**, tagged **recommended** (or **best available, expect longer waits**
+   chip, then up to three models: the same roles as **Settings → Models →
+   On this Mac**, tagged **recommended** (or **best available, expect longer waits**
    on a Mac where no model is fast and no Bonsai fits and reaches 8 tokens
    per second), **faster** and
    **smarter, slower replies**. Each row shows capability, expected speed, and download size.
@@ -320,8 +320,8 @@ buttons and tips leave the hint out, Help says **None**, and the tour uses the
 backup for selected text.
 
 The **Help** row at the bottom of the sidebar (or the **?** button when the
-sidebar is hidden) lists your current shortcuts, with the Accessibility status
-and **Open Accessibility Settings…**. Esc hides the window; Return sends and
+sidebar is hidden) lists your current shortcuts. While Accessibility is off, it says so, with
+**Turn on…**. Esc hides the window; Return sends and
 ⇧ Return inserts a new line; ↑ and ↓, then Tab or Return, choose a slash
 command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 **Report a Bug…** at its bottom left opens the bug report form
@@ -353,8 +353,7 @@ command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 | Settings window, sidebar and old pages' places | `Enigma/App/SettingsView.swift` (`SettingsView`, `SettingsDestination`, `SettingsRequest`); window controller in `Enigma/App/AI_SpotlightApp.swift` |
 | Settings' pages, search, the sidebar's lines and what the Privacy drawing says | `Enigma/App/SettingsLogic.swift` (`SettingsPage`, `SettingsEntry`, `SettingsAnswers`, `SettingsRoutes`) |
 | Settings' rows and cards | `Enigma/App/SettingsRows.swift` (`SettingsOpenRow`, `SettingsNote`, `SettingsKeyField`) |
-| Settings pages, links and Advanced | `Enigma/App/SettingsPages.swift` |
-| Settings cards | `Enigma/App/SettingsCards.swift` |
+| Settings' pages | `Enigma/App/SettingsPages.swift` (General, saved files and About), `Enigma/App/ModelsSettingsPage.swift`, `Enigma/App/AbilitiesSettingsPage.swift`, `Enigma/App/PrivacySettingsPage.swift` |
 | Shortcuts you choose | `Enigma/App/ShortcutStore.swift` (`KeyBinding`, `ShortcutAction`, `ShortcutStore`), `Enigma/App/ShortcutEditor.swift` |
 | Global shortcuts | `Enigma/App/ModifierShortcutMonitor.swift`, `Enigma/App/GlobalHotKeyMonitor.swift` (`PanelShortcutChord`, `ShortcutHotKeys`), `Enigma/App/SelectionShortcut.swift`, started in `Enigma/App/ApplicationDelegate.swift` |
 | Help sheet | `Enigma/App/KeyboardShortcutsHelpView.swift`, `KeyboardShortcutsHelp` in `Enigma/App/EnigmaMainWindowLogic.swift` |
@@ -362,16 +361,17 @@ command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 | Mac permission rows | `Enigma/Screen/MacPermissionRows.swift` |
 | Location | `Enigma/Search/LocationService.swift` |
 | Menu bar item | `Enigma/App/MenuBarController.swift` |
-| Settings sections owned by features | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudConnectionControls.swift`, `Enigma/Search/WebSearchSettingsSection.swift`, `Enigma/Screen/ScreenSettingsSection.swift`, `Enigma/LocalInference/LocalModelManagerSection.swift`, `Enigma/Messages/MessagesSettingsSection.swift` |
+| Settings sections owned by features | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudConnectionControls.swift`, `Enigma/Search/WebSearchSettingsSection.swift`, `Enigma/LocalInference/LocalModelManagerSection.swift`, `Enigma/Messages/MessagesSettingsSection.swift` |
 
 Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, and `location.enabled`. Invalid saved values fall back to the defaults.
+`startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`,
+`settings.window.height`, and `location.enabled`. Invalid saved values fall back to the defaults.
 Settings pages can be opened programmatically by posting `.settingsRequested`
 with a `SettingsView.SettingsDestination`, or a `SettingsView.SettingsRequest`
-to open the page's Advanced too.
+to open the model settings of the account in use.
 
 ## Limitations
 
@@ -406,9 +406,9 @@ to open the page's Advanced too.
 - `EnigmaTests/ModifierShortcutMonitorTests.swift`: which modifier presses set off
   the two global shortcuts and which don't, with a pretend keyboard.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
-  Light and Dark, with Advanced open on Cloud and Search; old destination
-  names; Manage models… opening Cloud with Advanced open; search; cards;
-  no monospace; the cloud plan rows; the update switches; API and Brave keys;
+  Light and Dark; old destination
+  names; model settings opening on the account in use; the search, with every
+  row it offers on its page; no monospace; the cloud plan rows; the update switches; API and Brave keys;
   blocked sites; permission status text.
 - `EnigmaTests/LocalModelSelectionTests.swift`: first-run detection, resume,
   migration of existing installs, replay, and the model step's choices.

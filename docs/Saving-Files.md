@@ -54,7 +54,7 @@ chat, it replaces its own file, unless anyone has changed it since. Undo brings 
   code. Tables are written as tab-separated rows.
 - **Text and code** are saved exactly as written, and never as a program that can run by itself.
 - **Everything else becomes Markdown**, and the card says why: formats Enigma can't make (`.xlsx`,
-  `.pages`, `.png`), files that open or run something when double-clicked (`.command`, `.app`,
+  `.pages`, `.png`), names without a file type, files that open or run something when double-clicked (`.command`, `.app`,
   `.webloc`), and in Enigma's own folder extensions it doesn't know. An attached folder keeps those.
 
 Files can be up to 2 MB.
