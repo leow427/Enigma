@@ -95,10 +95,14 @@ final class WebSearchLiveTests: XCTestCase {
 
   func testLiveMapKitPlaces() async throws {
     let started = ContinuousClock.now
-    let places = try await MapKitPlaceSearch().places(matching: "coffee", near: SearchCoordinate(latitude: 41.88, longitude: -87.63))
+    let chicago = SearchCoordinate(latitude: 41.88, longitude: -87.63)
+    let places = try await MapKitPlaceSearch().places(matching: "coffee", near: chicago)
     print("Live MapKit: \(started.duration(to: .now)), \(places.count) places, \(places.filter { $0.address != nil }.count) with addresses")
     XCTAssertGreaterThanOrEqual(places.count, 3)
-    XCTAssertTrue(places.allSatisfy { $0.place.distanceMeters != nil })
+    // The caller measures, from the exact location.
+    let nearest = MapKitPlaceSearch.nearest(places, from: chicago)
+    XCTAssertGreaterThanOrEqual(nearest.count, 3)
+    XCTAssertTrue(nearest.allSatisfy { ($0.place.distanceMeters ?? .infinity) < MapKitPlaceSearch.wideSpanMeters })
   }
 
   @MainActor func testLiveOnDeviceSearch() async throws {
