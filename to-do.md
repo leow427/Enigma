@@ -5,7 +5,10 @@
 > fixes generally come before features. Bug fixes use IDs B1, B2, …; features
 > use F1, F2, …. Keep that split, the ranking and the IDs when you add,
 > reorder or finish items. Remove an item, or tick it off, once it is done and
-> on `main`, and update any cross-references to it.
+> on `main`, and update any cross-references to it. Open features come first,
+> in the order to build them; finished ones follow. Don't reuse an ID: F18, F19
+> and F20 were dropped on 2026-12-24, because the catalogue is down to three
+> models with one version each.
 >
 > Features next in line are written out in full: **Today** (current
 > behaviour, with the files and symbols involved), **Wanted** (behaviour as
@@ -858,6 +861,396 @@ performance" in Settings still runs one by hand.
 
 ## Features
 
+### F41. Open at login
+
+**Today:** nothing starts Enigma when the Mac does (no `SMAppService` or login
+item anywhere), so after a restart ⌥⌃ and the selection shortcut do nothing
+until the person opens the app by hand. Every launch also shows Enigma's
+window: `ApplicationDelegate.applicationDidFinishLaunching` ends with
+`panelController.show()`.
+
+**Wanted:**
+
+- An **Open at login** switch in **Settings → General**, with the other rows
+  under the pictures (`GeneralSettingsPage`).
+- It uses `SMAppService.mainApp`, which needs no helper app. The switch shows
+  what macOS reports (`status`), not a saved copy, because people can also turn
+  it off in System Settings → General → Login Items. When macOS says
+  `.requiresApproval`, the row says so and opens that pane.
+- **Opened at login, Enigma stays quiet:** only the menu bar icon appears, with
+  no window and no focus taken. Opened any other way, it shows its window as
+  now. The launch event says which it was (`keyAELaunchedAsLogInItem`); check on
+  a signed copy that it's set for an `SMAppService` login item.
+- If setup isn't finished, a login launch stays quiet too; setup shows the next
+  time Enigma is opened.
+- Only a copy in Applications offers it (`InstallLocation`), so a login item
+  never points at a copy in Downloads.
+- Off by default, with the switch also on setup's last step, so nobody gets a
+  login item they didn't choose (owner, 2026-12-24).
+
+**Files:** `Enigma/App/ApplicationDelegate.swift` (quiet launch),
+`SettingsPages.swift` (the row), `SettingsLogic.swift` (settings search),
+`WelcomeSetupView.swift` (the switch in setup), and a small new type around
+`SMAppService` that does nothing while `TestHost.isActive`.
+
+**Tests:** with a fake login-item service: the switch follows each status, a
+refused change shows why and doesn't look on, and a login launch shows no window
+while an ordinary one does. Never register the test host.
+
+**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", with
+a new General screenshot.
+
+**Depends on / blocks:** none.
+
+**Out of scope:** opening a chat or a model at login. The model still loads with
+the first question.
+
+### F45. Show Enigma in the Dock
+
+**Today:** Enigma has only its menu bar icon. `LSUIElement` in `Info.plist` and
+`setActivationPolicy(.accessory)` in `ApplicationDelegate` keep it out of the
+Dock and the ⌘Tab switcher. A notch or a full menu bar can hide that icon, and
+then the ways back are the shortcut or opening the app again.
+
+**Wanted:**
+
+- A **Show in the Dock** switch in **Settings → General**, under **Open at
+  login** (F41). It takes effect at once (`setActivationPolicy(.regular)` or
+  `.accessory`), with no relaunch, and is applied at every launch.
+- Its line says what comes with it: Enigma also appears in ⌘Tab, and has its own
+  menus at the top of the screen while it's in front.
+- Clicking the Dock icon opens Enigma as opening the app again does
+  (`applicationShouldHandleReopen`). Its right-click menu has **New Chat** and
+  **Settings**.
+- The menu bar icon stays either way, and so does everything else: ⌥⌃, the
+  selection shortcut, and the small panel opening over a full-screen app without
+  taking that app out of full screen. Turning the switch off keeps the Settings
+  window open and in front.
+- With both this and Open at login on, a login shows the Dock icon and no window.
+- **Owner to confirm:** the default. Recommended: off, with the switch on setup's
+  last step beside Open at login. Enigma is opened with a shortcut from any app,
+  so most people would gain little from a Dock icon, and it would appear unasked
+  for everyone who updates. Setup is where a new person who wants one finds it.
+
+**Files:** `ApplicationDelegate.swift` (policy at launch, Dock menu),
+`StartPreferences.swift` (the setting), `SettingsPages.swift` (the row),
+`SettingsLogic.swift` (settings search) and `WelcomeSetupView.swift`. Leave
+`LSUIElement` as it is, so no icon flashes at launch while the switch is off.
+
+**Tests:** the setting is off by default and remembered, and each value asks for
+the right policy, through a fake so the test host never gets a Dock icon. By
+hand on a signed copy: the full-screen and Settings window behaviour above.
+
+**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", and
+the first line of `docs/Distribution.md`, which both say there's no Dock icon.
+
+**Depends on / blocks:** build it with F41, which changes the same page, launch
+code and setup step.
+
+**Out of scope:** hiding the menu bar icon, and a badge on the Dock icon.
+
+### F42. Read a link you paste
+
+**Today:** "summarize this: https://…" can't open the page. The model is offered
+`web_search`, which takes a query and returns excerpts from whatever it finds,
+so the answer may come from other pages or from memory. Everything needed to
+read one page exists: `PageReader` (public addresses only, 3 MB, five
+redirects), `ArticleExtractor` and `PassageRanker`.
+
+**Wanted:**
+
+- A question with a link in it is answered from that page: "summarize this",
+  "what does it say about pricing?", "compare these two".
+- Models that choose their own tools get `read_page(url)` in their toolbox
+  (`NativeToolPlan.make`). Other models get the page's text before they start,
+  the way `/search` gives them its results.
+- **Only links the person typed or pasted in this chat.** Any other address is
+  refused, whether the model wrote it or found it in a page, a message or a
+  file. Otherwise hidden instructions in one of those could make the model put
+  private text in an address and send it out (indirect prompt injection).
+- `NetworkGuard` still applies: no local network, checked at every redirect.
+- The page's text is untrusted, like search excerpts, and the instructions say
+  so. After reading a page, sends and file edits still need their usual cards.
+- A long page is read as far as the model's context allows (`ToolStepBudget`):
+  in order for a summary, the best passages for a question. The reply says when
+  only part was read.
+- The activity line shows the page being read, and the page is listed as the
+  reply's source.
+- When a page can't be read (sign-in, paywall, needs scripts, not a page),
+  Enigma says so and suggests pasting the text or `/screen`. It never answers as
+  if it had read it.
+- Nothing about the page is saved or logged, as with search.
+- Links are read even when automatic search is off, because pasting a link with a
+  question asks for that page (owner, 2026-12-24).
+- Web PDFs are read too, with File Mode's PDF limits, since papers and forms are
+  often linked (owner, 2026-12-24). `PageReader` skips them today.
+
+**Files:** a new toolbox in `Enigma/Search/`; `AssistantToolbox.swift` and
+`SearchRouting.swift` for when it's offered; `PageReader.swift` for PDFs;
+`AssistantActivity.swift` for the status line.
+
+**Tests:** offline, with the fake search client: a pasted link is read; an
+address that isn't in the person's messages is refused, including one planted in
+a page; local addresses and redirects to them are refused; a page that can't be
+read gives the honest answer; a long page is cut to the budget and says so;
+a linked PDF is read, and one over the limits says why not.
+
+**Docs:** `docs/Web-Search.md` (a new section, its Privacy section and
+Limitations) and `docs/Slash-Commands.md` → "Models that choose their own
+tools".
+
+**Depends on / blocks:** none.
+
+**Out of scope:** following links from page to page, pages that need the
+person's own sign-in, and reading the browser's open tab.
+
+### F13. Personalization tab in Settings (custom instructions)
+
+Home after F14: a new **Personalization** page in the sidebar's **Enigma**
+group, after General.
+
+- A new **Personalization** tab in Settings, like Claude's and ChatGPT's,
+  where people add to the system prompt:
+  - "What should Enigma know about you?" (for example "I'm a Swift developer
+    on macOS").
+  - "How should Enigma respond?" (for example "Answer briefly, use British
+    spelling").
+  - An on/off switch, so people can pause it without deleting the text.
+- Added after the shared Enigma prompt (F5) for every route: local text and
+  vision, agent runs, the cloud APIs and the Claude Code / Codex subscriptions.
+  It can never replace the built-in safety and tool rules.
+- Cap its length (show a character count) and count it in the context budget
+  against the model's real context (`LocalModel.contextWindow`: 8,192 for
+  catalogue models, 4,096 for imported ones, and larger with F35), since
+  long instructions crowd out chat history.
+- Stored locally only, never sent anywhere except as part of a request.
+  Temporary chats (F10) still use it.
+
+### F17. Saved prompts and custom slash commands
+
+- Let people define their own commands, such as `/summarize` → "Summarize this
+  in three bullet points:", that appear in the completion list next to the
+  built-in ones.
+- `SlashCommand` is a fixed enum, and completion, highlighting and parsing all
+  use it, so custom commands need their own suggestion type, stored
+  separately. Simplest: expand the saved text when the suggestion is accepted
+  (`accept` in `SlashCommandComposer.swift`), so nothing downstream sees a new
+  command.
+- Names are letters only (commands are matched as `/[A-Za-z]*`) and must not
+  clash with any built-in command (`SlashCommand.allCases`).
+- Each one can have its own shortcut in **Settings → Shortcuts**, as the built-in
+  commands do. `ShortcutAction.commands` lists only `SlashCommand.allCases`, so
+  it needs a case for custom ones.
+- Optional per-command route (Local / Cloud / Auto), which needs more than text
+  expansion.
+
+### F43. Calendar and Reminders
+
+- Ask about your time and add to it: "what's on tomorrow?", "am I free Thursday
+  afternoon?", "remind me to call Sam at 5", "put dinner with Alex on Friday at
+  7".
+- Uses Apple's EventKit, so it works with whatever accounts Calendar and
+  Reminders already have, with no sign-in or key.
+- Tools for models that choose their own: list events, list reminders, add an
+  event, add a reminder. Nothing in the first version changes or deletes what's
+  already there.
+- **Adding asks first**, on a card with the exact title, date, time and calendar,
+  like the Messages send card (`MessagesSendApprovalCard`). Afterwards the reply
+  offers **Undo**. It follows F27's rule: a model that may not send messages may
+  not add events.
+- **Reading asks first** too, as reading a chat does (`ToolPermission`), and the
+  card says where the text goes. Calendar text then counts like message text: a
+  web search later in that chat asks first.
+- Dates are the risk. Give the model today's date, time and time zone, and have
+  the card spell the date out ("Friday, 8 January at 19:00") so a wrong day is
+  easy to spot. Test relative dates on the catalogue models before shipping.
+- Needs two more rows in `MacPermission` and Settings → Privacy, usage strings
+  for full access to calendars and reminders in `Info.plist`, and the calendars
+  entitlement the hardened runtime requires (check whether Reminders needs its
+  own). macOS asks for each the first time it's used, not in setup.
+- No `/calendar` command: every catalogue model can choose tools (owner,
+  2026-12-24).
+
+### F44. Read Word, Excel, PowerPoint and scanned PDFs
+
+- File Mode reads UTF-8 text, RTF and PDFs with selectable text. A Word, Excel or
+  PowerPoint file is refused (`WorkspaceDocument.text`), and a scanned PDF only
+  says it's "probably a scan" (`WorkspaceService.pdfText`). These are what many
+  students and office workers would attach first.
+- **Read only.** Changing one could lose its formatting, so a request to edit
+  offers a new file instead (F39 already makes Word and PDF files).
+- **Word** (`.docx`): AppKit reads it (`NSAttributedString`'s Office Open XML
+  type). Never load anything the document links to.
+- **Excel** (`.xlsx`): sheet names and cells in rows, with the saved results of
+  formulas. **PowerPoint** (`.pptx`): the text and notes of each slide, in order.
+  Both are zipped XML, which macOS has no public reader for, so this needs a
+  small one of our own or a dependency (ask the owner first). Limit the unpacked
+  size, so a small file can't fill memory.
+- **Scanned PDFs:** read each page with the Vision text recognition `/screen`
+  uses (`ScreenOCRService`), on this Mac. The first use can be slow, so show
+  progress by page, allow Stop, and set a page limit well under today's 200.
+- Raise the 2 MiB limit for these files, as PDFs already have 20 MiB.
+- The older `.doc`, `.xls` and `.ppt`, and Pages, Numbers and Keynote, keep a
+  clear message that says what to export instead.
+- Word and scanned PDFs can ship first; Excel and PowerPoint take more work.
+- Update `docs/File-Mode.md`'s limitations, and add small sample files as test
+  fixtures.
+
+### F40. Chat text in three sizes
+
+All text sizes are fixed today. Add **Text size** (Small, Default, Large) to
+Settings → General → Look, for the text of messages and replies only: the rest of
+the interface keeps its sizes. Check code blocks, tables and cards at each size.
+
+### F28. See the model's thinking while it answers
+
+**Today:** while a reply is generating, its status line reads **Thinking…**
+(`AssistantActivity.swift`). Opening it shows only the steps (searching,
+reading sources, tool calls), and `docs/Chat.md` says model reasoning is never
+shown. Every route drops it: Codex handles only `item/agentMessage/delta`
+(`CodexSubscriptionClient.swift`), Claude Code and the Anthropic API keep only
+`text_delta` (`ClaudeCodeSubscriptionClient.swift`,
+`CloudProviderClients.swift`), and the OpenAI Responses tool loop omits
+`reasoning` items (`CloudToolCalling.swift`). Local reasoning models run with
+thinking off except under **/think** (`enable_thinking`).
+
+**Wanted (like ChatGPT's "Thought for 12s" and Claude's thinking blocks):**
+
+- Clicking the status line while a reply generates opens a live, formatted
+  view of the model's thought process: Markdown streaming in a quieter style
+  than the reply (secondary colour, smaller type), following its own end as
+  it grows. Closed again, it shows the latest line or the current step.
+- When the reply ends, the line reads something like **Thought for 12 s**,
+  collapsed, and opens to the full thinking. Steps such as searches and tool
+  calls sit in order between the thinking, in the existing activity panel
+  (`AssistantActivityView.swift`), not a second disclosure.
+- Show only what the provider really sends, and never make up a thought
+  process:
+  - **OpenAI API and Codex:** reasoning summaries. Ask for them
+    (`reasoning.summary`) and read Codex's reasoning summary events.
+  - **Anthropic API and Claude Code:** `thinking_delta` blocks, which recent
+    Claude models send summarised.
+  - **Local:** `<think>…</think>` text, or llama-server's
+    `reasoning_content`. Check whether the bundled llama.cpp text engine
+    strips that text or lets it into the reply today.
+  - Models that send no reasoning keep today's steps.
+- Thinking is display only. It's never sent back to the model in later turns,
+  except where a provider requires its signed thinking blocks to continue a
+  tool loop. Decide whether it is saved with the chat. Keeping it in memory
+  only fits Enigma's minimal-history aim; if it is saved, temporary chats
+  still save nothing.
+- The panel growing must not break following the end of the chat (B1, B13),
+  and long thinking must not slow streaming: coalesce updates the way the
+  reply does.
+- Accessibility: a label such as "Thinking, collapsed" or "Thought for 12
+  seconds", and Reduce Motion respected. Update `docs/Chat.md` and add tests
+  for each route's parsing and for the panel while streaming and after.
+
+### F22. Draft blocks and in-place editing
+
+Builds on F1's copy buttons.
+
+- **Standalone drafts** (emails, cover letters, posts): when the reply
+  contains a standalone draft, show the draft in a document-style block with
+  its own Copy icon, so the user copies just the piece and not the surrounding
+  chat. Ask the model (in `ChatResponseStyle.instructions`) to put such drafts
+  in a dedicated fence such as ```` ```draft ```` so they can be found
+  reliably. Not ```` ```text ````: models use it for logs and file trees, and
+  F1 and F8 draw it as code. Fenced text isn't rendered as Markdown. `/edit`
+  already parses a structured block and hides it while streaming
+  (`<enigma-revision>` in `ConversationContext.swift`); follow that.
+- **Edit the draft in place:** next to Copy, a pencil icon turns the
+  document block into an editor (like ChatGPT's canvas-style editing). The
+  user changes the text directly, then **Save** or **Cancel**. Saved edits
+  replace the draft in that reply (rewrite the fence in the saved message,
+  lengthening it if the text contains ```` ``` ````), are kept in history (not
+  for temporary chats), and are what the model sees in later turns, so "make
+  it shorter" works on the edited version. Copy then copies the edited text.
+  The selection revision card's editor (`SelectionCards.swift`) saves on every
+  keystroke with no Save or Cancel, and its text isn't kept, so reuse only its
+  look.
+
+### F26. Search the web while working with files
+
+**Today:** attached files and web search can't be used together. `/search` with
+files is a conflict (`ComposerCommands` and `ComposerIntent`;
+`docs/Slash-Commands.md` → Combining commands), and a message with files gets no
+search tool (`NativeToolPlan.make` returns an empty plan). So "update the README
+with the latest SwiftLint release" can't be done in one message.
+
+Most of the rest of this item's first version is covered since F32. Every
+catalogue model and the cloud models choose their own tools, so they can think,
+search more than once, look something up before sending a message, and search
+before `/edit`.
+
+**Wanted:**
+
+- Allow `/search` with attached files: Enigma runs one search first and hands
+  the results to the step that reads or edits the files.
+- **Keep the privacy rule:** the query comes from the typed request only (B11)
+  and runs before any file is opened. File contents never become a query, so
+  search isn't a tool the model can call while it has files.
+- The composer shows both, in the order they run, and the reply lists its
+  sources as usual.
+- File edits keep their rules: protected files, Review and Undo.
+- Update the conflict rules and their tests (`ComposerIntentResolveTests`), and
+  `docs/Slash-Commands.md`, `File-Mode.md` and `Web-Search.md`.
+
+**Out of scope:** automatic search with files attached, a screenshot together
+with files or `/messages`, and more tools for imported models.
+
+### F21. Voice dictation
+
+- A microphone button in the composer using on-device speech recognition, so
+  audio never leaves the Mac. On macOS 26, use `SpeechAnalyzer` with
+  `SpeechTranscriber` (on-device; its model downloads through
+  `AssetInventory`), falling back to `DictationTranscriber` where it isn't
+  available, rather than the older `SFSpeechRecognizer`.
+- Needs a microphone usage string in `Info.plist` (and a speech-recognition
+  one if the API asks for it) and the `com.apple.security.device.audio-input`
+  entitlement, which the hardened runtime requires. Add a Microphone row to
+  `MacPermissionRows` and handle denied permission like the existing rows.
+- If dictation gets a shortcut, don't use a double-tapped modifier: macOS
+  Dictation already uses those, which is why the selection shortcut's
+  double-tap Command option warns about it.
+
+### F16. Remappable keyboard shortcuts with collision warnings
+
+Mostly done in F14: **Settings → Shortcuts** changes every shortcut (keys,
+modifiers together, or a double tap), refuses Enigma clashes, warns on a short
+list of macOS ones, says when a global shortcut can't be registered, and
+Restore Defaults; Help lists your shortcuts, and every hint label follows them.
+Left: read system shortcuts with `CopySymbolicHotKeys()` instead of the fixed
+list.
+
+- Let people change Enigma's shortcuts: show/hide (⌥⌃), the selection
+  shortcut (double-tap Option/Command/Shift, backup ⌥⇧Space) and the in-app
+  ones (⌘N, ⌘K, ⌘., ⇧⌘A, ⌃Tab, ⌃⌘S, ⌘O). Keep ⌘, (Settings) and Esc (hide)
+  fixed.
+- They work three ways today: ⌥⌃ and the selection double-tap are `NSEvent`
+  monitors (`PanelShortcutChord`, `SelectionShortcut.swift`), ⌥⇧Space is one
+  hard-coded Carbon hot key (`GlobalHotKeyMonitor`), and in-app keys are
+  matched by hand in `PanelShortcut.swift`. Their labels are hard-coded in
+  several places (`EnigmaMainWindowLogic.swift`, `EnigmaCompactPanelLogic.swift`,
+  `EnigmaComposer.swift`); read them all from one shortcut model.
+- Warn when a new shortcut collides with another Enigma shortcut, and with
+  known macOS ones (Spotlight ⌘Space, input source ⌃Space, Dictation, Mission
+  Control). Read system shortcuts with Carbon's `CopySymbolicHotKeys()`
+  rather than parsing the `com.apple.symbolichotkeys` preferences. Neither
+  lists Dictation's press-twice shortcuts or other modifier-only gestures, so
+  keep a short fixed list for those. Other apps'
+  global shortcuts cannot be listed reliably, so the warning should say it only
+  checks Enigma and macOS.
+- Offer "Restore defaults". Put the section in Settings (under Advanced, F14)
+  and move the selection-shortcut settings there from the Help sheet.
+
+### F24. Directions and travel times in Apple Maps (later)
+
+Places are done (F29: `find_places`, `/maps` and the map card). Left: travel
+times and directions with `MKDirections`, which needs no API key. Keep the
+location rounded and unsaved as now (so travel times are approximate), say in
+the docs that requests go to Apple, and follow F27's small-model rule.
+
 ### F14. ✅ Done: Revamp welcome setup and Settings (most important)
 
 > **Solved:** Setup is four playful slides (a typewriter welcome sign, a
@@ -951,7 +1344,7 @@ Absorbs the tour work that was F23.
   - Every step and ability row can be skipped ("Set up later"), and the first
     step has **Skip setup**.
   - Saved progress survives the new order: a `welcomeSetup.step.v2` key, with
-    the old v1 numbers mapped to the nearest new step. F20 reuses this.
+    the old v1 numbers mapped to the nearest new step.
   - Existing users are not put through setup again. Owner to decide how they
     hear about it; default: a What's new entry plus Settings → Welcome →
     "Take the new tour" and "Review permissions".
@@ -1002,9 +1395,8 @@ and Ink; fix "Settings → …" paths in `Selection-Context.md`, `Messages.md` a
 `Web-Search.md`; update the Welcome and Settings notes in
 `docs/design/UI-Style.md`.
 
-**Depends on / blocks:** do first. F13, F35, F16, F19 and F20 each need a
-home in the new Settings; F20 adds a step to the new setup. F29 changes the
-search copy. F27's cloud suggestion sits in the model step.
+**Depends on / blocks:** do first. F13, F35 and F16 each need a home
+in the new Settings. F29 changes the search copy. F27's cloud suggestion sits in the model step.
 
 **Out of scope:** the features that will live in the new pages
 (personalization, remappable shortcuts, context size, occupation), changes to
@@ -1503,8 +1895,7 @@ ring, with a screenshot), `docs/Web-Search.md`
 `docs/Local-Model-Selection.md` (automatic window and the Advanced override).
 
 **Depends on / blocks:** none; F13's custom instructions (counted in the
-budget), F20's long-context recommendations and B21's compaction after a
-model switch build on it.
+budget) and B21's compaction after a model switch build on it.
 
 **Out of scope:** viewing or editing the summary, `/compact` with a focus
 argument, and windows above 32K on local models.
@@ -2196,8 +2587,7 @@ works", which describe the replaced prompts.
 
 **Depends on / blocks:** blocks F13.
 
-**Out of scope:** the Personalization tab (F13), the occupation picker (F20)
-and context size (F35).
+**Out of scope:** the Personalization tab (F13) and context size (F35).
 
 ### F27. ✅ Done: Keep file edits and message sending off on small local models
 
@@ -2266,8 +2656,8 @@ people tend to approve what they're shown.
   but isn't given `send_message`: change the tool list, the instructions and
   the `execute` guard. Everything else stays on: chat, `/think`, `/search`,
   `/screen`, `/snapshot`, `/translate` and `/edit` (nothing changes until the
-  person clicks Replace text). New skills that act, such as F26's search
-  before acting or F24's Maps, follow the same rule.
+  person clicks Replace text). New skills that act, such as F43's
+  Calendar or F24's Maps, follow the same rule.
 - **The model decides, not the Mac:** the check uses the model the next
   request runs on, so a capable Mac that switches to Qwen3.5 4B loses these
   skills too.
@@ -2301,7 +2691,7 @@ people tend to approve what they're shown.
   only** with the real reason (not "Choose a local model"), and asking to send
   a message explains why, with **Switch to Cloud**, instead of failing later.
 - Settings → Local models says on each model whether it can change files and
-  send messages (see F18).
+  send messages.
 
 **Files:**
 
@@ -2353,55 +2743,10 @@ protected edits"; `docs/Messages.md` → "Choosing a model" and "Tools";
 updates"; `docs/Updating-the-Model-Catalogue.md` → the new field as a review
 step.
 
-**Depends on / blocks:** blocks F18's per-model line; F26 and F24 follow its
-rule.
+**Depends on / blocks:** F24, F26 and F43 follow its rule.
 
 **Out of scope:** an override for imported models, user-visible thresholds,
 and limiting other tools.
-
-### F26. Commands that work together: think with search, and search before acting
-
-**Today:** typed commands combine, but each runs once in a fixed order.
-`/search` (or automatic search) runs one search from the typed message before
-the model starts, and `/think` then only makes the answer more careful, so the
-model can't decide what to look up after thinking, or search again. Search
-can't be used at all with attached files (File Mode) or `/messages`, and a
-screenshot can't be used with either (the conflicts in `ComposerCommands` and
-`ComposerIntent`, `docs/Slash-Commands.md` → Combining commands). B11 (done)
-keeps commands out of the query.
-
-**Wanted:**
-
-- **Search, then think** (what `/think /search` does today) stays the default:
-  one search from the typed request, then a careful answer over the results.
-- **Think, then search:** when the model handles tools well, give it web
-  search as a tool during `/think`, so it can plan its queries, search a few
-  times (with a cap, for example three searches) and check what it found
-  before answering. Each query shows in the activity line as it runs, and
-  every source is listed as today. Cloud routes already run tools
-  (`CloudToolLoop`, the Codex and Claude Code tool modes); on local models keep
-  the single search unless the model passes F27's rule. Only in chats without
-  files or Messages.
-- **Search before acting:** allow `/search` with File Mode, `/messages` and
-  `/edit` by running the search first, from the typed request only, and
-  handing the results to the step that acts:
-  - files: "update the README with the latest SwiftLint release";
-  - `/messages`: "text Sam tomorrow's forecast" (the approval card still shows
-    the exact text before sending);
-  - `/edit`: "update these figures to this year's numbers".
-- **Keep the privacy rule:** messages and file contents never become a search
-  query, and selected text and screenshots only through the query-writing
-  prompt that leaves out personal details and credentials (B11). So the
-  combinations above search once, before acting, never as a tool the model
-  drives.
-- **Optional, a screenshot with an action:** `/snapshot` with File Mode ("make
-  this page match the design on screen") or with `/messages` ("text Alex the
-  address on my screen"). The screenshot's text goes only into the files or
-  the message the user approves.
-- Show every command that will run as a chip or highlighted word, in the order
-  it runs. Update the conflict rules and their tests
-  (`ComposerIntentResolveTests`), and `docs/Slash-Commands.md` and
-  `Web-Search.md`.
 
 ### F7. ✅ Done: Show the version number in Settings
 
@@ -2566,225 +2911,3 @@ collapsed in its activity line ("Activity · 3 sources",
   (`WebSearchSource`, saved per message as `searchSources`) as the list.
 - Keep it accessible: the icon has a label such as "3 sources, collapsed".
   Update `docs/Web-Search.md`.
-
-### F28. See the model's thinking while it answers
-
-**Today:** while a reply is generating, its status line reads **Thinking…**
-(`AssistantActivity.swift`). Opening it shows only the steps (searching,
-reading sources, tool calls), and `docs/Chat.md` says model reasoning is never
-shown. Every route drops it: Codex handles only `item/agentMessage/delta`
-(`CodexSubscriptionClient.swift`), Claude Code and the Anthropic API keep only
-`text_delta` (`ClaudeCodeSubscriptionClient.swift`,
-`CloudProviderClients.swift`), and the OpenAI Responses tool loop omits
-`reasoning` items (`CloudToolCalling.swift`). Local reasoning models run with
-thinking off except under **/think** (`enable_thinking`).
-
-**Wanted (like ChatGPT's "Thought for 12s" and Claude's thinking blocks):**
-
-- Clicking the status line while a reply generates opens a live, formatted
-  view of the model's thought process: Markdown streaming in a quieter style
-  than the reply (secondary colour, smaller type), following its own end as
-  it grows. Closed again, it shows the latest line or the current step.
-- When the reply ends, the line reads something like **Thought for 12 s**,
-  collapsed, and opens to the full thinking. Steps such as searches and tool
-  calls sit in order between the thinking, in the existing activity panel
-  (`AssistantActivityView.swift`), not a second disclosure.
-- Show only what the provider really sends, and never make up a thought
-  process:
-  - **OpenAI API and Codex:** reasoning summaries. Ask for them
-    (`reasoning.summary`) and read Codex's reasoning summary events.
-  - **Anthropic API and Claude Code:** `thinking_delta` blocks, which recent
-    Claude models send summarised.
-  - **Local:** `<think>…</think>` text, or llama-server's
-    `reasoning_content`. Check whether the bundled llama.cpp text engine
-    strips that text or lets it into the reply today.
-  - Models that send no reasoning keep today's steps.
-- Thinking is display only. It's never sent back to the model in later turns,
-  except where a provider requires its signed thinking blocks to continue a
-  tool loop. Decide whether it is saved with the chat. Keeping it in memory
-  only fits Enigma's minimal-history aim; if it is saved, temporary chats
-  still save nothing.
-- The panel growing must not break following the end of the chat (B1, B13),
-  and long thinking must not slow streaming: coalesce updates the way the
-  reply does.
-- Accessibility: a label such as "Thinking, collapsed" or "Thought for 12
-  seconds", and Reduce Motion respected. Update `docs/Chat.md` and add tests
-  for each route's parsing and for the panel while streaming and after.
-
-### F13. Personalization tab in Settings (custom instructions)
-
-Home after F14: a new **Personalization** page in the sidebar's **Enigma**
-group, after General.
-
-- A new **Personalization** tab in Settings, like Claude's and ChatGPT's,
-  where people add to the system prompt:
-  - "What should Enigma know about you?" (for example "I'm a Swift developer
-    on macOS").
-  - "How should Enigma respond?" (for example "Answer briefly, use British
-    spelling").
-  - An on/off switch, so people can pause it without deleting the text.
-- Added after the shared Enigma prompt (F5) for every route: local text and
-  vision, agent runs, the cloud APIs and the Claude Code / Codex subscriptions.
-  It can never replace the built-in safety and tool rules.
-- Cap its length (show a character count) and count it in the context budget
-  against the model's real context (`LocalModel.contextWindow`: 8,192 for
-  catalogue models, 4,096 for imported ones, and larger with F35), since
-  long instructions crowd out chat history.
-- Stored locally only, never sent anywhere except as part of a request.
-  Temporary chats (F10) still use it.
-- The occupation picker (F20) can pre-fill it.
-
-### F16. Remappable keyboard shortcuts with collision warnings
-
-Mostly done in F14: **Settings → Shortcuts** changes every shortcut (keys,
-modifiers together, or a double tap), refuses Enigma clashes, warns on a short
-list of macOS ones, says when a global shortcut can't be registered, and
-Restore Defaults; Help lists your shortcuts, and every hint label follows them.
-Left: read system shortcuts with `CopySymbolicHotKeys()` instead of the fixed
-list.
-
-- Let people change Enigma's shortcuts: show/hide (⌥⌃), the selection
-  shortcut (double-tap Option/Command/Shift, backup ⌥⇧Space) and the in-app
-  ones (⌘N, ⌘K, ⌘., ⇧⌘A, ⌃Tab, ⌃⌘S, ⌘O). Keep ⌘, (Settings) and Esc (hide)
-  fixed.
-- They work three ways today: ⌥⌃ and the selection double-tap are `NSEvent`
-  monitors (`PanelShortcutChord`, `SelectionShortcut.swift`), ⌥⇧Space is one
-  hard-coded Carbon hot key (`GlobalHotKeyMonitor`), and in-app keys are
-  matched by hand in `PanelShortcut.swift`. Their labels are hard-coded in
-  several places (`EnigmaMainWindowLogic.swift`, `EnigmaCompactPanelLogic.swift`,
-  `EnigmaComposer.swift`); read them all from one shortcut model.
-- Warn when a new shortcut collides with another Enigma shortcut, and with
-  known macOS ones (Spotlight ⌘Space, input source ⌃Space, Dictation, Mission
-  Control). Read system shortcuts with Carbon's `CopySymbolicHotKeys()`
-  rather than parsing the `com.apple.symbolichotkeys` preferences. Neither
-  lists Dictation's press-twice shortcuts or other modifier-only gestures, so
-  keep a short fixed list for those. Other apps'
-  global shortcuts cannot be listed reliably, so the warning should say it only
-  checks Enigma and macOS.
-- Offer "Restore defaults". Put the section in Settings (under Advanced, F14)
-  and move the selection-shortcut settings there from the Help sheet.
-
-### F17. Saved prompts and custom slash commands
-
-- Let people define their own commands, such as `/summarize` → "Summarize this
-  in three bullet points:", that appear in the completion list next to the
-  built-in ones.
-- `SlashCommand` is a fixed enum, and completion, highlighting and parsing all
-  use it, so custom commands need their own suggestion type, stored
-  separately. Simplest: expand the saved text when the suggestion is accepted
-  (`accept` in `SlashCommandComposer.swift`), so nothing downstream sees a new
-  command.
-- Names are letters only (commands are matched as `/[A-Za-z]*`) and must not
-  clash with any built-in command (`SlashCommand.allCases`).
-- Optional per-command route (Local / Cloud / Auto), which needs more than text
-  expansion.
-
-### F18. Browse every quantization in Settings
-
-- Settings → Local models → "All models" already lists every model size,
-  including ones that don't fit: in the catalogue a family is one size
-  (`familyID` is the display name). What it hides is the other quantizations:
-  `LocalModelRecommendations.allFamilies` shows one per size (the
-  best-fitting, or the smallest). Let people browse **every** catalogue
-  package.
-- Keep it behind a "Show all quantizations" disclosure (or the Advanced
-  toggle, F14), so the default view stays simple.
-- Every row says how it fits this Mac, as a warning on its label:
-  - **Too big:** already shown as "Insufficient memory" or "Insufficient disk
-    space" with the reason, installable with a warning where the memory
-    override allows it (`permitsMemoryOverride`), disabled otherwise. Reuse
-    it, at most reworded as "Too large for this Mac".
-  - **Too small:** a new "Smaller than this Mac can run, so answers may be
-    weaker" warning when a much larger size of the same or a better model line
-    runs comfortably here (rank with `rankedQualityScore`, with a set
-    threshold for "much larger"). Smaller models get noticeably less capable,
-    especially with tools (see F27).
-  - Fine fits keep the current labels (Excellent fit, Good fit, May be slow).
-- Sort by family then size, and mark the recommended pick so people can find
-  their way back.
-
-### F19. Model list revamp
-
-Home after F14: **Settings → On this Mac** and setup's **Pick a brain for me**
-step.
-
-- There is no Explore page: the model lists are Settings → Local models
-  ("All models") and setup's model step. Revamp those.
-- Add newer models that suit the app better. The catalogue only admits
-  image-capable models with an inference profile (`LocalModelSelection`), so
-  text-only models, such as many coding models, need that rule changed first.
-- Group models by what they are good for (coding, writing, everyday use,
-  studying, documents and research) instead of only by size and fit.
-- Tag catalogue entries with these use cases (a new field on
-  `LocalModelFamily` and in the signed catalogue), and add the step to
-  `docs/Updating-the-Model-Catalogue.md`. F20 needs the tags.
-
-### F20. Welcome page asks your occupation
-
-Home after F14: a new slide between the welcome sign and the model step.
-Setup still saves its step as `welcomeSetup.step.v1`, so adding a slide needs
-the migration described below.
-
-- A setup step asks what you do, then suggests models for it. Setup saves its
-  progress as a step number (`WelcomeSetup`), so inserting a step would resume
-  people at the wrong one; migrate the saved value.
-- Choices: **Programmer, Writer, General user, Student, Researcher/Analyst**.
-  - Student leans toward fast, light models for explanations and studying.
-  - Researcher/Analyst leans toward long-context models for summarising
-    documents. Every package runs at 8,192 tokens today, so this needs F35.
-- Occupation picks the use-case tags (F19); hardware fit then narrows the
-  list, as the recommendations do today (`LocalModelSelector.select`,
-  `WelcomeSetup.choices`). Say how it combines with the three recommendation
-  roles. It can also pre-fill custom instructions (F13).
-
-### F21. Voice dictation
-
-- A microphone button in the composer using on-device speech recognition, so
-  audio never leaves the Mac. On macOS 26, use `SpeechAnalyzer` with
-  `SpeechTranscriber` (on-device; its model downloads through
-  `AssetInventory`), falling back to `DictationTranscriber` where it isn't
-  available, rather than the older `SFSpeechRecognizer`.
-- Needs a microphone usage string in `Info.plist` (and a speech-recognition
-  one if the API asks for it) and the `com.apple.security.device.audio-input`
-  entitlement, which the hardened runtime requires. Add a Microphone row to
-  `MacPermissionRows` and handle denied permission like the existing rows.
-- If dictation gets a shortcut, don't use a double-tapped modifier: macOS
-  Dictation already uses those, which is why the selection shortcut's
-  double-tap Command option warns about it.
-
-### F22. Draft blocks and in-place editing
-
-Builds on F1's copy buttons.
-
-- **Standalone drafts** (emails, cover letters, posts): when the reply
-  contains a standalone draft, show the draft in a document-style block with
-  its own Copy icon, so the user copies just the piece and not the surrounding
-  chat. Ask the model (in `ChatResponseStyle.instructions`) to put such drafts
-  in a dedicated fence such as ```` ```draft ```` so they can be found
-  reliably. Not ```` ```text ````: models use it for logs and file trees, and
-  F1 and F8 draw it as code. Fenced text isn't rendered as Markdown. `/edit`
-  already parses a structured block and hides it while streaming
-  (`<enigma-revision>` in `ConversationContext.swift`); follow that.
-- **Edit the draft in place:** next to Copy, a pencil icon turns the
-  document block into an editor (like ChatGPT's canvas-style editing). The
-  user changes the text directly, then **Save** or **Cancel**. Saved edits
-  replace the draft in that reply (rewrite the fence in the saved message,
-  lengthening it if the text contains ```` ``` ````), are kept in history (not
-  for temporary chats), and are what the model sees in later turns, so "make
-  it shorter" works on the edited version. Copy then copies the edited text.
-  The selection revision card's editor (`SelectionCards.swift`) saves on every
-  keystroke with no Save or Cancel, and its text isn't kept, so reuse only its
-  look.
-
-### F40. Chat text in three sizes
-
-All text sizes are fixed today. Add **Text size** (Small, Default, Large) to
-Settings → General → Look, for the text of messages and replies only: the rest of
-the interface keeps its sizes. Check code blocks, tables and cards at each size.
-
-### F24. Directions and travel times in Apple Maps (later)
-
-Places are done (F29: `find_places`, `/maps` and the map card). Left: travel
-times and directions with `MKDirections`, which needs no API key. Keep the
-location rounded and unsaved as now (so travel times are approximate), say in
-the docs that requests go to Apple, and follow F27's small-model rule.
