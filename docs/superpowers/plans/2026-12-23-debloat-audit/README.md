@@ -7,6 +7,23 @@ Ten auditors each read one section at commit 092ef38 (`BRIEF.md` has their rules
 their reports). The main session then read every report, re-ran the searches behind about 40 dead-code claims, and compared
 the riskiest merges with the code. The audit changed, built and ran nothing. Line counts are estimates.
 
+## Outcome (2026-12-24)
+
+All 17 steps are built, in pull requests #106, #107, #109, #110, #112, #113, #115, #116, #118 to #125, and the one that adds this note.
+
+| | Estimated | Measured |
+| --- | --- | --- |
+| App (Swift) | about -1,700, owner decisions included | -1,434 |
+| Swift tests | about -1,500, owner decisions included | +2,871 |
+| Saved web pages for tests | about -2,500, owner decisions included | -2,531 |
+| Xcode project file | about -1,250 | -1,299 |
+| App binary | not estimated | 36.2 MB to 26.7 MB |
+
+The tests grew because most steps first pinned the old behaviour with new tests. The numbers leave out the Settings redesign
+(#117), which merged in between and added about 1,400 app lines, and two small changes made on the way (#111, #114).
+
+Step 17 differs from B-1: two actions can end up on one shortcut, so one monitor checks both in the old order.
+
 ## Result
 
 Enigma is already lean. Every auditor said so on its own, and the review two days earlier removed much of the real repetition.
