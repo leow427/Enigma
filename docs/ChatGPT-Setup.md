@@ -184,6 +184,11 @@ the most the model offers.
 **Sign out**, beside your account under the ChatGPT row, signs Enigma out. Cloud sending then stays off
 until you sign in again or choose another provider.
 
+If ChatGPT ends the sign-in itself, for example because you signed out of all
+devices, the next message shows **Sign in to ChatGPT to use your plan** with
+**Open Settings**, and the ChatGPT row offers **Sign in** again. A lost
+connection or a usage limit doesn't sign you out.
+
 ## Privacy and data handling
 
 - Enigma starts `codex app-server` as a child process and talks to it over

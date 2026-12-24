@@ -72,6 +72,7 @@ final class CloudSettingsModel: ObservableObject {
   private var freeSwitchObserver: NSObjectProtocol?
   private var refusalObserver: NSObjectProtocol?
   private var activationObserver: NSObjectProtocol?
+  private var signInEndedObserver: NSObjectProtocol?
   /// Whether each provider has a key: views ask on every redraw, and each answer is a Keychain query.
   private var knownKeys: [CloudProviderID: Bool] = [:]
   private let checkFreeModel: FreeModelCheck
@@ -126,6 +127,8 @@ final class CloudSettingsModel: ObservableObject {
   private var claudeCodeSignInTask: Task<Void, Never>?
   private var chatGPTRefresh: Task<SignInCheck?, Never>?
   private var hasPreparedTools = false
+  /// ChatGPT refused the saved sign-in. Codex goes on naming its account, so only signing in again counts.
+  private var hasChatGPTSignInEnded = false
   private var claudeCodeRefresh: Task<SignInCheck, Never>?
   private var discoveryID = UUID()
   /// Saved lists being dropped after a key changed; a load waits for it.
@@ -210,6 +213,9 @@ final class CloudSettingsModel: ObservableObject {
       guard let provider = (note.object as? String).flatMap(CloudProviderID.init(rawValue:)) else { return }
       MainActor.assumeIsolated { self?.showSavedModel(for: provider) }
     }
+    signInEndedObserver = notificationCenter.addObserver(
+      forName: .chatGPTSignInEnded, object: nil, queue: .main
+    ) { [weak self] _ in MainActor.assumeIsolated { self?.endChatGPTSignIn() } }
     // Keychain Access may have changed a key meanwhile.
     activationObserver = notificationCenter.addObserver(
       forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -419,6 +425,13 @@ final class CloudSettingsModel: ObservableObject {
     Task { [codex] in await codex.prepareTools() }
   }
 
+  private func endChatGPTSignIn() {
+    hasChatGPTSignInEnded = true
+    setChatGPTAccount(nil)
+    chatGPTCheck = nil
+    if preferredProvider == .chatGPT { models = [] }
+  }
+
   private func setClaudeCodeAccount(_ account: ClaudeCodeAccount?) {
     preferences.setIsSignedIn(account != nil, to: .claudeCode)
     claudeCodeAccount = account
@@ -596,7 +609,8 @@ final class CloudSettingsModel: ObservableObject {
       return .notSignedInNeedsCodexDownload
     }
     do {
-      let account = try await codex.account()
+      let saved = try await codex.account()
+      let account = hasChatGPTSignInEnded ? nil : saved
       setChatGPTAccount(account)
       accountError = nil
       return account.map { .signedIn($0.email) } ?? .notSignedIn
@@ -649,7 +663,9 @@ final class CloudSettingsModel: ObservableObject {
           guard isCodexAvailable else { throw CodexInstallFailure(CodexRuntimeError.incomplete) }
         }
         try Task.checkCancellation()
-        setChatGPTAccount(try await codex.signIn(openURL: openURL))
+        let account = try await codex.signIn(openURL: openURL)
+        hasChatGPTSignInEnded = false
+        setChatGPTAccount(account)
         try await catalog.clearCache(for: .chatGPT)
         preferredProvider = .chatGPT
         await discoverModels(forceRefresh: true)

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -732,6 +733,70 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(events, [.token("Partial")])
   }
 
+  /// Codex says it as a kind of error, as the server's answer, or only in words.
+  func testATurnRefusedForItsSignInAsksToSignInAgain() async {
+    let revoked = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
+    func status(_ kind: String, _ code: Double) -> CodexValue { .object([kind: .object(["httpStatusCode": .number(code)])]) }
+    let ended: [(String, CodexValue)] = [
+      ("Unauthorized", .string("unauthorized")), (revoked, .null), (revoked, .string("other")),
+      ("Request failed", status("httpConnectionFailed", 401)), ("Gave up", status("responseTooManyFailedAttempts", 401)),
+    ]
+    let others: [(String, CodexValue)] = [
+      ("Usage limit reached", .string("usageLimitExceeded")), ("It broke", .null), ("Busy", .string("serverOverloaded")),
+      ("Request failed", status("httpConnectionFailed", 503)), ("Request failed", .object(["httpConnectionFailed": .object([:])])),
+    ]
+    for (message, kind) in ended + others {
+      let isEnded = ended.contains { $0 == (message, kind) }
+      for notification in [completion("failed", message: message, kind: kind), failure(message, kind: kind)] {
+        let told = Mutex(0)
+        let client = CodexSubscriptionClient(transport: MockCodexTransport(turnNotifications: [notification]),
+                                             signInEnded: { told.withLock { $0 += 1 } })
+        do {
+          _ = try await collect(client.stream(request()))
+          XCTFail("Expected failure")
+        } catch { XCTAssertEqual(error as? CodexError, isEnded ? .notSignedIn : .server(message), "\(message) \(kind)") }
+        XCTAssertEqual(told.withLock { $0 }, isEnded ? 1 : 0, "\(message) \(kind)")
+      }
+    }
+    // The thread can be refused before the turn starts.
+    let told = Mutex(0)
+    let refused = CodexSubscriptionClient(transport: SearchCodexTransport(threadStartError: revoked), signInEnded: { told.withLock { $0 += 1 } })
+    do {
+      _ = try await collect(refused.stream(request()))
+      XCTFail("Expected failure")
+    } catch { XCTAssertEqual(error as? CodexError, .notSignedIn) }
+    XCTAssertEqual(told.withLock { $0 }, 1)
+  }
+
+  /// Codex goes on naming the account, so only signing in again brings it back.
+  @MainActor
+  func testAnEndedSignInOffersToSignInAgain() async throws {
+    let center = NotificationCenter()
+    let root = try scratchFolder()
+    let client = CodexSubscriptionClient(transport: MockCodexTransport(loginSuccess: true))
+    let settings = CloudSettingsModel(
+      credentialStore: CodexTestCredentials(),
+      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client),
+      preferences: CloudPreferencesStore(defaults: scratchDefaults()), codex: client, codexAvailable: { true },
+      notificationCenter: center)
+    await settings.refreshChatGPTAccount()
+    await settings.discoverModels()
+    XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
+    center.post(name: .chatGPTSignInEnded, object: nil)
+    XCTAssertFalse(settings.hasCloudAccess(for: .chatGPT))
+    XCTAssertTrue(settings.models.isEmpty)
+    await settings.refreshChatGPTAccount()
+    XCTAssertFalse(settings.hasCloudAccess(for: .chatGPT), "Opening Settings asks Codex again")
+    await settings.checkChatGPTSignIn()
+    XCTAssertEqual(settings.chatGPTCheck, .notSignedIn)
+    settings.signInWithChatGPT { _ in true }
+    try await waitForUI("the new sign-in") { !settings.isSigningIn }
+    XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
+    await settings.refreshChatGPTAccount()
+    XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
+    XCTAssertFalse(settings.models.isEmpty)
+  }
+
   func testStopInterruptsEvenWhenTurnStartResponseIsStillPending() async {
     let started = expectation(description: "Turn submitted")
     let interrupted = expectation(description: "Turn interrupted")
@@ -1058,10 +1123,19 @@ final class CodexSubscriptionTests: XCTestCase {
     ]))
   }
 
-  private func completion(_ status: String, message: String = "") -> CodexNotification {
+  private func completion(_ status: String, message: String = "", kind: CodexValue = .null) -> CodexNotification {
     CodexNotification(method: "turn/completed", params: .object([
       "threadId": .string("thread-one"),
-      "turn": .object(["id": .string("turn-one"), "status": .string(status), "error": .object(["message": .string(message)])]),
+      "turn": .object(["id": .string("turn-one"), "status": .string(status),
+                       "error": .object(["message": .string(message), "codexErrorInfo": kind])]),
+    ]))
+  }
+
+  /// An error Codex won't retry.
+  private func failure(_ message: String, kind: CodexValue) -> CodexNotification {
+    CodexNotification(method: "error", params: .object([
+      "threadId": .string("thread-one"), "turnId": .string("turn-one"), "willRetry": .bool(false),
+      "error": .object(["message": .string(message), "codexErrorInfo": kind]),
     ]))
   }
 
