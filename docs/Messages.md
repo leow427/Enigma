@@ -37,7 +37,7 @@ model can list recent conversations, page back through one conversation, search
 message text across all conversations, look up contacts, and propose a message
 to send.
 
-`/messages` can't be combined with `/screen`, `/snapshot`, `/search`, an
+`/messages` can't be combined with `/screen`, `/snapshot`, `/search`, `/maps`, an
 attached screenshot, or attached files. Enigma shows an error instead of
 sending, so message contents never become a web search query or share a request
 with a screen capture.
@@ -46,7 +46,8 @@ with a screen capture.
 
 You can also just ask. When your message reads as a Messages request, Enigma
 shows a `messages` chip in the composer before you send and runs the message as
-if you'd typed `/messages`. A message reads as one when it has all three of:
+if you'd typed `/messages`. A plain "check messages" or "read my new texts" reads
+as one, and so does a message that has all three of:
 
 - **A messaging word:** message, text, texted, iMessage, SMS, group chat or
   group text, "the family chat", "sent me", "got back to me", "answered my
@@ -118,7 +119,7 @@ messages to decide.
 
 Click the chip to send that one message without Messages. Recognition never
 causes the conflict error above: with files or a screenshot attached, or with
-`/search`, `/screen` or `/snapshot` typed, `messages` simply isn't recognized.
+`/search`, `/maps`, `/screen` or `/snapshot` typed, `messages` simply isn't recognized.
 A recognized `messages` keeps every safeguard below: the Full Disk Access check,
 the one-time cloud notice, Auto staying on this Mac, and your approval for each
 send. On models that don't choose their own tools, recognition is always on. See
@@ -126,8 +127,8 @@ send. On models that don't choose their own tools, recognition is always on. See
 
 ### On models that choose their own tools
 
-Local models of about 9B and up, both mixture-of-experts models, and the cloud
-models have a **native tools** flag (see
+All three local models in the catalogue and the cloud models have a **native
+tools** flag (see
 [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools)). With
 one of them selected, every message offers the Messages tools when no files or
 screenshot are attached. Just ask: "what did
@@ -204,7 +205,7 @@ it, and from then on:
   again after the card (see
   [Web search](Web-Search.md#cloud-models-own-search));
 - in Auto the chat stays on the local model;
-- a flagged cloud model asks **Send text from your messages to ‹company›?**
+- a flagged cloud model asks **Can I send this chat to ‹company›?**
   (**Don't allow**, **Allow**, for this chat only) when the text was allowed for
   somewhere else, such as this Mac. Don't allow keeps your draft and sends
   nothing;
@@ -221,7 +222,7 @@ Messages with ‹provider›?** card.
 ### Approving a send
 
 Before anything is sent, a **Should I send this to ‹name›?** card appears in the
-chat. It shows:
+chat (**to ‹n› people?** for a group). It shows:
 
 - the recipient's handle (phone number or email), or a group's name and its
   people. A group of more than five shows four, with a button that lists the rest,
@@ -287,7 +288,7 @@ conversation Messages creates, matching phone numbers in their international for
 and emails in any case. A message that Messages marked as failed, or that is
 still being sent when the time runs out, is reported only as accepted. Only
 messages that appear in the history after Enigma starts the send, and are dated
-from then on, count, so an earlier copy of the same text can't confirm it. If
+no more than 5 seconds before it, count, so an earlier copy of the same text can't confirm it. If
 any of them with the same text failed, the send is reported only as accepted.
 Messages can still mark a message as failed after Enigma has reported it as
 sent; Messages itself shows that.
@@ -302,7 +303,7 @@ the build Xcode launches):
 | --- | --- | --- |
 | **Full Disk Access** | Reading and searching Messages history (`~/Library/Messages/chat.db`, opened read-only) | System Settings → Privacy & Security → Full Disk Access. Turn on Enigma, or click **+** and choose the app. Quit and reopen Enigma afterwards. |
 | **Automation → Messages** | Sending messages | macOS asks the first time you approve a send. If you declined, open System Settings → Privacy & Security → Automation, expand Enigma, and turn on Messages. |
-| **Contacts** (optional) | Showing names instead of phone numbers, and finding people by name | macOS asks the first time you use `/messages`. To change it later, open System Settings → Privacy & Security → Contacts. |
+| **Contacts** (optional) | Showing names instead of phone numbers, and finding people by name | macOS asks the first time a Messages request needs a name. To change it later, open System Settings → Privacy & Security → Contacts. |
 
 **Settings → Abilities → Read and send your texts**, and **Settings → Privacy**, show whether Full Disk
 Access, Contacts and Automation are on, with **Turn on…** for one that isn't. Automation's state is
@@ -338,8 +339,8 @@ different signing identity, such as the unsigned product of
   read a chat there, after a card that names the company the text goes to.
 - **Cloud** uses the preferred cloud provider and model from
   **Settings → Models**. Every provider is supported: OpenAI,
-  Anthropic, and Gemini API keys, ChatGPT through Codex, and Claude through
-  Claude Code.
+  Anthropic, and Gemini API keys, [Free models](Free-Models.md), ChatGPT through
+  Codex, and Claude through Claude Code.
 
 ## Privacy
 
@@ -350,8 +351,8 @@ different signing identity, such as the unsigned product of
 - **Cloud:** the tool results the model asks for (message text, names, phone
   numbers, and email addresses, plus companies and Contacts labels when telling
   apart people who share a name with each other or with a group) are sent to the selected provider, the same
-  place your chat already goes. Before the first cloud `/messages` request to
-  each provider, a card asks **Can I use Messages with \<provider\>?**, and your
+  place your chat already goes. On a cloud model without native tools, before the
+  first `/messages` request to each provider, a card asks **Can I use Messages with \<provider\>?**, and your
   message waits in the composer. Choosing
   **Continue** is remembered for that provider; **Cancel** sends nothing.
 - **Models that choose their own tools:** no message text reaches any model,
@@ -365,7 +366,7 @@ different signing identity, such as the unsigned product of
 | --- | --- |
 | OpenAI API | `api.openai.com` |
 | Anthropic API | `api.anthropic.com` |
-| Gemini API | `generativelanguage.googleapis.com` |
+| Gemini API and Free models | `generativelanguage.googleapis.com` |
 | ChatGPT via Codex | OpenAI, through the local Codex app server |
 | Claude via Claude Code | Anthropic, through the local Claude Code CLI |
 
@@ -396,7 +397,7 @@ The capability lives in `Enigma/Messages/`:
 | `MessagesSender.swift` | Runs `/usr/bin/osascript` with a constant AppleScript. The target and text go only on standard input, never into the script or the arguments, which every account on the Mac can read; the arguments hold their sizes, so a cut-off message is never sent. |
 | `MessagesTools.swift` | The tool definitions, instructions, argument validation, recipient resolution, and the send ledger. Shared by every model route. |
 | `MessagesCoordinator.swift` | Holds the pending send approval, the problem shown in chat, and the per-provider cloud consent. |
-| `MessagesCards.swift`, `MessagesControls.swift` | The approval and problem cards, the cloud consent alert, and the permission status text. |
+| `MessagesCards.swift`, `MessagesControls.swift` | The approval and problem cards, the cloud consent card, and the permission status text. |
 | `MessagesSettingsSection.swift` | The list under **What you always allow** in Settings → Privacy. |
 | `MessagesAccessGate.swift` | `MessagesAccessGate`, which `MessagesTools` asks before returning message text on flagged routes, and `CoordinatorMessagesGate`, which answers it with the permission cards. |
 

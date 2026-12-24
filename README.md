@@ -4,26 +4,29 @@ Enigma is a native macOS assistant that lives in the menu bar. Press **Option
 and Control** together in any app to open it, ask a question, and get an answer
 from a model running on your Mac or from a cloud provider you connect.
 
-![Enigma's main window](docs/design/ui-revamp/screenshots/phase-10/main-page-paper.png)
+![Enigma's main window](docs/images/main-page-paper.png)
 
 ## What it does
 
 - **Local or cloud, your choice.** Run a recommended local model through
-  llama.cpp, or connect OpenAI, Anthropic, or Gemini with an API key, a ChatGPT
-  plan through Codex, or a Claude plan through Claude Code. **Auto** picks
-  between local and cloud for each request.
+  llama.cpp, or connect a ChatGPT plan through Codex, a Claude plan through
+  Claude Code, Gemini's free tier, or OpenAI, Anthropic, or Gemini with an API
+  key. **Auto** picks between local and cloud for each request.
 - **Ask about what you're looking at.** Select text in another app and tap
   **Option** twice to ask about it, translate it, or `/edit` it and paste the
   revision back. Use `/screen` or `/snapshot` to ask about your screen.
 - **Work with files.** Attach files or folders and let a local model, or Codex
   with your permission, read and edit them. Every change can be reviewed and
-  undone.
-- **Search and Messages.** Look things up with Brave Search, and use
-  `/messages` to read, search, and send Apple Messages after you approve each
-  send.
-- **Private by default.** Chat history is saved only on this Mac. Enigma asks
-  before sending a screenshot or protected files to a cloud provider, and keeps
-  its windows out of screen sharing.
+  undone. Save a reply or a code block as a file too.
+- **Search the web, places, and weather.** Search runs on your Mac with no
+  account or key. ChatGPT and Claude Code can use their own search instead, and
+  a Brave Search key is optional.
+- **Read and send Messages.** Use `/messages` to read, search, and send Apple
+  Messages. Nothing is sent until you approve it.
+- **Private by default.** Chat history is saved only on this Mac, and a
+  temporary chat isn't saved at all. Enigma asks before a cloud model sees your
+  first picture or reads your texts, and asks macOS to keep its windows out of
+  screen sharing.
 
 See [docs/](docs/README.md) for how each feature works.
 
@@ -33,8 +36,9 @@ See [docs/](docs/README.md) for how each feature works.
 - Xcode 26 to build.
 - For local models: enough memory and disk for the model you pick. Enigma
   recommends models that fit your Mac.
-- Optional: API keys or the Codex or Claude Code CLI for cloud models, and a
-  Brave Search API key for web search.
+- For cloud models: a ChatGPT or Claude plan, a free Gemini key, or an API key
+  from OpenAI, Anthropic, or Google. Enigma downloads Codex when you sign in to
+  ChatGPT, and can run Anthropic's installer for Claude Code.
 
 ## Install
 
@@ -61,8 +65,8 @@ scripts/install-app.sh
 ```
 
 Some features need macOS permissions: Accessibility for the shortcuts and
-selected text, Screen Recording for `/screen`, and Full Disk Access for
-`/messages`. The tour and **Settings → Privacy** show their status. See
+selected text, Screen Recording for `/screen` and `/snapshot`, and Full Disk
+Access for `/messages`. The tour and **Settings → Privacy** show their status. See
 [docs/Distribution.md](docs/Distribution.md) for signing and installing, and
 [docs/Welcome-and-Settings.md](docs/Welcome-and-Settings.md) for first-run
 setup.
@@ -70,12 +74,11 @@ setup.
 ## Tests
 
 ```sh
-scripts/verify-xcode.sh build
-scripts/verify-xcode.sh test
-scripts/verify-xcode.sh analyze
+scripts/check.sh --fast   # the script checks, a build, and the tests that don't need the running app
+scripts/check.sh          # everything this Mac can run without showing windows
 ```
 
-See [docs/Testing.md](docs/Testing.md) for details and
+Tests that open windows run in each pull request's CI. See [docs/Testing.md](docs/Testing.md) for details and
 [AGENTS.md](AGENTS.md) for contribution guidelines.
 
 ## Project layout
@@ -84,7 +87,7 @@ See [docs/Testing.md](docs/Testing.md) for details and
 | --- | --- |
 | `Enigma/` | The app: `App/` (windows, panel, settings, shortcuts), `Chat/`, `Cloud/`, `LocalInference/`, `Screen/`, `Files/`, `Search/`, `Messages/`, `Resources/` |
 | `EnigmaTests/` | The XCTest suite |
-| `scripts/` | Verification, install, icon, and File Mode evaluation scripts |
+| `scripts/` | The checks, install, icon, and release scripts, and the tools that update the model catalogue and search lists and evaluate search and File Mode |
 | `docs/` | Feature docs, guides, the design reference, and history |
 
 ## License

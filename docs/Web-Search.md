@@ -28,7 +28,7 @@ Keychain. **Remove** goes back to on-device search from the next search.
 
 ## Automatic search
 
-**Search automatically when fresh information is needed** is on by default. Turn
+**Search without being asked** is on by default. Turn
 it off for manual-only search; the choice is remembered and applies in Local,
 Cloud and Auto.
 
@@ -160,7 +160,7 @@ picks one on this Mac:
 ### Commands and cards
 
 **/maps** asks for places directly: type `/maps bookshops` to look up bookshops
-near you, or name an area (`/maps ramen in Soho`). On small models it takes the
+near you, or name an area (`/maps ramen in Soho`). On models without native tools it takes the
 places route; on models that choose their own tools, the model must call
 `find_places` first. `/maps` wins over `/search` in the same message, and can't
 be combined with attached files, `/messages` or a screenshot. `/maps` with
@@ -188,8 +188,8 @@ the details sit on the card's surface, so they follow Light and Dark.
 - **Today:** now, feels like, high and low, chance of rain and wind, and the
   next 6 hours.
 - **One later day** (tomorrow, Friday): that day's high and low, its chance of
-  rain (or snow, with the amount in cm or inches), wind, sunset, and 6 AM to
-  9 PM in 3-hour steps. Times follow this Mac's clock: "4 PM" and
+  rain or snow with the amount (rain in mm, snow in cm, or both in inches), wind,
+  sunset, and 6 AM to 9 PM in 3-hour steps. Times follow this Mac's clock: "4 PM" and
   "5:49 PM", or "16:00" and "17:49".
 - **Several days** ("this weekend", "this week"): one column per day, which
   fits 7 days in the compact panel.
@@ -228,14 +228,15 @@ and **Open-Meteo forecast**.
 
 ## On models that choose their own tools
 
-Local models of about 9B and up, both mixture-of-experts models, and the cloud
-models have a **native tools** flag (see
+All three local models in the catalogue and the cloud models have a **native
+tools** flag (see
 [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools)). On
 these, the rules above and the `search` chip don't run. Instead, while automatic
 search is on, every message offers the model three tools, and the model decides
 whether to call them and writes their arguments itself:
 
-- `web_search`: a query a few words long. It can search more than once in a
+- `web_search`: a query a few words long, and optionally how recent the pages
+  should be (a day, week, month or year). It can search more than once in a
   reply; the sources of every search are listed on it. On ChatGPT and Claude
   Code the provider's own search takes its place
   ([below](#cloud-models-own-search)).
@@ -282,7 +283,8 @@ is saved), with **Don't allow**, **For this conversation** and **Always**. The
 card shows the exact query in a box, on one line, and the search goes out exactly
 as the card showed it. Places and weather calls ask with **Can I look this up in
 Apple Maps?** and **Can I check the weather?** (Open-Meteo), with what the model
-wrote, or *your area*, in the box. Each of the three has its own permission:
+wrote in the box, ending in *near you* for places without a named area, or *your
+area* for weather without a place. Each of the three has its own permission:
 allowing web searches, for the chat or always, doesn't allow places lookups or
 weather checks, which ask on their own cards. Don't allow tells the model you
 declined, and that kind of lookup isn't asked about again in the same reply. See
@@ -298,7 +300,7 @@ lookup and weather check in that chat; there is no **Always**.
 
 On **ChatGPT (Codex)** and **Claude Code**, a model that chooses its own tools
 searches with its provider's search tool in place of Enigma's `web_search`:
-Codex's web search in `live` mode, and Claude Code's `WebSearch` (never
+Codex's web search in `live` mode (`cached` where a workspace allows only that), and Claude Code's `WebSearch` (never
 `WebFetch`, which would read pages from this Mac). The provider runs the
 searches on its servers, reads the pages there, and may search several times
 in a reply; its instructions ask it to search at most 5 times, which Enigma
@@ -347,14 +349,14 @@ model until it quits. An error after the reply has started is shown like any
 other.
 
 **Nearby questions.** For a question about places or weather near you, with
-**Use location for nearby questions** on, Enigma first finds your area on this
+**Use my location for nearby questions** on, Enigma first finds your area on this
 Mac and asks: **Can I share your area?** with ‹City, Region, Country› in a box.
 *I'd be sending it to ‹provider›, for its web search. Only this area, never your
 coordinates.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code. With a grant, the city,
-region, country and time zone go with that question (Codex's search location
-setting; on Claude Code, a sentence in the instructions); coordinates never
-do. A grant covers that provider only: allowing ChatGPT doesn't allow Claude
+region and country go with that question (on ChatGPT with your time zone, in
+Codex's search location setting; on Claude Code, in a sentence in the
+instructions); coordinates never do. A grant covers that provider only: allowing ChatGPT doesn't allow Claude
 Code, or the OpenAI API. **Always** grants are listed, and removable, in
 **Settings → Privacy**. **Don't allow**, or
 location off or unavailable, sends nothing, and the model asks which city you
@@ -368,7 +370,7 @@ mean.
 | Who writes the queries | The model | The model |
 | Who sees the queries | The search sites (Brave instead, while a key is saved) | The provider and its search backend |
 | Who sees your IP address | The search sites and each result site Enigma reads | Only the provider, as for any cloud request |
-| Location | Your city, for "near me" queries | City, region, country and time zone, only after you allow it for that provider; never coordinates |
+| Location | Your city, for "near me" queries | City, region and country (and time zone on ChatGPT), only after you allow it for that provider; never coordinates |
 | After message text enters the chat | Every query asks first | Asks once per chat (or Always) for that provider, then the provider runs its own queries |
 
 Nothing new is saved except **Always** grants for location and for searching
@@ -389,12 +391,12 @@ weather…**. When the answer is done, the line goes.
 Once the reply finishes, its sources sit under it, collapsed: a **Sources** bubble
 on its meta line, led by up to three sites' letter badges (the site's initial on a
 colour that site keeps), labelled "3 sources, collapsed" for VoiceOver.
-Click it to open the list, each source with its badge, title, site, URL and **Included
-in context**. Clicking a source opens it in your browser. The line under the reply
+Click it to open the list, each source with its badge, title and site, and its URL as
+a tooltip. One the answer was written without says *not used in the answer*. Clicking a source opens it in your browser. The line under the reply
 includes **web search**, or **brave search** when Brave answered (**web search**
 once Enigma has restarted).
 
-![A reply with its web sources open](design/ui-revamp/screenshots/f11/reply-sources-paper.png)
+![A reply with its web sources open](images/reply-sources-paper.png)
 
 The model is told to treat the excerpts as untrusted data and, unless asked, not to write out
 URLs or a list of sources, since the app shows them under the reply. (A cloud
@@ -432,7 +434,7 @@ and the answer.
 | Result sites, up to 6 at a time; more when a read fails or the "enough?" check reads again | One GET each, over HTTPS, following up to 5 redirects, with no cookies, `Referer`, images, scripts or other subresources | Every web search |
 | Open-Meteo | Coordinates rounded to about 1 km, or a named place to geocode | Weather questions |
 | Apple (MapKit) | The place query and your approximate area or the named area; your coordinates rounded to about 1 km, to find your city; map tiles for the card's region | Places questions, and any nearby question |
-| Brave, only while a key is saved | The query and, for nearby questions, your city only; how recent the pages should be; your Mac's region and language, where Brave lists them; your key; your IP address | Web searches only; a second time without the date limit when nothing that recent is found |
+| Brave, only while a key is saved | The query and, for nearby questions, your city only; how recent the pages should be; your Mac's region and language, where Brave lists them; your key; your IP address | Web searches only; a second time without the date limit when fewer than 3 results that recent are found |
 | The model's provider, on cloud routes | The excerpts, places list or forecast; for a nearby question, your exact location and places' distances measured from it | Every search a cloud model makes |
 
 - **The query.** Normally it's your current question, trimmed to 50 words and
@@ -440,7 +442,7 @@ and the answer.
   removed on every route. If nothing is left and nothing is attached (for
   example `/search /translate` with no selection), nothing is sent: Enigma says
   there's nothing to search for and keeps your draft.
-- **The query rewrite and the "enough?" check** (small models only;
+- **The query rewrite and the "enough?" check** (imported text-only models only;
   [How it works](#how-it-works)) run on this Mac with the chat's own local model.
   Only the keyword queries they write, and the entity name, leave the Mac.
 - **Attached material.** With a screenshot, selected text or a proposed revision
@@ -466,7 +468,7 @@ and the answer.
   key, and coordinates don't go to a search site. More parties see your IP
   address: the search sites, and each result site Enigma reads, as if you had
   clicked the link.
-- **Who can start a search:** on small models, only your current question,
+- **Who can start a search:** on models without native tools, only your current question,
   `/search` or `/maps`. Attached text, OCR, files and earlier messages can refine
   an approved query but can't cause a search on their own, and an automatic
   search always shows its chip before you send. On models that choose their own
@@ -504,19 +506,22 @@ searches for a nearby question, the model gets your area and exact
 coordinates, and is told not to repeat the coordinates; on models that use
 tools, `find_places` gives distances measured from it. Search sites get only your city; weather and
 Apple Maps get coordinates rounded to about 1 km. If location is off, denied or
-unavailable, Enigma asks you to name a city and doesn't search; once you decline
-in a chat, it stays declined for the rest of that chat. On ChatGPT and Claude
-Code, the area reaches the provider's search only after you allow it on that
-provider's card; see [Nearby questions](#cloud-models-own-search).
+unavailable, Enigma asks you to name a city and doesn't search; on models that
+choose their own tools, a web search still runs, without a city. On ChatGPT and
+Claude Code, the area reaches the provider's search only after you allow it on
+that provider's card. After **Don't allow** there, no lookup in that chat uses
+your location until you allow it on a later card; see
+[Nearby questions](#cloud-models-own-search).
 
 ## How it works
 
 A web search on this Mac goes through these steps:
 
-1. **The queries.** On small models, a typed question is turned into keywords
-   first: the chat's local model writes up to 3 keyword queries and an entity
-   name (temperature 0, at most 64 tokens, within 2.5 seconds; each query 1–10
-   words and at most 80 characters). If there's no local model, or it fails,
+1. **The queries.** On models without native tools, a typed question is turned
+   into keywords first: an imported text-only model writes up to 3 keyword
+   queries and an entity name (temperature 0, at most 64 tokens, within 2.5
+   seconds; each query 1–10 words and at most 80 characters). With any other
+   model, with a screenshot attached, or when it fails,
    times out or writes something unusable, a code-only clean-up drops question
    words, filler and punctuation and keeps names, numbers and words such as
    "latest" ("the us president" keeps "us"; "tell us" doesn't). At most 2
@@ -525,7 +530,8 @@ A web search on this Mac goes through these steps:
    questions are sent as written.
 2. **The search sites.** DuckDuckGo's HTML results (the first page, in the
    Mac's region). A site waits at least 1 second between requests and gets 2
-   seconds to answer. One that blocks or rate-limits Enigma sits out for 1, 5,
+   seconds to answer. One that rate-limits a search sits out that query for a
+   minute. One that blocks Enigma, or rate-limits a second query, sits out for 1, 5,
    15, then 60 minutes, and a search in that time that finds nothing elsewhere
    says the site is limiting requests. Three lanes run beside the site and the reading, so pages never wait
    for them: Wikipedia's full-text search (the first usable article among its top
@@ -557,7 +563,7 @@ A web search on this Mac goes through these steps:
    few pages can be read, results' snippets stand in, up to 4 sources in all.
 5. **Passages.** Each page is split into passages of about 180 words and scored
    against the question (BM25, with a bonus for query words close together).
-6. **The "enough?" check** (small models only). The local model sees the
+6. **The "enough?" check** (imported text-only models only). The model sees the
    question and up to 350 words of the best passages, and says whether they
    answer it (at most 24 tokens, within 2.5 seconds). If not, one more
    DuckDuckGo search runs with the missing words (at most 6), and its new pages
@@ -572,9 +578,9 @@ The files:
   automatic-search preference (`webSearch.automaticallySearch`, default on), the
   blocked sites (`webSearch.blockedSites`) and whether a Brave key is saved;
   `KeychainSearchCredentialStore` stores that key.
-- `Enigma/Search/WebSearchSettingsSection.swift`: the **Web search** section of
-  Settings: the switch, the status, the optional Brave key, blocked sites and
-  the note.
+- `Enigma/Search/WebSearchSettingsSection.swift`: what the web search row in
+  Settings → Abilities opens: the automatic-search and location switches, blocked
+  sites, the optional Brave key and the note.
 - `Enigma/Search/WebSearchPolicy.swift`: `needsFreshInformation`, the
   deterministic automatic-search decision on the question with quoted material
   removed, `recency`, the day, week, month or year hint, and `dateFilter`, whether a
@@ -666,7 +672,7 @@ The files:
 - Answers depend on what DuckDuckGo returns, which varies from run to run. In
   the evaluation, on-device search was weaker than Brave on news, docs and
   reviews; a Brave key is the stronger option for those.
-- On small models, the query rewrite and the "enough?" check each add up to
+- On imported text-only models, the query rewrite and the "enough?" check each add up to
   2.5 seconds, and a second DuckDuckGo query about 1 second.
 - Open-Meteo's free API is for non-commercial use.
 - Apple Maps in MapKit gives no opening hours.
@@ -729,7 +735,7 @@ The files:
 - `MapCardTests`: the card's pins, opening Maps and the session-only places.
 - `WeatherCardTests`: the weather card from fixture forecasts, its days, `get_weather`'s
   dates, the card in the chat, Reduce Motion and the costumes.
-- `ComposerIntentTests`, `ComposerIntentPhrasingTests`, `ScreenViewTests`,
+- `ComposerIntentResolveTests`, `ComposerIntentPhrasingTests`, `ScreenViewTests`,
   `ScreenPipelineTests`, `NativeToolPartsTests`, `NativeToolPlanTests`,
   `NativeToolRequestTests` and `ToolPermissionTests`: the chip, `/maps`, the
   tools on capable models, and the cards after message text.

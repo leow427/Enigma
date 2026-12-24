@@ -26,11 +26,11 @@ Every picker shows the same three choices for this Mac, in this order:
 
 Empty roles are left out, and a best-available Recommended is offered alone. A
 Bonsai Recommended is tagged **recommended** even when it misses the speed
-bar; its row still says replies take longer.
+bar; setup and the model sheet still say replies take longer.
 When nothing fits, Enigma says **No suitable model found**. The choices
 appear in:
 
-- **Welcome setup.** The **Pick a local model** step lists the roles, with
+- **Welcome setup.** The **Pick a brain for me** step lists the roles, with
   **Skip local models** to use the cloud only. A model you picked earlier stays
   in the list even if a performance check changes the roles. See
   [Welcome-and-Settings.md](Welcome-and-Settings.md).
@@ -104,7 +104,7 @@ using leaves the selected one selected and skips the performance check.
 
 On a phone's hotspot or in Low Data Mode, Enigma asks once before a download of
 100 MB or more and says how big it is. When only disk space rules out a better model than the
-Recommended one, or an update to it, a line under **For this Mac** names it and says
+Recommended one, or an update to it, a line by the choices names it and says
 how much to free.
 
 If Enigma can't read its list of installed models, it says so and offers **Start a
@@ -130,8 +130,8 @@ still be closed. The last step, which installs the package and may switch to
 it, waits for any reply in progress to finish (**waiting for the reply to
 finish before installing…**), so a reply never changes model halfway. Chat then
 pauses while Enigma unloads the current model, installs the package and runs
-the performance check. Importing a GGUF, deleting a model and **Check
-performance** also pause chat while they run. An install failure shows with
+the performance check. Importing a GGUF, deleting a model and **Check**, beside
+**Speed on this Mac**, also pause chat while they run. An install failure shows with
 the model's status, apart from chat errors, until the next model action.
 
 ### Checking performance
@@ -189,7 +189,7 @@ ruled-out preset as unavailable.
 ### Memory warnings
 
 You can install any runnable catalogue package even when it exceeds the memory
-budget. Its row then shows **Memory warning: this model may run slowly, use swap
+budget. Its opened card then shows **Memory warning: this model may run slowly, use swap
 or fail to load on this Mac. You can still install it.** Disk space, runtime
 support and Metal buffer limits are still enforced; a memory warning never hides
 a disk-space failure. Packages over budget are never recommended.
@@ -387,7 +387,7 @@ IQ4_XS (26.88, 21.1 tok/s) ranks higher and is Smarter.
 
 `LocalModelRecommendations.roles` holds the non-empty roles in order; Settings,
 Welcome (`WelcomeSetup.choices`) and the ⌘K sheet all render it, so every picker
-agrees. `allFamilies` holds one package per family for **All models**.
+agrees. `allFamilies` holds one package per family for the list in Settings.
 
 If a performance check shows a model well below its estimate, Enigma suggests a
 smaller fast package (`fasterAlternative(to:)`).
@@ -655,8 +655,10 @@ They answer text and OCR text; visual questions explain how to install a
 text-and-image package. An older SmolVLM image package that can't process images
 with its runtime says so and keeps its files.
 
-A local model unloads 60 seconds after its last reply finishes, fails or is
-stopped (`LocalModelIdlePolicy`), even with the chat open. A new request cancels
+A local model unloads 60 seconds after its last reply finishes or is stopped
+(`LocalModelIdlePolicy`), even with the chat open. It unloads at once when a
+reply fails, unless the chat or a file step was only too long, and when you stop
+a reply before it starts writing or stop a file task. A new request cancels
 the pending unload, and the next idle period starts when that work ends. Installed files and chats are kept;
 the first reply after an unload takes longer while the model loads.
 
@@ -668,7 +670,8 @@ The engine is pinned:
 
 ### Key files
 
-Key files are in `Enigma/LocalInference/`.
+Key files are in `Enigma/LocalInference/`, except `LocalFileRuntimeSetup.swift`,
+which is in `Enigma/Files/`.
 
 | Area | Types | Files |
 |---|---|---|
@@ -703,8 +706,8 @@ unloads the engine, just before the atomic install in `LocalModelCatalog`.
 - Local inference runs entirely on the Mac. The runtime listens only on
   `127.0.0.1`, requires a per-session key, and runs with `--offline`.
 - Enigma contacts `huggingface.co` (model and projector) and PrismML's llama.cpp
-  releases on GitHub (runtime) only to install a catalogue package you chose. No chat
-  content and no credentials are sent.
+  releases on GitHub (runtime) only to install a catalogue package you chose, or the
+  engine an imported model needs. No chat content and no credentials are sent.
 - The bandwidth test runs on the Mac's GPU and sends nothing. Hardware detection
   reads memory, chip, Mac model, CPU counts, Metal limits, free disk and Low
   Power Mode, and collects no serial numbers or other stable identifiers. The
@@ -774,8 +777,8 @@ The suites are offline and deterministic; none touches the GPU:
 - `LocalVisionTests`: package pairs, runtime launch arguments (including Gemma's
   image batch), loopback-only sessions, guided download, progress and
   cancellation, a persistent connection drop and the keep-awake activity through
-  `downloadVision`, and legacy packages. The File-mode runtime setup's activity
-  has no test, because that setup writes to the real Application Support folder.
+  `downloadVision`, and legacy packages. The File-mode runtime setup is
+  tested in a scratch folder, but its keep-awake activity isn't.
 - `ResumableArtifactTransferTests`: resuming with `Range`, servers that ignore
   it, `Content-Range` mismatches, the retry budget and backoff, statuses that
   aren't retried, cancellation during backoff, the size limit, progress pacing,

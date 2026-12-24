@@ -8,7 +8,7 @@ how Auto picks between this Mac and the cloud.
 
 ## Modes
 
-![Mode and model menu](design/ui-revamp/screenshots/phase-6/model-menu-paper.png)
+![Mode and model menu](images/model-menu-paper.png)
 
 Every chat runs in one of three modes, chosen on the main page or in the
 composer's mode and model menu (⌘K also opens it):
@@ -92,7 +92,7 @@ keys use Enigma's `web_search`, which runs on this Mac (see
 [Web search](Web-Search.md#cloud-models-own-search)); see
 [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools). The
 flag goes by family: every `claude-*` model on the Anthropic API except the
-retired Claude 2 and Instant, Gemini 2.5, 3, 4 and Helium text models and their `-latest`
+retired Claude 2 and Instant, Gemini text models since 2.5, Helium and the `-latest`
 aliases, and on the OpenAI API, Codex and Claude Code the reviewed and listed
 models (`CloudModelCapabilities.supportsNativeTools`). Other model IDs, such as
 Gemma on the Gemini API or an unreviewed OpenAI ID, keep the chips and rules.
@@ -224,10 +224,10 @@ Cloud models receive screenshots only when you allow it (see
 (`CloudModelCapabilities.takesImages`). For the API providers:
 
 - OpenAI: the reviewed IDs [below](#sources-review-date-and-fallback-ordering),
-  which all do. A name never grants image support, so an unlisted ID gets none.
+  which all do, and a newer version of one of their lines. Any other ID gets none.
 - Anthropic and Gemini: by family, like tool calling (owner, 2026-12-21), so a
   new model works the day it ships. That's every Claude model since Claude 3,
-  and Gemini 2.5, 3, 4 and Helium text models. A future text-only model in those families
+  Gemini text models since 2.5, and Helium. A future text-only model in those families
   would answer a screenshot with the provider's error.
 - Free models: the Gemini ones Enigma offers; Apple's is text-only for now.
 
@@ -251,7 +251,7 @@ For the subscription routes:
   to the cloud are sent.
 - API keys are stored in the macOS Keychain. Checking whether a key exists
   doesn't read the key, so it never triggers a Keychain prompt.
-- A model-list check or **Test connection** sends no prompt.
+- A model-list check, which **Test** also is, sends no prompt.
 - OpenAI requests set `store: false`. With tools, a reasoning model's reasoning
   comes back encrypted and goes back to OpenAI with the next step of the same
   reply; Enigma keeps it no longer than that.
@@ -289,7 +289,7 @@ For the subscription routes:
 | Model lists and cache | `CloudModelCatalog`, `CodexListedModels` | `Enigma/Cloud/CloudModelCatalog.swift`, `Enigma/Cloud/CloudDomain.swift` |
 | Daily refresh | `DailySchedule`, `SubscriptionModelRefresh`, `CodexRuntime.maintainDaily` | `Enigma/Cloud/SubscriptionModelRefresh.swift`, `Enigma/Cloud/CodexRuntimeInstaller.swift`, `Enigma/App/ApplicationDelegate.swift` |
 | Preferences and connection state | `CloudSettingsModel`, `CloudPreferencesStore` | `Enigma/Cloud/CloudSettingsModel.swift`, `Enigma/Cloud/CloudPreferencesStore.swift` |
-| Settings UI | `CloudSettingsPage`, `AdvancedCloudSettings`, `APIKeyRow`, `CloudSettingsForm` | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudSettingsForm.swift`, `Enigma/Cloud/CloudConnectionControls.swift` |
+| Settings UI | `CloudAccountsSection`, `CloudModelRows`, `APIKeyRow`, `CloudSettingsForm` | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudSettingsForm.swift`, `Enigma/Cloud/CloudConnectionControls.swift` |
 | API clients | `OpenAIResponsesClient`, `AnthropicMessagesClient`, `GeminiContentClient`, `CloudProviderRegistry` | `Enigma/Cloud/CloudProviderClients.swift`, `Enigma/Cloud/GeminiContentClient.swift` |
 | Subscription clients | `CodexSubscriptionClient`, `ClaudeCodeSubscriptionClient` | `Enigma/Cloud/CodexSubscriptionClient.swift`, `Enigma/Cloud/CodexAppServer.swift`, `Enigma/Cloud/ClaudeCodeSubscriptionClient.swift` |
 | Keychain | `KeychainCredentialStore` | `Enigma/Cloud/KeychainCredentialStore.swift` |
@@ -456,8 +456,8 @@ documentation, then update `CloudModelCapabilities`, this page and
   or future availability; those are only known when you send.
 - The OpenAI allowlist is a reviewed subset and needs manual updates as OpenAI
   releases models.
-- Unknown models get a small context budget even if the provider supports more.
-  Codex-listed models without a reviewed entry get conservative limits.
+- Unknown models get short replies (4,096 tokens on the APIs) even if the provider
+  supports more. Codex-listed models without a reviewed entry get conservative limits.
 - Free models' limits are Google's and can change; see
   [Free-Models.md](Free-Models.md#limitations).
 - Auto's routing uses keyword rules, so it can misjudge a prompt. Choose Local or
@@ -501,7 +501,7 @@ or paid request:
   over an older, OpenAI-signed system Codex, the app server switching to a new
   Codex only when idle, and surviving a Codex that exits mid-write.
 - `FreeModelsTests`: Free models' ranking, fallback, notices and Settings row.
-- `EnigmaSettingsTests`: the Cloud page and its Advanced section.
+- `EnigmaSettingsTests`: the cloud accounts, API keys and models in **Settings → Models**.
 
 Run one suite with
 `scripts/verify-xcode.sh test -only-testing:EnigmaTests/CloudModelSelectionTests`.

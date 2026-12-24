@@ -5,7 +5,7 @@ next to it with that text attached to a new temporary chat. Ask about the text,
 translate it, or use **/edit** to get a revision that Enigma can paste back over
 your selection.
 
-![The compact panel with selected text attached](design/ui-revamp/screenshots/phase-10/compact-panel-paper.png)
+![The compact panel with selected text attached](images/compact-panel-paper.png)
 
 ## Using it
 
@@ -24,9 +24,11 @@ chat; what was unsent in the composer is set aside for **Restore draft** (see
 When nothing was selected, the panel still opens, empty, unless the open chat has
 something unsent, queued or running: then Enigma's window comes forward with that chat
 unchanged and a line saying so. A cancelled capture, or the shortcut pressed in one of
-Enigma's own windows, does nothing. With **Use one shortcut for both**, the summon shortcut opens
-the window in all these cases, and also when the open chat already has this same
-selection: you come back to that chat, unless you've been away long enough for a new one.
+Enigma's own windows, does nothing. With **Use one shortcut for both**, the summon shortcut then
+does what it does without a selection (see
+[Opening Enigma](Welcome-and-Settings.md#opening-enigma)), and also when the open chat already
+has this same selection: you come back to that chat, unless you've been away long enough for a
+new one.
 
 The shortcut settings are in **Settings → Shortcuts** (see
 [Welcome-and-Settings.md](Welcome-and-Settings.md#keyboard-shortcuts)).
@@ -36,7 +38,8 @@ modifier, typing or clicking cancels the double tap. The double tap is ignored
 while macOS Secure Event Input is on (for example, in a password field).
 
 Separately, pressing **Option** and **Control** together and releasing them
-(**⌥⌃**) shows or hides Enigma without capturing anything. Using them
+(**⌥⌃**) shows or hides Enigma without capturing anything, unless **Use one
+shortcut for both** is on. Using them
 with another key, modifier or click does nothing. For a new question it opens this
 same small panel, without the selection line (see
 [Opening Enigma](Welcome-and-Settings.md#opening-enigma)).
@@ -56,11 +59,11 @@ From top to bottom:
   right `temporary · not saved`. A reply never runs in the panel: the chat moves
   to the window as soon as its request starts.
 
-The status button opens a details area under the input with the selected-text
-card, notices, and any permission or routing cards. It shows a warning icon, and
+The status button opens a details area under the input with notices and any
+permission or routing cards. It shows a warning icon, and
 the character shows its problem state, when Accessibility is missing or the
-selection couldn't be read. Details open on their own when a request or capture
-fails. When the panel sits low on the screen, the command list and the mode menu
+selection couldn't be read. Details open on their own when a request, a screenshot,
+an attached file or Messages has a problem. When the panel sits low on the screen, the command list and the mode menu
 open above the input.
 
 Sending the first question moves the chat into the main window's normal chat
@@ -102,13 +105,13 @@ reply fails, or is stopped before any text arrives, the next message carries the
 selection again.
 
 Highlighting text never authorizes an edit. A plain question gets a read-only
-answer. A rewrite request such as "make this more formal" turns on **/edit** for
-you, shown as a chip you can remove before sending; one that Enigma doesn't
-recognize gets a hint to use **/edit**. See
+answer. On models without native tools, a rewrite request such as "make this more
+formal" turns on **/edit** for you, shown as a chip you can remove before sending;
+one that Enigma doesn't recognize gets a hint to use **/edit**. See
 [Slash commands](Slash-Commands.md#recognized-commands).
 
-**On models that choose their own tools** (local models of about 9B and up, both
-mixture-of-experts models, and the cloud models; see
+**On models that choose their own tools** (all three local models in the catalogue
+and the cloud models; see
 [Slash commands](Slash-Commands.md#models-that-choose-their-own-tools)), a
 selection adds two tools, and the model decides:
 
@@ -128,8 +131,7 @@ A question about the selection gets an ordinary answer. Typing **/edit** or
 **/translate** withholds `propose_edit`, so the request stays read-only. With
 **/edit** and **/search** together, the model searches first and then proposes.
 
-**Removing** the selection (the **×** on the panel's line or its selected-text
-card; the window has no ×) drops any edited draft from later requests and turns off **Replace text**,
+**Removing** the selection (the **×** on the panel's line; the window has no ×) drops any edited draft from later requests and turns off **Replace text**,
 **/edit** and **/translate** on it for this chat. The selection itself stays in
 the earlier turn it went with, so the model still knows what the chat was about.
 
@@ -142,7 +144,8 @@ which app it goes back into:
 - **Edit** turns the card into an editable draft; **Done** returns to the preview.
 - **Copy** copies the text as it is in the card.
 - **Show original** shows your own text; **Show edit** returns. Words that are new
-  have a light mark behind them, unless more than half are.
+  have a light mark behind them, unless more than half are or either text is over
+  2,000 words.
 - **Replace text** pastes the draft into the source app. **⌘↩** does the same when
   the card is the last thing in the chat and nothing is typed; the button then
   shows the keys.
@@ -154,7 +157,8 @@ hand. Each reply keeps its own draft while the chat is open. A question or an
 unclear request under **/edit** can still get an ordinary answer or a clarifying
 question instead of a card.
 
-If an **/edit** reply arrives without a usable revision, Enigma makes one extra
+On models without native tools, if an **/edit** reply arrives without a usable
+revision, Enigma makes one extra
 request to the same model to prepare the card. If that fails, a notice asks you
 to try again; arbitrary reply text is never pasted.
 
@@ -188,7 +192,7 @@ invoke Enigma again.
 **Put edits straight back** (off by default), in **Settings → Abilities → Ask about text you select**,
 skips the card: a completed **/edit** revision is pasted straight away. It applies
 only to **/edit** requests that start while it's on. On models that choose their
-own tools, only a typed **/edit** (or an `edit` chip in Auto) pastes on its own; a
+own tools, it counts if it's on when the reply finishes, and only a typed **/edit** (or an `edit` chip in Auto) pastes on its own; a
 revision the model proposed without one waits for your click. It never applies to ordinary
 answers, translations, failed, stopped or incomplete replies, or a reply whose
 selection was removed. Turning it off cancels any pending automatic paste and
@@ -233,7 +237,7 @@ save or delete a chat that's already open.
 
 The question reaches the chat once its request is under way: with an
 imported model after the model has prepared it, with a listed
-local model when the reply's first words arrive, and with a cloud model
+local model when the reply's first words or first tool call arrive, and with a cloud model
 as soon as it's sent, or after the web search when it searches. Until then the
 chat is in Recents as an empty "New Chat" but isn't written to disk, and it
 doesn't count toward the ten saved chats. If the question fails or is stopped
