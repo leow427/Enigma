@@ -1,14 +1,15 @@
 # To-do
 
-> **Note for agents:** This file has two lists: **Bug fixes** and
-> **Features**. Each list is ranked by priority, most important first. Bug
-> fixes generally come before features. Bug fixes use IDs B1, B2, …; features
-> use F1, F2, …. Keep that split, the ranking and the IDs when you add,
-> reorder or finish items. Remove an item, or tick it off, once it is done and
-> on `main`, and update any cross-references to it. Open features come first,
-> in the order to build them; finished ones follow. Don't reuse an ID: F18, F19
-> and F20 were dropped on 2026-12-24, because the catalogue is down to three
-> models with one version each.
+> **Note for agents:** This file has three lists: **Release blockers for 1.0**,
+> **Bug fixes** and **Features**. Each list is ranked by priority, most
+> important first. Bug fixes generally come before features. Release blockers
+> use IDs R1, R2, …; bug fixes use B1, B2, …; features use F1, F2, …. Keep that
+> split, the ranking and the IDs when you add, reorder or finish items. Remove
+> an item, or tick it off, once it is done and on `main`, and update any
+> cross-references to it. Open features come first, in the order to build them;
+> finished ones follow. Don't reuse an ID: F18, F19 and F20 were dropped on
+> 2026-12-24, because the catalogue is down to three models with one version
+> each.
 >
 > Features next in line are written out in full: **Today** (current
 > behaviour, with the files and symbols involved), **Wanted** (behaviour as
@@ -22,6 +23,175 @@
 > line, and add a **Plan:** line linking it under the item's heading. Before
 > starting an item, look for that line and for any plan or spec that names
 > the item.
+
+## Release blockers for 1.0
+
+Enigma is an early beta (reviewed 2026-12-24). These stand between it and a full
+release, in order. Many need the owner or other people rather than code. More
+features don't bring 1.0 closer, apart from the two in R12.
+
+### Start now
+
+#### R1. Give it to people who aren't the owner
+
+Nearly everything known about Enigma comes from one Mac. Start with 10 to 20
+people the owner knows, on different Macs, and keep going through every step
+below.
+
+- Watch a few of them install it and finish setup without help. Note where they
+  stop.
+- Include Macs with 8 and 16 GB of memory. The local models were measured only on
+  a 24 GB M5 Pro, and how long the 4B takes to start answering on 8 GB is
+  unknown. Ask those testers for the numbers beside **Speed on this Mac**.
+- Ask what they tried that didn't work, and what they stopped using.
+
+**Done when:** testers on 8, 16 and 24 GB Macs have set it up alone and used it
+for ordinary work, and what they reported is in the lists below.
+
+### Before a public beta
+
+#### R2. Settle the Claude and ChatGPT sign-ins
+
+Both providers limit how other apps may use a person's plan (pages read
+2026-12-24), and neither says clearly where a free, closed-source Mac app stands.
+
+- **Claude:** Anthropic
+  [doesn't let other apps offer Claude.ai login](https://code.claude.com/docs/en/legal-and-compliance).
+  An app may run the unmodified Claude Code, on conditions that include keeping
+  all its sign-in methods. Check Enigma's **Sign in** against them; it runs
+  `claude auth login --claudeai` in Terminal.
+- **ChatGPT:** OpenAI says
+  [app-server sign-in](https://learn.chatgpt.com/docs/app-server), which Enigma
+  uses through Codex, isn't for commercial or hosted services, and points apps to
+  Sign in with ChatGPT.
+- The owner asks both. Until there's an answer, don't promote these sign-ins.
+
+**Done when:** each provider has answered in writing, or Enigma uses a route its
+published rules clearly allow. Local models, API keys and free Gemini don't
+depend on this.
+
+#### R3. Do the checks only a person can do
+
+On a signed copy. Tick each one, or add what it found to **Bug fixes**.
+
+- [ ] Every page of the new Settings, in Light and Dark.
+- [ ] Tab through the plain buttons: the focus ring shows.
+- [ ] Every kind of shortcut for both global actions, and granting Accessibility
+  while Enigma runs.
+- [ ] Open and close Settings, hide Enigma, then type: the text lands in the app
+  you were using.
+- [ ] A Claude plan reply with and without a web search, and **Stop**.
+- [ ] End the ChatGPT session on OpenAI's site: Enigma says to sign in again.
+- [ ] Attach files, cancel, and change the save folder.
+- [ ] Save a reply: macOS's Documents question, the Word file in Pages and in
+  Word, and one save asked of a cloud model.
+- [ ] On macOS 27, send a message, then ask Enigma for the latest one.
+- [ ] A long local chat, until it summarizes itself in the background (F35).
+- [ ] The new system prompt (F5) on each local model and one cloud model: reply
+  length, and what it says when asked who it is.
+- [ ] Reach a free Gemini limit: Enigma moves to the next model and says so.
+
+#### R4. Try OpenAI and Anthropic API keys for real
+
+Both routes were built from the providers' documentation, and nobody has sent a
+message through them with a real key. Borrow a tester's Mac and key, or buy a
+small amount of credit. Never put a key in the repository, a chat or a test.
+
+**Done when:** each has answered a question, read an image, used a tool, been
+stopped halfway, and shown a clear error for a wrong key. Otherwise mark them
+**untested** in Settings.
+
+#### R5. Find out when Enigma crashes
+
+Today a crash is known only if the person writes in, and the event log says no
+more than that the last run didn't quit normally.
+
+- After a crash, the next launch offers to send a report through the existing
+  form (`BugReportView`), showing all of it first. Nothing is sent without a
+  click.
+- A report has the crash's code addresses, the version, the Mac and macOS. It
+  never has chats, file names or anything typed.
+- Use what macOS provides (MetricKit, or its own crash files) rather than a new
+  service. `release.sh` already keeps the symbols needed to read one.
+- **Owner to decide:** ask after each crash, or a setting to always send.
+  Recommended: ask each time.
+
+#### R6. Update Sparkle
+
+Enigma ships Sparkle 2.11.0. 2.11.1 (2026-12-23) hardens the updater's memory
+safety; its authors say the problems aren't usually exploitable without the
+developer's server and signing key. Needs the owner's yes, then one update from
+the version before, done by hand. Requiring a signed update feed, already agreed,
+follows one release later.
+
+#### R7. Test the security for real
+
+Enigma can read messages, files and the screen, and act on them. The December
+review read the code and fixed what it found; the running app hasn't been tested
+the way an attacker would.
+
+- Work through the owner's private test plan, starting with instructions hidden
+  in web pages, messages and files.
+- Keep an unfixed finding out of this repository, which is public. Fix it, release
+  the fix, then write it up.
+
+**Done when:** every test in the plan has a result, and nothing serious is open.
+
+#### R8. Privacy policy and a public page
+
+- A privacy policy: what stays on the Mac, what goes to which company and when,
+  what a bug report holds, and how to delete everything. It must match the code
+  and **Settings → Privacy**.
+- One web page with what Enigma does, who it's for, screenshots, the download,
+  the policy and how to get help. Say that it's a beta.
+- A description on the GitHub page, which has none.
+
+### Before 1.0
+
+#### R9. Decide how reliable a local model must be
+
+When measured, Bonsai 2 4B and 9B got the right person and text in 14 of 16
+sends, and 11 and 10 of 13 file changes; the 27B got 16 and 12
+([results](docs/Local-Model-Selection.md#how-the-three-models-did)). The cards
+and Undo catch mistakes only when people read them.
+
+**Owner to decide:** the score a model needs before it may send messages or
+change files. Then meet it, or turn that ability off for the model
+(`allowsSensitiveTools`).
+
+#### R10. Be ready for web search to break
+
+On-device search reads DuckDuckGo's and Google News's pages, which may change or
+block it at any time, and their terms may not allow it.
+
+- Try it with each site blocked. The person should learn that search is limited
+  and what to do, such as adding a Brave key.
+- Read both sites' terms and decide whether to keep them for 1.0.
+- Open-Meteo's free service is for non-commercial use, so charging for Enigma
+  would need another plan or service.
+
+#### R11. Say that Enigma is in English
+
+The interface is English, and so is what it recognizes from your wording: automatic
+search, Messages requests, commands and places. Say so on the download page and
+in the README. Other languages can wait until after 1.0.
+
+#### R12. Build two features
+
+F41 (open at login) and F42 (read a link you paste). People expect both. The
+other features can wait until after 1.0.
+
+#### R13. The last check
+
+Release 1.0 when all of these are true:
+
+- R1 to R12 are done.
+- Two releases in a row brought no lost chat, no message to the wrong person, no
+  damaged file and no privacy bug.
+- Someone new can go from the web page to a first answer without help.
+
+Then drop `--prerelease` from `scripts/release-steps.sh`, so GitHub's latest
+release link works.
 
 ## Bug fixes
 
