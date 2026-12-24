@@ -45,6 +45,15 @@ final class KeyboardHandBackTests: XCTestCase {
     SpotlightPanelController(contentView: NSTextField(string: "Draft"), reduceMotion: { true })
   }
 
+  /// macOS may refuse to bring an app forward that nobody clicked, so ask until it does.
+  private func bringForward(_ settings: SettingsWindowController) async throws {
+    for _ in 0..<20 where !(NSApp.isActive && settings.window?.isKeyWindow == true) {
+      settings.showSettings()
+      try await Task.sleep(for: .milliseconds(400))
+    }
+    try await waitForUI("Settings to come forward (\(state))") { NSApp.isActive && settings.window?.isKeyWindow == true }
+  }
+
   /// The usual case, and the check on this test's own setup.
   func testHidingThePanelAloneGivesTheKeyboardBack() async throws {
     let panel = panel()
@@ -58,10 +67,11 @@ final class KeyboardHandBackTests: XCTestCase {
     let panel = panel()
     let settings = SettingsWindowController(contentView: NSView(), heightKey: nil)
     panel.show()
-    settings.showSettings()
-    try await waitForUI("Settings to come forward (\(state))") { NSApp.isActive && settings.window?.isKeyWindow == true }
-    settings.window?.performClose(nil)
-    try await waitForUI("Settings to close (\(state))") { settings.window?.isVisible == false }
+    try await bringForward(settings)
+    settings.window?.close()
+    try await waitForUI("Settings to close (visible: \(settings.window?.isVisible == true), \(state))") {
+      settings.window?.isVisible != true
+    }
     panel.hide()
     try await waitForUI("TextEdit to get the keyboard back (\(state))") { otherHasKeyboard }
   }
@@ -70,18 +80,24 @@ final class KeyboardHandBackTests: XCTestCase {
     let panel = panel()
     let settings = SettingsWindowController(contentView: NSView(), heightKey: nil)
     panel.show()
-    settings.showSettings()
-    try await waitForUI("Settings to come forward (\(state))") { NSApp.isActive && settings.window?.isKeyWindow == true }
+    try await bringForward(settings)
     panel.hide()
-    settings.window?.performClose(nil)
+    settings.window?.close()
     try await waitForUI("TextEdit to get the keyboard back (\(state))") { otherHasKeyboard }
   }
 
   /// Tab, with macOS's Keyboard navigation on, reaches a plain text button and draws its ring.
   func testTabDrawsTheRingOnAPlainButton() async throws {
-    let had = UserDefaults.standard.object(forKey: "AppleKeyboardUIMode")
-    UserDefaults.standard.set(2, forKey: "AppleKeyboardUIMode")
-    defer { UserDefaults.standard.set(had, forKey: "AppleKeyboardUIMode") }
+    // GitHub's Mac only: macOS's own setting, then the notice System Settings sends.
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["HOME"] == "/Users/runner", "Changes a setting of the Mac")
+    let write = Process()
+    write.executableURL = URL(filePath: "/usr/bin/defaults")
+    write.arguments = ["write", "-g", "AppleKeyboardUIMode", "-int", "2"]
+    try write.run()
+    write.waitUntilExit()
+    DistributedNotificationCenter.default().postNotificationName(
+      .init("com.apple.KeyboardUIModeDidChange"), object: nil, userInfo: nil, deliverImmediately: true)
+    try await waitForUI("keyboard navigation to turn on") { NSApp.isFullKeyboardAccessEnabled }
     let host = NSHostingView(rootView: VStack(spacing: 30) {
       Button("Back") {}.enigmaButtonStyle(.text)
       Button("Next") {}.enigmaButtonStyle(.text)
