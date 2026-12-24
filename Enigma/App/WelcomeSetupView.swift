@@ -12,15 +12,11 @@ struct WelcomeSetupView: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: LocalChatViewModel
   @ObservedObject var cloud: CloudSettingsModel
-  @ObservedObject var search: WebSearchSettings
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.enigmaAppearance) private var appearance
   @ShortcutKeys(.summon) private var summonKeys
   @State private var selectedID: String?
   @State private var skipLocal = false
-  /// Matches the window's corners, so the welcome covers the whole window.
-  static let windowRadius: CGFloat = EnigmaWindowChrome.cornerRadius
   private static let columnWidth: CGFloat = 560
 
   // MARK: State
@@ -29,7 +25,9 @@ struct WelcomeSetupView: View {
     WelcomeSetup.choices(advisor.recommendations(installedModels: chat.installedModels), preserving: selectedID)
   }
 
-  private var selected: LocalModelAssessment? {
+  private var selected: LocalModelAssessment? { selected(in: choices) }
+
+  private func selected(in choices: [LocalModelAssessment]) -> LocalModelAssessment? {
     if let selectedID { return choices.first { $0.id == selectedID } }
     return choices.first
   }
@@ -45,7 +43,7 @@ struct WelcomeSetupView: View {
     WelcomeSetup.characterState(for: setup.step, WelcomeSetup.Activity(
       isDetectingHardware: advisor.isDetecting,
       isInstalling: WelcomeSetup.isInstalling(chat.modelOperation),
-      installFailed: WelcomeSetup.installFailed(chat.modelFailure),
+      installFailed: chat.modelFailure != nil,
       connectionFailed: cloud.accountError != nil || cloud.claudeCodeError != nil))
   }
 
@@ -56,7 +54,8 @@ struct WelcomeSetupView: View {
   // MARK: Body
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Self.windowRadius, style: .continuous)
+    // Matches the window's corners, so the welcome covers the whole window.
+    let shape = RoundedRectangle(cornerRadius: EnigmaWindowChrome.cornerRadius, style: .continuous)
     GeometryReader { proxy in
       ZStack {
         if setup.step == .welcome {
@@ -273,16 +272,9 @@ struct WelcomeSetupView: View {
   /// false or the key field has focus, where Return saves the key instead.
   private func primaryButton(_ title: String, isEnabled: Bool, isDefault: Bool = true,
                              action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      HStack(spacing: 10) {
-        Text(title)
-        if isDefault { EnigmaKeycap("↵") }
-      }
-    }
-    .enigmaButtonStyle(.primary)
-    .keyboardShortcut(isDefault ? .defaultAction : nil)
-    .disabled(!isEnabled)
-    .enigmaTestMarker(title)
+    EnigmaReturnButton(title, isDefault: isDefault, action: action)
+      .disabled(!isEnabled)
+      .enigmaTestMarker(title)
   }
 
   // MARK: Models
@@ -325,11 +317,14 @@ struct WelcomeSetupView: View {
       } else {
         EnigmaStatusLine(.busy, "detecting your Mac…").padding(.top, 8)
       }
-      let choices = setup.hasCheckedMac ? choices : []
+      // Worked out once for the page: every call runs the selector over the whole catalogue.
+      let recommendations = advisor.recommendations(installedModels: chat.installedModels)
+      let offered = WelcomeSetup.choices(recommendations, preserving: selectedID)
+      let choices = setup.hasCheckedMac ? offered : []
+      let selected = selected(in: offered)
       if !setup.hasCheckedMac {
         EnigmaStatusLine(.busy, "checking this Mac…").padding(.top, 20)
       } else if !choices.isEmpty { EnigmaSectionHeader("Good fits for this Mac") } else { Spacer().frame(height: 20) }
-      let recommendations = advisor.recommendations(installedModels: chat.installedModels)
       let roles = recommendations.roles
       ForEach(choices) { assessment in
         LocalModelChoiceRow(assessment: assessment,
@@ -341,24 +336,24 @@ struct WelcomeSetupView: View {
           .disabled(isModelWorkBusy)
           .welcomePerch("model.\(assessment.id)", character: character)
       }
-      if setup.hasCheckedMac, let text = recommendations.needsDiskNote { note(text).padding(.vertical, 10) }
+      if setup.hasCheckedMac, let text = recommendations.needsDiskNote { EnigmaNote(text).padding(.vertical, 10) }
       EnigmaRow("Skip local models", subtitle: "Use cloud models only. You can add a local model later in Settings.",
                 selection: skipLocal, action: { skipLocal = true })
         .disabled(!chat.canChangeModels)
         .welcomePerch("model.skip", character: character)
       EnigmaHairline()
       if setup.hasCheckedMac && advisor.hardware != nil && choices.isEmpty {
-        note("No supported model fits the available memory and storage. You can continue with Cloud.")
+        EnigmaNote("No supported model fits the available memory and storage. You can continue with Cloud.")
           .padding(.top, 10)
       } else if setup.hasCheckedMac && LocalModelSettingsLogic.suggestsCloud(roles: roles,
                                                                                     cloudConnected: cloud.hasAnyCloudAccess) {
-        note(LocalModelSettingsLogic.smallModelsCloudNote).padding(.top, 10).enigmaTestMarker("Small model cloud note")
+        EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).padding(.top, 10).enigmaTestMarker("Small model cloud note")
       }
       LocalModelOperationView(chat: chat, advisor: advisor)
         .padding(.top, 14)
       VStack(alignment: .leading, spacing: 4) {
-        note("Downloads include image support and are verified before installation. Speed estimates vary with other apps and power settings.")
-        note("Add or change models later in Settings. Cloud and web search send relevant requests online.")
+        EnigmaNote("Downloads include image support and are verified before installation. Speed estimates vary with other apps and power settings.")
+        EnigmaNote("Add or change models later in Settings. Cloud and web search send relevant requests online.")
       }
       .padding(.top, 10)
     }
@@ -376,13 +371,6 @@ struct WelcomeSetupView: View {
     .accessibilityElement(children: .combine)
   }
 
-  private func note(_ text: String) -> some View {
-    Text(text)
-      .font(EnigmaTypography.ui(12))
-      .foregroundStyle(palette.textSecondary.color)
-      .fixedSize(horizontal: false, vertical: true)
-  }
-
   // MARK: Connections
 
   private var connections: some View {
@@ -393,7 +381,7 @@ struct WelcomeSetupView: View {
       ClaudeCodeConnectionControls(settings: cloud, showsAPIKeyNote: false)
         .welcomePerch("cloud.claude", character: character)
       FreeModelsConnectionControls(settings: cloud)
-      note("Auto keeps things on this Mac and asks the cloud only when it helps. Search needs no setup at all.")
+      EnigmaNote("Auto keeps things on this Mac and asks the cloud only when it helps. Search needs no setup at all.")
         .padding(.top, 14)
     }
   }
@@ -418,8 +406,8 @@ struct WelcomeSetupView: View {
         EnigmaStatusLine(line.isBusy ? .busy : .attention, line.text).padding(.top, 14)
       }
       VStack(alignment: .leading, spacing: 4) {
-        note("The tour helps you turn on Accessibility, Screen Recording and Full Disk Access, only for what you want.")
-        note("Replay this setup anytime from Settings → General.")
+        EnigmaNote("The tour helps you turn on Accessibility, Screen Recording and Full Disk Access, only for what you want.")
+        EnigmaNote("Replay this setup anytime from Settings → General.")
       }
       .padding(.top, 14)
     }

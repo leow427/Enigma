@@ -343,7 +343,6 @@ final class FakeEngine: SearchEngine, @unchecked Sendable {
   enum Behavior { case outcome(EngineOutcome), hang }
 
   let id = SearchEngineID.duckDuckGo
-  let weight = 1.0
   private let behavior: Behavior
   private let lock = NSLock()
   private var callCount = 0

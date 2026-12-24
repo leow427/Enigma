@@ -67,7 +67,7 @@ final class ScreenRoutingTests: XCTestCase {
         serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))
     for search in [false, true] {
       for prompt in ["Summarize this text", "Analyze this diagram", "What color is the square?"] {
-        let automatic = AutoRouter.decide(.init(selectedMode: .auto, webSearchEnabled: search, prompt: prompt,
+        let automatic = AutoRouter.decide(.init(webSearchEnabled: search, prompt: prompt,
           contextMessages: [], localModel: model, cloud: .init(provider: .openAI, modelID: "gpt-4o-mini")))
         let cloudModel = CloudModel(id: "gpt-4o-mini", displayName: "Cloud", provider: .openAI).screenModel
         let input = ScreenRoutingPolicy.Request(prompt: prompt, ocr: ocr, mode: .auto,
@@ -82,7 +82,7 @@ final class ScreenRoutingTests: XCTestCase {
     let model = LocalModel(id: "selected", displayName: "Selected", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"),
       visionConfiguration: LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
         serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))
-    let decision = AutoRouter.decide(.init(selectedMode: .auto, prompt: "Summarize this", contextMessages: [],
+    let decision = AutoRouter.decide(.init(prompt: "Summarize this", contextMessages: [],
       localModel: model, additionalInputTokens: 8000, cloud: .init(provider: .openAI, modelID: "gpt-4o-mini")))
     XCTAssertEqual(decision.reason, .exceedsLocalContext)
     XCTAssertEqual(decision.route?.modelID, "gpt-4o-mini")
@@ -180,9 +180,7 @@ final class ScreenRoutingTests: XCTestCase {
 
   @MainActor
   func testCloudScreenshotPermissionDefaultsOffAndPersistsExplicitAnswer() {
-    let suite = "ScreenPermissionTests.\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let settings = ScreenSettings(defaults: defaults)
     XCTAssertFalse(settings.allowCloudScreenshots)
     XCTAssertFalse(settings.hasExplainedCloudPermission)

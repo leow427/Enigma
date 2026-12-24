@@ -25,8 +25,8 @@ final class WebSearchTests: XCTestCase {
 
   func testLocationIsRoundedAndDisabledServiceDoesNotRequestPermission() async throws {
     let location = ApproximateLocation(latitude: 41.8781136, longitude: -87.6297982, area: "Chicago")
-    XCTAssertEqual(location.coordinates, "41.88, -87.63")
-    let defaults = makeDefaults()
+    XCTAssertEqual(location.coordinate, SearchCoordinate(latitude: 41.88, longitude: -87.63))
+    let defaults = scratchDefaults()
     let service = LocationService(defaults: defaults)
     service.isEnabled = false
     XCTAssertFalse(LocationService(defaults: defaults).isEnabled)
@@ -43,7 +43,7 @@ final class WebSearchTests: XCTestCase {
   func testFirstLocationRequestWaitsForThePromptsAnswer() async throws {
     let manager = FakeLocationManager()
     var made = 0
-    let service = LocationService(defaults: makeDefaults(), makeManager: { made += 1; return manager })
+    let service = LocationService(defaults: scratchDefaults(), makeManager: { made += 1; return manager })
     let request = Task { try await service.currentLocation() }
     try await waitUntil { manager.authorizationRequests == 1 }
     XCTAssertEqual(manager.locationRequests, 0, "No location before macOS has an answer")
@@ -68,7 +68,7 @@ final class WebSearchTests: XCTestCase {
   func testUnansweredPromptTimesOutAndKeepsItsAnswerForTheNextQuestion() async throws {
     let manager = FakeLocationManager()
     var made = 0
-    let service = LocationService(defaults: makeDefaults(), makeManager: { made += 1; return manager },
+    let service = LocationService(defaults: scratchDefaults(), makeManager: { made += 1; return manager },
                                   promptTimeout: .milliseconds(50), fixTimeout: .milliseconds(50))
     do {
       _ = try await service.currentLocation()
@@ -96,7 +96,7 @@ final class WebSearchTests: XCTestCase {
                                address: @escaping @MainActor (CLLocation) async -> LocationService.Address? = { _ in .init(area: "Chicago, IL", city: "Chicago") })
     -> LocationService {
     manager.status = .authorizedAlways
-    return LocationService(defaults: makeDefaults(), makeManager: { manager }, settleTime: settle, addressTimeout: addressTimeout,
+    return LocationService(defaults: scratchDefaults(), makeManager: { manager }, settleTime: settle, addressTimeout: addressTimeout,
                            address: address)
   }
 
@@ -132,7 +132,7 @@ final class WebSearchTests: XCTestCase {
   func testTheTimeLimitUsesACoarseFixThatWasWaiting() async throws {
     let manager = FakeLocationManager()
     manager.status = .authorizedAlways
-    let service = LocationService(defaults: makeDefaults(), makeManager: { manager }, fixTimeout: .milliseconds(300),
+    let service = LocationService(defaults: scratchDefaults(), makeManager: { manager }, fixTimeout: .milliseconds(300),
                                   settleTime: .seconds(60), address: { _ in nil })
     let request = Task { try await service.currentLocation() }
     try await waitUntil { manager.locationRequests == 1 }
@@ -188,7 +188,7 @@ final class WebSearchTests: XCTestCase {
   func testDeniedLocationFailsAtOnceWithoutAsking() async {
     let manager = FakeLocationManager()
     manager.status = .denied
-    let service = LocationService(defaults: makeDefaults(), makeManager: { manager })
+    let service = LocationService(defaults: scratchDefaults(), makeManager: { manager })
     do {
       _ = try await service.currentLocation()
       XCTFail("Denied location must fail")
@@ -202,7 +202,7 @@ final class WebSearchTests: XCTestCase {
   func testTurnOnLocationAsksMacOSThenOpensItsPane() {
     let manager = FakeLocationManager()
     var opened: [URL] = []
-    let service = LocationService(defaults: makeDefaults(), makeManager: { manager }, openSettings: { opened.append($0) })
+    let service = LocationService(defaults: scratchDefaults(), makeManager: { manager }, openSettings: { opened.append($0) })
     service.refreshAuthorization()
     XCTAssertFalse(service.isAllowed)
     service.requestAccess()
@@ -227,10 +227,11 @@ final class WebSearchTests: XCTestCase {
       let model = makeModel(engine: engine, search: search, cloud: cloud, store: store, automatic: true, location: location)
       await model.refreshInstalledModel()
       let prompt = "What are some good restaurants around me?"
+      let searchEnabled = searches(prompt, in: model)
       switch route {
-      case "local": model.submit(prompt)
-      case "auto": model.submitAuto(prompt, cloud: nil)
-      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
+      case "local": model.submit(prompt, searchEnabled: searchEnabled)
+      case "auto": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
+      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
       }
       await finish(model)
       XCTAssertEqual(model.state, .idle)
@@ -248,7 +249,8 @@ final class WebSearchTests: XCTestCase {
       let saved = String(decoding: try JSONEncoder().encode(store.load()), as: UTF8.self)
       XCTAssertFalse(saved.contains("41.88"))
       XCTAssertFalse(saved.contains("41.878"), "The exact location is never saved")
-      model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model")
+      model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model",
+                        searchEnabled: searches("Weather in Copenhagen", in: model))
       await finish(model)
       XCTAssertEqual(location.calls, 1)
       XCTAssertFalse(cloud.requests.last?.messages.last?.content.contains("Current location") == true)
@@ -261,7 +263,7 @@ final class WebSearchTests: XCTestCase {
     let cloud = SearchCloudProvider()
     let model = makeModel(search: search, cloud: cloud, automatic: true, location: location)
     var draft = "What is the weather forecast today?"
-    model.submitCloud(draft, provider: .chatGPT, modelID: "model") { draft = "" }
+    model.submitCloud(draft, provider: .chatGPT, modelID: "model", searchEnabled: searches(draft, in: model)) { draft = "" }
     await finish(model)
     XCTAssertEqual(model.state, .failed(LocationError.unavailable.localizedDescription))
     XCTAssertFalse(draft.isEmpty)
@@ -276,12 +278,14 @@ final class WebSearchTests: XCTestCase {
     let search = SearchSpy(results: fixtureResults)
     let cloud = SearchCloudProvider()
     let model = makeModel(search: search, cloud: cloud, automatic: true, location: location)
-    model.submitCloud("Weather forecast today", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Weather forecast today", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Weather forecast today", in: model))
     await fulfillment(of: [gate.entered], timeout: 2)
     let stopped = try XCTUnwrap(model.stopStreaming())
     await fulfillment(of: [gate.cancelled], timeout: 2)
     model.newChat()
-    model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Weather in Copenhagen", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Weather in Copenhagen", in: model))
     await finish(model)
     await gate.release()
     await stopped.value
@@ -303,7 +307,7 @@ final class WebSearchTests: XCTestCase {
 
   func testBraveAppendsLocationFromRequest() async throws {
     let transport = SearchTransport(data: Data(#"{"grounding":{"generic":[{"url":"https://example.com/a","snippets":["Fact"]}]}}"#.utf8))
-    let client = BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+    let client = BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: transport)
     _ = try await client.search(WebSearchRequest(query: "What are some good restaurants around me?", city: "Chicago",
       coordinate: SearchCoordinate(latitude: 41.88, longitude: -87.63), maximumTokens: 8_192))
     let requests = await transport.requests
@@ -316,7 +320,7 @@ final class WebSearchTests: XCTestCase {
   /// Retargeted (D136): Brave gets the city only, never coordinates, like the search sites.
   func testBraveSendsNoCoordinatesWithoutCity() async throws {
     let transport = SearchTransport(data: Data(#"{"grounding":{"generic":[{"url":"https://example.com/a","snippets":["Fact"]}]}}"#.utf8))
-    let client = BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+    let client = BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: transport)
     _ = try await client.search(WebSearchRequest(query: "cafes near me",
       coordinate: SearchCoordinate(latitude: 41.88, longitude: -87.63), maximumTokens: 8_192))
     let requests = await transport.requests
@@ -344,7 +348,6 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(location.longitude, -87.63)
     XCTAssertEqual(location.coordinate, SearchCoordinate(latitude: 41.88, longitude: -87.63))
     XCTAssertEqual(location.searchCity, "Chicago")
-    XCTAssertEqual(location.coordinates, "41.88, -87.63")
     XCTAssertNotEqual(location.exactCoordinate, location.coordinate, "The exact coordinate is kept for the model")
   }
 
@@ -662,8 +665,9 @@ final class WebSearchTests: XCTestCase {
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, automatic: true)
     let prompt = "what are the most recent messages from my dad"
-    XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: false))
-    model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
+    let automaticSearch = searches(prompt, in: model)
+    XCTAssertFalse(automaticSearch)
+    model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: automaticSearch)
     await finish(model)
     let automatic = await search.queries
     XCTAssertEqual(automatic, [])
@@ -677,11 +681,11 @@ final class WebSearchTests: XCTestCase {
 
   private func blockSettings(_ defaults: UserDefaults, suffixes: PublicSuffixList? = SourceQualityFixture.suffixes)
     -> WebSearchSettings {
-    WebSearchSettings(credentials: SearchCredentials(nil), defaults: defaults, publicSuffixes: suffixes)
+    WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: defaults, publicSuffixes: suffixes)
   }
 
   func testBlockingStoresRegistrableDomain() {
-    let defaults = makeDefaults()
+    let defaults = scratchDefaults()
     let settings = blockSettings(defaults)
     settings.block(URL(string: "https://news.bbc.co.uk/x?id=1#top")!)
     XCTAssertEqual(settings.blockedSites, ["bbc.co.uk"])
@@ -691,7 +695,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testBlockingFallsBackToTheHostWithoutWWW() {
-    let settings = blockSettings(makeDefaults(), suffixes: nil)
+    let settings = blockSettings(scratchDefaults(), suffixes: nil)
     settings.block(URL(string: "https://www.example.com/a/b")!)
     XCTAssertEqual(settings.blockedSites, ["example.com"])
     settings.block(URL(string: "file:///etc/hosts")!)
@@ -699,7 +703,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testBlockingTwiceKeepsOne() {
-    let settings = blockSettings(makeDefaults())
+    let settings = blockSettings(scratchDefaults())
     settings.block(URL(string: "https://example.com/a")!)
     settings.block(URL(string: "https://www.example.com/b")!)
     settings.block(URL(string: "https://m.example.com/")!)
@@ -707,7 +711,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testBlockListCapsAt500DroppingOldest() {
-    let settings = blockSettings(makeDefaults())
+    let settings = blockSettings(scratchDefaults())
     for n in 0 ..< 502 { settings.block(URL(string: "https://site\(n).example/")!) }
     XCTAssertEqual(settings.blockedSites.count, WebSearchSettings.maximumBlockedSites)
     XCTAssertEqual(WebSearchSettings.maximumBlockedSites, 500)
@@ -716,7 +720,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testUnblockRemoves() {
-    let settings = blockSettings(makeDefaults())
+    let settings = blockSettings(scratchDefaults())
     settings.block(URL(string: "https://a.example/")!)
     settings.block(URL(string: "https://b.example/")!)
     settings.unblock("A.example")
@@ -726,7 +730,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testBlockedSitesPersist() {
-    let defaults = makeDefaults()
+    let defaults = scratchDefaults()
     let settings = blockSettings(defaults)
     settings.block(URL(string: "https://a.example/")!)
     settings.block(URL(string: "https://b.example/")!)
@@ -735,7 +739,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testStoredBlockListIsCappedWhenLoaded() {
-    let defaults = makeDefaults()
+    let defaults = scratchDefaults()
     defaults.set((0 ..< 502).map { "site\($0).example" }, forKey: WebSearchSettings.blockedSitesKey)
     let sites = blockSettings(defaults).blockedSites
     XCTAssertEqual(sites.count, 500)
@@ -743,7 +747,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testStoredBlockListIsSanitized() {
-    let defaults = makeDefaults()
+    let defaults = scratchDefaults()
     defaults.set(["A.example", "a.example", "https://x.example/path", "", "b.example"],
                  forKey: WebSearchSettings.blockedSitesKey)
     XCTAssertEqual(blockSettings(defaults).blockedSites, ["a.example", "b.example"])
@@ -751,26 +755,25 @@ final class WebSearchTests: XCTestCase {
 
   /// Retargeted (CP8): automatic search persists and needs no key; a key changes nothing here.
   func testAutomaticSearchSettingsPersistAndNeedNoKey() throws {
-    let defaults = makeDefaults()
-    let credentials = SearchCredentials(nil)
+    let defaults = scratchDefaults()
+    let credentials = MemorySearchCredentials(nil)
     let settings = WebSearchSettings(credentials: credentials, defaults: defaults)
     XCTAssertTrue(settings.automaticallySearch)
-    XCTAssertTrue(settings.canSearchAutomatically)
     try settings.saveAPIKey("fixture")
-    XCTAssertTrue(settings.canSearchAutomatically)
+    XCTAssertTrue(settings.automaticallySearch)
     settings.automaticallySearch = false
     let restored = WebSearchSettings(credentials: credentials, defaults: defaults)
     XCTAssertFalse(restored.automaticallySearch)
-    XCTAssertFalse(restored.canSearchAutomatically)
+    XCTAssertFalse(restored.automaticallySearch)
     restored.automaticallySearch = true
     try restored.removeAPIKey()
-    XCTAssertTrue(restored.canSearchAutomatically)
+    XCTAssertTrue(restored.automaticallySearch)
   }
 
   /// CP8: a fresh install searches with no setup, and /search reaches the (on-device) provider.
   func testSearchWorksWithoutAnySetup() async {
-    let settings = WebSearchSettings(credentials: SearchCredentials(nil), defaults: makeDefaults())
-    XCTAssertTrue(settings.canSearchAutomatically)
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+    XCTAssertTrue(settings.automaticallySearch)
     XCTAssertTrue(SlashCommand.available().contains(.search))
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, settings: settings)
@@ -804,11 +807,12 @@ final class WebSearchTests: XCTestCase {
       let model = makeModel(engine: engine, search: search, cloud: cloud, automatic: true)
       await model.refreshInstalledModel()
       let prompt = route == "auto-cloud" ? "Evaluate the latest news and risks." : "What happened in the news today?"
+      let searchEnabled = searches(prompt, in: model)
       switch route {
-      case "local": model.submit(prompt)
-      case "auto-local": model.submitAuto(prompt, cloud: nil)
-      case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"))
-      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
+      case "local": model.submit(prompt, searchEnabled: searchEnabled)
+      case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
+      case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: searchEnabled)
+      default: model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
       }
       XCTAssertTrue(try XCTUnwrap(model.activeRequest).route.usesNetwork)
       await finish(model)
@@ -829,39 +833,40 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testResolvedSearchDecisionIsFinalOnEveryRoute() async throws {
-    // A dismissed search chip arrives as searchEnabled: false with automatic search not allowed.
+    // A dismissed search chip arrives as searchEnabled: false, though the wording would search.
     for route in ["local", "auto-local", "auto-cloud", "cloud"] {
       let search = SearchSpy(results: fixtureResults)
       let model = makeModel(search: search, automatic: true)
       await model.refreshInstalledModel()
       let prompt = route == "auto-cloud" ? "Evaluate the latest news and risks." : "What happened in the news today?"
+      XCTAssertTrue(searches(prompt, in: model), route)
+      let searchEnabled = searches(prompt, in: model, dismissed: [.search])
       switch route {
-      case "local": model.submit(prompt, searchEnabled: false, allowsAutomaticSearch: false)
-      case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: false, allowsAutomaticSearch: false)
+      case "local": model.submit(prompt, searchEnabled: searchEnabled)
+      case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
       case "auto-cloud":
-        model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: false,
-                         allowsAutomaticSearch: false)
+        model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: searchEnabled)
       default:
-        model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: false, allowsAutomaticSearch: false)
+        model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
       }
       await finish(model)
       let queries = await search.queries
       XCTAssertEqual(queries, [], route)
       XCTAssertNil(model.messages.last?.searchSources, route)
       if route == "auto-local" { XCTAssertEqual(model.autoRouteDecision?.route?.usesNetwork, false, route) }
-      XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: false, allowsAutomaticSearch: false), route)
-      XCTAssertTrue(model.shouldSearch(prompt, explicitlyEnabled: false), route)
+      XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: searchEnabled), route)
     }
   }
 
   /// Retargeted (CP8): only the setting turns automatic search off; a missing key no longer does.
   func testAutomaticSearchOffStillAllowsForcedSearch() async {
     for hasKey in [true, false] {
-      let settings = WebSearchSettings(credentials: SearchCredentials(hasKey ? "fixture" : nil), defaults: makeDefaults())
+      let settings = WebSearchSettings(credentials: MemorySearchCredentials(hasKey ? "fixture" : nil), defaults: scratchDefaults())
       settings.automaticallySearch = false
       let search = SearchSpy(results: fixtureResults)
       let model = makeModel(search: search, settings: settings)
-      model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model")
+      model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model",
+                        searchEnabled: searches("What happened today?", in: model, automatically: settings.automaticallySearch))
       await finish(model)
       let queries = await search.queries
       XCTAssertTrue(queries.isEmpty)
@@ -871,10 +876,11 @@ final class WebSearchTests: XCTestCase {
       XCTAssertEqual(forced, ["Explain photosynthesis"])
     }
     // With the setting on and no key, a fresh-facts question searches automatically.
-    let settings = WebSearchSettings(credentials: SearchCredentials(nil), defaults: makeDefaults())
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, settings: settings)
-    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("What happened today?", in: model, automatically: settings.automaticallySearch))
     await finish(model)
     let automatic = await search.queries
     XCTAssertEqual(automatic.count, 1, "No key: automatic search still runs")
@@ -883,14 +889,17 @@ final class WebSearchTests: XCTestCase {
   func testAutomaticSearchDoesNotBecomeStickyOrReadOldConversation() async {
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, automatic: true)
-    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("What happened today?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("What happened today?", in: model))
     await finish(model)
-    model.submitCloud("Explain binary trees", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Explain binary trees", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Explain binary trees", in: model))
     await finish(model)
     let queries = await search.queries
     XCTAssertEqual(queries, ["What happened today?"])
     XCTAssertNil(model.messages.last?.searchSources)
-    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Don't search. Who is the president?", in: model))
     await finish(model)
     let finalQueries = await search.queries
     XCTAssertEqual(finalQueries, queries)
@@ -908,15 +917,17 @@ final class WebSearchTests: XCTestCase {
         await model.refreshInstalledModel()
         model.startTemporaryChat(context: ConversationContext(sourceName: source, text: text))
         let prompt = "What does this mean?"
-        XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: false), "\(route): \(text)")
+        let searchEnabled = searches(prompt, in: model)
+        XCTAssertFalse(searchEnabled, "\(route): \(text)")
+        XCTAssertFalse(model.shouldSearch(prompt, explicitlyEnabled: searchEnabled), "\(route): \(text)")
         switch route {
-        case "local": model.submit(prompt)
-        case "cloud": model.submitCloud(prompt, provider: .chatGPT, modelID: "model")
-        case "auto-local": model.submitAuto(prompt, cloud: nil)
-        case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"))
+        case "local": model.submit(prompt, searchEnabled: searchEnabled)
+        case "cloud": model.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searchEnabled)
+        case "auto-local": model.submitAuto(prompt, cloud: nil, searchEnabled: searchEnabled)
+        case "auto-cloud": model.submitAuto(prompt, cloud: .init(provider: .chatGPT, modelID: "model"), searchEnabled: searchEnabled)
         default:
           model.submitScreen(prompt, attachment: nil, decision: .text(try XCTUnwrap(model.installedModel).screenModel),
-            selectedMode: .local, cloudUploadAllowed: { false })
+            selectedMode: .local, searchEnabled: searchEnabled, cloudUploadAllowed: { false })
         }
         await finish(model)
         let queries = await search.queries
@@ -933,12 +944,14 @@ final class WebSearchTests: XCTestCase {
     let cloud = SearchCloudProvider()
     let model = makeModel(search: search, cloud: cloud, automatic: true)
     model.startTemporaryChat(context: ConversationContext(sourceName: "Article", text: #"The headline is "latest news"."#))
-    model.submitCloud("What is the latest research on this?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("What is the latest research on this?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("What is the latest research on this?", in: model))
     await finish(model)
     var queries = await search.queries
     XCTAssertEqual(queries, ["Answer"], "The fixture model refines the authorized query")
     XCTAssertTrue(cloud.requests.first?.messages.last?.content.contains("latest news") == true)
-    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Don't search. Who is the president?", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Don't search. Who is the president?", in: model))
     await finish(model)
     queries = await search.queries
     XCTAssertEqual(queries.count, 1)
@@ -1114,7 +1127,6 @@ final class WebSearchTests: XCTestCase {
       defer { composer.window.orderOut(nil); composer.window.contentView = nil }
       await showComposer(composer, compact: compact)
       XCTAssertTrue(composer.settings.automaticallySearch, "Automatic search defaults to on")
-      XCTAssertTrue(composer.settings.canSearchAutomatically)
       let labels = try await recordComposer(composer, name: compact ? "compact-auto-search" : "auto-search")
       XCTAssertTrue(labels.contains("local"), "The composer must be visibly rendered: \(labels)")
       XCTAssertFalse(labels.contains("auto search"), "The confusing status row is removed")
@@ -1154,7 +1166,6 @@ final class WebSearchTests: XCTestCase {
       defer { composer.window.orderOut(nil); composer.window.contentView = nil }
       await showComposer(composer, compact: compact)
       XCTAssertTrue(composer.settings.automaticallySearch)
-      XCTAssertTrue(composer.settings.canSearchAutomatically)
       let editor = try composer.editor()
       let completion = try XCTUnwrap(editor.completion)
       try await editComposer(editor, text: "/", in: composer)
@@ -1199,19 +1210,114 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(queries, ["What happened today?"])
   }
 
+  // MARK: Edited questions
+
+  /// An edited question searches exactly when the same words typed in the composer would.
+  func testAnEditedQuestionSearchesAsTheSameTextTypedWould() async throws {
+    let cloudModel = (provider: CloudProviderID.openAI, id: "a-model-without-tools")
+    for (mode, cloud) in [(ChatMode.local, nil), (.cloud, cloudModel), (.auto, nil), (.auto, cloudModel)] {
+      for automatic in [true, false] {
+        for (text, isFresh) in [("What's the latest news today?", true), ("Explain Swift actors", false),
+                                ("What did Mom text me today?", false)] {
+          let name = "\(mode), cloud \(cloud != nil), automatic \(automatic): \(text)"
+          let search = SearchSpy(results: fixtureResults)
+          let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+          settings.automaticallySearch = automatic
+          let model = makeModel(search: search, settings: settings)
+          await model.refreshInstalledModel()
+          let sender = try makeSender(model, settings: settings, mode: mode, cloudModel: cloud)
+          sender.submitChat("Hello there", searchEnabled: false) {}
+          await finish(model)
+          sender.resend(from: try XCTUnwrap(model.messages.first?.id), text: text)
+          await finish(model)
+          // Auto with a cloud model asks for /search instead of sending a lookup unsearched, typed or edited.
+          let isRefused = mode == .auto && cloud != nil && isFresh && !automatic
+          XCTAssertEqual(model.messages.map(\.content), [isRefused ? "Hello there" : text, "Answer"], name)
+          XCTAssertEqual(model.returnedEdit?.text, isRefused ? text : nil, name)
+          let queries = await search.queries
+          XCTAssertEqual(queries, automatic && isFresh ? [text] : [], name)
+          XCTAssertEqual(!queries.isEmpty, searches(text, in: model, automatically: automatic), name)
+        }
+      }
+    }
+  }
+
+  /// A model that chooses its own tools decides about search itself, for an edit as for a draft.
+  func testAnEditLeavesSearchToAModelThatChoosesItsTools() async throws {
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+    let text = "What's the latest news today?"
+    let withTools = NativeToolRequestTests.flaggedModel
+    for (engine, mode, decides) in [
+      (SearchLocalEngine(model: withTools), ChatMode.local, false), (SearchLocalEngine(model: withTools), .auto, false),
+      (SearchLocalEngine(), .local, true), (SearchLocalEngine(), .auto, true), (SearchLocalEngine(), .cloud, false),
+    ] {
+      let model = makeModel(engine: engine, search: SearchSpy(), settings: settings)
+      await model.refreshInstalledModel()
+      let sender = try makeSender(model, settings: settings, mode: mode, cloudModel: (.anthropic, "claude-sonnet-4-6"))
+      XCTAssertEqual(sender.searches(edit: text, of: UUID()), decides, "\(mode), \(model.installedModel?.id ?? "")")
+    }
+  }
+
+  /// Regenerating repeats whether the old reply searched, whatever the words would decide now.
+  func testRegeneratingRepeatsTheOldRepliesSearch() async throws {
+    for searched in [true, false] {
+      let search = SearchSpy(results: fixtureResults)
+      let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+      let model = makeModel(search: search, settings: settings)
+      await model.refreshInstalledModel()
+      let sender = try makeSender(model, settings: settings)
+      let question = searched ? "Explain Swift actors" : "What's the latest news today?"
+      sender.submitChat(question, searchEnabled: searched) {}
+      await finish(model)
+      sender.resend(from: try XCTUnwrap(model.messages.first?.id), text: nil)
+      await finish(model)
+      let queries = await search.queries
+      XCTAssertEqual(queries, searched ? [question, question] : [])
+    }
+  }
+
+  /// After a Messages turn, "what about …" asks about those messages. The composer keeps it off the web,
+  /// and so does an edit there, even once later turns have followed.
+  func testAnEditAfterAMessagesTurnNeverSearchesForItsFollowUp() async throws {
+    let followUp = "What about the latest news today?"
+    for followsMessages in [true, false] {
+      let search = SearchSpy(results: fixtureResults)
+      let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
+      let model = makeModel(search: search, settings: settings, messagesAccess: {})
+      await model.refreshInstalledModel()
+      let sender = try makeSender(model, settings: settings, mode: .cloud, cloudModel: (.openAI, "a-model-without-tools"))
+      if followsMessages {
+        model.submitMessages("Who texted me?", mode: .cloud, cloudProvider: .openAI, cloudModelID: "a-model-without-tools")
+      } else {
+        sender.submitChat("Hello there", searchEnabled: false) {}
+      }
+      await finish(model)
+      XCTAssertEqual(searches(followUp, in: model), !followsMessages, "Typed right after")
+      sender.submitChat("Thanks", searchEnabled: false) {}
+      await finish(model)
+      XCTAssertEqual(model.messages.count, 4)
+      sender.resend(from: model.messages[2].id, text: followUp)
+      await finish(model)
+      XCTAssertEqual(model.messages.last?.content, "Answer")
+      let queries = await search.queries
+      XCTAssertEqual(queries, followsMessages ? [] : [followUp])
+    }
+  }
+
   func testAutomaticSearchCancellationCannotPublishLateEvidence() async throws {
     let gate = SearchGate()
     let cloud = SearchCloudProvider()
     let search = SearchSpy(results: fixtureResults, gate: gate)
     let model = makeModel(search: search, cloud: cloud, automatic: true)
     var draft = "What happened today?"
-    model.submitCloud(draft, provider: .chatGPT, modelID: "model") { draft = "" }
+    model.submitCloud(draft, provider: .chatGPT, modelID: "model", searchEnabled: searches(draft, in: model)) { draft = "" }
     await fulfillment(of: [gate.entered], timeout: 2)
     XCTAssertEqual(model.activity?.phase, .searching)
     let old = try XCTUnwrap(model.stopStreaming())
     await fulfillment(of: [gate.cancelled], timeout: 2)
     model.newChat()
-    model.submitCloud("Hello", provider: .chatGPT, modelID: "model")
+    model.submitCloud("Hello", provider: .chatGPT, modelID: "model",
+                      searchEnabled: searches("Hello", in: model))
     await finish(model)
     await gate.release()
     await old.value
@@ -1222,7 +1328,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testAutomaticSearchSettingsRenderInCurrentSettingsSection() throws {
-    let settings = WebSearchSettings(credentials: SearchCredentials("fixture"), defaults: makeDefaults())
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     let view = NSHostingView(rootView: Form { WebSearchSettingsSection(settings: settings) }
       .formStyle(.grouped).frame(width: 620, height: 500))
     view.frame = NSRect(x: 0, y: 0, width: 620, height: 500)
@@ -1240,7 +1346,7 @@ final class WebSearchTests: XCTestCase {
     let cloud = SearchCloudProvider()
     let model = makeModel(search: SearchSpy(error: .unavailable), cloud: cloud, automatic: true)
     var draft = "What is the latest news?"
-    model.submitCloud(draft, provider: .chatGPT, modelID: "model") { draft = "" }
+    model.submitCloud(draft, provider: .chatGPT, modelID: "model", searchEnabled: searches(draft, in: model)) { draft = "" }
     await finish(model)
     XCTAssertEqual(draft, "What is the latest news?")
     XCTAssertTrue(cloud.requests.isEmpty)
@@ -1260,7 +1366,7 @@ final class WebSearchTests: XCTestCase {
         "map":[{"url":"https://example.com/place","title":"Place","snippets":["Address"]}]},
        "sources":{"https://example.com/a":{"title":"Source title","age":[]}}}
       """.utf8))
-    let client = BraveSearchClient(credentials: SearchCredentials("secret-fixture"), transport: transport)
+    let client = BraveSearchClient(credentials: MemorySearchCredentials("secret-fixture"), transport: transport)
     let results = try await client.search("  Latest\nnews & updates?  ", maximumTokens: 1)
     let requests = await transport.requests
     let request = try XCTUnwrap(requests.first)
@@ -1282,7 +1388,7 @@ final class WebSearchTests: XCTestCase {
     let reply = Data(#"{"grounding":{"generic":[{"url":"https://example.com/a","snippets":["Fact"]}]}}"#.utf8)
     func body(_ request: WebSearchRequest, _ region: SearchRegion) async throws -> [String: Any] {
       let transport = SearchTransport(data: reply)
-      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport, region: region).search(request)
+      _ = try await BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: transport, region: region).search(request)
       let requests = await transport.requests
       return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(requests.first?.httpBody)) as? [String: Any])
     }
@@ -1307,7 +1413,7 @@ final class WebSearchTests: XCTestCase {
   func testBraveSearchesOlderPagesWhenNothingIsThatRecent() async throws {
     let transport = SearchTransport(data: Data(#"{"grounding":{"generic":[]}}"#.utf8))
     do {
-      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+      _ = try await BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: transport)
         .search(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048))
       XCTFail("Expected no results")
     } catch { XCTAssertEqual(error as? WebSearchError, .noResults) }
@@ -1323,7 +1429,7 @@ final class WebSearchTests: XCTestCase {
     }
     for (older, status, expected) in [(["old", "new"], 200, ["new.example", "old.example"]), ([], 429, ["new.example"])] {
       let transport = SearchTransport(data: body(["new"]), undated: CloudDataResponse(data: body(older), statusCode: status))
-      let results = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
+      let results = try await BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: transport)
         .search(WebSearchRequest(query: "news", recency: .day, maximumTokens: 2_048))
       XCTAssertEqual(results.compactMap { $0.source.url.host() }, expected)
       let count = await transport.requests.count
@@ -1345,7 +1451,7 @@ final class WebSearchTests: XCTestCase {
   func testMissingCredentialDoesNotSendAndErrorsDoNotExposeResponseBody() async {
     let transport = SearchTransport(data: Data("secret-fixture".utf8))
     do {
-      _ = try await BraveSearchClient(credentials: SearchCredentials(nil), transport: transport).search("question", maximumTokens: 1_024)
+      _ = try await BraveSearchClient(credentials: MemorySearchCredentials(nil), transport: transport).search("question", maximumTokens: 1_024)
       XCTFail("Expected missing credential")
     } catch { XCTAssertEqual(error as? WebSearchError, .missingAPIKey) }
     let requests = await transport.requests
@@ -1353,7 +1459,7 @@ final class WebSearchTests: XCTestCase {
     for (status, expected) in [(401, WebSearchError.invalidAPIKey), (403, .invalidAPIKey), (429, .rateLimited), (500, .requestFailed(500)), (302, .requestFailed(302))] {
       do {
         _ = try await BraveSearchClient(
-          credentials: SearchCredentials("secret-fixture"),
+          credentials: MemorySearchCredentials("secret-fixture"),
           transport: SearchTransport(data: Data("secret-fixture".utf8), status: status)
         ).search("question", maximumTokens: 1_024)
         XCTFail("Expected HTTP error")
@@ -1367,19 +1473,19 @@ final class WebSearchTests: XCTestCase {
   func testEmptyMalformedAndOfflineResponses() async {
     for (data, expected) in [("{\"grounding\":{\"generic\":[]}}", WebSearchError.noResults), ("not JSON", .invalidResponse)] {
       do {
-        _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: SearchTransport(data: Data(data.utf8))).search("q", maximumTokens: 1_024)
+        _ = try await BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: SearchTransport(data: Data(data.utf8))).search("q", maximumTokens: 1_024)
         XCTFail("Expected invalid or empty results")
       } catch { XCTAssertEqual(error as? WebSearchError, expected) }
     }
     do {
-      _ = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: SearchTransport(error: URLError(.notConnectedToInternet))).search("q", maximumTokens: 1_024)
+      _ = try await BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: SearchTransport(error: URLError(.notConnectedToInternet))).search("q", maximumTokens: 1_024)
       XCTFail("Expected offline error")
     } catch { XCTAssertEqual(error as? WebSearchError, .unavailable) }
   }
 
   func testCredentialSaveAndRemoval() throws {
-    let credentials = SearchCredentials(nil)
-    let settings = WebSearchSettings(credentials: credentials, defaults: makeDefaults())
+    let credentials = MemorySearchCredentials(nil)
+    let settings = WebSearchSettings(credentials: credentials, defaults: scratchDefaults())
     XCTAssertFalse(settings.hasAPIKey)
     try settings.saveAPIKey("  fixture-key\n")
     XCTAssertEqual(credentials.apiKey(), "fixture-key")
@@ -1497,7 +1603,7 @@ final class WebSearchTests: XCTestCase {
   /// Replaces the Debug switch's tests (CP8, D129): a saved key selects Brave, otherwise on-device,
   /// and the choice follows saving and removing the key with no relaunch. The footer names Brave.
   func testBraveRunsOnlyWithASavedKey() async throws {
-    let settings = WebSearchSettings(credentials: SearchCredentials(nil), defaults: makeDefaults())
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials(nil), defaults: scratchDefaults())
     let onDevice = SearchSpy(results: fixtureResults), brave = SearchSpy(results: fixtureResults)
     let model = makeModel(search: onDevice, settings: settings, brave: brave)
     model.submitCloud("one", provider: .chatGPT, modelID: "model", searchEnabled: true)
@@ -1530,7 +1636,7 @@ final class WebSearchTests: XCTestCase {
 
   /// CP8 (D132): blocked sites also filter Brave's results, which never see the list.
   func testBlockedSitesFilterBravesResults() async throws {
-    let defaults = makeDefaults()
+    let defaults = scratchDefaults()
     let settings = blockSettings(defaults)
     settings.block(URL(string: "https://news.example.com/x")!)
     try settings.saveAPIKey("fixture")
@@ -1554,7 +1660,7 @@ final class WebSearchTests: XCTestCase {
 
   /// CP8 (D138): places and weather stay on Apple Maps and Open-Meteo with a Brave key saved.
   func testPlacesAndWeatherNeverReachBrave() async throws {
-    let settings = WebSearchSettings(credentials: SearchCredentials("fixture"), defaults: makeDefaults())
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     let onDevice = SearchSpy(results: fixtureResults), brave = SearchSpy(results: fixtureResults)
     let model = makeModel(search: onDevice, settings: settings, brave: brave)
     XCTAssertTrue(model.usesBraveSearch)
@@ -1569,7 +1675,7 @@ final class WebSearchTests: XCTestCase {
 
   /// CP8 (D141): Brave's failures name Brave; a missing key also clears the saved-key state.
   func testBraveFailuresNameBraveAndMissingKeyRefreshesState() async throws {
-    let settings = WebSearchSettings(credentials: SearchCredentials("fixture"), defaults: makeDefaults())
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     let model = makeModel(search: SearchSpy(results: fixtureResults), settings: settings,
                           brave: SearchSpy(error: .rateLimited))
     model.submitCloud("q", provider: .chatGPT, modelID: "model", searchEnabled: true)
@@ -1581,8 +1687,8 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(WebSearchError.invalidResponse.namingBrave, .braveInvalidResponse)
     XCTAssertEqual(WebSearchError.noResults.namingBrave, .noResults)
 
-    let credentials = SearchCredentials("fixture")
-    let stale = WebSearchSettings(credentials: credentials, defaults: makeDefaults())
+    let credentials = MemorySearchCredentials("fixture")
+    let stale = WebSearchSettings(credentials: credentials, defaults: scratchDefaults())
     credentials.removeAPIKey()
     let other = makeModel(search: SearchSpy(results: fixtureResults), settings: stale, brave: SearchSpy(error: .missingAPIKey))
     other.submitCloud("q", provider: .chatGPT, modelID: "model", searchEnabled: true)
@@ -1593,7 +1699,7 @@ final class WebSearchTests: XCTestCase {
 
   /// CP8 (D130): a key deleted outside Enigma makes Brave report it missing; the search runs on-device.
   func testBraveMissingKeyFallsBackToOnDevice() async throws {
-    let settings = WebSearchSettings(credentials: SearchCredentials("fixture"), defaults: makeDefaults())
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     let onDevice = SearchSpy(results: fixtureResults)
     let model = makeModel(search: onDevice, settings: settings, brave: SearchSpy(error: .missingAPIKey))
     model.submitCloud("q", provider: .chatGPT, modelID: "model", searchEnabled: true)
@@ -1605,8 +1711,13 @@ final class WebSearchTests: XCTestCase {
 
   /// CP8 (Task 8.5): "Never use <domain>" names the registrable domain, as `block(_:)` stores it.
   func testNeverUseLabel() {
-    let blocking = SourceBlocking(settings: blockSettings(makeDefaults()))
+    let blocking = SourceBlocking(settings: blockSettings(scratchDefaults()))
     XCTAssertEqual(blocking.neverUseLabel(for: URL(string: "https://news.bbc.co.uk/x")!), "Never use bbc.co.uk")
+  }
+
+  func testNeverUseLabelWithoutAHostNamesTheLink() {
+    let blocking = SourceBlocking(settings: blockSettings(scratchDefaults()))
+    XCTAssertEqual(blocking.neverUseLabel(for: URL(string: "mailto:a")!), "Never use mailto:a")
   }
 
   func testNoBlockActionForAppleMapsOrOpenMeteo() {
@@ -1617,7 +1728,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   func testBlockThenUndoRestores() {
-    let settings = blockSettings(makeDefaults())
+    let settings = blockSettings(scratchDefaults())
     let blocking = SourceBlocking(settings: settings)
     let url = URL(string: "https://news.bbc.co.uk/x")!
     blocking.block(url)
@@ -1938,8 +2049,8 @@ final class WebSearchTests: XCTestCase {
   func testLargerRetrievalPoolRetainsTenDistinctSources() async throws {
     let entries = (0..<12).map { ["url": "https://example.com/\($0)", "snippets": ["Evidence"]] as [String: Any] }
     let transport = SearchTransport(data: try JSONSerialization.data(withJSONObject: ["grounding": ["generic": entries]]))
-    let results = try await BraveSearchClient(credentials: SearchCredentials("fixture"), transport: transport)
-      .search("A question", maximumTokens: BraveSearchClient.evidenceTokens)
+    let results = try await BraveSearchClient(credentials: MemorySearchCredentials("fixture"), transport: transport)
+      .search("A question", maximumTokens: WebSearchLimits.evidenceTokens)
     XCTAssertEqual(results.count, 10)
     let requests = await transport.requests
     let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(requests.first?.httpBody)) as? [String: Any])
@@ -2133,21 +2244,20 @@ final class WebSearchTests: XCTestCase {
   }
 
   private func makeComposer(automatic: Bool? = false, hasKey: Bool = true) async throws -> SearchComposerFixture {
-    let defaults = makeDefaults()
+    let defaults = scratchDefaults()
     defaults.set(true, forKey: WelcomeSetup.completedKey)
     defaults.set(true, forKey: "localModelOnboardingDismissed")
     defaults.set(ChatMode.local.rawValue, forKey: StartPreferences.modeKey)
-    let directory = FileManager.default.temporaryDirectory.appending(path: "SearchComposer-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    let settings = WebSearchSettings(credentials: SearchCredentials(hasKey ? "fixture" : nil), defaults: defaults)
+    let directory = scratchPath()
+    let settings = WebSearchSettings(credentials: MemorySearchCredentials(hasKey ? "fixture" : nil), defaults: defaults)
     if let automatic { settings.automaticallySearch = automatic }
     let search = SearchSpy(results: fixtureResults)
     let model = makeModel(search: search, settings: settings)
     await model.refreshInstalledModel()
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: model.installedModels, presentOnboarding: false)
-    let cloud = CloudSettingsModel(credentialStore: ComposerCloudCredentials(),
-      catalog: CloudModelCatalog(credentialStore: ComposerCloudCredentials(), transport: SearchTransport(), cacheDirectory: directory),
+    let cloud = CloudSettingsModel(credentialStore: FixedCredentials(key: nil),
+      catalog: CloudModelCatalog(credentialStore: FixedCredentials(key: nil), transport: SearchTransport(), cacheDirectory: directory),
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
     let screen = ScreenComposerCoordinator()
     let view = NSHostingView(rootView: AppShellView(cloudSettings: cloud, localChat: model, screen: screen, modelAdvisor: advisor,
@@ -2200,31 +2310,48 @@ final class WebSearchTests: XCTestCase {
     return try await ScreenOCRService().recognize(XCTUnwrap(bitmap.cgImage)).text.lowercased()
   }
 
-  private func makeDefaults() -> UserDefaults {
-    let name = "AutomaticSearchTests-\(UUID())"
-    let defaults = UserDefaults(suiteName: name)!
-    addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-    return defaults
-  }
-
   private func makeStore() -> ChatSessionStore {
-    let root = FileManager.default.temporaryDirectory.appending(path: "WebSearchTests-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-    return ChatSessionStore(applicationSupportDirectory: root)
+    ChatSessionStore(applicationSupportDirectory: scratchPath())
   }
 
   private func makeModel(
     engine: SearchLocalEngine = SearchLocalEngine(), search: any WebSearchProvider,
     cloud: SearchCloudProvider = SearchCloudProvider(), store: ChatSessionStore? = nil,
     automatic: Bool = false, settings: WebSearchSettings? = nil, location: (any LocationProviding)? = nil,
-    brave: (any WebSearchProvider)? = nil
+    brave: (any WebSearchProvider)? = nil, messagesAccess: (@Sendable () throws -> Void)? = nil
   ) -> LocalChatViewModel {
-    let searchSettings = settings ?? WebSearchSettings(credentials: SearchCredentials("fixture"), defaults: makeDefaults())
+    let searchSettings = settings ?? WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     if settings == nil { searchSettings.automaticallySearch = automatic }
     return LocalChatViewModel(
-      engine: engine, cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
+      engine: engine, appleMessages: MessagesCoordinator(defaults: scratchDefaults()), messagesAccess: messagesAccess,
+      cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
       webSearch: search, braveSearch: brave, searchSettings: searchSettings, locationProvider: location, sessionStore: store ?? makeStore()
     )
+  }
+
+  /// Whether the composer would search for `draft` in this chat, from what `AppShellView` tells `ComposerIntent`.
+  private func searches(_ draft: String, in model: LocalChatViewModel, automatically: Bool = true,
+                        dismissed: Set<SlashCommand> = []) -> Bool {
+    ComposerIntent.resolve(.init(
+      draft: draft, hasSelection: model.attachedContexts.contains { $0.kind == .selectedText },
+      previousTurnUsedMessages: model.previousTurnUsedMessages,
+      searchesAutomatically: automatically, dismissed: dismissed)).search
+  }
+
+  /// The window's sender for this chat, on `mode`, with a cloud model when there is one.
+  private func makeSender(_ model: LocalChatViewModel, settings: WebSearchSettings, mode: ChatMode = .local,
+                          cloudModel: (provider: CloudProviderID, id: String)? = nil) throws -> ComposerSender {
+    let defaults = scratchDefaults()
+    let cloud = CloudSettingsModel.offline(defaults: defaults)
+    if let cloudModel {
+      try cloud.saveAPIKey("fixture", for: cloudModel.provider)
+      cloud.preferredProvider = cloudModel.provider
+      cloud.preferredModelID = cloudModel.id
+    }
+    return ComposerSender(localChat: model, screen: ScreenComposerCoordinator(), files: model.files, messages: model.appleMessages,
+      cloudSettings: cloud, screenSettings: ScreenSettings(defaults: defaults), searchSettings: settings, connectivity: .shared,
+      shell: .constant(ShellPresentation(mode: mode, showsSidebar: true)), sentDraft: .constant(nil), lastAttempt: .constant(nil),
+      dismissedInferences: .constant([]), screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
   }
 
   private func finish(_ model: LocalChatViewModel) async {
@@ -2248,25 +2375,9 @@ private struct SearchComposerFixture {
   let settings: WebSearchSettings
 
   func editor() throws -> SlashCommandTextView {
-    func descendants(_ node: NSView) -> [NSView] { [node] + node.subviews.flatMap(descendants) }
-    return try XCTUnwrap(descendants(view).compactMap { $0 as? SlashCommandTextView }.first)
+    try XCTUnwrap(composerEditor(in: view))
   }
 
-}
-
-private struct ComposerCloudCredentials: CloudCredentialStore {
-  func apiKey(for provider: CloudProviderID) -> String? { nil }
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) {}
-  func removeAPIKey(for provider: CloudProviderID) {}
-}
-
-private final class SearchCredentials: WebSearchCredentialStore, @unchecked Sendable {
-  private let lock = NSLock()
-  private var key: String?
-  init(_ key: String?) { self.key = key }
-  func apiKey() -> String? { lock.withLock { key } }
-  func setAPIKey(_ value: String) { lock.withLock { key = value } }
-  func removeAPIKey() { lock.withLock { key = nil } }
 }
 
 private actor SearchTransport: CloudNetworkTransport {
@@ -2331,13 +2442,7 @@ private actor SearchLocalEngine: ScriptedLocalEngine {
   init(model: LocalModel = LocalModel(id: "fixture", displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf"))) {
     self.model = model
   }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { await installedModel().map { [$0] } ?? [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
@@ -2349,15 +2454,15 @@ private actor SearchLocalEngine: ScriptedLocalEngine {
     }
   }
   private func record(_ request: LocalModelRequest) { requests.append(request) }
-  func unload() async {}
 }
 
-private final class SearchCloudProvider: ChatProvider, @unchecked Sendable {
+private final class SearchCloudProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
   private let lock = NSLock()
   private var stored: [ChatRequest] = []
   private let output: String
   init(output: String = "Answer") { self.output = output }
   var requests: [ChatRequest] { lock.withLock { stored } }
+  func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> { stream(request) }
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     lock.withLock { stored.append(request) }
     let output = output
@@ -2404,7 +2509,6 @@ private actor ActivityRecorder {
   func record(_ event: AssistantActivityEvent) { events.append(event) }
 }
 
-
 @MainActor
 private final class SearchLocation: LocationProviding {
   var calls = 0
@@ -2438,4 +2542,11 @@ private final class FakeLocationManager: CLLocationManager {
 
 private extension Double {
   var asInt: Int { Int(self) }
+}
+
+extension WebSearchPolicy {
+  /// The policy on a question as typed, normalized as `ComposerIntent` does.
+  static func needsFreshInformation(_ prompt: String, now: Date = Date()) -> Bool {
+    needsFreshInformation(normalized: questionText(prompt), now: now)
+  }
 }

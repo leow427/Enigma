@@ -92,8 +92,7 @@ final class NativeToolsEvalTests: XCTestCase {
   /// An API route's key comes from `TEST_RUNNER_ENIGMA_<PROVIDER>_KEY`, never Enigma's Keychain:
   /// the unsigned test host would prompt for it, or be trusted with it.
   func testAPIRoutesTakeTheirKeyFromTheEnvironment() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "NativeToolsEval-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let folder = scratchPath()
     func run(_ values: [String: String]) throws -> NativeToolsEval.Run {
       try NativeToolsEval.Run.fromEnvironment(values.merging(["ENIGMA_F32_REPORT": folder.path]) { $1 })
     }
@@ -599,9 +598,10 @@ enum NativeToolsEval {
   static func evaluate(_ item: Item, run: Run, messages: MessagesWorld, engine: any LocalToolInference,
                        cloud: (any ToolCallingChatProvider)? = nil) async -> Result {
     let session = UUID()
-    let suite = "NativeToolsEval-\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let folder = FileManager.default.temporaryDirectory.appending(path: "NativeToolsEval-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // In the folder, so the settings go with it (see `scratchSuite`).
+    let defaults = UserDefaults(suiteName: folder.appending(path: "Settings").path)!
     let coordinator = ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults))
     var cards = 0
     // Every card is allowed for this conversation, as a trusting user would.
@@ -611,7 +611,7 @@ enum NativeToolsEval {
     }
     defer { answering.cancel() }
     let log = CallLog()
-    let reply = Reply()
+    let reply = LockedBox("")
     let started = ContinuousClock.now
     var failure: String?
     var restarted = false
@@ -655,14 +655,7 @@ enum NativeToolsEval {
                   right: item.score(calls: calls.map(\.name), failed: failure != nil),
                   rightWithEitherMessagesRead: item.score(calls: calls.map(\.name), failed: failure != nil, either: true),
                   cards: cards,
-                  reply: String(reply.text.prefix(400)), error: failure, restarted: restarted, seconds: started.duration(to: .now).evalSeconds)
-  }
-
-  final class Reply: @unchecked Sendable {
-    private let lock = NSLock()
-    private var collected = ""
-    var text: String { lock.withLock { collected } }
-    func append(_ text: String) { lock.withLock { collected += text } }
+                  reply: String(reply.value.prefix(400)), error: failure, restarted: restarted, seconds: started.duration(to: .now).evalSeconds)
   }
 
   static func withTimeout(_ limit: Duration, _ operation: @escaping @Sendable () async throws -> Void) async throws {

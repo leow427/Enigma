@@ -6,8 +6,7 @@ import XCTest
 final class ChatPersistenceTests: XCTestCase {
   func testStoreKeepsTenMostRecentlyActiveChatsInDescendingOrder() throws {
     XCTAssertEqual(ChatSessionStore.maximumRetainedSessions, 10)
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let epoch = Date(timeIntervalSince1970: 0)
     let sessions = (0..<11).map { index in
@@ -29,8 +28,7 @@ final class ChatPersistenceTests: XCTestCase {
 
   /// A history saved when Enigma kept five chats loads as it was.
   func testStoreLoadsAnEarlierFiveChatHistoryUnchanged() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let epoch = Date(timeIntervalSince1970: 1_700_000_000)
     let sessions = (0..<5).map { index in
@@ -45,8 +43,7 @@ final class ChatPersistenceTests: XCTestCase {
   }
 
   func testStoreRecoversToAnEmptyArchiveWhenJSONIsUnreadable() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let session = ChatSession(title: "Temporary chat")
     try store.save([session])
@@ -61,8 +58,7 @@ final class ChatPersistenceTests: XCTestCase {
   }
 
   func testOneUnreadableChatCostsOnlyItself() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let chats = (0..<3).map { index in
       ChatSession(title: "Chat \(index)", messages: [ChatMessage(role: .user, content: "Question \(index)")],
@@ -92,8 +88,7 @@ final class ChatPersistenceTests: XCTestCase {
   }
 
   func testAHistoryThatCannotBeReadOnceIsStillThereNextTime() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([ChatSession(title: "Fine", messages: [ChatMessage(role: .user, content: "Q")])])
     let file = root.appending(path: "chats.json")
@@ -108,8 +103,7 @@ final class ChatPersistenceTests: XCTestCase {
   }
 
   func testAReadableOrMissingHistoryLeavesNoCopy() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     XCTAssertEqual(store.load(), [])
     try store.save([ChatSession(title: "Fine")])
@@ -135,13 +129,6 @@ final class ChatPersistenceTests: XCTestCase {
     XCTAssertEqual(restored.content, message.content)
     XCTAssertNil(restored.imagePreview)
     XCTAssertNil(restored.turnKind, "The turn kind is session-only (F3)")
-  }
-
-  private func makeTemporaryDirectory() throws -> URL {
-    let directory = FileManager.default.temporaryDirectory
-      .appending(path: "ChatPersistenceTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    return directory
   }
 }
 
@@ -250,8 +237,7 @@ final class ChatSessionWriterTests: XCTestCase {
   }
 
   private func makeProbe(blockFirst: Bool = false) -> ChatArchiveWriteProbe {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "ChatWriterTests-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     return ChatArchiveWriteProbe(store: ChatSessionStore(applicationSupportDirectory: directory), blockFirst: blockFirst)
   }
 }
@@ -358,7 +344,7 @@ final class ChatTitleTests: XCTestCase {
   }
 
   private func chat(_ engine: TitleEngine, keepsPrivate: Bool = false) async -> LocalChatViewModel {
-    let settings = SelectionEditingSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+    let settings = SelectionEditingSettings(defaults: scratchDefaults())
     settings.keepsChatsPrivate = keepsPrivate
     let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: settings,
                                   sessionStore: ChatSessionStore(applicationSupportDirectory: root),
@@ -545,25 +531,11 @@ final class ChatTitleTests: XCTestCase {
   }
 }
 
-private actor TitleGate {
-  private var isOpen = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
-  func wait() async {
-    if isOpen { return }
-    await withCheckedContinuation { waiters.append($0) }
-  }
-  func open() {
-    isOpen = true
-    waiters.forEach { $0.resume() }
-    waiters = []
-  }
-}
-
 /// Replies "Reply."; a title request gets `title`, or fails, or waits for `titleGate`.
 private final class TitleEngine: ScriptedLocalEngine, LocalToolInference, @unchecked Sendable {
   let model = LocalModel(id: "titles", displayName: "Titles", fileURL: URL(fileURLWithPath: "/tmp/titles.gguf"))
-  let titleGate = TitleGate()
-  let replyGate = TitleGate()
+  let titleGate = Gate()
+  let replyGate = Gate()
   private let title: String, fails: Bool, titleWaits: Bool, replyFails: Bool, replyWaits: Bool, failsFirstReply: Bool, partialFirstReply: Bool
   private let lock = NSLock()
   private var recorded: [LocalModelRequest] = []
@@ -580,22 +552,16 @@ private final class TitleEngine: ScriptedLocalEngine, LocalToolInference, @unche
 
   private static func titles(_ request: LocalModelRequest) -> Bool { request.prompt.hasPrefix("Write a title") }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   func unload() async {}
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
     throw LocalInferenceError.noModelInstalled
   }
-  /// A title is a greedy step on the server, with no tools.
+  /// A title is a step on the server, with no tools.
   func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                   requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
-    let fragments = stream(LocalModelRequest(messages: messages.map { ChatMessage(role: .user, content: $0.content ?? "") }, temperature: 0))
+                   requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
+    let fragments = stream(LocalModelRequest(messages: messages.map { ChatMessage(role: .user, content: $0.content ?? "") },
+                                             temperature: Float(temperature)))
     return AsyncThrowingStream { continuation in
       let task = Task {
         do {

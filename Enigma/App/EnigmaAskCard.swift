@@ -380,8 +380,8 @@ struct EnigmaLedgeShape: InsettableShape {
 // MARK: Answers
 
 /// A bubble, like the person's own messages: every answer looks the same, and none is filled.
-private struct EnigmaAnswerStyle: ButtonStyle {
-  let isFocused: Bool
+private struct EnigmaAnswerStyle: EnigmaFocusableStyle {
+  var isFocused = false
 
   func makeBody(configuration: Configuration) -> some View {
     AnswerBody(isFocused: isFocused, configuration: configuration)
@@ -421,15 +421,7 @@ private struct EnigmaAnswerStyle: ButtonStyle {
   }
 }
 
-private struct EnigmaAnswerStyleModifier: ViewModifier {
-  @FocusState private var isFocused: Bool
-
-  func body(content: Content) -> some View {
-    content.buttonStyle(EnigmaAnswerStyle(isFocused: isFocused)).focused($isFocused).focusEffectDisabled()
-  }
-}
-
 extension View {
   /// Styles a `Button` as an answer to a card that asks.
-  func enigmaAnswerStyle() -> some View { modifier(EnigmaAnswerStyleModifier()) }
+  func enigmaAnswerStyle() -> some View { enigmaFocusableStyle(EnigmaAnswerStyle()) }
 }

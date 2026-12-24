@@ -52,17 +52,7 @@ enum CloudToolLoop {
   /// Runs steps until one makes no call. A step reports its text through `onText` as it
   /// streams; the loop shows it as today's whole-step loop did: trimmed, with a blank line
   /// between steps.
-  static func run(
-    toolbox: any AgentToolbox, emit: (ChatEvent) -> Void,
-    step: (_ isFirst: Bool, _ onText: (String) -> Void) async throws -> Turn,
-    deliver: ([(Call, AgentToolResult)]) throws -> Void
-  ) async throws {
-    try await run(toolbox: toolbox, budget: nil, count: { 0 }, shrink: { _ in }, emit: emit,
-                  step: { isFirst, _, onText in
-                    try await withoutActuallyEscaping(onText) { try await step(isFirst, $0) }
-                  }, deliver: deliver)
-  }
-
+  ///
   /// With a `budget`, each step is measured first (F35): `count` is the request's input as it
   /// stands, and after tool results that leave no room, `shrink` rewrites the earlier steps'
   /// `web_search` results (the newest too, with `includingNewest`, when still over), then the step
@@ -116,18 +106,6 @@ enum CloudToolLoop {
       try deliver(results)
     }
     throw AgentToolError.stepLimit
-  }
-
-  /// A loop whose steps return their text whole.
-  static func run(
-    toolbox: any AgentToolbox, emit: (ChatEvent) -> Void,
-    step: () async throws -> Turn, deliver: ([(Call, AgentToolResult)]) throws -> Void
-  ) async throws {
-    try await run(toolbox: toolbox, emit: emit, step: { _, onText in
-      let turn = try await step()
-      onText(turn.text)
-      return turn
-    }, deliver: deliver)
   }
 
   /// One step's streamed text with its leading and trailing whitespace held back, so the
@@ -510,9 +488,6 @@ extension AnthropicMessagesClient: ToolCallingChatProvider {
   }
 
   static func toolTurn(_ response: [String: Any]) throws -> CloudToolLoop.Turn {
-    if let error = response["error"] as? [String: Any], let message = error["message"] as? String {
-      throw CloudProviderError.providerMessage(message)
-    }
     guard let content = response["content"] as? [[String: Any]] else { throw CloudProviderError.invalidResponse }
     var turn = CloudToolLoop.Turn(text: "", calls: [])
     for block in content {
@@ -594,13 +569,7 @@ extension GeminiContentClient: ToolCallingChatProvider {
     }
   }
 
-  static func toolTurn(_ response: [String: Any]) throws -> (CloudToolLoop.Turn, [String: Any]?) {
-    if let error = response["error"] as? [String: Any] {
-      throw CloudProviderError.providerMessage(error["message"] as? String ?? "Gemini request failed.")
-    }
-    guard let candidate = (response["candidates"] as? [[String: Any]])?.first else {
-      throw CloudProviderError.providerMessage("Gemini could not analyze this request.")
-    }
+  static func toolTurn(_ candidate: [String: Any]) -> CloudToolLoop.Turn {
     let content = candidate["content"] as? [String: Any]
     var turn = CloudToolLoop.Turn(text: "", calls: [])
     for (index, part) in (content?["parts"] as? [[String: Any]] ?? []).enumerated() where part["thought"] as? Bool != true {
@@ -618,7 +587,7 @@ extension GeminiContentClient: ToolCallingChatProvider {
       }
       turn.earlyEnd = .init(provider: .gemini, reason: early)
     }
-    return (turn, content)
+    return turn
   }
 
   /// Gemini's schema subset has no additionalProperties.
@@ -842,26 +811,41 @@ enum ClaudeCodeToolMode {
 
 extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
   func stream(_ request: ChatRequest, toolbox: any AgentToolbox) -> AsyncThrowingStream<ChatEvent, Error> {
+    reply(to: request, toolbox: toolbox)
+  }
+
+  /// One turn, with or without tools. Without them (`toolbox` is nil) Claude Code reads the prompt and
+  /// nothing more: no control message is sent or answered, and its text is shown exactly as it arrives.
+  func reply(to request: ChatRequest, toolbox: (any AgentToolbox)?) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
         var process: ClaudeCodeProcess?
         // F30: Claude Code's own WebSearch on a turn the plan gave provider search.
-        let providerSearch = request.providerSearch
+        let providerSearch = toolbox == nil ? nil : request.providerSearch
         var sources = NativeWebSearchSources()
         do {
           guard request.route.providerID == CloudProviderID.claudeCode.rawValue else { throw ClaudeCodeError.invalidResponse }
           let prompt = try Self.prompt(for: request, toolbox: toolbox)
           let selectedEffort = ThinkCommand.enabled(in: request.messages) ? effort().forExtendedThinking : effort()
-          let running = try runtime.launch(arguments: ClaudeCodeRuntime.toolArguments(
-            model: request.route.modelID, effort: selectedEffort, toolbox: toolbox, providerSearch: providerSearch),
-            input: nil, interactive: true)
-          process = running
-          try await running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
-            "request": .object(["subtype": .string("initialize"), "hooks": .null,
-              "sdkMcpServers": .array([.string(ClaudeCodeToolMode.server)])])]))
-          try await running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
-            "message": .object(["role": .string("user"), "content": .array([
-              .object(["type": .string("text"), "text": .string(prompt)])])])]))
+          let running: ClaudeCodeProcess
+          if let toolbox {
+            running = try runtime.launch(arguments: ClaudeCodeRuntime.toolArguments(
+              model: request.route.modelID, effort: selectedEffort, toolbox: toolbox, providerSearch: providerSearch),
+              input: nil, interactive: true)
+            process = running
+            try await running.send(.object(["type": .string("control_request"), "request_id": .string("enigma-initialize"),
+              "request": .object(["subtype": .string("initialize"), "hooks": .null,
+                "sdkMcpServers": .array([.string(ClaudeCodeToolMode.server)])])]))
+            try await running.send(.object(["type": .string("user"), "session_id": .string(""), "parent_tool_use_id": .null,
+              "message": .object(["role": .string("user"), "content": .array([
+                .object(["type": .string("text"), "text": .string(prompt)])])])]))
+          } else {
+            running = try runtime.launch(
+              arguments: ClaudeCodeRuntime.chatArguments(model: request.route.modelID, effort: selectedEffort,
+                                                         streamsInput: request.image != nil),
+              input: try Self.standardInput(prompt: prompt, image: request.image))
+            process = running
+          }
           var parser = ClaudeCodeStreamParser()
           var completed = false
           var streamedText = false
@@ -888,7 +872,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
               case .token(let text):
                 streamedText = true
                 if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
-                if let text = step.append(text) { show(text) }
+                if toolbox == nil { show(text) } else if let text = step.append(text) { show(text) }
               case .retrying:
                 reconnecting = true
                 continuation.yield(.activity(.phase(.reconnecting)))
@@ -910,6 +894,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
                 sources.discovered(found)
                 if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
               case .controlRequest(let id, let controlRequest):
+                guard let toolbox else { continue }
                 let response = try await ClaudeCodeToolMode.controlResponse(
                   id: id, request: controlRequest, toolbox: toolbox,
                   onCall: { continuation.yield(.activity(.phase(toolbox.phase(for: $0)))) },
@@ -936,7 +921,7 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
           }
           // The answer's links are Claude Code's citations (spec §5).
           if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection(linksAreCitations: true))))
+            continuation.yield(.activity(.sourcesSelected(sources.selection())))
           }
           continuation.yield(.completed)
           continuation.finish()
@@ -947,10 +932,11 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
           }
           // The sources so far are saved with the partial reply (spec §6).
           if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection(linksAreCitations: true))))
+            continuation.yield(.activity(.sourcesSelected(sources.selection())))
           }
           continuation.finish(throwing: Task.isCancelled ? CancellationError() : error)
         }
+        // Stop and failures both end the child so generation does not continue unseen.
         process?.closeInput()
         process?.terminate()
       }

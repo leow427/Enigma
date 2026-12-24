@@ -33,7 +33,7 @@ closes the menu.
 
 The chat then stays on that mode and model until you change it. A new choice
 made while a reply is running applies to the next request. The composer shows where the next request
-runs: **● local** or **○ cloud**. **General → Start mode** sets the mode new
+runs: **● local** or **○ cloud**. **Settings → Models → Who should answer new chats?** sets the mode new
 chats start in (see [Welcome-and-Settings.md](Welcome-and-Settings.md)).
 
 ### How Auto decides
@@ -157,28 +157,27 @@ already running keeps its model.
 
 ## Choosing a cloud model
 
-![Settings → Cloud](design/ui-revamp/screenshots/f14/settings-cloud-paper.png)
+![Settings → Models, with an API key in use](design/ui-revamp/screenshots/f14/settings-models-api-keys-paper.png)
 
-**Settings → Cloud** has one row each for ChatGPT and Claude sign-in, then
-**› Advanced** with **Provider and model** and **API keys**.
+**In the cloud**, in **Settings → Models**, has a line each for **ChatGPT**, **Claude**, **Free models** and
+**API keys**. The account Cloud mode and Auto use says **✓ in use**; **Use** on another connected one
+switches to it. What went wrong with an account, such as a failed check or a model list that couldn't load, shows on
+its line. The line of the account in use opens into its sign-in and:
 
-**Provider and model**, under Advanced, holds:
-
-- **Preferred provider**: the provider Cloud mode and Auto use.
-- **Preferred model**: the provider's listed models. A model ID you typed that
+- **Model**: the provider's listed models. A model ID you typed that
   isn't listed appears as **Manual · *id***. Before a list loads, the row
   explains how to refresh or enter an ID.
-- **Manual model ID**: type any model ID, then press Return or leave the field.
+- **Model ID**: type any model ID, then press Return or leave the field.
   An empty field goes back to the default. The status line below it says whether
   it is compatible (see below).
-- **Thinking capacity** (ChatGPT only; the levels the model offers) or **Effort**
-  (Claude only), both **Model Default** until you choose. `/think` raises these for one request; see
+- **Thinking** (ChatGPT, with the levels the model offers, and Claude): **Model
+  Default** until you choose. `/think` raises these for one request; see
   [Slash-Commands.md](Slash-Commands.md).
-- **Model list**: **Refresh Models** fetches the provider's list again.
+- **Model list**: **Refresh** fetches the provider's list again.
 
 Under **API keys**, each of **OpenAI API**, **Anthropic API** and **Gemini API**
-has a secure field, **Save to Keychain** (or Return), **Remove** (which asks
-first) and **Test connection**. A stored key reads **API key stored in Keychain**. A successful
+has **Add key…**, which opens a secure field with **Save** (or Return). A provider with a key has
+**Use**, **Test**, **Replace…** and **Remove** (which asks first). A stored key reads **API key stored in Keychain**. A successful
 test reads **API reachable · Compatible chat models: *N*** with the note
 **Model-list check only. Sending and billing were not tested.** OpenAI API usage
 is billed separately; a ChatGPT plan doesn't include it.
@@ -193,7 +192,7 @@ nobody had chosen; that saved value is cleared once, so it follows Codex too.
 
 ### Compatibility
 
-The status under **Manual model ID** is one of:
+The status under **Model ID** is one of:
 
 - **Compatible with text chat. Account access and billing are checked when you
   send.** A reviewed model ID, or (for every provider except the OpenAI API) one
@@ -289,7 +288,7 @@ For the subscription routes:
 | Image support | `CloudModelCapabilities.takesImages`, `CloudModel.supportsVision` | `Enigma/Cloud/CloudModelCapabilities.swift`, `Enigma/Screen/ScreenRoutingPolicy.swift` |
 | Model lists and cache | `CloudModelCatalog`, `CodexListedModels` | `Enigma/Cloud/CloudModelCatalog.swift`, `Enigma/Cloud/CloudDomain.swift` |
 | Daily refresh | `DailySchedule`, `SubscriptionModelRefresh`, `CodexRuntime.maintainDaily` | `Enigma/Cloud/SubscriptionModelRefresh.swift`, `Enigma/Cloud/CodexRuntimeInstaller.swift`, `Enigma/App/ApplicationDelegate.swift` |
-| Preferences and connection state | `CloudSettingsModel`, `CloudPreferencesStore` | `Enigma/Cloud/CloudSettingsModel.swift` |
+| Preferences and connection state | `CloudSettingsModel`, `CloudPreferencesStore` | `Enigma/Cloud/CloudSettingsModel.swift`, `Enigma/Cloud/CloudPreferencesStore.swift` |
 | Settings UI | `CloudSettingsPage`, `AdvancedCloudSettings`, `APIKeyRow`, `CloudSettingsForm` | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudSettingsForm.swift`, `Enigma/Cloud/CloudConnectionControls.swift` |
 | API clients | `OpenAIResponsesClient`, `AnthropicMessagesClient`, `GeminiContentClient`, `CloudProviderRegistry` | `Enigma/Cloud/CloudProviderClients.swift`, `Enigma/Cloud/GeminiContentClient.swift` |
 | Subscription clients | `CodexSubscriptionClient`, `ClaudeCodeSubscriptionClient` | `Enigma/Cloud/CodexSubscriptionClient.swift`, `Enigma/Cloud/CodexAppServer.swift`, `Enigma/Cloud/ClaudeCodeSubscriptionClient.swift` |

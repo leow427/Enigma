@@ -374,7 +374,6 @@ private struct EnigmaCommandExampleRow: View {
   let action: () -> Void
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
@@ -402,10 +401,7 @@ private struct EnigmaCommandExampleRow: View {
       .background { if hovered { shape.fill(palette.hover.color) } }
       .contentShape(shape)
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 8, outset: 0)
+    .enigmaPlainButtonStyle(cornerRadius: 8, outset: 0)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { isHovered = $0 }
     .accessibilityLabel("Use \(example.command.token): \(example.result)")

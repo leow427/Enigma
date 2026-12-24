@@ -171,14 +171,11 @@ struct AgentFileTools: Sendable {
           "verified": .bool(true), "undo_available": .bool(true)])
       default: throw FileModeError.invalidArguments
       }
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = .sortedKeys
-      let data = try encoder.encode(output)
+      let data = try JSONEncoder(.sortedKeys).encode(output)
       return AgentToolResult(text: String(decoding: data, as: UTF8.self), success: true)
     } catch {
       var message = error.localizedDescription
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = .sortedKeys
+      let encoder = JSONEncoder(.sortedKeys)
       if error as? FileModeError == .patchUnobserved, let path = arguments["path"].string,
          let old = arguments["old_text"].string, !old.isEmpty,
          let excerpt = try? await workspace.readExcerpt(path, limit: 500, query: String(old.prefix(128))),
@@ -279,44 +276,14 @@ enum LocalToolStreamEvent: Sendable {
 protocol LocalToolInference: Sendable {
   func unload() async
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage
-  /// One streamed step. `requiredTool` asks the model to call that tool, where the runtime can.
-  func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                   requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error>
-  /// The same at a chosen temperature; without one a step is greedy, so it always answers alike.
+  /// One streamed step. `requiredTool` asks the model to call that tool, where the runtime can. At
+  /// temperature 0 a step is greedy, so it always answers alike.
   func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
                    requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error>
   /// Loads the model and reads this prefix into the prompt cache ahead of a turn (F32). False when
   /// the model failed to load or read it; a warm-up that was stopped or skipped isn't a failure.
   @discardableResult
   func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool
-}
-
-extension LocalToolInference {
-  func unload() async {}
-
-  /// A runtime without a prompt cache has nothing to warm.
-  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool { true }
-
-  func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                   requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
-    streamTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool)
-  }
-
-  /// A runtime that can't stream answers its step whole.
-  func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                   requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
-    AsyncThrowingStream { continuation in
-      let task = Task {
-        do {
-          let message = try await completeTools(messages: messages, tools: tools, model: model)
-          if let content = message.content, !content.isEmpty { continuation.yield(.text(content)) }
-          continuation.yield(.message(message))
-          continuation.finish()
-        } catch { continuation.finish(throwing: error) }
-      }
-      continuation.onTermination = { @Sendable _ in task.cancel() }
-    }
-  }
 }
 
 /// Inference stays behind a protocol. Only this controller interprets function calls and dispatches
@@ -337,15 +304,9 @@ struct LocalFileAgent: Sendable {
   /// Drops older turns so the chat takes at most half the room beside the instructions and tools:
   /// the rest is for what the model reads from the files.
   static func prepare(_ messages: [ChatMessage], model: LocalModel, workspace: WorkspaceService) throws -> PreparedConversation {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    let tools = (try? encoder.encode(CodexValue.array(AgentFileTools.definitions(access: workspace.accessLevel).map(\.llama))))
-      .map { String(decoding: $0, as: UTF8.self) } ?? ""
-    let thinks = ThinkCommand.enabled(in: messages)
-    let budget = ContextBudget(contextWindow: model.contextWindow, outputTokens: thinks ? 2_048 : 1_024,
-      overheadTokens: ContextEstimate.tokens(systemPrompt(workspace) + tools) + 64)
-    return try ChatContextPreparer.prepare(messages, budget: budget, reserving: .max,
-      countTokens: { $0.reduce(0) { $0 + ContextEstimate.tokens($1.content) + LocalToolAgent.messageTokens } })
+    let budget = LocalToolAgent.budget(messages, model: model, system: systemPrompt(workspace),
+                                       tools: AgentFileTools.definitions(access: workspace.accessLevel))
+    return try ChatContextPreparer.prepare(messages, budget: budget, reserving: .max, countTokens: LocalToolAgent.count)
   }
 
   func run(messages: [ChatMessage], model: LocalModel, tools: AgentFileTools,
@@ -363,8 +324,7 @@ struct LocalFileAgent: Sendable {
     var recoveries = 0
     var toolErrors = 0
     var canRecoverCompletion = false
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
+    let encoder = JSONEncoder(.sortedKeys)
     for step in 0..<maximumSteps {
       try Task.checkCancellation()
       var response: AgentInferenceMessage
@@ -439,11 +399,8 @@ struct LocalFileAgent: Sendable {
           "success": .bool(result.success), "result": .string(String(result.text.prefix(2_000)))]))
       }
       try Task.checkCancellation()
-      let output = (try? JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))) ?? .string(result.text)
-      let content = String(decoding: try encoder.encode(CodexValue.object([
-        "success": .bool(result.success), "result": output
-      ])), as: UTF8.self)
-      history.append(AgentInferenceMessage(role: "tool", content: content, toolCallID: call.id))
+      let message = try LocalToolAgent.resultMessage(result, callID: call.id)
+      history.append(message)
       if result.requiresCloudConsent {
         await onText("This protected edit is waiting for Codex permission. Choose Use Codex, review the cloud disclosure, then send the prepared request. The protected file has not been changed.")
         return
@@ -473,7 +430,7 @@ struct LocalFileAgent: Sendable {
           throw FileModeError.operation("The local model could not correct its file-tool arguments. No failed calls changed files. Last error: \(String(result.text.prefix(500))) Review and Undo keep earlier edits recoverable.")
         }
       }
-      let observation = Data(SHA256.hash(data: signature + Data(content.utf8)))
+      let observation = Data(SHA256.hash(data: signature + Data((message.content ?? "").utf8)))
       repeatedResults[observation, default: 0] += 1
       guard repeatedResults[observation, default: 0] < 3 else {
         throw FileModeError.operation("The local model repeated the same operation without progress. Repeated edits were not applied. Review the files; Undo is available.")

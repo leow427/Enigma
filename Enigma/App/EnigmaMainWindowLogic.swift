@@ -41,9 +41,9 @@ struct ChatRouteStatus: Equatable {
   enum Action: Equatable {
     /// Open the model sheet, which recommends and downloads one.
     case chooseModel
-    /// Settings → Cloud.
+    /// Settings → Models, at the cloud accounts.
     case openSettings
-    /// Settings → Cloud with Advanced open, where the model is chosen.
+    /// Settings → Models with the account in use open, where its model is chosen.
     case openModelSettings
   }
 
@@ -120,7 +120,7 @@ struct ChatRouteStatus: Equatable {
       case .chatGPT: "Sign in with ChatGPT to use your Codex allowance."
       case .claudeCode: "Sign in to Claude Code to use your Claude plan."
       case .free: "Get a free Gemini key in Settings to use free models."
-      default: "Add a \(provider.displayName) API key."
+      default: "Add \(provider.anAPIKey)."
       }
       return ChatRouteStatus(kind: .missing, text: text, action: .openSettings)
     }
@@ -523,28 +523,13 @@ enum KeyboardShortcutsHelp {
   struct Shortcut: Equatable, Hashable {
     let title: String
     let keys: String
+    /// What VoiceOver reads for the keys, where that isn't as they are shown.
+    var spoken: String?
 
-    init(_ title: String, _ keys: String) {
+    init(_ title: String, _ keys: String, spoken: String? = nil) {
       self.title = title
       self.keys = keys
-    }
-
-    /// The keys as the app writes them: modifier symbols run together
-    /// with a single following key, like `⌘N` and `⌥⌃`, while words keep
-    /// their spaces, like `⌃ Tab`.
-    var compactKeys: String {
-      let modifiers: Set<Character> = ["⌘", "⌥", "⌃", "⇧"]
-      let parts = keys.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-      var result = ""
-      for (index, part) in parts.enumerated() {
-        if index > 0 {
-          let previous = parts[index - 1]
-          let joins = previous.count == 1 && previous.first.map(modifiers.contains) == true && part.count == 1
-          result += joins ? "" : " "
-        }
-        result += part
-      }
-      return result
+      self.spoken = spoken
     }
   }
 
@@ -584,7 +569,7 @@ enum KeyboardShortcutsHelp {
 
   static let search = Shortcut("Search for this message only", "/search")
   static let maps = Shortcut("Find places with Apple Maps", "/maps")
-  static let searchNote = "/search is for one answer. Settings → Search and maps has automatic search."
+  static let searchNote = "/search is for one answer. Settings → Abilities has automatic search."
 
   static let commands: [Shortcut] = [
     Shortcut("Capture the full desktop", "/screen"),
@@ -598,12 +583,12 @@ enum KeyboardShortcutsHelp {
   }
 
   static let editing: [Shortcut] = [
-    Shortcut("Select all", "⌘ A"),
-    Shortcut("Copy", "⌘ C"),
-    Shortcut("Cut", "⌘ X"),
-    Shortcut("Paste", "⌘ V"),
-    Shortcut("Undo", "⌘ Z"),
-    Shortcut("Redo", "⇧ ⌘ Z"),
+    Shortcut("Select all", "⌘A", spoken: "⌘ A"),
+    Shortcut("Copy", "⌘C", spoken: "⌘ C"),
+    Shortcut("Cut", "⌘X", spoken: "⌘ X"),
+    Shortcut("Paste", "⌘V", spoken: "⌘ V"),
+    Shortcut("Undo", "⌘Z", spoken: "⌘ Z"),
+    Shortcut("Redo", "⇧⌘Z", spoken: "⇧ ⌘ Z"),
   ]
 
   static let legend = "⌘ Command · ⌥ Option · ⌃ Control · ⇧ Shift"

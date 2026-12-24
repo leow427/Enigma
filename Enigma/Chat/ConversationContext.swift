@@ -4,7 +4,7 @@ import Combine
 /// Provider-independent attachments. Payloads and source capabilities stay in memory.
 /// New kinds can supply text representations without changing the chat composer or routing.
 struct ConversationContext: Equatable, Sendable, Identifiable {
-  enum Kind: String, Sendable { case selectedText, screenshot, file, webpage, image }
+  enum Kind: String, Sendable { case selectedText, file }
   let id: UUID
   let kind: Kind
   let sourceName: String
@@ -30,12 +30,8 @@ struct ConversationContext: Equatable, Sendable, Identifiable {
 /// `/translate`. It never reads the selection itself, and it doesn't check
 /// whether one is attached; `ComposerIntent` does.
 enum SelectionIntentPolicy {
-  /// `.translate`, `.edit`, or `nil`. Translation wins, since it stays read-only.
-  static func command(for prompt: String) -> SlashCommand? {
-    command(normalized: WebSearchPolicy.questionText(prompt))
-  }
-
-  /// `command(for:)` for text already normalized by `WebSearchPolicy.questionText`.
+  /// `.translate`, `.edit`, or `nil`, for text already normalized by `WebSearchPolicy.questionText`.
+  /// Translation wins, since it stays read-only.
   static func command(normalized text: String) -> SlashCommand? {
     let range = NSRange(text.startIndex..., in: text)
     if translate.firstMatch(in: text, range: range) != nil { return .translate }
@@ -244,9 +240,9 @@ final class SelectionEditingSettings: ObservableObject {
     keepsChatsPrivate = defaults.bool(forKey: Self.privateChatsKey)
   }
 
-  static let privateChatsTitle = "Keep selection chats private"
+  static let privateChatsTitle = "Never save these chats"
   static func privateChatsSubtitle(isOn: Bool, openKeys: String?) -> String {
-    isOn ? "Chats you start from a selection are never saved, even after they move to the window."
-      : "A selection chat is saved to history once it moves to the window, when you send a question or \(openKeys.map { "press \($0)" } ?? "open it there")."
+    isOn ? "Not even after they move to the window."
+      : "Off, a chat joins your history once it moves to the window, when you send a question or \(openKeys.map { "press \($0)" } ?? "open it there")."
   }
 }

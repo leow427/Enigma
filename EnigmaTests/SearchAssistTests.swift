@@ -43,6 +43,14 @@ final class SearchAssistTests: XCTestCase {
     XCTAssertTrue(prompt.contains("Today is 2026-"))
   }
 
+  func testRewritePromptUsesTheMacsOwnDay() throws {
+    let day = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 10, day: 28)))
+    for minutes: TimeInterval in [1, 1_439] {
+      let prompt = SearchQueryRewrite.prompt(question: "q", today: day.addingTimeInterval(minutes * 60))
+      XCTAssertTrue(prompt.contains("Today is 2026-10-28."), "\(minutes) minutes into the day")
+    }
+  }
+
   // MARK: The code-only clean-up
 
   func testKeywordCleanUpDropsQuestionWordsAndKeepsQualifiers() {
@@ -218,6 +226,77 @@ final class SearchAssistTests: XCTestCase {
     XCTAssertEqual(recorder.steps["check"]?.hasPrefix("failed:"), true, "A failed check never retries")
   }
 
+  /// One helper call that never answers, stopped by its own limit and no sooner. Returns the search's
+  /// results; the caller reads the recorded steps.
+  private func search(hangingAtCall call: Int, for limit: Duration, engine: ScriptedEngine, assistant: ScriptedAssistant,
+                      recorder: OnDeviceSearchTests.SearchTraceRecorder, step: String) async throws -> [WebSearchResult] {
+    let harness = harness()
+    let provider = provider(harness, engine: engine, trace: recorder)
+    let question = request("Which Rust release is the newest?")
+    let search = Task { try await provider.search(question, assistant: assistant, onActivity: { _ in }) }
+    for _ in 0..<5_000 where assistant.prompts.count < call { try await Task.sleep(for: .milliseconds(1)) }
+    await harness.clock.waitForSleep(of: limit)
+    harness.clock.advance(by: limit - .milliseconds(1))
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertNil(recorder.steps[step], "Still waiting just before the limit")
+    harness.clock.advance(by: .milliseconds(1))
+    let ended = await endsPromptly(search)
+    guard ended else {
+      search.cancel()
+      XCTFail("The limit didn't end the call")
+      return []
+    }
+    return try await search.value
+  }
+
+  func testARewriteThatTakesTooLongFallsBackToTheCleanUp() async throws {
+    let engine = ScriptedEngine(["Rust release newest": ["alpha"]])
+    let recorder = OnDeviceSearchTests.SearchTraceRecorder()
+    let results = try await search(hangingAtCall: 1, for: SearchAssistTuning.rewriteTimeout, engine: engine,
+                                   assistant: ScriptedAssistant([ScriptedAssistant.hang, "yes"]), recorder: recorder,
+                                   step: "rewrite")
+    XCTAssertEqual(engine.queries, ["Rust release newest"])
+    XCTAssertEqual(results.count, 1)
+    XCTAssertEqual(recorder.steps["rewrite"]?.hasPrefix("timeout:"), true)
+    XCTAssertEqual(recorder.steps["check"]?.hasPrefix("yes:"), true)
+  }
+
+  func testACheckThatTakesTooLongNeverRetries() async throws {
+    let engine = ScriptedEngine(["rust newest release": ["alpha"]])
+    let recorder = OnDeviceSearchTests.SearchTraceRecorder()
+    let results = try await search(hangingAtCall: 2, for: SearchAssistTuning.checkTimeout, engine: engine,
+                                   assistant: ScriptedAssistant(["query: rust newest release", ScriptedAssistant.hang]),
+                                   recorder: recorder, step: "check")
+    XCTAssertEqual(engine.queries, ["rust newest release"])
+    XCTAssertEqual(results.count, 1)
+    XCTAssertEqual(recorder.steps["rewrite"]?.hasPrefix("model:"), true)
+    XCTAssertEqual(recorder.steps["check"]?.hasPrefix("timeout:"), true)
+  }
+
+  func testJunkFromTheCheckNeverRetries() async throws {
+    let engine = ScriptedEngine(["rust newest release": ["alpha"]])
+    let recorder = OnDeviceSearchTests.SearchTraceRecorder()
+    let results = try await provider(harness(), engine: engine, trace: recorder)
+      .search(request("Which Rust release is the newest?"),
+              assistant: ScriptedAssistant(["query: rust newest release", "Maybe, it depends."]), onActivity: { _ in })
+    XCTAssertEqual(engine.queries, ["rust newest release"])
+    XCTAssertEqual(results.count, 1)
+    XCTAssertEqual(recorder.steps["check"]?.hasPrefix("junk:"), true)
+  }
+
+  func testNothingToShowSkipsTheCheck() async throws {
+    let recorder = OnDeviceSearchTests.SearchTraceRecorder()
+    // The entity's facts are asked for, so the search goes on without a page; they don't come.
+    let assistant = ScriptedAssistant(["query: rust newest release\nentity: Rust", "yes"])
+    do {
+      _ = try await provider(harness(), engine: ScriptedEngine([:]), trace: recorder)
+        .search(request("Which Rust release is the newest?"), assistant: assistant, onActivity: { _ in })
+      XCTFail("Nothing was found")
+    } catch { XCTAssertEqual(error as? WebSearchError, .noResults) }
+    XCTAssertEqual(recorder.steps["check"], "skipped:0")
+    XCTAssertEqual(assistant.prompts.count, 1, "Only the rewrite asked the model")
+  }
+
   func testNotEnoughRetriesOnceWithTheMissingWordsAndAddsTheNewPages() async throws {
     let engine = ScriptedEngine(["nobel literature winner": ["alpha"], "nobel literature winner 2026 laureate": ["alpha", "delta"]])
     // The check says "no" every time; only one retry may run.
@@ -287,6 +366,24 @@ final class SearchAssistTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertFalse(harness.client.requests.contains { ["news.google.com", "www.wikidata.org"].contains($0.url?.host) })
     XCTAssertTrue(engine.queries.isEmpty)
+  }
+
+  func testFactsAndNewsHaveTheirOwnTimeLimits() async throws {
+    let harness = harness()
+    let hosts: Set = ["www.wikidata.org", "news.google.com"]
+    harness.client.stub(where: { hosts.contains($0.url?.host ?? "") }, .hang)
+    let provider = provider(harness, engine: ScriptedEngine([:]))
+    let question = request("latest news nobel literature", recency: .week)
+    let assistant = ScriptedAssistant(["query: nobel literature\nentity: Nobel Prize in Literature"])
+    let search = Task { try await provider.search(question, assistant: assistant, onActivity: { _ in }) }
+    for _ in 0..<5_000 where !hosts.isSubset(of: harness.client.requests.compactMap { $0.url?.host }) {
+      try await Task.sleep(for: .milliseconds(1))
+    }
+    let news = await harness.clock.waitForSleep(of: .seconds(2)), facts = await harness.clock.waitForSleep(of: .milliseconds(2_500))
+    XCTAssertTrue(news, "Google News has 2 s")
+    XCTAssertTrue(facts, "Wikidata has 2.5 s")
+    search.cancel()
+    _ = try? await search.value
   }
 
   /// Facts that hang cost only the grace, not their own whole time limit.
@@ -437,8 +534,8 @@ final class SearchAssistTests: XCTestCase {
   /// True when the task ends within 3 s. Polls, so a task that never ends fails the test instead
   /// of hanging it.
   private func endsPromptly(_ task: Task<[WebSearchResult], any Error>) async -> Bool {
-    let ended = LockedFlag()
-    Task { _ = try? await task.value; ended.set() }
+    let ended = LockedBox(false)
+    Task { _ = try? await task.value; ended.update { $0 = true } }
     for _ in 0..<3_000 where !ended.value {
       try? await Task.sleep(for: .milliseconds(1))
     }
@@ -505,7 +602,6 @@ final class SearchAssistTests: XCTestCase {
 /// Answers each query from a table of page names; anything else finds nothing.
 final class ScriptedEngine: SearchEngine, @unchecked Sendable {
   let id = SearchEngineID.duckDuckGo
-  let weight = 1.0
   private let table: [String: [String]]
   private let lock = NSLock()
   private var recorded: [String] = []
@@ -525,6 +621,8 @@ final class ScriptedEngine: SearchEngine, @unchecked Sendable {
 
 /// Replies in order; throws once the replies run out.
 final class ScriptedAssistant: SearchModelAssistant, @unchecked Sendable {
+  /// A reply that never comes: the call waits until its task is cancelled.
+  static let hang = "<hang>"
   private let lock = NSLock()
   private var replies: [String]
   private var asked: [String] = []
@@ -534,11 +632,13 @@ final class ScriptedAssistant: SearchModelAssistant, @unchecked Sendable {
   var prompts: [String] { lock.withLock { asked } }
 
   func complete(_ prompt: String, maximumTokens: Int) async throws -> String {
-    try lock.withLock {
+    let reply = try lock.withLock {
       asked.append(prompt)
       guard !replies.isEmpty else { throw URLError(.cannotConnectToHost) }
       return replies.removeFirst()
     }
+    if reply == Self.hang { try await Task.sleep(for: .seconds(3_600)) }
+    return reply
   }
 }
 
@@ -558,11 +658,4 @@ final class HangingAssistant: SearchModelAssistant, @unchecked Sendable {
     try await Task.sleep(for: .seconds(3_600))
     throw CancellationError()
   }
-}
-
-final class LockedFlag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var flag = false
-  func set() { lock.withLock { flag = true } }
-  var value: Bool { lock.withLock { flag } }
 }

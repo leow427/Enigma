@@ -133,9 +133,7 @@ final class SourceQualityTests: XCTestCase {
   }
 
   func testBundleLoadRejectsMalformedHashFile() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "SearchData-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     for name in ["public_suffix_list.dat", "reliability.tsv", "authority.txt", "unreadable.txt", "enigma-blocked.txt"] {
       try Data("com\n".utf8).write(to: folder.appending(path: name))
     }
@@ -147,9 +145,7 @@ final class SourceQualityTests: XCTestCase {
   }
 
   func testBundleLoadParsesTextFiles() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "SearchData-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let files = [
       "public_suffix_list.dat": "com\nexample\n",
       "reliability.tsv": "reliable.example\tgr\nodd.example\tzz\n\nbad.example\tb\n",
@@ -378,7 +374,7 @@ enum PageCheckFixture {
   }
 
   static func article(_ text: String, readerable: Bool = true) -> ExtractedArticle {
-    ExtractedArticle(title: "A page", siteName: nil, byline: nil, language: nil, published: nil,
+    ExtractedArticle(title: "A page", siteName: nil, published: nil,
                      blocks: [ArticleBlock(kind: .paragraph, text: text)], isReaderable: readerable)
   }
 
@@ -407,7 +403,7 @@ extension SourceQualityTests {
     XCTAssertEqual(PageChecks.basic(enough, isWikipedia: false, allowedLanguages: english), .keep)
     XCTAssertEqual(PageChecks.minimumWords, 120)
     // Words are counted across blocks, and punctuation isn't a word.
-    let split = ExtractedArticle(title: "t", siteName: nil, byline: nil, language: nil, published: nil,
+    let split = ExtractedArticle(title: "t", siteName: nil, published: nil,
                                  blocks: [ArticleBlock(kind: .heading, text: "Two words —"),
                                           ArticleBlock(kind: .paragraph, text: "and three more!")],
                                  isReaderable: true)
@@ -442,7 +438,7 @@ extension SourceQualityTests {
     }
     XCTAssertTrue(PageChecks.wallPhrases.allSatisfy { $0 == $0.lowercased() })
     // A wall in the title of a short page counts too; a tiny wall page is a wall, not just short.
-    let titled = ExtractedArticle(title: "Access Denied", siteName: nil, byline: nil, language: nil, published: nil,
+    let titled = ExtractedArticle(title: "Access Denied", siteName: nil, published: nil,
                                   blocks: [ArticleBlock(kind: .paragraph, text: "Reference 18.2f.")], isReaderable: false)
     XCTAssertEqual(PageChecks.basic(titled, isWikipedia: false, allowedLanguages: english), .wall)
   }
@@ -468,7 +464,7 @@ extension SourceQualityTests {
     XCTAssertEqual(PageChecks.basic(PageCheckFixture.article(figures), isWikipedia: false, allowedLanguages: ["ja"]), .keep)
     // Table rows and code don't count towards the language.
     let rows = (0..<40).map { ArticleBlock(kind: .tableRow, text: "Rzeka płynie przez dolinę wiosną \($0)") }
-    let table = ExtractedArticle(title: "t", siteName: nil, byline: nil, language: nil, published: nil,
+    let table = ExtractedArticle(title: "t", siteName: nil, published: nil,
                                  blocks: [ArticleBlock(kind: .paragraph, text: PageCheckFixture.words(130))] + rows,
                                  isReaderable: true)
     XCTAssertEqual(PageChecks.basic(table, isWikipedia: false, allowedLanguages: ["en"]), .keep)

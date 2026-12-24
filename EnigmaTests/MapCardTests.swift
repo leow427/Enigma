@@ -8,7 +8,6 @@ import XCTest
 @MainActor
 final class MapCardTests: XCTestCase {
   private var root: URL!
-  private var suiteName: String!
   private var defaults: UserDefaults!
 
   static let flore = MapPlace(id: "flore", name: "Café de Flore", coordinate: SearchCoordinate(latitude: 48.85, longitude: 2.33),
@@ -19,15 +18,8 @@ final class MapCardTests: XCTestCase {
                              distanceMeters: nil)
 
   override func setUpWithError() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent("MapCardTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    suiteName = "MapCardTests-\(UUID())"
-    defaults = UserDefaults(suiteName: suiteName)
-  }
-
-  override func tearDownWithError() throws {
-    defaults.removePersistentDomain(forName: suiteName)
-    try? FileManager.default.removeItem(at: root)
+    root = try scratchFolder()
+    defaults = scratchDefaults()
   }
 
   // MARK: Helpers
@@ -51,19 +43,13 @@ final class MapCardTests: XCTestCase {
   private func makeSmallChat(results: [WebSearchResult], engine: MapCardEngine = MapCardEngine(),
                              store: ChatSessionStore? = nil,
                              cloud: MapCardCloud = MapCardCloud()) -> LocalChatViewModel {
-    let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: nil), defaults: defaults)
-    return LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
-                              toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
-                              visionEngine: engine,
-                              cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
-                              webSearch: NativeSearchProvider(results: results), searchSettings: settings,
-                              sessionStore: store ?? ChatSessionStore(applicationSupportDirectory: root),
-                              nativeToolsEnabled: false)
+    makeSmallModelChat(search: NativeSearchProvider(results: results), engine: engine, cloud: cloud,
+                       store: store ?? ChatSessionStore(applicationSupportDirectory: root), defaults: defaults)
   }
 
   /// A capable local model's chat whose tool loop plays `steps`.
   private func makeCapableChat(steps: [NativeScriptedInference.Step]) -> LocalChatViewModel {
-    let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: nil), defaults: defaults)
+    let settings = WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
     return LocalChatViewModel(
       engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
@@ -74,15 +60,6 @@ final class MapCardTests: XCTestCase {
       searchSettings: settings,
       sessionStore: ChatSessionStore(applicationSupportDirectory: root),
       nativeToolsEnabled: true)
-  }
-
-  private func waitUntil(_ description: @autoclosure () -> String, timeout: Duration = .seconds(3), file: StaticString = #filePath,
-                         line: UInt = #line, _ condition: @MainActor () -> Bool) async throws {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out waiting for \(description())", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(5))
-    }
   }
 
   private func waitUntilIdle(_ chat: LocalChatViewModel, file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -353,7 +330,7 @@ final class MapCardTests: XCTestCase {
   func testPlaceholderInTestHost() throws {
     XCTAssertFalse(MapCardView.drawsLiveMap, "The test host never builds a Map")
     let pins = MapCard.pins(for: [Self.flore, Self.bean], reply: "")
-    let (hosting, _) = host(MapCardView(pins: pins, units: .metric, open: { _ in }))
+    let hosting = host(MapCardView(pins: pins, units: .metric, open: { _ in }))
     let marker = try XCTUnwrap(EnigmaMainWindowTests.Host.marker("Map card", in: hosting))
     let frame = frameFromTop(of: marker, in: hosting)
     XCTAssertEqual(frame.height, MapCard.height, accuracy: 0.5)
@@ -378,7 +355,7 @@ final class MapCardTests: XCTestCase {
     let pins = MapCard.pins(for: [Self.flore, Self.door, Self.bean], reply: "The Bean Counter or Café de Flore.")
     await MapCardView(pins: pins, units: .metric, open: { opened.append($0) }).actions.openAll()
     XCTAssertEqual(opened, [[Self.bean, Self.flore]], "The pins, in pin order; unpinned places stay out")
-    let (hosting, _) = host(MapCardView(pins: pins, units: .metric, open: { _ in }))
+    let hosting = host(MapCardView(pins: pins, units: .metric, open: { _ in }))
     XCTAssertNotNil(control("Open in Maps", in: hosting))
   }
 
@@ -417,7 +394,7 @@ final class MapCardTests: XCTestCase {
     for (inProgress, shows) in [(true, false), (false, true)] {
       let reply = ConversationTranscript.Reply(id: message.id, message: message, activity: nil, isLatest: false,
                                                isInProgress: inProgress)
-      let (hosting, _) = host(EnigmaReplyView(reply: reply), width: 520)
+      let hosting = host(EnigmaReplyView(reply: reply), width: 520)
       XCTAssertEqual(control("Map card", in: hosting) != nil, shows, "in progress: \(inProgress)")
       XCTAssertEqual(control("1, Café de Flore, 0.3 km away", in: hosting) != nil || control("1, Café de Flore, 0.2 mi away", in: hosting) != nil,
                      shows, "Only the named place is pinned")
@@ -425,7 +402,7 @@ final class MapCardTests: XCTestCase {
     }
     message.mapPlaces = nil
     let saved = ConversationTranscript.Reply(id: message.id, message: message, activity: nil, isLatest: false, isInProgress: false)
-    let (hosting, _) = host(EnigmaReplyView(reply: saved), width: 520)
+    let hosting = host(EnigmaReplyView(reply: saved), width: 520)
     XCTAssertNil(control("Map card", in: hosting), "A reopened chat has no card")
   }
 
@@ -462,18 +439,8 @@ final class MapCardTests: XCTestCase {
     transcript.rows.compactMap { if case .reply(let reply) = $0 { reply } else { nil } }
   }
 
-  /// An offscreen window that's never ordered front, so no test takes the screen.
-  private func host<V: View>(_ view: V, width: CGFloat = 420) -> (NSHostingView<AnyView>, NSWindow) {
-    let content = AnyView(view.frame(width: width).environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }))
-    let hosting = NSHostingView(rootView: content)
-    let window = NSWindow(contentRect: CGRect(x: -10_000, y: -10_000, width: width, height: 400), styleMask: [.borderless],
-                          backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = hosting
-    hosting.frame = CGRect(x: 0, y: 0, width: width, height: 400)
-    hosting.layoutSubtreeIfNeeded()
-    addTeardownBlock { window.close() }
-    return (hosting, window)
+  private func host<V: View>(_ view: V, width: CGFloat = 420) -> NSView {
+    offscreenHost(view, size: CGSize(width: width, height: 400), test: self)
   }
 
   private func containsMapView(_ view: NSView) -> Bool {
@@ -488,6 +455,18 @@ final class MapCardTests: XCTestCase {
 
 // MARK: Test doubles
 
+/// A small model's chat, whose app-run searches return what `search` has.
+@MainActor
+func makeSmallModelChat(search: NativeSearchProvider, engine: MapCardEngine, cloud: MapCardCloud,
+                        store: ChatSessionStore, defaults: UserDefaults) -> LocalChatViewModel {
+  LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
+                     toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
+                     visionEngine: engine,
+                     cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
+                     webSearch: search,
+                     searchSettings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults),
+                     sessionStore: store, nativeToolsEnabled: false)
+}
 
 /// A small local model that answers `reply`, holding the stream open after it while `holds`.
 actor MapCardEngine: ScriptedLocalEngine {
@@ -513,14 +492,7 @@ actor MapCardEngine: ScriptedLocalEngine {
     self.holds = holds
   }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
-  func unload() async {}
 
   func release() {
     holds = false

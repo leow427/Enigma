@@ -84,27 +84,19 @@ enum ModelContextPolicy {
 
   static func cloud(provider: CloudProviderID, modelID: String, promptTokens: Int = 0) -> ContextBudget {
     let metadata = CloudModelCapabilities.metadata(provider: provider, modelID: modelID)
-    if provider == .chatGPT {
-      return ContextBudget(
-        contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-        outputTokens: metadata?.maximumOutputTokens ?? 16_384,
-        overheadTokens: codexReserve,
-        inputLimit: cloudInputLimit, promptTokens: promptTokens
-      )
-    }
-    if provider == .claudeCode {
+    let output, overhead: Int
+    switch provider {
+    case .chatGPT:
+      (output, overhead) = (metadata?.maximumOutputTokens ?? 16_384, codexReserve)
+    case .claudeCode:
       // Claude Code adds its own protocol text even with a replacement system prompt.
-      return ContextBudget(
-        contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-        outputTokens: metadata?.maximumOutputTokens ?? 8_192,
-        overheadTokens: claudeCodeReserve,
-        inputLimit: cloudInputLimit, promptTokens: promptTokens
-      )
+      (output, overhead) = (metadata?.maximumOutputTokens ?? 8_192, claudeCodeReserve)
+    default:
+      (output, overhead) = (min(cloudReplyReserve, metadata?.maximumOutputTokens ?? cloudReplyReserve), 512)
     }
     return ContextBudget(
       contextWindow: max(cloudMinimumContextWindow, metadata?.contextWindow ?? 0),
-      outputTokens: min(cloudReplyReserve, metadata?.maximumOutputTokens ?? cloudReplyReserve),
-      overheadTokens: 512,
+      outputTokens: output, overheadTokens: overhead,
       inputLimit: cloudInputLimit, promptTokens: promptTokens
     )
   }
@@ -114,12 +106,6 @@ enum ModelContextPolicy {
   static func replyLimit(provider: CloudProviderID, modelID: String) -> Int {
     CloudModelCapabilities.metadata(provider: provider, modelID: modelID)
       .map { min(cloudReplyLimit, $0.maximumOutputTokens) } ?? cloudReplyReserve
-  }
-}
-
-extension CloudModel {
-  var contextBudget: ContextBudget {
-    ModelContextPolicy.cloud(provider: provider, modelID: id)
   }
 }
 
@@ -318,18 +304,12 @@ enum CloudContext {
 
   /// Sorted keys make the transcript identical for identical messages.
   static func encodedMessages(_ messages: [ChatMessage]) throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    return try encoder.encode(messages.map { Message(role: $0.role.rawValue, content: $0.content) })
+    try JSONEncoder(.sortedKeys).encode(messages.map { Message(role: $0.role.rawValue, content: $0.content) })
   }
 
   static func codexPrompt(_ messages: [ChatMessage]) throws -> String {
     if messages.count == 1 { return messages[0].content }
     return "Continue this conversation:\n" + String(decoding: try encodedMessages(messages), as: UTF8.self)
-  }
-
-  static func inputTokenCount(_ messages: [ChatMessage], provider: CloudProviderID) throws -> Int {
-    try ContextEstimate.cloudTokens(messages, provider: provider)
   }
 
   /// The system prompt and tool definitions the provider's client sends with `toolbox` (or
@@ -368,7 +348,7 @@ enum CloudContext {
     let budget = ModelContextPolicy.cloud(provider: provider, modelID: request.route.modelID,
                                           promptTokens: fileMode.map { promptTokens(fileMode: $0) }
                                             ?? promptTokens(provider: provider, toolbox: toolbox))
-    let count = { (messages: [ChatMessage]) in try inputTokenCount(messages, provider: provider) + (request.image == nil ? 0 : 4096) }
+    let count = { (messages: [ChatMessage]) in try ContextEstimate.cloudTokens(messages, provider: provider) + (request.image == nil ? 0 : 4096) }
     // A tool turn keeps room for one full-size search result (F35).
     guard toolbox != nil else { return try ChatContextPreparer.prepare(request.messages, budget: budget, countTokens: count) }
     return try ChatContextPreparer.prepare(request.messages, budget: budget,

@@ -13,8 +13,8 @@ character, and the conversation is saved to the sidebar's **Recents**.
 - **Sidebar.** The Enigma mark, **New chat** (**⌘N**), **Recents**, and at the
   bottom **Help** and **Settings** (**⌘,**); Debug builds also show **Developer
   Tools**. The open chat
-  has a small dot. The sidebar starts hidden unless **Show sidebar** is on in
-  **Settings → General → New chats**. Hide or show it with the sidebar button or
+  has a small dot. The sidebar starts hidden unless **Show the sidebar** is on in
+  **Settings → General**. Hide or show it with the sidebar button or
   with **⌃⌘S**. While it's hidden, a slim bar at the top keeps
   show-sidebar, **New chat**, **Help** and **Settings** in reach.
 - **What's new?** After an update, an outlined **What's new?** button sits at
@@ -104,10 +104,9 @@ route can run). The empty page and the compact panel don't show it.
     **/messages** for a cloud model that hasn't been approved for Messages
     holds the queue: approve Messages by sending a **/messages** request from
     the field, then choose **Send now** on it.
-  - With **Recognize commands from your wording** on, a queued message's
-    commands are recognized again when it sends, so a follow-up to a queued
-    **/messages** request can use Messages without having shown its chip.
-    Chips you dismissed before queueing stay off.
+  - A queued message's commands are recognized again when it sends, so a
+    follow-up to a queued **/messages** request can use Messages without having
+    shown its chip. Chips you dismissed before queueing stay off.
   - If a reply fails or is stopped, the queue holds: nothing more sends until
     you choose **Send now** on one of the messages, which sends it and
     resumes the rest. A queued message that fails before it reaches the chat
@@ -248,8 +247,10 @@ leaves the chat exactly as it was.
   kept; slash commands typed in the edit are dropped, so an edit is always a
   plain chat turn.
 - Unlike Regenerate, an edit doesn't repeat the old reply's search: it's new
-  text, so it never searches unless the route's model chooses to (as with
-  any message on a model that chooses its own tools).
+  text, so it searches when the same text typed in the message field would (see
+  [Automatic search](Web-Search.md#automatic-search)), or when a model that
+  chooses its own tools does. Search is the only thing recognized from an edit's
+  wording: it never uses Messages, `/think`, `/edit` or `/translate` by itself.
 - Nothing is removed until the new reply's first token. A failure, or Stop,
   before then leaves the chat as it was and reopens the editor with your
   edited text, until you leave that chat. Earlier versions aren't kept.
@@ -424,7 +425,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
   deleted when the chat ends or Enigma quits (or, after a crash, at the next
   launch). A task cut short partway keeps it, and is listed in Settings. Sending its first question, or ⌘O, moves it to the main window and
   lists it at the top of Recents, written once its first question lands, unless
-  **Keep selection chats private** is on in **Settings → Selection**. A private chat stays temporary, stays out of
+  **Never save these chats** is on in **Settings → Abilities**, under **Ask about text you select**. A private chat stays temporary, stays out of
   Recents, and is gone when you start another chat.
 - **Ghost mode (F10).** The small ghost button in the main window's top-right
   corner (`TemporaryChatButton`, beside Report a bug, with the sidebar shown or
@@ -474,7 +475,8 @@ settings. See [Messages](Messages.md#permission-cards).
 sessions, the selected chat, and the running request for every route. Despite its
 name it also drives cloud, Auto, Screen, File Mode and Messages requests.
 
-- `AppShellView` (`Enigma/App/AppShellView.swift`) turns a Send into a
+- `AppShellView` (`Enigma/App/AppShellView.swift`) checks that nothing holds Send, then
+  `ComposerSender` (`Enigma/App/ComposerSender.swift`) turns it into a
   `ComposerSubmission` (`Enigma/App/ComposerSubmission.swift`): plain chat,
   files, Messages, screen capture, or a conflict message.
 - `beginGeneration` creates an `ActiveRequest` and a fresh `AssistantActivity`.
@@ -489,7 +491,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   visible draft, so a second Return never queues the message already sent.
 - `LocalChatViewModel.messageQueue` holds the open chat's queued messages, a
   `MessageQueue` (`Enigma/Chat/MessageQueue.swift`): order, the cap of 5, and
-  whether it's held. AppShellView installs `queuedMessageSender`, which plans
+  whether it's held. AppShellView installs `queuedMessageSender`, whose `ComposerSender` plans
   a queued message like a typed draft with no screenshot or files on the
   current route. The view model remembers the message in flight and whether
   its `onAccepted` ran. It drains the next message on a fresh turn whenever
@@ -510,7 +512,9 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   `PendingResend` (the chat as it was, the ids of that message and everything
   after it, and whether that question's own reply searched), so `messages`, and with it
   `presentationMessages` and the request history, leave them out. Then
-  AppShellView's `submitChat` runs the normal route. The first non-empty
+  `ComposerSender.submitChat` runs the normal route. For an edit,
+  `ComposerSender.searches(edit:of:)` first decides about search with
+  `ComposerIntent`, as for a draft. The first non-empty
   fragment (`commitResend`) removes them, with their `selectionRevisions` and
   any summary that covered one of them, and
   reports their ids so `shell.expandedActivities` drops them;
@@ -524,7 +528,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
 
 A route whose model has the native tools flag (`NativeTools.isCapable`) goes to
 `submitNative` instead of `submit`, `submitCloud` or `submitMessages`: from
-`AppShellView` for Local and Cloud, from `submitAuto` once Auto has picked a
+`ComposerSender` for Local and Cloud, from `submitAuto` once Auto has picked a
 flagged route, and from the queue. Requests with files or a screenshot keep
 their own paths.
 
@@ -634,7 +638,8 @@ their own paths.
   key. It uses a plain `VStack` so the chat's
   height is exact: a lazy stack estimates rows it hasn't drawn, which can leave
   empty space below the messages for following to scroll into. Its
-  `ConversationScrollObserver` watches the native scroll view: it follows only
+  `ConversationScrollObserver` (`Enigma/Chat/ConversationScrollObserver.swift`)
+  watches the native scroll view: it follows only
   while within 2 pt of the bottom, or once the list's send revision (the id of
   the latest message you sent) changes to a message it hasn't shown, stops on
   live scrolling, wheel or key navigation, coalesces scroll corrections for
@@ -804,8 +809,8 @@ prepared request fills: messages plus prompt, out of the allowance plus prompt.
 
 - The context window is the one chosen for this Mac (F35): the largest of
   8K, 16K or 32K that the model's trained maximum and this Mac's memory allow,
-  or the size picked under **Settings → On this Mac → › Advanced → Context
-  size** (see [Local-Model-Selection.md](Local-Model-Selection.md#context-size)).
+  or the size picked as **Chat memory** in **Settings → Models**, in the row of the model in
+  use (see [Local-Model-Selection.md](Local-Model-Selection.md#chat-memory)).
   Imported models ask for 8K, and get what they were trained on when that's less: the
   model file says how much, and the server confirms it (`/props`).
 - The output reserve is 512 tokens, or 2,048 with **/think**, of which a llama-server
@@ -1017,6 +1022,10 @@ only.
   the message queue draining in order, holding on failure and Stop, returning
   an unaccepted message to its head, Send now, clearing on a new or other chat,
   never being saved, and counting as unsent work.
+- `EnigmaTests/SendPathTests.swift`: one table over every way a message is sent
+  (files, Messages, native tools, cloud, screenshots and local): accepted once,
+  what Stop, a failure and an unasked cancellation leave of the draft, question
+  and reply, and that a reply lands only in the chat that asked.
 - `EnigmaTests/MessageQueueTests.swift`: the queue's order, cap, hold, resume,
   Send now, cancel and clear, and which drafts can be queued.
 - `EnigmaTests/EnigmaConversationTests.swift`: transcript rows, the character's

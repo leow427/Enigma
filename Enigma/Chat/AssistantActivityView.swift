@@ -9,7 +9,6 @@ struct AssistantActivityView: View {
   var runsIn: ChatMode? = nil
   var expanded: Binding<Bool>? = nil
   @State private var locallyExpanded = false
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -78,10 +77,7 @@ struct AssistantActivityView: View {
       .padding(.vertical, 2)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 4, outset: 3)
+    .enigmaPlainButtonStyle(cornerRadius: 4, ringsWhileDisabled: true)
     .onHover { isHovered = $0 }
     .accessibilityLabel(text)
     .accessibilityValue(isExpanded.wrappedValue ? "Expanded" : "Collapsed")
@@ -126,7 +122,6 @@ struct ReplySourcesButton: View {
 
   let activity: AssistantActivity
   @Binding var isExpanded: Bool
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -157,10 +152,7 @@ struct ReplySourcesButton: View {
       .overlay { Capsule(style: .circular).strokeBorder(palette.hairline.color, lineWidth: 1) }
       .contentShape(Capsule())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 9, outset: 2)
+    .enigmaPlainButtonStyle(cornerRadius: 9, outset: 2, ringsWhileDisabled: true)
     .onHover { isHovered = $0 }
     .help(activity.sourceSummary)
     .accessibilityLabel(activity.sourceSummary)
@@ -254,20 +246,6 @@ struct ReplySourceList: View {
   }
 }
 
-/// A one-pixel line down the side of something, like the activity's open list.
-private struct EnigmaVerticalHairline: View {
-  @Environment(\.enigmaPalette) private var palette
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.displayScale) private var displayScale
-
-  var body: some View {
-    Rectangle()
-      .fill(EnigmaEdge.hairline.color(in: palette, increasedContrast: contrast == .increased).color)
-      .frame(width: 1 / displayScale)
-      .accessibilityHidden(true)
-  }
-}
-
 extension EnvironmentValues {
   /// "Never use this site" for source rows (spec §8); nil offers no action.
   @Entry var sourceBlocking: SourceBlocking? = nil
@@ -282,7 +260,6 @@ private struct ActivitySourceRow: View {
   let detail: String?
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.sourceBlocking) private var blocking
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
   /// The domain this row blocked, until Undo or the panel closes.
   @State private var blockedDomain: String?
@@ -332,10 +309,7 @@ private struct ActivitySourceRow: View {
       .background { if isHovered { shape.fill(palette.hover.color) } }
       .contentShape(shape)
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 6, outset: 0)
+    .enigmaPlainButtonStyle(cornerRadius: 6, outset: 0, ringsWhileDisabled: true)
     .onHover { isHovered = $0 }
     .help(source.url.absoluteString)
     .accessibilityLabel("\(source.title), \(line)")

@@ -1047,6 +1047,18 @@ final class WorkspaceJournalTests: XCTestCase {
     XCTAssertTrue(store.exists(unfinished), "Its files may be half changed")
   }
 
+  /// The tidying runs in the background, so on a busy Mac a task can finish before it does.
+  func testATemporaryChatsRecordMadeSinceLaunchIsNotTidiedAway() async throws {
+    let launch = Date()
+    let task = try service(conversation: UUID(), isTemporary: true)
+    try await task.apply([.write(path: "a.txt", content: "ONE")])
+    let id = await task.finish().id
+    _ = store.open(now: launch)
+    XCTAssertTrue(store.exists(id), "Its chat is still open")
+    _ = store.open()
+    XCTAssertFalse(store.exists(id), "The next launch")
+  }
+
   // MARK: Review
 
   @MainActor

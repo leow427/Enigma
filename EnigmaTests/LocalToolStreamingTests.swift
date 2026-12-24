@@ -1,4 +1,5 @@
 import Darwin
+import Synchronization
 import XCTest
 @testable import Enigma
 
@@ -124,6 +125,20 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(templates[1], streamed)
   }
 
+  /// The server's chat template and prompt cache see the bytes: sorted keys, with slashes escaped.
+  func testRequestIsSentAsSortedJSON() async throws {
+    let runtime = LlamaServerVisionEngine()
+    _ = try await runtime.completeTools(messages: [AgentInferenceMessage(role: "user", content: "a/b")], tools: [weather],
+                                        model: try stubModel(serving: "call"))
+    await runtime.unload()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let request = try XCTUnwrap(requestLog().first { $0["path"].string == "/v1/chat/completions" })
+    let raw = try XCTUnwrap(request["raw"].string)
+    XCTAssertTrue(raw.contains(#"a\/b"#))
+    XCTAssertEqual(raw, String(decoding: try encoder.encode(request["body"]), as: UTF8.self))
+  }
+
   func testThinkingLimitAndTemperatureReachTheRequest() async throws {
     let model = try stubModel(serving: "text")
     let runtime = LlamaServerVisionEngine()
@@ -229,6 +244,27 @@ final class LocalToolStreamingTests: XCTestCase {
     do { _ = try await held.value; XCTFail("Expected cancellation") } catch { }
     // Cancelling while the request is being prepared stops the server, as plain turns do.
     try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
+  }
+
+  /// A chat turn and File Mode count a tool prompt alike, and each says in its own words when it can't.
+  func testAToolPromptThatCannotBeCountedSaysWhatItWasFor() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let cases = [("no-count", "The local runtime did not return a token count for this request.",
+                  "The local runtime did not return a token count for this file task."),
+                 ("refuse-count", "It could not complete this request.", "It could not complete this file inference.")]
+    for (mode, turn, file) in cases {
+      try Data(mode.utf8).write(to: directory.appending(path: "mode"))
+      do {
+        _ = try await Self.collect(runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil))
+        XCTFail(mode)
+      } catch { XCTAssertTrue(error.localizedDescription.contains(turn), error.localizedDescription) }
+      do {
+        _ = try await runtime.completeTools(messages: messages(), tools: [weather], model: model)
+        XCTFail(mode)
+      } catch { XCTAssertTrue(error.localizedDescription.contains(file), error.localizedDescription) }
+    }
   }
 
   // MARK: Keeping a healthy server
@@ -620,13 +656,240 @@ final class LocalToolStreamingTests: XCTestCase {
     let runtime = LlamaServerVisionEngine()
     addTeardownBlock { await runtime.unload() }
     let hello = [ChatMessage(role: .user, content: "Hello")]
-    let prepared = try await runtime.prepare(messages: hello, model: model, maximumTokens: ChatCompactor.summaryOutputTokens)
+    let prepared = try await runtime.prepare(messages: hello, image: nil, model: model,
+                                             maximumTokens: ChatCompactor.summaryOutputTokens)
     XCTAssertEqual(prepared.budget.outputTokens, ChatCompactor.summaryOutputTokens)
     for try await _ in runtime.stream(messages: hello, model: model, maximumTokens: ChatCompactor.summaryOutputTokens, temperature: 0) {}
     for try await _ in runtime.stream(messages: hello, model: model, maximumTokens: 60, temperature: 0) {}
     for try await _ in runtime.stream(messages: hello, image: nil, model: model) {}
     let limits = try requestLog().filter { $0["path"] == .string("/v1/chat/completions") }.map { $0["body"]["max_tokens"] }
     XCTAssertEqual(limits, [.number(Double(ChatCompactor.summaryOutputTokens)), .number(60), .number(512)])
+  }
+
+  // MARK: Taking the server
+
+  /// One of each request that waits its turn for the server.
+  private func requests(on runtime: LlamaServerVisionEngine, model: LocalModel) -> [(String, @Sendable () async throws -> Void)] {
+    let hello = [ChatMessage(role: .user, content: "Hello")]
+    return [
+      ("prepare", { _ = try await runtime.prepare(messages: hello, image: nil, model: model) }),
+      ("a plain turn", {
+        _ = try await ScreenSearchContext.collect(runtime.stream(messages: hello, image: nil, model: model), maximumBytes: 100)
+      }),
+      ("File Mode", { _ = try await runtime.completeTools(messages: heldMessages, tools: [heldTool], model: model) }),
+      ("a tool turn", {
+        for try await _ in runtime.streamTools(messages: heldMessages, tools: [heldTool], model: model, requiredTool: nil) {}
+      }),
+    ]
+  }
+
+  /// The newer request gets the server: the one still running loses its own, and the newer one a fresh one.
+  func testARequestReplacesOneThatIsStillRunning() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let mode = directory.appending(path: "mode"), started = directory.appending(path: "request-started")
+    for (name, request) in requests(on: runtime, model: model) {
+      try? FileManager.default.removeItem(at: started)
+      try Data("hold".utf8).write(to: mode)
+      let running = Task {
+        try await collectToolEvents(runtime.streamTools(messages: heldMessages, tools: [heldTool], model: model, requiredTool: nil))
+      }
+      try await waitFor { FileManager.default.fileExists(atPath: started.path) }
+      let old = await runtime.runtimeProcessIdentifier()
+      XCTAssertNotNil(old)
+      try Data().write(to: mode)
+      do { try await request() } catch { XCTFail("\(name) lost the server it took: \(error)") }
+      let new = await runtime.runtimeProcessIdentifier()
+      XCTAssertNotNil(new, name)
+      XCTAssertNotEqual(new, old, name)
+      do { _ = try await running.value; XCTFail("\(name) left the replaced request running") } catch {}
+    }
+  }
+
+  /// Every request ends the countdown it found, rather than leaving it to run out beside its own.
+  func testARequestEndsTheIdleCountdownItFound() async throws {
+    let model = try stubModel(serving: "text")
+    let started = Mutex(0), ended = Mutex(0)
+    let runtime = LlamaServerVisionEngine(idleSleep: { _ in
+      started.withLock { $0 += 1 }
+      do { try await Task.sleep(for: .seconds(600)) } catch { ended.withLock { $0 += 1 }; throw error }
+    })
+    addTeardownBlock { await runtime.unload() }
+    _ = try await runtime.prepare(messages: [ChatMessage(role: .user, content: "Hello")], image: nil, model: model)
+    for (index, (name, request)) in requests(on: runtime, model: model).enumerated() {
+      try await waitFor { started.withLock { $0 } == index + 1 }
+      try await request()
+      try await waitFor { started.withLock { $0 } == index + 2 }
+      try await waitFor { ended.withLock { $0 } > index }
+      XCTAssertEqual(ended.withLock { $0 }, index + 1, name)
+    }
+  }
+
+  /// A tool turn that never got as far as reading its prompt leaves the cache, and what is known of it, alone.
+  func testATooLongToolTurnLeavesThePromptCacheAsItWas() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    _ = try await Self.collect(runtime.streamTools(messages: messages(), tools: [weather], model: model, requiredTool: nil))
+    do {
+      _ = try await Self.collect(runtime.streamTools(messages: messages(String(repeating: "word ", count: 40_000)), tools: [weather],
+                                                     model: model, requiredTool: nil))
+      XCTFail("Expected it not to fit")
+    } catch { XCTAssertTrue(error is ChatContextError, "\(error)") }
+    await runtime.warmTools(messages: messages(""), tools: [weather], model: model)
+    XCTAssertTrue(try requestLog().filter { $0["body"]["max_tokens"] == .number(1) }.isEmpty, "The cache still starts with this prefix")
+  }
+
+  // MARK: What each of the chat's requests asks for
+
+  /// The real chat on the real engine, so what is checked is what the server receives: a setting
+  /// lost between the two shows here, and not in a fake that never sees it.
+  @MainActor
+  private func chat(with model: LocalModel, runtime: LlamaServerVisionEngine, history: [ChatMessage] = [],
+                    writesTitles: Bool = false) async throws -> LocalChatViewModel {
+    let store = ChatSessionStore(applicationSupportDirectory: directory.appending(path: UUID().uuidString))
+    if !history.isEmpty {
+      var session = ChatSession(title: "Saved")
+      history.forEach { session.append($0) }
+      try store.save([session])
+    }
+    let chat = LocalChatViewModel(engine: NativeTestEngine(model: model), visionEngine: runtime, webSearch: AskingSearch(),
+                                  sessionStore: store, nativeToolsEnabled: false, writesTitles: writesTitles)
+    if let saved = store.load().first { chat.selectSession(id: saved.id) }
+    await chat.refreshInstalledModel()
+    return chat
+  }
+
+  @MainActor
+  private func finish(_ chat: LocalChatViewModel) async throws {
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertEqual(chat.state, .idle)
+  }
+
+  /// The reply limit and temperature of each reply asked for since `start`, in order.
+  private func settings(from start: Int = 0) throws -> [String] {
+    try requestLog().dropFirst(start).filter { $0["path"].string == "/v1/chat/completions" }.map { $0["body"] }.map { body in
+      guard case .number(let temperature) = body["temperature"] else { return "no temperature" }
+      return "\(body["max_tokens"].integer ?? 0) at \((temperature * 100).rounded() / 100)"
+    }
+  }
+
+  @MainActor
+  func testAChatReplyKeepsItsLimitTemperatureAndCutOffNotice() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let chat = try await chat(with: model, runtime: runtime)
+    chat.submit("Hello")
+    try await finish(chat)
+    XCTAssertEqual(chat.messages.last?.content, "fixture answer")
+    XCTAssertNil(chat.messages.last?.activity?.notice)
+    chat.submit("/think Hello again")
+    try await finish(chat)
+    XCTAssertEqual(try settings(), ["512 at 0.7", "2048 at 0.7"])
+
+    try Data("length".utf8).write(to: directory.appending(path: "mode"))
+    chat.submit("Write a long story")
+    try await finish(chat)
+    XCTAssertEqual(chat.messages.last?.activity?.notice, "This reply reached its length limit.")
+  }
+
+  /// A query is greedy, whether it's written from a screenshot or from attached text; the answer isn't.
+  @MainActor
+  func testASearchQueryAndItsAnswerKeepTheirTemperatures() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let chat = try await chat(with: model, runtime: runtime)
+    var screenshot = try ScreenAttachment(image: NSImage(size: NSSize(width: 64, height: 32), flipped: false) { rect in
+      NSColor.white.setFill(); rect.fill(); return true
+    })
+    screenshot.ocrText = "59.7 MB"
+    chat.submitScreen("Is this a lot of RAM?", attachment: screenshot, decision: .text(model.screenModel), selectedMode: .local,
+                      searchEnabled: true, cloudUploadAllowed: { false })
+    try await finish(chat)
+    XCTAssertEqual(try settings(), ["512 at 0.0", "512 at 0.2"])
+
+    let logged = try requestLog().count
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Notes", text: "The M9 chip has 40 cores."))
+    chat.submit("Is that fast?", searchEnabled: true)
+    try await finish(chat)
+    XCTAssertEqual(try settings(from: logged), ["512 at 0.0", "512 at 0.2"])
+  }
+
+  /// An imported text model also helps with the search, in as many words as the search allows.
+  @MainActor
+  func testASearchHelpersLimitReachesTheServer() async throws {
+    let stub = try stubModel(serving: "text")
+    try GGUFFixture.chat.write(to: stub.fileURL)
+    let installed = LocalFileRuntimeSetup.executable
+    try FileManager.default.createDirectory(at: installed.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\nexec '\(directory.appending(path: "stub-server").path)' \"$@\"\n".utf8).write(to: installed)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: installed.path)
+    addTeardownBlock { try? FileManager.default.removeItem(at: LocalFileRuntimeSetup.directory) }
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let chat = try await chat(with: LocalModel(id: "import:mine", displayName: "Mine", fileURL: stub.fileURL), runtime: runtime)
+    chat.submit("Which phone is newest?", searchEnabled: true)
+    try await finish(chat)
+    XCTAssertEqual(try settings(), ["\(AskingSearch.maximumTokens) at 0.0", "512 at 0.2"])
+  }
+
+  /// A summary has its own limit, whether a send needs it or the person asks for one.
+  @MainActor
+  func testASummaryKeepsItsOwnLimitAndTemperature() async throws {
+    var model = try stubModel(serving: "text")
+    model.visionConfiguration?.contextWindow = 4_096
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let history = (0..<12).map {
+      ChatMessage(role: $0 % 2 == 0 ? .user : .assistant, content: "Turn \($0) " + String(repeating: "word ", count: 320))
+    }
+    let sending = try await chat(with: model, runtime: runtime, history: history)
+    sending.submit("Now?")
+    try await finish(sending)
+    let sent = try settings()
+    XCTAssertGreaterThan(sent.count, 1)
+    XCTAssertEqual(Set(sent.dropLast()), ["1024 at 0.2"])
+    XCTAssertEqual(sent.last, "512 at 0.7")
+
+    let logged = try requestLog().count
+    let compacting = try await chat(with: model, runtime: runtime, history: history)
+    await compacting.compactNow(route: model.screenModel.route)
+    XCTAssertEqual(Set(try settings(from: logged)), ["1024 at 0.2"])
+  }
+
+  @MainActor
+  func testATitleIsAGreedyToolStep() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let chat = try await chat(with: model, runtime: runtime, writesTitles: true)
+    chat.submit("Can you help me plan a long weekend in Lisbon?")
+    try await finish(chat)
+    try await waitUntil { (try? self.settings().count) == 2 }
+    XCTAssertEqual(try settings(), ["512 at 0.7", "1024 at 0.0"])
+    let title = try XCTUnwrap(try requestLog().last { $0["path"].string == "/v1/chat/completions" })
+    XCTAssertEqual(title["body"]["stream"], .bool(true))
+    XCTAssertEqual(title["body"]["tools"], .array([]))
+  }
+
+  /// Greedy, except when the same question is asked for another answer.
+  @MainActor
+  func testAToolStepKeepsItsLimitAndTemperature() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let chat = try await chat(with: model, runtime: runtime)
+    let route = model.screenModel.route
+    chat.submitNative("Hello", route: route, plan: chat.nativeToolPlan(for: ComposerCommands("Hello")))
+    try await finish(chat)
+    chat.resend(fromUserMessage: try XCTUnwrap(chat.messages.first?.id), send: { prompt, _ in
+      chat.submitNative(prompt, route: route, plan: chat.nativeToolPlan(for: ComposerCommands(prompt)))
+    })
+    try await finish(chat)
+    XCTAssertEqual(try settings(), ["1024 at 0.0", "1024 at 0.7"])
   }
 
   func testWarmUpRereadsALoadedServerWhosePrefixChanged() async throws {
@@ -698,14 +961,6 @@ final class LocalToolStreamingTests: XCTestCase {
     try await collectToolEvents(stream)
   }
 
-  private func waitFor(_ condition: () async -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !(await condition()) {
-      guard ContinuousClock.now < deadline else { return XCTFail("Condition did not hold in time") }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
   private func requestLog() throws -> [CodexValue] {
     try String(contentsOf: directory.appending(path: "requests.jsonl"), encoding: .utf8)
       .split(separator: "\n").map { try JSONDecoder().decode(CodexValue.self, from: Data($0.utf8)) }
@@ -759,15 +1014,17 @@ final class LocalToolStreamingTests: XCTestCase {
             self.send_response(200); self.end_headers()
             self.wfile.write(json.dumps({'data': [{'id': alias}]} if self.path == '/v1/models' else {'status': 'ok'}).encode())
         def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            raw = self.rfile.read(int(self.headers['Content-Length'])).decode()
+            body = json.loads(raw)
             with (root / 'requests.jsonl').open('a') as log:
-                log.write(json.dumps({'path': self.path, 'body': body}) + '\n')
+                log.write(json.dumps({'path': self.path, 'body': body, 'raw': raw}) + '\n')
             if self.path in ['/apply-template', '/tokenize']:
                 if self.path == '/tokenize' and mode() == 'hold-tokenizer':
                     (root / 'tokenizer-started').write_text('ready')
                     threading.Event().wait()
                 result = {'prompt': json.dumps(body['messages'])} if self.path == '/apply-template' else {'tokens': list(range((len(body['content']) + 3) // 4))}
-                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                if mode() == 'no-count': result.pop('tokens', None)
+                self.send_response(500 if mode() == 'refuse-count' else 200); self.send_header('Content-Type', 'application/json'); self.end_headers()
                 self.wfile.write(json.dumps(result).encode()); return
             if not body.get('stream'):
                 if body.get('max_tokens') == 1 and mode() == 'hold-warm':
@@ -778,7 +1035,8 @@ final class LocalToolStreamingTests: XCTestCase {
                 return
             self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
             if 'tools' not in body and mode() != 'hold':
-                self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+                reason = b'length' if mode() == 'length' else b'stop'
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"' + reason + b'"}]}\n\ndata: [DONE]\n\n')
                 return
             if mode() == 'hold':
                 (root / 'request-started').write_text('ready')
@@ -796,6 +1054,19 @@ final class LocalToolStreamingTests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)
     return LocalModel(id: "stub", displayName: "Stub", fileURL: file,
       visionConfiguration: LocalVisionConfiguration(projectorURL: projector, serverExecutableURL: server))
+  }
+}
+
+/// Asks the chat's local model one thing, when there is one to ask, as the on-device search does.
+private struct AskingSearch: WebSearchProvider {
+  static let maximumTokens = 40
+  func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] {
+    [WebSearchResult(source: WebSearchSource(title: "News", url: URL(string: "https://example.com/news")!), snippets: ["A fact."])]
+  }
+  func search(_ request: WebSearchRequest, assistant: (any SearchModelAssistant)?,
+              onActivity: @escaping AssistantActivitySink) async throws -> [WebSearchResult] {
+    _ = try await assistant?.complete("Which words should I search for?", maximumTokens: Self.maximumTokens)
+    return try await search(request, onActivity: onActivity)
   }
 }
 

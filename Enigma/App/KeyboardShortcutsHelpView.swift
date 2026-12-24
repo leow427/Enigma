@@ -44,15 +44,8 @@ struct KeyboardShortcutsHelpView: View {
         .enigmaButtonStyle(.text)
         .padding(.leading, -8)
         Spacer()
-        Button { dismiss() } label: {
-          HStack(spacing: 10) {
-            Text("Done")
-            EnigmaKeycap("↵")
-          }
-        }
-        .enigmaButtonStyle(.primary)
-        .keyboardShortcut(.defaultAction)
-        .enigmaTestMarker("Done")
+        EnigmaReturnButton("Done") { dismiss() }
+          .enigmaTestMarker("Done")
       }
       .padding(.horizontal, 28)
       .padding(.vertical, 14)
@@ -150,10 +143,10 @@ struct KeyboardShortcutsList: View {
 
   private func row(_ shortcut: KeyboardShortcutsHelp.Shortcut) -> some View {
     EnigmaRow(shortcut.title) {
-      Text(shortcut.compactKeys)
+      Text(shortcut.keys)
         .font(EnigmaTypography.mono(12))
         .foregroundStyle(palette.textSecondary.color)
-        .accessibilityLabel(shortcut.keys)
+        .accessibilityLabel(shortcut.spoken ?? shortcut.keys)
     }
   }
 }

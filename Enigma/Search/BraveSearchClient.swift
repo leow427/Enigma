@@ -2,10 +2,8 @@ import Foundation
 
 struct BraveSearchClient: WebSearchProvider {
   static let maximumSources = 10
-  static let evidenceTokens = 8_192
   /// Brave's LLM context endpoint returns no fewer tokens than this.
   static let minimumTokens = 1_024
-  static let tokensPerSource = 2_048
   private let credentials: any WebSearchCredentialStore
   private let transport: any CloudNetworkTransport
   /// Read for each search, so a changed region counts at once.
@@ -161,7 +159,7 @@ struct BraveSearchClient: WebSearchProvider {
     let search_lang: String?
     let count = 10
     let maximum_number_of_urls = BraveSearchClient.maximumSources
-    let maximum_number_of_tokens_per_url = BraveSearchClient.tokensPerSource
+    let maximum_number_of_tokens_per_url = WebSearchLimits.tokensPerSource
     let context_threshold_mode = "balanced"
   }
 

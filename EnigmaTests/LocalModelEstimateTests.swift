@@ -329,7 +329,6 @@ final class LocalModelEstimateTests: XCTestCase {
   }
 }
 
-
 /// F35 CP2: the window each local model runs at.
 final class LocalContextWindowTests: XCTestCase {
   /// The catalogue tests' Mac: about 3/5 of memory for inference, within 4/5 of Metal's working set.
@@ -467,11 +466,9 @@ final class LocalContextWindowTests: XCTestCase {
   func testPresetLabels() {
     XCTAssertEqual(LocalContextWindowPreference.allCases.map(\.title), ["Smaller (4K)", "Automatic", "Larger (16K)", "Max (32K)"])
     XCTAssertEqual(LocalContextWindowPreference.allCases.map(\.fixedSize), [4_096, nil, 16_384, 32_768])
-    let defaults = UserDefaults(suiteName: "LocalContextWindowTests")!
-    defaults.removePersistentDomain(forName: "LocalContextWindowTests")
+    let defaults = scratchDefaults()
     XCTAssertEqual(LocalContextWindowPreference.saved(in: defaults), .automatic)
     defaults.set("maximum", forKey: LocalContextWindowPreference.key)
     XCTAssertEqual(LocalContextWindowPreference.saved(in: defaults), .maximum)
-    defaults.removePersistentDomain(forName: "LocalContextWindowTests")
   }
 }

@@ -50,7 +50,7 @@ struct LocalModelFamily: Sendable {
         performanceClass: supportsAudio ? "Vision + Audio model · Text and images in Enigma" : "Vision",
         parameterBillions: parameters, minimumMemory: memory, recommendedMemory: memory, projector: projector,
         runtimeBuild: LocalVisionRuntime.build, publisher: publisher, modelSummary: summary,
-        inferenceProfile: profile, advertisedMemoryRange: nil, modelSupportsAudio: supportsAudio,
+        inferenceProfile: profile, modelSupportsAudio: supportsAudio,
         activeParameterBillions: activeParameters, trainedContextLength: trainedContextLength,
         allowsSensitiveTools: allowsSensitiveTools)
     }

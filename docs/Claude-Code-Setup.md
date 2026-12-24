@@ -7,7 +7,7 @@ route falls back to the other.
 
 ## Setup
 
-1. Open **Settings → Cloud → Claude**, or the **Want backup from the
+1. Open **Settings → Models → Claude**, or the **Want backup from the
    cloud?** step of welcome setup.
 2. If Claude Code isn't found, the row's main button is **Install Claude
    Code**. Enigma never bundles or downloads Claude Code itself: the button
@@ -17,20 +17,19 @@ route falls back to the other.
    it succeeds, the new `claude auth login --claudeai` in the same window, so
    one click covers install and sign-in. The row reads **installing** with
    **Cancel**; Enigma checks every two seconds for up to 15 minutes and, once
-   signed in, selects Claude and loads its models. **Having trouble?** under the
-   row, which opens by itself after a failed check, has (except while Enigma waits) the command with **Copy** and
+   signed in, selects Claude and loads its models. The opened row in Settings, and
+   **Having trouble?** in setup, which opens by itself after a failed check, has (except while Enigma waits) the command with **Copy** and
    three steps for doing it yourself: open Terminal, paste the command and
    press Return, then come back and choose **Check again**, then **Sign in**. If Claude Code is installed somewhere
    Enigma doesn't look, **Choose Claude Code…** picks the `claude` file; Enigma
    saves that path and uses it while it is still an executable file.
 
    Anthropic's officially supported way to use Claude in third-party apps is an
-   Anthropic API key (**API keys** on the same Settings page); **Having trouble?**
+   Anthropic API key (**API keys** on the same Settings page); the opened row
    in Settings says so. Welcome setup leaves that note out for room.
 
    There too, **Check sign-in status** (**Check again** while Claude Code is missing)
-   shows **Checking…** while it runs and then always reports the result under
-   the row: signed in as an account, not signed in (choose **Sign in**), Claude
+   shows **Checking…** while it runs and then always reports the result: signed in as an account, not signed in (choose **Sign in**), Claude
    Code not found on this Mac with the folders Enigma looked in (choose
    **Install Claude Code** or **Choose Claude Code…**), or the error with a
    hint to retry.
@@ -70,7 +69,7 @@ look in `~/Applications`, because Claude Code has no app-bundle layout there.
 The model list holds Claude Code's aliases: **Sonnet (latest)** (the default),
 **Opus (latest)**, **Fable (latest)**, and **Haiku (latest)**. Each resolves to
 the newest model of that family your plan offers. You can type a full model
-name in **Manual model ID** under **Settings → Cloud → Advanced**; it is shown as
+name in **Model ID** in **Settings → Models → Claude**; it is shown as
 unverified.
 
 The four aliases take screenshots, under the same permission as the API
@@ -87,8 +86,10 @@ Claude Code as `--effort`; Model Default leaves the choice to Claude Code.
 ### Disconnecting
 
 Enigma shares the Claude Code sign-in on this Mac. To stop using Claude in
-Enigma, choose another provider. Running `claude auth logout` in Terminal signs
-out of both Enigma and the CLI.
+Enigma, choose **Use** on another account in **Settings → Models**. When no other
+account is connected, Claude's opened row has **Stop using Claude**: nothing goes to a
+cloud model until you choose **Use** again or connect another. Running
+`claude auth logout` in Terminal signs out of both Enigma and the CLI.
 
 ## Privacy and data handling
 
@@ -145,9 +146,9 @@ instructions name your approximate area; its search never gets coordinates. See
 
 | File | Responsibility |
 | --- | --- |
-| `Enigma/Cloud/ClaudeCodeSubscriptionClient.swift` | `ClaudeCodeRuntime` (executable lookup order, environment, chat and tool-mode arguments, the install command, and the Terminal install and sign-in scripts), `ClaudeCodeProcess`, `ClaudeCodeStreamParser`, and `ClaudeCodeSubscriptionClient` (account status, the model aliases, streaming). Also `ClaudeCodeEffort`. |
+| `Enigma/Cloud/ClaudeCodeSubscriptionClient.swift` | `ClaudeCodeRuntime` (executable lookup order, environment, chat and tool-mode arguments, the install command, and the Terminal install and sign-in scripts), `ClaudeCodeProcess`, `ClaudeCodeStreamParser`, and `ClaudeCodeSubscriptionClient` (account status, the model aliases). Also `ClaudeCodeEffort`. |
 | `Enigma/Cloud/CommandLineToolLocator.swift` | The lookup folders shared with Codex, the "looked in" text, `PATH` with the tool's folder, and the cached login-shell question. |
-| `Enigma/Cloud/CloudToolCalling.swift` | `ClaudeCodeToolMode`, which serves Enigma's MCP server for tool requests such as `/messages`. |
+| `Enigma/Cloud/CloudToolCalling.swift` | `ClaudeCodeSubscriptionClient.reply`, which streams a reply with or without tools, and `ClaudeCodeToolMode`, which serves Enigma's MCP server for tool requests such as `/messages`. |
 | `Enigma/Cloud/CloudConnectionControls.swift` | `ClaudeCodeConnectionControls`, the row shared by Settings and welcome setup. |
 | `Enigma/Cloud/CloudSettingsModel.swift` | Account state, the install and sign-in polling, the chosen Claude Code path, the preferred provider and model, and effort. |
 | `Enigma/Chat/ChatContext.swift` | The Claude Code context budget, which leaves room for the CLI's own prompt text. |

@@ -8,20 +8,8 @@ import Foundation
 /// must not be able to turn on Messages. Quoted, backticked, and code-block text
 /// stays literal and never matches.
 enum MessagesIntentPolicy {
-  /// A read or send request aimed at Messages.
-  static func isRequested(_ prompt: String) -> Bool {
-    isRequested(normalized: WebSearchPolicy.questionText(prompt))
-  }
-
-  /// A looser cue that carries Messages into a follow-up after a request that
-  /// used it: send, reply, text, message, tell her/him/them, "what about …" or
-  /// "what else did …".
-  static func isFollowUp(_ prompt: String) -> Bool {
-    let text = WebSearchPolicy.questionText(prompt)
-    return isRequested(normalized: text) || isFollowUpCue(normalized: text)
-  }
-
-  /// `isRequested` for text already normalized by `WebSearchPolicy.questionText`.
+  /// A read or send request aimed at Messages, for text already normalized by
+  /// `WebSearchPolicy.questionText`.
   /// When in doubt it doesn't match: a false match sends an ordinary question
   /// down the Messages path.
   ///
@@ -42,14 +30,12 @@ enum MessagesIntentPolicy {
     return matches(namesMessages, text) || !matches(otherService, text)
   }
 
-  /// Only the looser follow-up cue, for text already normalized by `WebSearchPolicy.questionText`.
+  /// The looser cue that carries Messages into a follow-up after a request that
+  /// used it: send, reply, text, message, tell her/him/them, "what about …" or
+  /// "what else did …". For text already normalized by `WebSearchPolicy.questionText`.
   /// Everyday uses of "message" and "text" don't count, and neither does "send me …".
   static func isFollowUpCue(normalized text: String) -> Bool {
     !text.isEmpty && matches(followUpCue, text) && !matches(followUpNearMiss, text)
-  }
-
-  private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
-    pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
   }
 
   private static func expression(_ pattern: String) -> NSRegularExpression {

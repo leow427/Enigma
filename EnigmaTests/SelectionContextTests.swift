@@ -12,7 +12,7 @@ final class SelectionContextTests: XCTestCase {
   }
 
   private func revisionSettings(automatic: Bool = false) -> SelectionEditingSettings {
-    let settings = SelectionEditingSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+    let settings = SelectionEditingSettings(defaults: scratchDefaults())
     settings.automaticallyReplace = automatic
     return settings
   }
@@ -317,6 +317,21 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertTrue(chat.contextNotice?.contains("could not prepare") == true)
   }
 
+  /// The model that answered was replaced before the repair, which another one mustn't do.
+  func testRecoveryStopsWhenAnotherModelIsInstalledNow() async {
+    let engine = SelectionTestEngine(output: "Here are some options",
+                                     recovery: "{\"operation\":\"replace_selection\",\"text\":\"Recovered text\"}")
+    engine.nextModelID = "another"
+    let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: revisionSettings(automatic: true),
+      replaceSelection: { _, _, _ in XCTFail("Nothing was recovered"); return true },
+      sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+    chat.startTemporaryChat(context: ConversationContext(sourceName: "Word", text: "original"))
+    await completeRevisionRequest(chat)
+    XCTAssertEqual(chat.messages.last?.content, "Here are some options")
+    XCTAssertTrue(chat.selectionRevisions.isEmpty)
+    XCTAssertEqual(chat.contextNotice, "The revised-text card could not be prepared. Please try again.")
+  }
+
   func testRevisionProtocolSeparatesAcknowledgementAndRejectsPartialOrOrdinaryAnswers() {
     let parsed = SelectionRevisionResponse.parse(revisionOutput)
     XCTAssertEqual(parsed?.text, "Hello team, please send the report today.")
@@ -478,7 +493,7 @@ final class SelectionContextTests: XCTestCase {
   }
 
   func testAutomaticSettingDefaultsOffAndPersistsChoice() {
-    let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    let defaults = scratchDefaults()
     let settings = SelectionEditingSettings(defaults: defaults)
     XCTAssertFalse(settings.automaticallyReplace)
     settings.automaticallyReplace = true
@@ -1117,9 +1132,7 @@ final class SelectionContextTests: XCTestCase {
   /// centered on its screen, and fits a small screen.
   func testSelectionPanelOpensInTheWindowAtItsNormalSizeOnItsScreen() throws {
     let small = NSRect(x: -700, y: 40, width: 700, height: 500)
-    let name = "SelectionContextTests-\(UUID())"
-    let sizes = PanelSizeStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
-    addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+    let sizes = PanelSizeStore(defaults: scratchDefaults())
     // Clear of the real menu bar on a small screen, where macOS would move the window.
     sizes.save(NSSize(width: 900, height: 600))
     for screen in [EnigmaCompactPanelTests.testScreen, small] {
@@ -1355,16 +1368,10 @@ final class SelectionContextTests: XCTestCase {
   }
 
   func testSelectionComposerOpensInTheWindowOnceTheRequestStartsAndRenders() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let directory = scratchPath(), defaults = scratchDefaults()
     defaults.set(true, forKey: WelcomeSetup.completedKey)
     defaults.set(true, forKey: "localModelOnboardingDismissed")
     defaults.set(ChatMode.local.rawValue, forKey: StartPreferences.modeKey)
-    addTeardownBlock {
-      try? FileManager.default.removeItem(at: directory)
-      defaults.removePersistentDomain(forName: suite)
-    }
     let engine = SelectionTestEngine(output: "The highlighted passage asks the team to send a report today.", hold: true)
     let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
                                   sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
@@ -1374,7 +1381,7 @@ final class SelectionContextTests: XCTestCase {
       await chat.sessionWriter.waitForPendingWrites()
     }
     await chat.refreshInstalledModel()
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: [try XCTUnwrap(chat.installedModel)], presentOnboarding: false)
     let screen = ScreenComposerCoordinator()
     let view = NSHostingView(rootView: AppShellView(cloudSettings: .offline(defaults: defaults), localChat: chat,
@@ -1402,8 +1409,7 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertLessThan(window.frame.height, 150)
     XCTAssertTrue(chat.isTemporaryChat)
     XCTAssertEqual(chat.attachedContexts.count, 1)
-    func descendants(_ node: NSView) -> [NSView] { [node] + node.subviews.flatMap(descendants) }
-    let editor = try XCTUnwrap(descendants(view).compactMap { $0 as? SlashCommandTextView }.first)
+    let editor = try XCTUnwrap(composerEditor(in: view))
     XCTAssertTrue(view.bounds.contains(view.convert(editor.bounds, from: editor)))
     func render(_ name: String) throws {
       view.layoutSubtreeIfNeeded()
@@ -1423,16 +1429,12 @@ final class SelectionContextTests: XCTestCase {
     let previewText = try await ScreenOCRService().recognize(previewImage).text.lowercased()
     XCTAssertTrue(previewText.contains("please send the report today"), "The selected text must be visible before sending: \(previewText)")
     // Empty input must not open the window or create a request.
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-      modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 0, in: window))
     XCTAssertTrue(controller.isSelectionComposer)
     XCTAssertNil(chat.activeRequest, "Unexpected request: \(engine.lastRequest?.prompt ?? "none") (draft: \(screen.draft.debugDescription), editor: \(editor.string.debugDescription))")
     screen.draft = "Explain this passage"
     try await waitForUI("draft to reach the native editor", in: view) { editor.string == screen.draft }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-      modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
-      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: window))
     try await waitForUI("accepted prompt and the chat in the window (compact: \(controller.isSelectionComposer), frame: \(window.frame), expected: \(windowFrame), requests: \(engine.requestCount), draft: \(screen.draft))", in: view) {
       !controller.isSelectionComposer && isClose(window.frame, windowFrame) && engine.lastRequest != nil
         && screen.draft.isEmpty
@@ -2080,8 +2082,7 @@ final class SelectionContextTests: XCTestCase {
   }
 
   func testTemporaryChatKeepsTenSavedChatsAndFollowupContext() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let limit = ChatSessionStore.maximumRetainedSessions
     let sessions = (1...limit).map { ChatSession(title: "Saved \($0)", messages: [ChatMessage(role: .user, content: "Keep me")]) }
@@ -2125,8 +2126,7 @@ final class SelectionContextTests: XCTestCase {
   }
 
   func testCloudAndSearchReceiveContextWhileUserMessagesStayNatural() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let provider = SelectionTestCloud()
     let search = SelectionTestSearch()
     let chat = LocalChatViewModel(engine: SelectionTestEngine(),
@@ -2287,9 +2287,7 @@ final class SelectionContextTests: XCTestCase {
 
   /// A chat archive in a temporary folder that's removed after the test.
   private func temporaryStore() -> ChatSessionStore {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-    return ChatSessionStore(applicationSupportDirectory: root)
+    ChatSessionStore(applicationSupportDirectory: scratchPath())
   }
 
   /// A first reply that fails, or is stopped before any text, never showed
@@ -2371,7 +2369,7 @@ final class SelectionContextTests: XCTestCase {
     await completeRevisionRequest(chat, prompt: "Summarize it", cloud: true)
     XCTAssertEqual(chat.sentContextIDs, [context.id])
     XCTAssertTrue(chat.autoRoutingContextMessages.contains { $0.content.contains(passage) }, "The history Auto sizes")
-    let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture", modelDisplayName: "Fixture")
+    let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture")
     let done = expectation(description: "Auto follow-up")
     let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submitAuto("Thanks. Anything else?", cloud: cloud)
@@ -2385,12 +2383,12 @@ final class SelectionContextTests: XCTestCase {
   // MARK: Opening the panel's chat in the window
 
   func testPrivateSelectionChatsDefaultOffAndPersist() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+    let defaults = scratchDefaults()
     let settings = SelectionEditingSettings(defaults: defaults)
     XCTAssertFalse(settings.keepsChatsPrivate)
     settings.keepsChatsPrivate = true
     XCTAssertTrue(SelectionEditingSettings(defaults: defaults).keepsChatsPrivate)
-    XCTAssertEqual(SelectionEditingSettings.privateChatsTitle, "Keep selection chats private")
+    XCTAssertEqual(SelectionEditingSettings.privateChatsTitle, "Never save these chats")
     XCTAssertNotEqual(SelectionEditingSettings.privateChatsSubtitle(isOn: true, openKeys: "⌘O"),
                       SelectionEditingSettings.privateChatsSubtitle(isOn: false, openKeys: "⌘O"))
     // Off, the subtitle says when the chat is saved: once it moves to the window.
@@ -2403,8 +2401,7 @@ final class SelectionContextTests: XCTestCase {
   /// later change doesn't save it.
   func testOpeningInTheWindowSavesOnlyWhenNotPrivateAndNeverRetroactively() async throws {
     for keepsPrivate in [false, true] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
+      let root = scratchPath()
       let store = ChatSessionStore(applicationSupportDirectory: root)
       let saved = ChatSession(title: "Saved", messages: [ChatMessage(role: .user, content: "Keep me")])
       try store.save([saved])
@@ -2464,12 +2461,14 @@ private final class SelectionTestEngine: ScriptedLocalEngine, @unchecked Sendabl
   var requestCount: Int { lock.withLock { requests.count } }
   /// Requests other than F35's background summaries.
   var replyCount: Int { lock.withLock { requests.filter { $0.messages.last?.content.hasPrefix(ChatCompactor.instruction) != true }.count } }
-  func installedModel() async -> LocalModel? { LocalModel(id: "selection-fixture", displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf")) }
-  func installedModels() async -> [LocalModel] { [await installedModel()!] }
-  func install(_ model: LocalModel) async throws { }
-  func selectModel(id: String) async throws { }
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel { throw LocalInferenceError.invalidModelFile }
-  func unload() async { }
+  /// The model installed once a reply was asked for, if it changes then.
+  private var nextModelIDStore: String?
+  var nextModelID: String? {
+    get { lock.withLock { nextModelIDStore } }
+    set { lock.withLock { nextModelIDStore = newValue } }
+  }
+  private var modelID: String { lock.withLock { requests.isEmpty ? nil : nextModelIDStore } ?? "selection-fixture" }
+  func installedModel() async -> LocalModel? { LocalModel(id: modelID, displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf")) }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { requests.append(request) }
     let reply = self.reply

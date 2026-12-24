@@ -164,17 +164,14 @@ enum NativeSearchTurn {
                   onFirstText: () -> Void = {}) async throws -> ChatMessage {
     let root = FileManager.default.temporaryDirectory.appending(path: "NativeSearchTurn-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let suiteName = "NativeSearchTurn-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-    defer {
-      defaults.removePersistentDomain(forName: suiteName)
-      try? FileManager.default.removeItem(at: root)
-    }
-    let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: braveKey), defaults: defaults)
+    defer { try? FileManager.default.removeItem(at: root) }
+    // In the folder, so the settings go with it (see `scratchSuite`).
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: root.appending(path: "Settings").path))
+    let settings = WebSearchSettings(credentials: FixedCredentials(key: braveKey), defaults: defaults)
     settings.automaticallySearch = true
     // Opt-in and live: Brave with the given key, and an online on-device search otherwise (D139).
     let brave: (any WebSearchProvider)? = braveKey.map {
-      BraveSearchClient(credentials: NativeSearchCredentials(key: $0))
+      BraveSearchClient(credentials: FixedCredentials(key: $0))
     }
     let chat = LocalChatViewModel(
       engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),

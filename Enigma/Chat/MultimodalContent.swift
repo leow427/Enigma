@@ -17,7 +17,7 @@ enum ScreenRequestError: LocalizedError, Equatable {
   case cloudUploadNotAllowed, textOnlyModel, invalidImage, invalidLocalEndpoint
   var errorDescription: String? {
     switch self {
-    case .cloudUploadNotAllowed: "Screenshot upload is disabled. Use local vision or allow screenshots in Screen settings."
+    case .cloudUploadNotAllowed: "Cloud models may not see pictures. Allow it in Settings → Privacy, or use local vision."
     case .textOnlyModel: "This model cannot process images. Select a model with image support in the normal model picker."
     case .invalidImage: "The screenshot payload is invalid. Please retake it."
     case .invalidLocalEndpoint: "Local vision must use a loopback address on this Mac."
@@ -48,7 +48,7 @@ enum ScreenRequestGuard {
 }
 
 enum MultimodalSerialization {
-  enum Format { case openAIChat, openAIResponses, anthropic, gemini, ollama }
+  enum Format { case openAIChat, openAIResponses, anthropic, gemini }
 
   static func parts(text: String, image: PreparedScreenImage?) throws -> [MessageContentPart] {
     var parts = [MessageContentPart.text(text)]
@@ -78,8 +78,6 @@ enum MultimodalSerialization {
           return ["type": "image", "source": ["type": "base64", "media_type": image.mimeType, "data": image.base64Data]]
         case .gemini:
           return ["inlineData": ["mimeType": image.mimeType, "data": image.base64Data]]
-        case .ollama:
-          return [:] // Native Ollama images belong in the message's images array below.
         }
       }
     }
@@ -92,13 +90,6 @@ enum MultimodalSerialization {
       switch format {
       case .gemini:
         return ["role": message.role == .assistant ? "model" : "user", "parts": content(parts, format: format)]
-      case .ollama:
-        var result: [String: Any] = ["role": message.role.rawValue, "content": message.content]
-        let images = parts.compactMap { part -> String? in
-          if case .image(let image) = part { return image.base64Data }; return nil
-        }
-        if !images.isEmpty { result["images"] = images }
-        return result
       default:
         // Keep the existing text-only wire format and place images only on the current turn.
         return ["role": message.role.rawValue, "content": attached == nil ? message.content as Any : content(parts, format: format)]

@@ -7,7 +7,6 @@ import XCTest
 @MainActor
 final class NativeToolRequestTests: XCTestCase {
   private var root: URL!
-  private var suiteName: String!
   private var defaults: UserDefaults!
 
   static let flaggedDescriptor = WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B }!
@@ -23,15 +22,8 @@ final class NativeToolRequestTests: XCTestCase {
     url: URL(string: "https://example.com/paris")!), snippets: ["Sunny."])]
 
   override func setUpWithError() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent("NativeToolRequestTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    suiteName = "NativeToolRequestTests-\(UUID())"
-    defaults = UserDefaults(suiteName: suiteName)
-  }
-
-  override func tearDownWithError() throws {
-    defaults.removePersistentDomain(forName: suiteName)
-    try? FileManager.default.removeItem(at: root)
+    root = try scratchFolder()
+    defaults = scratchDefaults()
   }
 
   // MARK: Helpers
@@ -52,7 +44,7 @@ final class NativeToolRequestTests: XCTestCase {
     let provider = cloud ?? NativeToolProvider(steps: [])
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider,
                                          gemini: provider, claudeCode: provider)
-    let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: hasSearchKey ? "test-key" : nil),
+    let settings = WebSearchSettings(credentials: FixedCredentials(key: hasSearchKey ? "test-key" : nil),
                                      defaults: defaults)
     settings.automaticallySearch = automaticSearch
     let database = messagesDatabase
@@ -333,7 +325,7 @@ final class NativeToolRequestTests: XCTestCase {
     try await waitUntil { !chat.isWarmingUp }
     // Another command set, so the few seconds between warm-ups don't apply.
     XCTAssertFalse(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false))
-    chat.submit("Hi", allowsAutomaticSearch: false)
+    chat.submit("Hi")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertTrue(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false), "Sending tries the model again")
   }
@@ -802,7 +794,7 @@ final class NativeToolRequestTests: XCTestCase {
     let cloud = makeChat(cloud: provider, search: cloudSearch)
     await cloud.refreshInstalledModel()
     try await send("Tide times?", to: cloud, route: Self.cloudRoute)
-    XCTAssertEqual(cloudSearch.requests.map(\.maximumTokens), [BraveSearchClient.evidenceTokens])
+    XCTAssertEqual(cloudSearch.requests.map(\.maximumTokens), [WebSearchLimits.evidenceTokens])
     XCTAssertEqual(cloudSearch.requests.map(\.route), [.web])
     XCTAssertEqual(cloudSearch.requests.map(\.isTypedQuestion), [false])
   }
@@ -850,6 +842,7 @@ final class NativeToolRequestTests: XCTestCase {
     let result = try XCTUnwrap(requests.last?.messages.last { $0.role == "tool" }?.content)
     // Brave returned at least 1,024 tokens; the result is cut to the size it was given.
     XCTAssertLessThanOrEqual(ContextEstimate.tokens(result), last, "Fitted to the size it was given")
+    XCTAssertEqual(chat.messages.last?.origin?.braveSearch, true, "The footer names Brave")
   }
 
   /// F35 CP1: a chat that fills the budget still leaves its tool turn room for a search.
@@ -1014,7 +1007,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     chat.submitMessages("/messages who texted?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
-    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model", allowsAutomaticSearch: false)
+    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(provider.plainStreams.values.count, 1)
   }
@@ -1230,7 +1223,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     try await send("Read Alice", to: chat, answers: [.conversation])
     let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
-    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud, allowsAutomaticSearch: false)
+    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud)
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .local)
     XCTAssertEqual(chat.messages.last?.content, "Still local.")
@@ -1376,7 +1369,7 @@ final class NativeToolRequestTests: XCTestCase {
     ]), cloud: provider, messagesDatabase: database)
     await chat.refreshInstalledModel()
     try await send("Read Alice", to: chat, answers: [.conversation])
-    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model", allowsAutomaticSearch: false)
+    chat.submitCloud("Summarize", provider: .openAI, modelID: "an-unreviewed-model")
     XCTAssertEqual(chat.state, .failed(NativeToolsError.messageTextStays.localizedDescription))
     XCTAssertTrue(provider.plainStreams.values.isEmpty)
   }
@@ -1551,7 +1544,7 @@ final class NativeToolRequestTests: XCTestCase {
       saved.holdsMessageText = true
       try sessionStore.save([saved])
       let provider = ScriptedSearchProvider(runs: [[.call("web_search", #"{"query":"q"}"#), .token("Done.")]])
-      let store = ToolGrantStore(defaults: UserDefaults(suiteName: "\(suiteName!)-\(hasSearchKey)-\(answer)")!)
+      let store = ToolGrantStore(defaults: scratchDefaults())
       let chat = makeChat(cloud: provider, store: store, sessionStore: sessionStore,
                           hasSearchKey: hasSearchKey, nativeWebSearchProviders: Set(CloudProviderID.allCases))
       chat.selectSession(id: saved.id)
@@ -1564,7 +1557,6 @@ final class NativeToolRequestTests: XCTestCase {
       XCTAssertEqual(run.request.providerSearch != nil, answer == .conversation, label)
       XCTAssertEqual(run.instructions.contains(Self.providerSearchText), answer == .conversation, label)
       XCTAssertFalse(run.toolNames.contains("web_search"), "Never Enigma's search on a provider-search route: \(label)")
-      UserDefaults().removePersistentDomain(forName: "\(suiteName!)-\(hasSearchKey)-\(answer)")
     }
   }
 
@@ -1817,7 +1809,7 @@ final class NativeToolRequestTests: XCTestCase {
       let folder = root.appendingPathComponent(name)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       let database = MessagesDatabase(url: try MessagesFixture(directory: folder).url)
-      let store = ToolGrantStore(defaults: UserDefaults(suiteName: "\(suiteName!)-\(name)")!)
+      let store = ToolGrantStore(defaults: scratchDefaults())
       // Previews show text only for a chat already allowed.
       store.record(.always, for: .readChat(chatGUID: MessagesFixture.aliceChat, name: "Alice"), destination: .anthropic,
                    session: UUID())
@@ -1832,7 +1824,6 @@ final class NativeToolRequestTests: XCTestCase {
       XCTAssertNil(provider.runs[1].request.providerSearch, name)
       XCTAssertEqual(chat.messages.last?.content, "Done.", name)
       XCTAssertNil(chat.messages.last?.searchSources, name)
-      UserDefaults().removePersistentDomain(forName: "\(suiteName!)-\(name)")
     }
   }
 
@@ -1906,7 +1897,7 @@ final class NativeToolRequestTests: XCTestCase {
       var saved = ChatSession(title: "Earlier")
       saved.append(ChatMessage(role: .user, content: "Hi"))
       try sessionStore.save([saved])
-      let store = ToolGrantStore(defaults: UserDefaults(suiteName: "\(suiteName!)-\(sameChat)")!)
+      let store = ToolGrantStore(defaults: scratchDefaults())
       store.record(.conversation, for: .providerSearchAfterMessages(provider: .anthropic), destination: .anthropic,
                    session: sameChat ? saved.id : UUID())
       let (chat, provider) = try restartChat(second: [.token("Done.")], store: store, sessionStore: sessionStore)
@@ -1914,7 +1905,6 @@ final class NativeToolRequestTests: XCTestCase {
       try await send("What did Alice say?", to: chat, route: Self.cloudRoute, answers: [.conversation, .deny])
       XCTAssertEqual(provider.runs.count, sameChat ? 1 : 2, "same chat \(sameChat)")
       XCTAssertEqual(provider.delivered.map(\.name), sameChat ? ["get_messages"] : [], "same chat \(sameChat)")
-      UserDefaults().removePersistentDomain(forName: "\(suiteName!)-\(sameChat)")
     }
   }
 
@@ -2352,7 +2342,7 @@ final class NativeToolRequestTests: XCTestCase {
     let session = UUID()
     for (granted, other) in [(CloudProviderID.chatGPT, CloudProviderID.openAI), (.openAI, .chatGPT),
                              (.claudeCode, .anthropic), (.anthropic, .claudeCode)] {
-      let fresh = ToolGrantStore(defaults: UserDefaults(suiteName: "\(suiteName!)-\(granted)")!)
+      let fresh = ToolGrantStore(defaults: scratchDefaults())
       for (target, answer) in [(store, ToolPermissionAnswer.conversation), (fresh, .always)] {
         let destination = ToolDestination(route: Route(mode: .cloud, providerID: granted.rawValue, modelID: "m", usesNetwork: true))!
         target.record(answer, for: .shareLocation(provider: granted, area: "Austin"), destination: destination, session: session)
@@ -2361,13 +2351,12 @@ final class NativeToolRequestTests: XCTestCase {
                        "\(granted) covers \(other)")
         if target === store { store.endSession(session) }
       }
-      UserDefaults().removePersistentDomain(forName: "\(suiteName!)-\(granted)")
     }
 
     // In a chat: Always for Claude Code still asks on the Anthropic API, and the other way round.
     for (first, second) in [(Self.claudeCodeRoute, Self.cloudRoute), (Self.cloudRoute, Self.claudeCodeRoute)] {
       let provider = ScriptedSearchProvider(runs: [[.token("One.")], [.token("Two.")]])
-      let chat = makeChat(cloud: provider, store: ToolGrantStore(defaults: UserDefaults(suiteName: "\(suiteName!)-chat")!),
+      let chat = makeChat(cloud: provider, store: ToolGrantStore(defaults: scratchDefaults()),
                           nativeWebSearchProviders: [.anthropic, .claudeCode],
                           locationProvider: NativeLocation(.success(Self.austin)))
       let shown = try await sendNearby(to: chat, route: first, provider: provider, answers: [.always])
@@ -2375,7 +2364,6 @@ final class NativeToolRequestTests: XCTestCase {
       let next = try await sendNearby(to: chat, route: second, provider: provider, answers: [.deny])
       XCTAssertEqual(next.map(\.runsBefore), [1], "\(second.providerID) asks again before sending")
       XCTAssertNil(provider.runs[1].request.providerSearch?.location)
-      UserDefaults().removePersistentDomain(forName: "\(suiteName!)-chat")
     }
   }
 
@@ -2410,7 +2398,7 @@ final class NativeToolRequestTests: XCTestCase {
   }
 
   func testNoLocationCardWhenLocationOff() async throws {
-    let suite = UserDefaults(suiteName: "\(suiteName!)-location")!
+    let suite = scratchDefaults()
     let service = LocationService(defaults: suite)
     service.isEnabled = false
     let provider = ScriptedSearchProvider(runs: [[.token("Which city?")]])
@@ -2420,7 +2408,6 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertNotNil(provider.runs.first?.request.providerSearch)
     XCTAssertNil(provider.runs.first?.request.providerSearch?.location)
     XCTAssertTrue(provider.runs.first?.instructions.contains(Self.toolsClause) == true)
-    UserDefaults().removePersistentDomain(forName: "\(suiteName!)-location")
   }
 
   func testNoLocationCardWhenLocationUnavailable() async throws {
@@ -2760,7 +2747,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
     // A coding request goes to the cloud; the local model is unflagged, so a search chip was shown.
-    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud, searchEnabled: true, allowsAutomaticSearch: false)
+    chat.submitAuto("Write a Swift function that parses JSON", cloud: cloud, searchEnabled: true)
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.autoRouteDecision?.route?.mode, .cloud)
     XCTAssertEqual(chat.messages.last?.content, "Cloud native.")
@@ -2773,7 +2760,7 @@ final class NativeToolRequestTests: XCTestCase {
     let chat = makeChat(inference: inference)
     await chat.refreshInstalledModel()
     let cloud = AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6")
-    chat.submitAuto("What's the latest news today?", cloud: cloud, searchEnabled: false, allowsAutomaticSearch: false)
+    chat.submitAuto("What's the latest news today?", cloud: cloud, searchEnabled: false)
     XCTAssertNotEqual(chat.autoRouteDecision?.reason, .requiresWebSearch)
     XCTAssertNil(chat.autoRouteDecision?.limitation)
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
@@ -2913,7 +2900,6 @@ actor NativeTestEngine: ScriptedLocalEngine {
   private(set) var model: LocalModel
   private let models: [LocalModel]
   init(model: LocalModel, others: [LocalModel] = []) { (self.model, models) = (model, [model] + others) }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
   func installedModels() async -> [LocalModel] { models }
   func selectModel(id: String) async throws { model = models.first { $0.id == id } ?? model }
@@ -2928,8 +2914,6 @@ actor NativeTestEngine: ScriptedLocalEngine {
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield("Normal chat"); $0.finish() }
   }
-  func unload() async {}
-  func benchmark() async throws -> LocalBenchmarkMetrics? { nil }
 }
 
 /// A local tool runtime that answers each streamed step from a script, shared across requests.
@@ -2978,12 +2962,7 @@ actor NativeScriptedInference: LocalToolInference {
   nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
                                requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
     temperatures.withLock { $0.append(temperature) }
-    return streamTools(messages: messages, tools: tools, model: model, requiredTool: requiredTool)
-  }
-
-  nonisolated func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
-                               requiredTool: String?) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {
-    AsyncThrowingStream { continuation in
+    return AsyncThrowingStream { continuation in
       let task = Task {
         do {
           if await self.hangsNext() {
@@ -3105,13 +3084,6 @@ final class NativeSearchProvider: WebSearchProvider, @unchecked Sendable {
   }
 }
 
-struct NativeSearchCredentials: WebSearchCredentialStore {
-  var key: String? = "test-key"
-  func apiKey() throws -> String? { key }
-  func setAPIKey(_ value: String) throws {}
-  func removeAPIKey() throws {}
-}
-
 extension ToolPermission {
   var kind: ToolAlwaysGrant.Kind { ToolAlwaysGrant(self, destination: .thisMac).kind }
 }
@@ -3124,7 +3096,7 @@ private struct NativeTestPicker: WorkspacePicking {
 /// Answers as Brave does: never fewer than `BraveSearchClient.minimumTokens`.
 final class BraveLikeProvider: WebSearchProvider, @unchecked Sendable {
   let results: [WebSearchResult]
-  let sizes = LockedSizes()
+  let sizes = LockedBox<[Int]>()
   init(results: [WebSearchResult]) { self.results = results }
   func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] {
     sizes.append(request.maximumTokens)
@@ -3182,7 +3154,8 @@ private actor WarmingVision: LocalVisionServing {
   private let succeeds: Bool
   init(succeeds: Bool = true) { self.succeeds = succeeds }
   func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { warms.append(messages); return succeeds }
-  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
+  nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
+                          onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield("Hello."); $0.finish() }
   }
 }

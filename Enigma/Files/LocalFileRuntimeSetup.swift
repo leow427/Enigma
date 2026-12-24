@@ -111,5 +111,5 @@ extension LocalFileToolsInstallation {
   static let name = "The engine for imported models"
   static let readyText = "Ready · Imported models can chat and analyze files."
   static let installText = "Runs models you import, in chat and with files. It downloads once and sends nothing from this Mac."
-  nonisolated static let neededText = "Imported models need a small engine to run. Open Settings → On this Mac → Engine for imported models → Install, or choose another model."
+  nonisolated static let neededText = "Imported models need a small engine to run. Open Settings → Models → Use your own model file → Install, or choose another model."
 }

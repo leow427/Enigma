@@ -12,9 +12,9 @@ final class NativeToolPartsTests: XCTestCase {
 
   func testWebSearchReturnsResultsAndSources() async throws {
     let queries = LockedStrings()
-    let sources = LockedSources()
+    let sources = LockedBox<[WebSearchSource]?>(nil)
     let tool = WebSearchTool(search: { query, _ in queries.append(query); return Self.results },
-                             mayQuery: { _ in true }, onSources: { sources.set($0) })
+                             mayQuery: { _ in true }, onSources: { given in sources.update { $0 = given } })
     XCTAssertEqual(tool.definitions.map(\.name), ["web_search"])
     XCTAssertEqual(tool.definitions[0].required, ["query"])
     XCTAssertEqual(tool.phase(for: "web_search"), .searching)
@@ -35,9 +35,9 @@ final class NativeToolPartsTests: XCTestCase {
   func testWebSearchAsksBeforeQueryingAfterMessageText() async {
     let queries = LockedStrings()
     let asked = LockedStrings()
-    let sources = LockedSources()
+    let sources = LockedBox<[WebSearchSource]?>(nil)
     let tool = WebSearchTool(search: { query, _ in queries.append(query); return Self.results },
-                             mayQuery: { asked.append($0); return false }, onSources: { sources.set($0) })
+                             mayQuery: { asked.append($0); return false }, onSources: { given in sources.update { $0 = given } })
     let result = await tool.execute(name: "web_search", jsonArguments: #"{"query":"Alice's address"}"#)
     XCTAssertEqual(asked.values, ["Alice's address"])
     XCTAssertTrue(queries.values.isEmpty, "A declined query never reaches the search engine")
@@ -105,7 +105,7 @@ final class NativeToolPartsTests: XCTestCase {
   }
 
   func testWebSearchRecencyArgument() async {
-    let seen = LockedRecencies()
+    let seen = LockedBox<[SearchRecency?]>()
     let tool = WebSearchTool(search: { _, recency in seen.append(recency); return Self.results },
                              mayQuery: { _ in true }, onSources: { _ in })
     XCTAssertEqual(tool.definitions[0].required, ["query"])
@@ -132,7 +132,7 @@ final class NativeToolPartsTests: XCTestCase {
   }
 
   func testProposeEditDeliversProposal() async {
-    let proposals = LockedProposals()
+    let proposals = LockedBox<[SelectionProposal]>()
     let tools = SelectionTools(allowsEdit: true) { proposals.append($0) }
     XCTAssertEqual(Set(tools.definitions.map(\.name)), ["propose_edit", "propose_translation"])
     let edit = await tools.execute(name: "propose_edit", jsonArguments: #"{"text":"Hello, world."}"#)
@@ -148,7 +148,7 @@ final class NativeToolPartsTests: XCTestCase {
   }
 
   func testTranslationOnlyHidesProposeEdit() async {
-    let proposals = LockedProposals()
+    let proposals = LockedBox<[SelectionProposal]>()
     let tools = SelectionTools(allowsEdit: false) { proposals.append($0) }
     XCTAssertEqual(tools.definitions.map(\.name), ["propose_translation"])
     let edit = await tools.execute(name: "propose_edit", jsonArguments: #"{"text":"Replaced"}"#)
@@ -192,30 +192,13 @@ final class NativeToolPartsTests: XCTestCase {
   }
 }
 
-final class LockedStrings: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [String] = []
-  func append(_ value: String) { lock.withLock { storage.append(value) } }
-  var values: [String] { lock.withLock { storage } }
-}
-
-final class LockedRecencies: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [SearchRecency?] = []
-  func append(_ value: SearchRecency?) { lock.withLock { storage.append(value) } }
-  var values: [SearchRecency?] { lock.withLock { storage } }
-}
-
-final class LockedSources: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [WebSearchSource]?
-  func set(_ value: [WebSearchSource]) { lock.withLock { storage = value } }
-  var value: [WebSearchSource]? { lock.withLock { storage } }
-}
-
-final class LockedProposals: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [SelectionProposal] = []
-  func append(_ value: SelectionProposal) { lock.withLock { storage.append(value) } }
-  var values: [SelectionProposal] { lock.withLock { storage } }
+extension WebSearchTool {
+  /// A search that sizes its own results, with no turn budget.
+  init(search: @escaping @Sendable (_ query: String, _ recency: SearchRecency?) async throws -> [WebSearchResult],
+       mayQuery: @escaping @Sendable (String) async -> Bool,
+       onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
+       today: Date = Date(), timeZone: TimeZone = .current) {
+    self.init(search: { query, recency, _ in try await search(query, recency) }, evidenceCap: WebSearchLimits.evidenceTokens,
+              stepBudget: nil, mayQuery: mayQuery, onSources: onSources, today: today, timeZone: timeZone)
+  }
 }

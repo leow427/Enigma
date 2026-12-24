@@ -34,22 +34,9 @@ struct WebSearchTool: AgentToolbox {
     self.timeZone = timeZone
   }
 
-  /// A search that sizes its own results, with no turn budget.
-  init(search: @escaping @Sendable (_ query: String, _ recency: SearchRecency?) async throws -> [WebSearchResult],
-       mayQuery: @escaping @Sendable (String) async -> Bool,
-       onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
-       today: Date = Date(), timeZone: TimeZone = .current) {
-    self.init(search: { query, recency, _ in try await search(query, recency) }, evidenceCap: WebSearchLimits.evidenceTokens,
-              stepBudget: nil, mayQuery: mayQuery, onSources: onSources, today: today, timeZone: timeZone)
-  }
-
   /// The user's date, as the search instructions give it.
   static func formattedDate(_ date: Date, timeZone: TimeZone) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
-    formatter.dateFormat = "EEEE, d MMMM yyyy"
-    return formatter.string(from: date)
+    DateFormatter.fixed("EEEE, d MMMM yyyy", timeZone).string(from: date)
   }
 
   var instructions: String {

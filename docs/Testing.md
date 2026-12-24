@@ -139,6 +139,11 @@ and results don't depend on the Mac. New code should take its default folder and
 settings from `EnigmaStorage`, never from `FileManager` or `UserDefaults.standard`
 directly; `TestIsolationTests` checks the defaults.
 
+A test that needs settings or files of its own takes them from `scratchDefaults()`,
+`scratchFolder()` or `scratchPath()` (in `EnigmaTests/TestSupport.swift`), which leave
+nothing behind. A `UserDefaults(suiteName:)` with a plain name leaves a file in
+`~/Library/Preferences` for good, even after `removePersistentDomain(forName:)`.
+
 ### Background test host
 
 By default the helper sets `TEST_RUNNER_ENIGMA_BACKGROUND_TESTS=1`. `xcodebuild`

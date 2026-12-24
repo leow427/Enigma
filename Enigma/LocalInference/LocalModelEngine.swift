@@ -58,10 +58,6 @@ protocol LocalModelEngine: Sendable {
   func installedModels() async -> [LocalModel]
   func selectModel(id: String) async throws
   func deleteModel(id: String) async throws
-  func download(
-    _ model: LocalModelDescriptor,
-    progress: @escaping @Sendable (ModelDownloadProgress) async -> Void
-  ) async throws -> LocalModel
   /// Downloads and verifies beside chat, then awaits `beforeCommit` right before
   /// the atomic install that may select the new model.
   func download(
@@ -82,7 +78,7 @@ enum LocalInferenceError: LocalizedError, Equatable {
   /// The local server answered with an error. Only a screenshot can be the projector's fault.
   static func serverError(hasImage: Bool = false) -> LocalInferenceError {
     .bridgeFailure(hasImage ? "The local model could not process the screenshot. Check the model and matching projector."
-      : "The local model returned an error. Try again, or choose another model in Settings → On this Mac.")
+      : "The local model returned an error. Try again, or choose another model in Settings → Models.")
   }
 
   var errorDescription: String? {
@@ -98,22 +94,5 @@ enum LocalInferenceError: LocalizedError, Equatable {
     case .bridgeFailure(let message):
       message
     }
-  }
-}
-
-extension LocalModelEngine {
-  func checkLibrary() async throws {}
-  func startNewLibrary() async throws {}
-
-  func download(
-    _ model: LocalModelDescriptor,
-    beforeCommit: @escaping @Sendable () async throws -> Void,
-    progress: @escaping @Sendable (ModelDownloadProgress) async -> Void
-  ) async throws -> LocalModel {
-    try await download(model, progress: progress)
-  }
-
-  func deleteModel(id: String) async throws {
-    throw LocalInferenceError.bridgeFailure("This model cannot be deleted by the current local engine.")
   }
 }

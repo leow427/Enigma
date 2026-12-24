@@ -75,10 +75,6 @@ enum PassageRanker {
   /// Paragraphs at blank lines (Wikipedia's extracts and `text/plain` pages), each one's line
   /// breaks folded into spaces. With `lineBreaks`, every line is a paragraph: Wikipedia's plain
   /// extracts put one paragraph per line (D74).
-  static func passages(fromPlainText text: String, lineBreaks: Bool = false) -> [Passage] {
-    passages(from: paragraphBlocks(text, lineBreaks: lineBreaks))
-  }
-
   static func paragraphBlocks(_ text: String, lineBreaks: Bool = false) -> [ArticleBlock] {
     let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
     let paragraphs: [String]
@@ -249,10 +245,6 @@ extension PassageRanker {
   /// Lemmas minus `stopWords`.
   static func contentLemmas(_ text: String) -> Set<String> {
     Set(lemmas(text)).subtracting(stopWords)
-  }
-
-  static func score(_ pages: [[Passage]], question: String) -> [[Passage]] {
-    scoreWithLemmas(pages, lemmas: pages.map { passageLemmas($0) }, question: question).pages
   }
 
   /// Each passage's lemmas. Stops after `wordLimit` words: later passages get none.

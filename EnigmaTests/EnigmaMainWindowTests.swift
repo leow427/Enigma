@@ -56,7 +56,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     context.cloudProvider = .claudeCode
     XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Sign in to Claude Code to use your Claude plan.")
     context.cloudProvider = .anthropic
-    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Add a \(CloudProviderID.anthropic.displayName) API key.")
+    XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Add an Anthropic API key.")
     context.hasCloudAccess = true
     context.cloudCompatibility = .unsupported
     XCTAssertEqual(ChatRouteStatus.make(context), ChatRouteStatus(kind: .limit,
@@ -90,7 +90,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertNil(ChatRouteStatus.make(context))
     context.autoDecision = AutoRouter.Decision(
       route: Route(mode: .local, providerID: "local", modelID: "qwen", usesNetwork: false),
-      modelDisplayName: "Qwen3 8B", reason: .cloudUnavailable, limitation: nil)
+      reason: .cloudUnavailable, limitation: nil)
     XCTAssertNil(ChatRouteStatus.make(context), "The reply says where Auto went")
     context.autoDecision = AutoRouter.localFallback(localModel: nil)
     XCTAssertEqual(ChatRouteStatus.make(context)?.kind, .limit)
@@ -488,9 +488,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let window = host.window
     func press(_ characters: String, _ keyCode: UInt16 = 0) throws {
       for type: NSEvent.EventType in [.keyDown, .keyUp] {
-        window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+        window.sendEvent(try keyEvent(characters, code: keyCode, type: type, in: window))
       }
     }
     func open() async throws {
@@ -577,34 +575,17 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(MainPageLayout.sidebarWidth(for: 1100), 220)
   }
 
-  func testHelpWritesModifierShortcutsTogether() {
-    typealias Shortcut = KeyboardShortcutsHelp.Shortcut
-    XCTAssertEqual(Shortcut("", "⌘ N").compactKeys, "⌘N")
-    XCTAssertEqual(Shortcut("", "⌥ ⌃").compactKeys, "⌥⌃")
-    XCTAssertEqual(Shortcut("", "⇧ ⌘ Z").compactKeys, "⇧⌘Z")
-    XCTAssertEqual(Shortcut("", "⇧ ⌥ Space").compactKeys, "⇧⌥ Space")
-    XCTAssertEqual(Shortcut("", "⌃ Tab").compactKeys, "⌃ Tab")
-    XCTAssertEqual(Shortcut("", "⌃ ⌘ S").compactKeys, "⌃⌘S")
-    XCTAssertEqual(Shortcut("", "⇧ ⌘ A").compactKeys, "⇧⌘A")
-    XCTAssertEqual(Shortcut("", "⌘ twice").compactKeys, "⌘ twice")
-    XCTAssertEqual(Shortcut("", "Tab / Return").compactKeys, "Tab / Return")
-    XCTAssertEqual(Shortcut("", "⌘ .").compactKeys, "⌘.")
-    XCTAssertTrue(KeyboardShortcutsHelp.commandsNote().contains("anywhere in the message"))
-    XCTAssertTrue(KeyboardShortcutsHelp.showOrHideNote.contains("release"))
-    XCTAssertTrue(KeyboardShortcutsHelp.field.contains(Shortcut("Insert a new line", "⇧ Return")))
-  }
-
   /// Help and Settings name the selection chat and web search as the
   /// Settings pages do ("Selection", "Web search"), not by old names.
   func testHelpAndSettingsUseTheCurrentPageNames() {
     let texts = [KeyboardShortcutsHelp.selectionBackup.title, KeyboardShortcutsHelp.searchNote,
-                 GeneralSettingsPage.newChatsNote]
+                 WhoAnswersCard.note]
     for text in texts {
       XCTAssertFalse(text.contains("Selection Context"), text)
       XCTAssertFalse(text.contains("Web Search settings"), text)
     }
     XCTAssertEqual(KeyboardShortcutsHelp.selectionBackup.title, "Backup for selected text", "As Settings → Shortcuts names it")
-    XCTAssertTrue(GeneralSettingsPage.newChatsNote.contains("selection chat"))
+    XCTAssertTrue(WhoAnswersCard.note.contains("selection chat"))
   }
 
   // MARK: Upgrading
@@ -1014,9 +995,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let window = try XCTUnwrap(view.window)
     try await waitForUI("the composer", in: view) { composerEditor(in: view)?.isEditable == true }
     func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
-      try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, characters: characters,
-        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+      try keyEvent(characters, code: keyCode, modifiers: modifiers, at: 0, in: window)
     }
     XCTAssertTrue(window.performKeyEquivalent(with: try key("k", keyCode: 40, modifiers: .command)))
     try await waitForUI("the mode palette from ⌘K", in: view) { Host.marker("Menu item Auto", in: view) != nil }
@@ -1143,9 +1122,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       try await waitForUI("the draft \(fixture.screen.draft)", in: host.view) { fixture.screen.draft.hasSuffix(text) }
     }
     func pressReturn() throws {
-      editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-        windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-        isARepeat: false, keyCode: 36)))
+      editor.keyDown(with: try returnKey(at: 1, in: host.window))
     }
     try await type("First question")
     addTeardownBlock { @MainActor in fixture.engine.releasePreparation() }
@@ -1273,9 +1250,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the new draft", in: host.view) { editor.string == "Hello" }
     addTeardownBlock { @MainActor in fixture.engine.releasePreparation() }
     fixture.engine.holdPreparation()
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("the direct send pending", in: host.view) {
       fixture.engine.isHoldingPreparation && fixture.chat.pendingUserMessage?.content == "Hello" && editor.string.isEmpty
     }
@@ -1322,9 +1297,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     fixture.screen.draft = "Summarize these"
     try await waitForUI("the draft", in: host.view) { editor.string == "Summarize these" }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertTrue(fixture.chat.messageQueue.isEmpty)
     XCTAssertEqual(fixture.screen.draft, "Summarize these", "It stays in the field with its files")
@@ -1340,17 +1313,13 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the draft", in: host.view) { editor.string == "First question" }
     addTeardownBlock { @MainActor in fixture.engine.releasePreparation() }
     fixture.engine.holdPreparation()
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("the first question pending", in: host.view) {
       fixture.engine.isHoldingPreparation && fixture.chat.pendingUserMessage != nil && editor.string.isEmpty
     }
     editor.insertText("Follow-up", replacementRange: NSRange(location: 0, length: 0))
     try await waitForUI("the typed follow-up", in: host.view) { fixture.screen.draft == "Follow-up" }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("the follow-up queued", in: host.view) {
       fixture.chat.messageQueue.messages.map(\.text) == ["Follow-up"] && host.shows("Queued message")
     }
@@ -1378,18 +1347,14 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the sixth draft and the queue Send", in: host.view) {
       editor.string == "Sixth" && host.shows("Queue message")
     }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await clickTestControl("Queue message", in: host.view)
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertEqual(fixture.chat.messageQueue.messages.count, 5, "Send and Return are off at the cap")
     XCTAssertEqual(fixture.screen.draft, "Sixth", "The draft waits in the field")
     let first = try XCTUnwrap(fixture.chat.messageQueue.messages.first)
     fixture.chat.cancelQueuedMessage(id: first.id)
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("one cancelled, the draft queues", in: host.view) {
       fixture.chat.messageQueue.messages.last?.text == "Sixth" && fixture.screen.draft.isEmpty
     }
@@ -1398,7 +1363,6 @@ final class EnigmaMainWindowTests: XCTestCase {
   @MainActor
   func testTypingOverASentDraftBringsBackItsRecognizedCommands() async throws {
     let fixture = try await Fixture(test: self, messagesAccess: {})
-    try emptyAppDefaults().set(true, forKey: ComposerIntent.inferCommandsKey)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     let editor = try XCTUnwrap(composerEditor(in: host.view))
@@ -1408,9 +1372,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the dismissed chip", in: host.view) { !host.shows("Recognized messages") }
     addTeardownBlock { @MainActor in fixture.engine.releasePreparation() }
     fixture.engine.holdPreparation()
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("the question pending, the field blank", in: host.view) {
       fixture.engine.isHoldingPreparation && fixture.chat.pendingUserMessage != nil && editor.string.isEmpty
     }
@@ -1422,8 +1384,8 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   @MainActor
   func testAQueuedMessagesRequestNeverSkipsTheCloudDisclosure() async throws {
-    let accessed = MainWindowTestFlag()
-    let fixture = try await Fixture(test: self, messagesAccess: { accessed.set() })
+    let accessed = LockedBox(false)
+    let fixture = try await Fixture(test: self, messagesAccess: { accessed.update { $0 = true } })
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     try await waitForUI("the local route", in: host.view) { host.shows("Route ● local") }
@@ -1443,16 +1405,15 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     XCTAssertEqual(fixture.chat.appleMessages.issue?.message, ComposerSubmission.queuedMessagesDisclosureMessage)
     XCTAssertNil(fixture.chat.appleMessages.cloudDisclosure, "No disclosure opens for a message sent unseen")
-    XCTAssertFalse(accessed.isSet, "Messages was never read")
+    XCTAssertFalse(accessed.value, "Messages was never read")
     XCTAssertEqual(fixture.engine.requestCount, 1)
     XCTAssertEqual(fixture.chat.messages.filter { $0.role == .user }.map(\.content), ["First question"])
   }
 
   @MainActor
   func testADismissedRecognizedCommandStaysOffForTheQueuedMessage() async throws {
-    let accessed = MainWindowTestFlag()
-    let fixture = try await Fixture(test: self, messagesAccess: { accessed.set() })
-    try emptyAppDefaults().set(true, forKey: ComposerIntent.inferCommandsKey)
+    let accessed = LockedBox(false)
+    let fixture = try await Fixture(test: self, messagesAccess: { accessed.update { $0 = true } })
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     let editor = try XCTUnwrap(composerEditor(in: host.view))
@@ -1467,9 +1428,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the messages chip", in: host.view) { host.shows("Recognized messages") }
     try await clickTestControl("Recognized messages", in: host.view)
     try await waitForUI("the dismissed chip", in: host.view) { !host.shows("Recognized messages") }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("the message queued with its dismissal", in: host.view) {
       fixture.chat.messageQueue.messages.first?.dismissed == [.messages] && fixture.screen.draft.isEmpty
     }
@@ -1477,7 +1436,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the queued message sent as a plain question", in: host.view) {
       fixture.engine.requestCount == 2 && fixture.engine.lastRequest?.prompt == "what did Sam text me"
     }
-    XCTAssertFalse(accessed.isSet, "Messages stays off after the person turned it off")
+    XCTAssertFalse(accessed.value, "Messages stays off after the person turned it off")
     XCTAssertNil(fixture.chat.appleMessages.issue)
   }
 
@@ -1517,9 +1476,7 @@ final class EnigmaMainWindowTests: XCTestCase {
                    "The compact panel's field takes the palette's colors")
     fixture.screen.draft = "Explain this passage"
     try await waitForUI("the draft in the editor", in: view) { editor.string == fixture.screen.draft }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: window))
     try await waitForUI("the chat moving to the window's layout", in: view) {
       !controller.isSelectionComposer && fixture.engine.requestCount == 1
         && Host.marker("Compact panel", in: view) == nil && Host.marker("Your message", in: view) != nil
@@ -1571,16 +1528,12 @@ final class EnigmaMainWindowTests: XCTestCase {
       tour.beat == .ready && fixture.screen.draft == TourScene.demo.prompt
     }
     // ⌘O would move the chat into the window before the tour's send.
-    _ = window.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-      modifierFlags: .command, timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "o",
-      charactersIgnoringModifiers: "o", isARepeat: false, keyCode: 31)))
+    _ = window.performKeyEquivalent(with: try keyEvent("o", code: 31, modifiers: .command, at: 1, in: window))
     try await Task.sleep(for: .milliseconds(300))
     XCTAssertTrue(controller.isSelectionComposer, "⌘O doesn't move the tour's chat early")
     let editor = try XCTUnwrap(composerEditor(in: view))
     tour.letTheNextPressCount()
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: window))
     // One wait per condition, so a slow CI machine says which one it was still waiting on.
     try await waitForUI("the chat moved into the window", in: view, timeout: .seconds(20)) {
       !controller.isSelectionComposer && Host.marker("Compact panel", in: view) == nil
@@ -1610,8 +1563,6 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the next stop back in the window", in: view) { tour.stop == .permissions && window.isVisible }
   }
 
-  /// The tour's text to Sam waits on the real approval card,
-  /// Return in the composer approves it, and nothing is sent.
   /// Moving to another stop mid-reply stops that reply: the chat is free at
   /// once, and its late finish never skips a step of the new stop.
   @MainActor
@@ -1669,7 +1620,6 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertFalse(fixture.chat.isBusy, "The cancelled reply didn't take the chat back")
   }
 
-  /// A tour demo plays in a temporary chat: nothing it says reaches Recents.
   /// Leaving the permissions stop, the real window grows back from the card
   /// without crossing the screen's right edge, and the page never squeezes.
   @MainActor
@@ -1708,6 +1658,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     XCTAssertEqual(widths, [Int(composerWidth.rounded())], "The page keeps its width while the window grows")
   }
 
+  /// A tour demo plays in a temporary chat: nothing it says reaches Recents.
   @MainActor
   func testNoTourChatReachesRecents() async throws {
     let fixture = try await Fixture(test: self)
@@ -1804,9 +1755,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     tour.letTheNextPressCount()
     let editor = try XCTUnwrap(composerEditor(in: host.view))
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("Return took the second step", in: host.view, timeout: .seconds(15)) {
       tour.stepIndex == 2 && tour.beat == .ready
     }
@@ -1880,6 +1829,8 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
   }
 
+  /// The tour's text to Sam waits on the real approval card,
+  /// Return in the composer approves it, and nothing is sent.
   @MainActor
   func testTourMessagesStopAsksOnTheRealApprovalCard() async throws {
     let fixture = try await Fixture(test: self)
@@ -1899,9 +1850,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     }
     tour.letTheNextPressCount()
     let editor = try XCTUnwrap(composerEditor(in: host.view))
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
     try await waitForUI("the reply once it's approved", in: host.view, timeout: .seconds(10)) {
       !host.shows("Don't Send") && tour.beat == .finished && !fixture.chat.isBusy
         && fixture.chat.presentationMessages.last?.content.hasPrefix("Sent to Sam") == true
@@ -2013,7 +1962,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let character = EnigmaCharacterController(seed: 2)
     // A frame with no slots: nothing is drawn, and the timeline comes to rest.
     _ = character.frame(at: 1, slots: [:], targets: ["field": CGPoint(x: 10, y: 10)], reduceMotion: false)
-    try await waitForUI("the hidden character's timeline to rest") { character.activity == .rest }
+    try await waitForUI("the hidden character's timeline to rest") { character.activity == .paused }
     var publishes = 0
     let token = character.$activity.dropFirst().sink { _ in publishes += 1 }
     defer { token.cancel() }
@@ -2023,7 +1972,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       character.attention = index.isMultiple(of: 2) ? "field" : nil
     }
     await Task.yield()
-    XCTAssertEqual(character.activity, .rest)
+    XCTAssertEqual(character.activity, .paused)
     XCTAssertEqual(publishes, 0, "Keys, pointer moves, and attention don't redraw a character that isn't drawn")
   }
 
@@ -2230,9 +2179,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       XCTAssertTrue(window.makeFirstResponder(target))
       XCTAssertTrue(window.firstResponder === target)
       // Through the app, as a key press arrives, not straight to the panel's key handling.
-      NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-        isARepeat: false, keyCode: 53)))
+      NSApp.sendEvent(try keyEvent("\u{1b}", code: 53, at: 0, in: window))
       XCTAssertFalse(controller.isVisible, "Escape hides the panel with \(type(of: target)) focused")
     }
   }
@@ -2247,9 +2194,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let window = try XCTUnwrap(view.window)
     try await waitForUI("the composer", in: view) { composerEditor(in: view)?.isEditable == true }
     func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
-      try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, characters: characters,
-        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+      try keyEvent(characters, code: keyCode, modifiers: modifiers, at: 0, in: window)
     }
     // Through the app, as a key press arrives, so the panel's sendEvent sees it first.
     XCTAssertTrue(window.performKeyEquivalent(with: try key("k", keyCode: 40, modifiers: .command)))
@@ -2278,9 +2223,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let window = try XCTUnwrap(view.window)
     try await waitForUI("the composer", in: view) { composerEditor(in: view)?.isEditable == true }
     func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
-      try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, characters: characters,
-        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+      try keyEvent(characters, code: keyCode, modifiers: modifiers, at: 0, in: window)
     }
     XCTAssertTrue(window.performKeyEquivalent(with: try key("k", keyCode: 40, modifiers: .command)))
     try await waitForUI("the mode palette", in: view) { Host.marker("Menu item Auto", in: view) != nil }
@@ -2459,9 +2402,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     let window = host.window
     for _ in 0..<2 {
       for type: NSEvent.EventType in [.keyDown, .keyUp] {
-        window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-          characters: "\u{F700}", charactersIgnoringModifiers: "\u{F700}", isARepeat: false, keyCode: 126)))
+        window.sendEvent(try keyEvent("\u{F700}", code: 126, type: type, in: window))
       }
     }
     try await waitForUI("the more-rows strip gone at the end", in: host.view) { !host.shows("Menu has more rows") }
@@ -2757,12 +2698,10 @@ extension EnigmaMainWindowTests {
          sessions: [ChatSession] = [], messagesAccess: (@Sendable () throws -> Void)? = nil,
          nativeToolsEnabled: Bool = false, toolInference: (any LocalToolInference)? = nil,
          searchKey: String? = nil, cloudProviders: CloudProviderRegistry = .live,
-         capture: any ScreenCapturing = ScreenCaptureService()) async throws {
-      screen = ScreenComposerCoordinator(captureService: capture)
-      let name = "EnigmaMainWindowTests-\(UUID())"
-      defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-      root = FileManager.default.temporaryDirectory.appending(path: name)
-      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+         capture: any ScreenCapturing = ScreenCaptureService(), ocr: any ScreenOCRReading = ScreenOCRService()) async throws {
+      screen = ScreenComposerCoordinator(captureService: capture, ocrService: ocr)
+      defaults = test.scratchDefaults()
+      root = try test.scratchFolder()
       let folder = root.appending(path: "Project", directoryHint: .isDirectory)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try Data("Hello".utf8).write(to: folder.appending(path: "hello.txt"))
@@ -2777,7 +2716,7 @@ extension EnigmaMainWindowTests {
       picker = MainWindowTestPicker([folder])
       files = FileModeCoordinator(picker: picker, journalDirectory: root.appending(path: "Recovery"))
       selectionEditing = SelectionEditingSettings(defaults: defaults)
-      let search = WebSearchSettings(credentials: MainWindowTestSearchCredentials(key: searchKey), defaults: defaults)
+      let search = WebSearchSettings(credentials: FixedCredentials(key: searchKey), defaults: defaults)
       self.search = search
       let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: selectionEditing,
         replaceSelection: { [pastes] text, contextID, automatic in
@@ -2799,18 +2738,16 @@ extension EnigmaMainWindowTests {
         catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),
         preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false },
         claudeCode: ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: { nil })))
-      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil)
+      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults)
       setup = WelcomeSetup(defaults: defaults)
       start = StartPreferences(defaults: defaults)
       appearance = EnigmaAppearancePreference(defaults: defaults)
       // System would follow the appearance of the Mac the tests run on.
       appearance.appearance = .paper
-      let root = root
+      // Before the folders go: teardown runs the last block added first.
       test.addTeardownBlock { @MainActor in
         await chat.stopStreaming()?.value
         await chat.sessionWriter.waitForPendingWrites()
-        try? FileManager.default.removeItem(at: root)
-        UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
       }
     }
 
@@ -2834,8 +2771,8 @@ extension EnigmaMainWindowTests {
 
     init(_ fixture: Fixture, size: CGSize, test: XCTestCase, root: AnyView? = nil) {
       view = NSHostingView(rootView: root ?? AnyView(fixture.shell()))
-      window = MainWindowKeyableWindow(contentRect: NSRect(origin: .zero, size: size),
-                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+      window = KeyableTestPanel(contentRect: NSRect(origin: .zero, size: size),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       window.colorSpace = .sRGB
       window.backgroundColor = .clear
@@ -2866,26 +2803,6 @@ extension EnigmaMainWindowTests {
   }
 }
 
-/// Records the tour's anchors as rectangles in the window.
-private final class AnchorBox {
-  var rects: [TourTarget: CGRect] = [:]
-}
-
-private struct AnchorProbe: View {
-  let box: AnchorBox
-  let rects: [TourTarget: CGRect]
-
-  var body: some View {
-    box.rects = rects
-    return Color.clear.allowsHitTesting(false)
-  }
-}
-
-/// A panel like the app's own, which can take key focus in a background test run.
-private final class MainWindowKeyableWindow: NSPanel {
-  override var canBecomeKey: Bool { true }
-}
-
 /// Records what the chat would paste over a selection, instead of pasting.
 @MainActor
 final class MainWindowTestPastes {
@@ -2910,14 +2827,6 @@ final class MainWindowTestPicker: WorkspacePicking, @unchecked Sendable {
     while holds { try? await Task.sleep(for: .milliseconds(10)) }
     return urls
   }
-}
-
-/// Set once from any thread, as by a `@Sendable` test hook.
-final class MainWindowTestFlag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value = false
-  var isSet: Bool { lock.withLock { value } }
-  func set() { lock.withLock { value = true } }
 }
 
 /// A local model whose replies wait until the request is stopped, unless a
@@ -2994,24 +2903,16 @@ final class MainWindowTestEngine: ScriptedLocalEngine, @unchecked Sendable {
   /// The latest request's messages, as the model received them.
   var lastRequest: LocalModelRequest? { lock.withLock { latest } }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { withholdsModel ? nil : model }
   func installedModels() async -> [LocalModel] { model.map { [$0] } ?? [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { requests += 1; latest = request; hasText = false }
     return AsyncThrowingStream { continuation in self.lock.withLock { self.replies.append(continuation) } }
   }
 
-  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) async throws -> PreparedConversation {
-    try await prepare(LocalModelRequest(messages: messages))
-  }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    stream(LocalModelRequest(messages: messages))
+  func prepare(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel,
+               maximumTokens: Int?) async throws -> PreparedConversation {
+    try await prepare(LocalModelRequest(messages: messages, maximumTokenCount: maximumTokens ?? ModelContextPolicy.localOutputTokens))
   }
 
   /// Streams `text` into the latest reply.
@@ -3026,14 +2927,6 @@ final class MainWindowTestEngine: ScriptedLocalEngine, @unchecked Sendable {
     if error == nil, isEmpty { reply?.yield("Done.") }
     reply?.finish(throwing: error)
   }
-  func unload() async {}
-}
-
-private struct MainWindowTestSearchCredentials: WebSearchCredentialStore {
-  var key: String?
-  func apiKey() throws -> String? { key }
-  func setAPIKey(_ value: String) throws {}
-  func removeAPIKey() throws {}
 }
 
 // F32 CP4: the shell sends flagged routes to submitNative and shows no recognized chips there.
@@ -3046,7 +2939,7 @@ extension EnigmaMainWindowTests {
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
     try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
     let editor = try XCTUnwrap(composerEditor(in: host.view))
-    XCTAssertTrue(fixture.search.canSearchAutomatically, "A draft like this one shows a search chip on other models")
+    XCTAssertTrue(fixture.search.automaticallySearch, "A draft like this one shows a search chip on other models")
     XCTAssertTrue(ComposerIntent.resolve(.init(draft: "What's the latest news today?", searchesAutomatically: true)).search)
     fixture.screen.draft = "What's the latest news today?"
     try await waitForUI("the draft", in: host.view) { editor.string == "What's the latest news today?" }
@@ -3128,9 +3021,7 @@ extension EnigmaMainWindowTests {
   private func send(_ text: String, in host: Host, editor: SlashCommandTextView, fixture: Fixture) async throws {
     editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
     try await waitForUI("the draft", in: host.view) { fixture.screen.draft == text }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: host.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: host.window))
   }
 
   /// Answers the engine's next stream with `text`, once `count` streams have started.
@@ -3250,8 +3141,12 @@ extension EnigmaMainWindowTests {
                  "Offered only on its own")
     XCTAssertEqual(SlashCommand.tokens(in: " /compact ").map(\.command), [.compact])
     XCTAssertTrue(SlashCommand.tokens(in: "/compact this chat").isEmpty, "With other text it isn't a command")
-    XCTAssertEqual(ComposerSubmission.plan(.init(draft: "/compact"), canSubmit: true), .compact)
-    XCTAssertEqual(ComposerSubmission.plan(.init(draft: "/compact this chat"), canSubmit: true),
+    func plan(_ draft: String) -> ComposerSubmission {
+      ComposerSubmission.plan(.resolve(.init(draft: draft, infersCommands: false)), hasFileSelection: false, hasScreenshot: false,
+                              canSubmit: true)
+    }
+    XCTAssertEqual(plan("/compact"), .compact)
+    XCTAssertEqual(plan("/compact this chat"),
                    .chat(prompt: "/compact this chat", searchEnabled: false))
     let example = SlashCommandExample.example(for: .compact)
     XCTAssertNil(example.argument, "The example line is just /compact")

@@ -86,29 +86,28 @@ final class ScreenViewTests: XCTestCase {
                                  cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "ModelCache-\(UUID())")),
       codexAvailable: { false })
     // A test advisor: the shared one runs the real Metal test and writes the real hardware report.
-    let root = FileManager.default.temporaryDirectory.appending(path: "ScreenViewSettings-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let mac = LocalHardwareProfile(physicalMemory: 32 * LocalHardwareProfile.gib, isAppleSilicon: true, hasMetal: true,
       hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in mac })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
     let chat = LocalChatViewModel(engine: RepeatedPanelEngine(model: LocalModel(id: "text", displayName: "Text",
       fileURL: root.appending(path: "text.gguf"))), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     for destination in SettingsView.SettingsDestination.allCases {
       let view = NSHostingView(rootView: SettingsView(settings: settings, initialDestination: destination,
         advisor: advisor, chat: chat, search: .offline(defaults: EnigmaStorage.defaults),
         updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.ink))
-      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 680), styleMask: [.borderless], backing: .buffered, defer: false)
+      let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsView.windowSize), styleMask: [.borderless], backing: .buffered, defer: false)
       window.contentView = view
       defer { window.contentView = nil }
       view.layoutSubtreeIfNeeded()
-      XCTAssertEqual(view.fittingSize, NSSize(width: 820, height: 680))
+      XCTAssertEqual(view.fittingSize, SettingsView.windowSize)
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
       let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-      attachment.name = "Settings · \(destination.title)"
+      attachment.name = "Settings · \(destination.rawValue)"
       attachment.lifetime = .keepAlways
       add(attachment)
     }
@@ -451,8 +450,7 @@ final class ScreenViewTests: XCTestCase {
   @MainActor
   func testChatReturnStateCountsTheDraftScreenshotAndFiles() async throws {
     let used = Date(timeIntervalSince1970: 1_800_000_000)
-    let directory = FileManager.default.temporaryDirectory.appending(path: "ChatReturnState-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     let store = ChatSessionStore(applicationSupportDirectory: directory)
     let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")], lastActivityAt: used)
     try store.save([saved])
@@ -482,16 +480,9 @@ final class ScreenViewTests: XCTestCase {
   }
 
   private func verifyFullPanelScreenSubmission(searchEnabled: Bool, commands: String? = nil, historyCount: Int = 0) async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ScreenPanel-\(UUID())")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let suite = "ScreenPanel-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let directory = try scratchFolder(), defaults = scratchDefaults()
     defaults.set(true, forKey: "localModelOnboardingDismissed")
     defaults.set(ChatMode.auto.rawValue, forKey: StartPreferences.modeKey)
-    addTeardownBlock {
-      try? FileManager.default.removeItem(at: directory)
-      UserDefaults().removePersistentDomain(forName: suite)
-    }
     let stream = AsyncThrowingStream<String, Error>.makeStream()
     let started = expectation(description: "Screen request reaches local text model")
     var model = LocalModel(id: "text", displayName: "Qwen2.5 3B Instruct Q8_0", fileURL: directory.appendingPathComponent("text.gguf"))
@@ -517,7 +508,7 @@ final class ScreenViewTests: XCTestCase {
     let cloud = CloudSettingsModel(credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: directory),
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: [model])
     let view = NSHostingView(rootView: AppShellView(cloudSettings: cloud,
       localChat: chat, screen: screen, modelAdvisor: advisor,
@@ -623,16 +614,9 @@ final class ScreenViewTests: XCTestCase {
   }
 
   func testRepeatedScreenSubmissionsKeepFullPanelInsideWindow() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RepeatedScreenPanel-\(UUID())")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let suite = "RepeatedScreenPanel-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let directory = try scratchFolder(), defaults = scratchDefaults()
     defaults.set(true, forKey: "localModelOnboardingDismissed")
     defaults.set(ChatMode.auto.rawValue, forKey: StartPreferences.modeKey)
-    addTeardownBlock {
-      try? FileManager.default.removeItem(at: directory)
-      UserDefaults().removePersistentDomain(forName: suite)
-    }
     let model = LocalModel(id: "text", displayName: "Text", fileURL: directory.appendingPathComponent("text.gguf"))
     let engine = RepeatedPanelEngine(model: model)
     let store = ChatSessionStore(applicationSupportDirectory: directory)
@@ -645,11 +629,11 @@ final class ScreenViewTests: XCTestCase {
     let cloud = CloudSettingsModel(credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: directory),
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: [model])
     let view = NSHostingView(rootView: AppShellView(cloudSettings: cloud,
       localChat: chat, screen: screen, modelAdvisor: advisor,
-      searchSettings: WebSearchSettings(credentials: PanelSearchCredentials(), defaults: defaults),
+      searchSettings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults),
       startPreferences: StartPreferences(defaults: defaults), welcomeSetup: WelcomeSetup(defaults: defaults),
       appearance: EnigmaAppearancePreference(defaults: defaults))
       .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }))
@@ -794,7 +778,7 @@ final class ScreenViewTests: XCTestCase {
     // This was the exact second-send reflow observed in the signed app.
     _ = await screen.capture()
     screen.draft = "Describe the image."
-    screen.error = "Visual analysis requires a local vision model or screenshot-upload permission in Screen settings."
+    screen.error = "Visual analysis requires a local vision model or screenshot-upload permission in Settings → Privacy."
     try await assertPanelControls(view, phase: "blocked vision")
     XCTAssertEqual(engine.requests.count, 2)
     XCTAssertNotNil(screen.attachment)
@@ -863,7 +847,7 @@ final class ScreenViewTests: XCTestCase {
   }
 
   private func composerField(in view: NSView) throws -> SlashCommandTextView {
-    try XCTUnwrap(descendants(view).compactMap { $0 as? SlashCommandTextView }.first)
+    try XCTUnwrap(composerEditor(in: view))
   }
 
   private func descendants(_ view: NSView) -> [NSView] {
@@ -953,7 +937,9 @@ final class ScreenViewTests: XCTestCase {
     }
   }
 
-  func testCompactCaptureShowsRetakeAndRemoveAndExcludesRemovedImageFromNextRequest() async throws {
+  /// The compact panel shows the screenshot under its input, inside the panel, and starting a
+  /// request moves the chat to the window.
+  func testCompactPanelCaptureShowsRetakeAndRemoveAndExcludesRemovedImageFromNextRequest() async throws {
     for command in ["/screen", "/snapshot"] {
       let fixture = try await makeScreenshotComposer(compact: true, mode: .cloud)
       defer { fixture.controller.hide(); fixture.window.contentView = nil }
@@ -968,11 +954,17 @@ final class ScreenViewTests: XCTestCase {
       XCTAssertNil(fixture.window.attachedSheet)
       XCTAssertEqual(fixture.screen.attachment?.source, command == "/screen" ? .fullDesktop : .screenRegion)
       let originalID = try XCTUnwrap(fixture.screen.attachment?.id)
+      try await waitForUI("the screenshot card inside the panel", in: fixture.view) {
+        ["Retake", "Remove"].allSatisfy { name in
+          guard let marker = EnigmaMainWindowTests.Host.marker(name, in: fixture.view) else { return false }
+          return fixture.view.bounds.contains(fixture.view.convert(marker.bounds, from: marker))
+        } && EnigmaMainWindowTests.Host.marker("Compact panel", in: fixture.view) != nil
+      }
       let text = try screenshotText(in: fixture.view, name: "compact-\(command.dropFirst())")
       XCTAssertTrue(text.contains(command == "/screen" ? "all your displays" : "part of your screen"), text)
       XCTAssertTrue(text.contains("only its text goes to"), text)
       XCTAssertTrue(text.contains("retake"), text)
-      XCTAssertNotNil(EnigmaMainWindowTests.Host.marker("Remove", in: fixture.view))
+      XCTAssertTrue(text.contains("selected passage fixture"), text)
       let editor = try composerField(in: fixture.view)
       XCTAssertTrue(fixture.view.bounds.contains(fixture.view.convert(editor.bounds, from: editor)))
 
@@ -1001,6 +993,7 @@ final class ScreenViewTests: XCTestCase {
       XCTAssertNil(fixture.chat.messages.first?.imagePreview)
       XCTAssertTrue(fixture.engine.requests.isEmpty)
       XCTAssertFalse(fixture.settings.allowCloudScreenshots)
+      XCTAssertFalse(fixture.controller.isSelectionComposer, "The started request moves the chat to the window")
     }
   }
 
@@ -1055,7 +1048,7 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertEqual(consent.scope, "an image you attached")
     XCTAssertEqual(consent.explanation, "Gemini will see this picture, under its own data policy.")
     XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("and attached images"))
-    XCTAssertTrue(ScreenSettings.savedPermissionExplanation.contains("Settings → Screen"), "Where the switch is")
+    XCTAssertTrue(ScreenUploadConsent.lasts.contains("Settings → Privacy"), "Where the switch is")
     let region = ScreenUploadConsent(attachment: try ScreenAttachment(image: image, source: .screenRegion), provider: .gemini)
     XCTAssertEqual(region.scope, "part of your screen")
     let free = ScreenUploadConsent(attachment: attached, provider: .free)
@@ -1199,7 +1192,7 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertTrue(fixture.settings.hasExplainedCloudPermission)
     XCTAssertEqual(fixture.screen.attachment?.id, attachmentID)
     XCTAssertEqual(fixture.screen.draft, "What color is this?")
-    XCTAssertEqual(fixture.screen.error, "Screenshot kept on this Mac. Use a local vision model, or enable uploads in Screen settings.")
+    XCTAssertEqual(fixture.screen.error, "Screenshot kept on this Mac. Use a local vision model, or let cloud models see pictures in Settings → Privacy.")
     try submitComposer(in: fixture.view)
     XCTAssertEqual(fixture.screen.attachment?.routingDecision, .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage))
     XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
@@ -1403,74 +1396,7 @@ final class ScreenViewTests: XCTestCase {
     XCTAssertTrue(fixture.controller.isSelectionComposer)
   }
 
-  func testRealComposerScreenRecordingDenialKeepsCompactDraft() async throws {
-    let fixture = try await makeScreenshotComposer(compact: true)
-    defer { fixture.controller.hide(); fixture.window.contentView = nil }
-    fixture.capture.denied = true
-    try await editScreenshotComposer("/screen What color is this?", in: fixture)
-    try submitComposer(in: fixture.view)
-    try await waitForScreenshotState { fixture.screen.permissionProblem != nil && !fixture.screen.isBusy }
-    XCTAssertTrue(fixture.controller.isSelectionComposer)
-    XCTAssertTrue(fixture.window.isVisible)
-    XCTAssertNil(fixture.screen.attachment)
-    XCTAssertEqual(fixture.screen.draft, "/screen What color is this?")
-    XCTAssertEqual(fixture.capture.desktopCount, 0)
-    XCTAssertTrue(fixture.engine.requests.isEmpty)
-    XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
-    XCTAssertNil(fixture.window.attachedSheet)
-  }
-
-  // The compact panel: the capture, consent, and denial steps, with the
-  // screenshot under the panel's input.
-  func testCompactPanelCaptureShowsRetakeAndRemoveAndExcludesRemovedImageFromNextRequest() async throws {
-    for command in ["/screen", "/snapshot"] {
-      let fixture = try await makeScreenshotComposer(compact: true, mode: .cloud)
-      defer { fixture.controller.hide(); fixture.window.contentView = nil }
-      try await editScreenshotComposer(command, in: fixture)
-      try submitComposer(in: fixture.view)
-      try await waitForScreenshotState { fixture.screen.attachment != nil && !fixture.screen.isBusy }
-      XCTAssertEqual(fixture.screen.draft, "")
-      XCTAssertTrue(fixture.chat.isTemporaryChat)
-      XCTAssertTrue(fixture.controller.isSelectionComposer, "A standalone capture must wait for a question")
-      XCTAssertTrue(fixture.engine.requests.isEmpty)
-      XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
-      XCTAssertNil(fixture.window.attachedSheet)
-      let originalID = try XCTUnwrap(fixture.screen.attachment?.id)
-      try await waitForUI("the screenshot card inside the panel", in: fixture.view) {
-        ["Retake", "Remove"].allSatisfy { name in
-          guard let marker = EnigmaMainWindowTests.Host.marker(name, in: fixture.view) else { return false }
-          return fixture.view.bounds.contains(fixture.view.convert(marker.bounds, from: marker))
-        } && EnigmaMainWindowTests.Host.marker("Compact panel", in: fixture.view) != nil
-      }
-      let text = try screenshotText(in: fixture.view, name: "new-compact-\(command.dropFirst())")
-      XCTAssertTrue(text.contains("only its text goes to"), text)
-      XCTAssertTrue(text.contains("selected passage fixture"), text)
-      let editor = try composerField(in: fixture.view)
-      XCTAssertTrue(fixture.view.bounds.contains(fixture.view.convert(editor.bounds, from: editor)))
-
-      try await editScreenshotComposer("Explain the attached passage", in: fixture)
-      try await pressScreenshotControl("Retake", in: fixture.view)
-      try await waitForScreenshotState { fixture.screen.attachment?.id != originalID && !fixture.screen.isBusy }
-      XCTAssertEqual(fixture.capture.desktopCount, command == "/screen" ? 2 : 0)
-      XCTAssertEqual(fixture.capture.regionCount, command == "/snapshot" ? 2 : 0)
-      XCTAssertEqual(fixture.screen.draft, "Explain the attached passage")
-      await settleScreenshotView(fixture.view)
-      try await pressScreenshotControl("Remove", in: fixture.view)
-      try await waitForScreenshotState { fixture.screen.attachment == nil }
-      XCTAssertFalse(fixture.screen.isEnabled)
-      XCTAssertEqual(fixture.screen.draft, "Explain the attached passage")
-      try submitComposer(in: fixture.view)
-      try await waitForScreenshotState { !fixture.cloudProvider.requests.isEmpty && !fixture.chat.isBusy }
-      let request = try XCTUnwrap(fixture.cloudProvider.requests.first)
-      XCTAssertNil(request.image)
-      XCTAssertFalse(request.allowsCloudImages)
-      XCTAssertTrue(request.messages.last?.content.contains("Selected passage fixture") == true)
-      XCTAssertFalse(request.messages.contains { $0.content.contains("values.count") || $0.imagePreview != nil })
-      XCTAssertFalse(fixture.settings.allowCloudScreenshots)
-      XCTAssertFalse(fixture.controller.isSelectionComposer, "The started request moves the chat to the window")
-    }
-  }
-
+  // The compact panel's consent and denial steps.
   func testCompactPanelConsentNamesCaptureAndProviderAndDenialKeepsDraft() async throws {
     let fixture = try await makeScreenshotComposer(compact: true, mode: .cloud, provider: .anthropic)
     defer { fixture.controller.hide(); fixture.window.contentView = nil }
@@ -1529,8 +1455,7 @@ final class ScreenViewTests: XCTestCase {
   }
 
   func testRealComposerStopAndTypingRemainResponsiveWhileArchiveWriteIsBlocked() async throws {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "StreamingComposer-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     let probe = ChatArchiveWriteProbe(store: ChatSessionStore(applicationSupportDirectory: directory), blockFirst: true)
     defer { probe.release() }
     let writer = ChatSessionWriter(write: probe.write)
@@ -1600,21 +1525,15 @@ final class ScreenViewTests: XCTestCase {
                                       response: AsyncThrowingStream<String, Error>? = nil, hasSearchKey: Bool = false,
                                       automaticSearch: Bool = true, savedChat: ChatSession? = nil,
                                       streamStarted: @escaping @Sendable () -> Void = {}) async throws -> ScreenshotComposerFixture {
-    let suite = "ScreenshotComposer-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let directory = scratchPath(), defaults = scratchDefaults()
     defaults.set(true, forKey: WelcomeSetup.completedKey)
     defaults.set(true, forKey: "localModelOnboardingDismissed")
     defaults.set(mode.rawValue, forKey: StartPreferences.modeKey)
-    let directory = FileManager.default.temporaryDirectory.appending(path: suite)
-    addTeardownBlock {
-      defaults.removePersistentDomain(forName: suite)
-      try? FileManager.default.removeItem(at: directory)
-    }
     let model = LocalModel(id: "text", displayName: "Fixture text model", fileURL: directory.appending(path: "text.gguf"))
     let engine = RepeatedPanelEngine(model: model, response: response, started: streamStarted)
     let cloudProvider = ComposerScreenProvider()
     let search = WebSearchSettings(credentials: hasSearchKey ? PresenceOnlyCredentials() as any WebSearchCredentialStore
-      : PanelSearchCredentials(), defaults: defaults)
+      : FixedCredentials(key: nil), defaults: defaults)
     search.automaticallySearch = automaticSearch
     let webSearch = PanelSearch()
     let store = ChatSessionStore(applicationSupportDirectory: directory)
@@ -1638,7 +1557,7 @@ final class ScreenViewTests: XCTestCase {
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
     cloud.preferredProvider = provider
     cloud.preferredModelID = provider == .gemini ? "gemini-2.5-flash" : provider == .anthropic ? "claude-sonnet-4-6" : "gpt-4o-mini"
-    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults, trust: nil)
+    let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, defaults: defaults)
     await advisor.start(installedModels: [model], presentOnboarding: false)
     let view = NSHostingView(rootView: AppShellView(cloudSettings: cloud,
       localChat: chat, screen: screen, screenSettings: settings, modelAdvisor: advisor, searchSettings: search,
@@ -1739,12 +1658,6 @@ private struct PresenceOnlyCredentials: CloudCredentialStore, WebSearchCredentia
   func removeAPIKey() {}
 }
 
-private struct PanelSearchCredentials: WebSearchCredentialStore {
-  func apiKey() -> String? { nil }
-  func setAPIKey(_ value: String) {}
-  func removeAPIKey() {}
-}
-
 private actor PanelSearch: WebSearchProvider {
   static let source = WebSearchSource(title: "Code reference", url: URL(string: "https://example.com/code")!)
   private(set) var requests: [WebSearchRequest] = []
@@ -1763,9 +1676,6 @@ private actor PanelScreenEngine: ScriptedLocalEngine {
     self.model = model; self.response = response; self.started = started
   }
   func installedModel() -> LocalModel? { model }
-  func installedModels() -> [LocalModel] { [model] }
-  func install(_ model: LocalModel) {}
-  func selectModel(id: String) {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) -> LocalModel { self.model }
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     if request.prompt.hasPrefix("Read the attached screenshot") {
@@ -1774,7 +1684,6 @@ private actor PanelScreenEngine: ScriptedLocalEngine {
     started()
     return response
   }
-  func unload() {}
 }
 
 @MainActor
@@ -1808,9 +1717,6 @@ private final class RepeatedPanelEngine: ScriptedLocalEngine, @unchecked Sendabl
     self.started = started
   }
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func install(_ model: LocalModel) async throws {}
-  func selectModel(id: String) async throws {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel { self.model }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { captured.append(request) }
@@ -1818,7 +1724,6 @@ private final class RepeatedPanelEngine: ScriptedLocalEngine, @unchecked Sendabl
     if let response { return response }
     return AsyncThrowingStream { $0.yield("The answer is values.count."); $0.finish() }
   }
-  func unload() async {}
 }
 
 private final class ConversationTestDocument: NSView {

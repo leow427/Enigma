@@ -36,20 +36,6 @@ struct KeyBinding: Codable, Hashable {
     KeyBinding(kind: .keys, modifiers: flags.rawValue, key: key, keyCode: keyCode)
   }
 
-  /// A key press as a binding, or nil without ⌘, ⌃ or ⌥, which typing would trigger.
-  init?(keyDown event: NSEvent) {
-    let flags = event.modifierFlags.intersection(Self.relevant)
-    guard !flags.intersection([.command, .control, .option]).isEmpty else { return nil }
-    self.init(kind: .keys, modifiers: flags.rawValue, key: Self.key(of: event), keyCode: event.keyCode)
-  }
-
-  init(kind: Kind, modifiers: UInt, key: String = "", keyCode: UInt16 = 0) {
-    self.kind = kind
-    self.modifiers = modifiers
-    self.key = key
-    self.keyCode = keyCode
-  }
-
   /// The key without modifiers: Control-S is "s", not a control character.
   static func key(of event: NSEvent) -> String {
     (event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? "").lowercased()
@@ -97,6 +83,15 @@ struct KeyBinding: Codable, Hashable {
   }
 
   var display: String { keycaps.joined() }
+}
+
+extension KeyBinding {
+  /// A key press as a binding, or nil without ⌘, ⌃ or ⌥, which typing would trigger.
+  init?(keyDown event: NSEvent) {
+    let flags = event.modifierFlags.intersection(Self.relevant)
+    guard !flags.intersection([.command, .control, .option]).isEmpty else { return nil }
+    self.init(kind: .keys, modifiers: flags.rawValue, key: Self.key(of: event), keyCode: event.keyCode)
+  }
 }
 
 /// Everything a shortcut can do: open Enigma, ask about a selection, the
@@ -161,8 +156,8 @@ enum ShortcutAction: Hashable, Identifiable {
   /// The double tap the old Settings chose, or none when it was turned off.
   private static var legacySelectionBinding: KeyBinding? {
     let defaults = EnigmaStorage.defaults
-    guard defaults.object(forKey: SelectionShortcutMonitor.enabledKey) as? Bool ?? true else { return nil }
-    let modifier = SelectionModifier(rawValue: defaults.string(forKey: SelectionShortcutMonitor.modifierKey) ?? "") ?? .option
+    guard defaults.object(forKey: ModifierShortcutMonitor.enabledKey) as? Bool ?? true else { return nil }
+    let modifier = SelectionModifier(rawValue: defaults.string(forKey: ModifierShortcutMonitor.modifierKey) ?? "") ?? .option
     return KeyBinding(kind: .doubleTap, modifiers: modifier.flags.rawValue)
   }
 }

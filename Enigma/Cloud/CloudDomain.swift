@@ -74,11 +74,15 @@ enum CloudProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
     }
   }
 
+  /// Its API key after "Add": "an OpenAI API key", but "a Gemini API key".
+  var anAPIKey: String {
+    let startsWithVowel = displayName.first.map { "AEIOU".contains($0) } ?? false
+    return "\(startsWithVowel ? "an" : "a") \(displayName) API key"
+  }
+
   /// The providers whose own web search is on (F30), each after its live check passed: ChatGPT
   /// (CP4) and Claude Code (CP5); never `.gemini`.
   static let nativeWebSearchProviders: Set<CloudProviderID> = [.chatGPT, .claudeCode]
-
-  var supportsNativeWebSearch: Bool { Self.nativeWebSearchProviders.contains(self) }
 
   /// Who receives what is sent, as privacy cards name it: the company, not the pool (F34).
   var recipientName: String {
@@ -87,9 +91,6 @@ enum CloudProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
 
   /// Signed in to through its own tool, rather than with an API key.
   var isPlan: Bool { self == .chatGPT || self == .claudeCode }
-
-  /// The providers Settings offers.
-  static let selectableProviders = allCases
 }
 
 struct CloudModel: Codable, Equatable, Identifiable, Sendable {
@@ -105,22 +106,12 @@ struct CloudModel: Codable, Equatable, Identifiable, Sendable {
   var thinkingLevels: [CodexThinkingCapacity]? = nil
   var defaultThinkingLevel: CodexThinkingCapacity? = nil
 
-  init(id: String, displayName: String, provider: CloudProviderID,
-       inputModalities: [String]? = nil, isDefault: Bool = false,
-       thinkingLevels: [CodexThinkingCapacity]? = nil, defaultThinkingLevel: CodexThinkingCapacity? = nil) {
-    self.id = id
-    self.displayName = displayName
-    self.provider = provider
-    self.inputModalities = inputModalities
-    self.isDefault = isDefault
-    self.thinkingLevels = thinkingLevels
-    self.defaultThinkingLevel = defaultThinkingLevel
-  }
-
   private enum CodingKeys: String, CodingKey {
     case id, displayName, provider, inputModalities, isDefault, thinkingLevels, defaultThinkingLevel
   }
+}
 
+extension CloudModel {
   /// Caches written before these fields existed decode as unknown modalities and not default.
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -183,9 +174,9 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
   var errorDescription: String? {
     switch self {
     case .missingAPIKey(let provider):
-      "Add an API key for \(provider.displayName) in Settings → Cloud."
+      "Add an API key for \(provider.displayName) in Settings → Models."
     case .unsupportedModel(let provider, let modelID):
-      "\(modelID) cannot be used for text chat with \(provider.displayName) in Enigma. Choose a compatible model in Settings → Cloud."
+      "\(modelID) cannot be used for text chat with \(provider.displayName) in Enigma. Choose a compatible model in Settings → Models."
     case .offline:
       "The cloud provider could not be reached. Check your internet connection."
     case .connectionLost:
@@ -195,7 +186,7 @@ enum CloudProviderError: LocalizedError, Equatable, Sendable {
     case .outOfCredit(let provider):
       "Your \(provider.displayName) account is out of credit or has reached its spending limit. Check its billing page, then try again."
     case .authenticationFailed(let provider):
-      "\(provider.displayName) rejected the API key. Check it in Settings → Cloud."
+      "\(provider.displayName) rejected the API key. Check it in Settings → Models."
     case .rateLimited(.free):
       "The free models are busy right now. Try again in a moment."
     case .rateLimited(let provider):

@@ -15,9 +15,10 @@ struct ComposerIntent: Equatable, Sendable {
     var hasScreenshot = false
     /// The previous accepted request in this chat used Messages.
     var previousTurnUsedMessages = false
-    /// `composer.inferCommands`: controls `messages`, `think`, `edit`, and `translate`.
+    /// Whether `messages`, `think`, `edit` and `translate` are inferred: always, except after a
+    /// typed capture (`recognizingCommands(false)`).
     var infersCommands = true
-    /// Automatic search is on and a search key is saved.
+    /// Automatic search is on in Settings. It needs no search key.
     var searchesAutomatically = false
     /// Inferences the person turned off for this draft.
     var dismissed: Set<SlashCommand> = []
@@ -35,11 +36,6 @@ struct ComposerIntent: Equatable, Sendable {
       return context
     }
   }
-
-  /// The user default behind "Recognize commands from your wording".
-  static let inferCommandsKey = "composer.inferCommands"
-  /// Off until the person turns it on, so a new user's wording never turns on a command by surprise.
-  static let infersCommandsByDefault = false
 
   /// The order chips appear in.
   static let chipOrder: [SlashCommand] = [.messages, .search, .think, .edit, .translate]

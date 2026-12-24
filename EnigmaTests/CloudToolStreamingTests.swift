@@ -383,9 +383,8 @@ final class GeminiToolStreamAssemblerTests: XCTestCase {
       ["text": "Let me check the weather in Paris."],
       ["functionCall": ["name": "get_weather", "args": ["city": "Paris"]], "thoughtSignature": signature],
     ]]
-    let (wholeTurn, wholeContent) = try GeminiContentClient.toolTurn(["candidates": [["content": content, "finishReason": "STOP"]]])
-    XCTAssertEqual(turn, wholeTurn)
-    assertEqualJSON(assembler.modelContent, wholeContent)
+    XCTAssertEqual(turn, GeminiContentClient.toolTurn(["content": content, "finishReason": "STOP"]))
+    assertEqualJSON(assembler.modelContent, content)
   }
 
   func testThoughtSignatureOnAFinalEmptyPartIsKept() throws {
@@ -527,12 +526,6 @@ final class CloudToolStreamPostTests: XCTestCase {
 
 /// How a reply ends, on each API with and without tools.
 final class CloudReplyEndingTests: XCTestCase {
-  private struct Credentials: CloudCredentialStore {
-    func apiKey(for provider: CloudProviderID) throws -> String? { "fixture-key" }
-    func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
-    func removeAPIKey(for provider: CloudProviderID) throws {}
-  }
-
   private struct Outcome: Equatable {
     var text = ""
     var notice: String?
@@ -610,9 +603,9 @@ final class CloudReplyEndingTests: XCTestCase {
 
   private func client(_ provider: CloudProviderID, _ transport: StreamingTransport) -> any ToolCallingChatProvider & ChatProvider {
     switch provider {
-    case .openAI: OpenAIResponsesClient(credentialStore: Credentials(), transport: transport)
-    case .gemini: GeminiContentClient(credentialStore: Credentials(), transport: transport)
-    default: AnthropicMessagesClient(credentialStore: Credentials(), transport: transport)
+    case .openAI: OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
+    case .gemini: GeminiContentClient(credentialStore: FixedCredentials(), transport: transport)
+    default: AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     }
   }
 

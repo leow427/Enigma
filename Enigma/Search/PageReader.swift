@@ -86,7 +86,7 @@ struct NetworkGuard: Sendable {
   static let refusedSuffixes = ["local", "lan", "internal", "home.arpa", "localhost", "localdomain", "home", "corp",
                                 "intranet", "onion"]
 
-  /// Refuses `localhost`, single-label names and the local-only endings. `allows(_:)` judges IP
+  /// Refuses `localhost`, single-label names and the local-only endings. `check(_:)` judges IP
   /// literals by their address.
   static func isAllowedName(_ host: String) -> Bool {
     var name = host.lowercased()
@@ -105,11 +105,6 @@ struct NetworkGuard: Sendable {
   /// `.unresolved` is a lookup that failed, came back empty or was cancelled: not a refusal, so the
   /// result's snippet stays usable (D69).
   enum Verdict: Equatable, Sendable { case allowed, refused, unresolved }
-
-  /// True only when `check(_:)` allows the link.
-  func allows(_ url: URL) async -> Bool {
-    await check(url) == .allowed
-  }
 
   /// The name rule, then a literal address, then every address the host resolves to.
   func check(_ url: URL) async -> Verdict {
@@ -191,7 +186,6 @@ struct NetworkGuard: Sendable {
 /// A downloaded result page, decoded to text.
 struct FetchedPage: Equatable, Sendable {
   enum Format: Equatable, Sendable { case html, text }
-  let requestedURL: URL
   let finalURL: URL
   let format: Format
   let content: String
@@ -235,15 +229,15 @@ struct PageReader: Sendable {
   func fetch(_ url: URL) async -> PageFetchOutcome {
     guard url.scheme?.lowercased() == "http",
           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-      return await follow(url, requestedURL: url)
+      return await follow(url)
     }
     components.scheme = "https"
     if components.port == 80 { components.port = nil }
     guard let secure = components.url else { return .failed }
-    return await follow(secure, requestedURL: url)
+    return await follow(secure)
   }
 
-  private func follow(_ start: URL, requestedURL: URL) async -> PageFetchOutcome {
+  private func follow(_ start: URL) async -> PageFetchOutcome {
     var current = start
     var redirects = 0
     while true {
@@ -272,7 +266,7 @@ struct PageReader: Sendable {
         guard redirects <= Self.maximumRedirects else { return .failed }
         current = next
       case 200...299 where response.statusCode != 204 && response.statusCode != 205:
-        return page(from: response, requestedURL: requestedURL, finalURL: current)
+        return page(from: response, finalURL: current)
       default:
         return .failed
       }
@@ -299,7 +293,7 @@ struct PageReader: Sendable {
     return request
   }
 
-  private func page(from response: SearchHTTPResponse, requestedURL: URL, finalURL: URL) -> PageFetchOutcome {
+  private func page(from response: SearchHTTPResponse, finalURL: URL) -> PageFetchOutcome {
     let contentType = response.headers["content-type"]
     let format: FetchedPage.Format
     switch Self.mediaType(contentType) {
@@ -309,7 +303,7 @@ struct PageReader: Sendable {
     default: return .skipped
     }
     guard let content = Self.decode(response.body, contentType: contentType) else { return .failed }
-    return .page(FetchedPage(requestedURL: requestedURL, finalURL: finalURL, format: format, content: content))
+    return .page(FetchedPage(finalURL: finalURL, format: format, content: content))
   }
 
   private static func mediaType(_ contentType: String?) -> String? {

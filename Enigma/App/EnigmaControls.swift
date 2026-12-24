@@ -138,7 +138,7 @@ enum EnigmaButtonKind: Sendable {
 /// Primary, secondary, and text buttons. Apply with `.enigmaButtonStyle(_:)`,
 /// which tracks keyboard focus and replaces the system focus ring with the
 /// `accent` one.
-struct EnigmaButtonStyle: ButtonStyle {
+struct EnigmaButtonStyle: EnigmaFocusableStyle {
   let kind: EnigmaButtonKind
   /// Whether the button has keyboard focus, from the `@FocusState` that
   /// `.enigmaButtonStyle(_:)` binds to it.
@@ -187,7 +187,7 @@ private struct EnigmaButtonBody: View {
 extension View {
   /// Styles a `Button` or `Link` as one of the shared buttons.
   func enigmaButtonStyle(_ kind: EnigmaButtonKind) -> some View {
-    modifier(EnigmaButtonStyleModifier(kind: kind))
+    enigmaFocusableStyle(EnigmaButtonStyle(kind: kind))
   }
 
   /// A noninteractive native marker named `name` behind this view, which hosted
@@ -297,18 +297,55 @@ private struct EnigmaTestMarkerModifier: ViewModifier {
   }
 }
 
+/// A button style that draws the `accent` ring itself while `isFocused`.
+protocol EnigmaFocusableStyle: ButtonStyle {
+  var isFocused: Bool { get set }
+}
+
+extension View {
+  /// Styles a `Button` or `Link` with `style`, which learns when it has keyboard focus.
+  func enigmaFocusableStyle(_ style: some EnigmaFocusableStyle) -> some View {
+    modifier(EnigmaFocusableStyleModifier(style: style))
+  }
+
+  /// A `Button` or `Link` that draws only its label, with the `accent` ring outside it. The ring
+  /// goes while the button is disabled, unless `ringsWhileDisabled`.
+  func enigmaPlainButtonStyle(cornerRadius: CGFloat, outset: CGFloat = 3, ringsWhileDisabled: Bool = false) -> some View {
+    modifier(EnigmaPlainButtonStyleModifier(cornerRadius: cornerRadius, outset: outset, ringsWhileDisabled: ringsWhileDisabled))
+  }
+}
+
 /// Focus comes from `@FocusState` bound to the button itself, the documented
 /// way to read a control's keyboard focus, rather than from the environment
 /// inside the style.
-private struct EnigmaButtonStyleModifier: ViewModifier {
-  let kind: EnigmaButtonKind
+private struct EnigmaFocusableStyleModifier<Style: EnigmaFocusableStyle>: ViewModifier {
+  let style: Style
+  @FocusState private var isFocused: Bool
+
+  func body(content: Content) -> some View {
+    var style = style
+    style.isFocused = isFocused
+    return content
+      .buttonStyle(style)
+      .focused($isFocused)
+      .focusEffectDisabled()
+  }
+}
+
+private struct EnigmaPlainButtonStyleModifier: ViewModifier {
+  let cornerRadius: CGFloat
+  let outset: CGFloat
+  let ringsWhileDisabled: Bool
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.isEnabled) private var isEnabled
   @FocusState private var isFocused: Bool
 
   func body(content: Content) -> some View {
     content
-      .buttonStyle(EnigmaButtonStyle(kind: kind, isFocused: isFocused))
+      .buttonStyle(.plain)
       .focused($isFocused)
       .focusEffectDisabled()
+      .enigmaFocusRing(isFocused && (isEnabled || ringsWhileDisabled), palette: palette, cornerRadius: cornerRadius, outset: outset)
   }
 }
 
@@ -406,7 +443,6 @@ struct EnigmaNavigationRow<Leading: View>: View {
   @ViewBuilder let leading: () -> Leading
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   init(_ title: String, hint: String? = nil, isSelected: Bool = false, marker: String? = nil,
@@ -447,10 +483,7 @@ struct EnigmaNavigationRow<Leading: View>: View {
       .padding(.horizontal, 6)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 8, outset: 0)
+    .enigmaPlainButtonStyle(cornerRadius: 8, outset: 0)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { isHovered = $0 }
     .accessibilityLabel(title)
@@ -472,6 +505,31 @@ struct EnigmaKeycap: View {
       .font(EnigmaTypography.mono(12))
       .opacity(0.8)
       .accessibilityHidden(true)
+  }
+}
+
+/// A view's one `accent` button, with `↵` on it because Return presses it. Unless `isDefault`,
+/// Return doesn't and the key isn't shown.
+struct EnigmaReturnButton: View {
+  let title: String
+  var isDefault = true
+  let action: () -> Void
+
+  init(_ title: String, isDefault: Bool = true, action: @escaping () -> Void) {
+    self.title = title
+    self.isDefault = isDefault
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 10) {
+        Text(title)
+        if isDefault { EnigmaKeycap("↵") }
+      }
+    }
+    .enigmaButtonStyle(.primary)
+    .keyboardShortcut(isDefault ? .defaultAction : nil)
   }
 }
 
@@ -577,6 +635,8 @@ struct EnigmaTextField: View {
   /// Set for a text box where Return starts a new line, like a bug report's description:
   /// its height, which grows to twice this before it scrolls.
   var minHeight: CGFloat?
+  /// For a field a button just opened.
+  var focusesOnAppear = false
   var onFocusChange: (Bool) -> Void = { _ in }
   var onSubmit: () -> Void = {}
   @Environment(\.enigmaPalette) private var palette
@@ -584,13 +644,14 @@ struct EnigmaTextField: View {
   @FocusState private var isFocused: Bool
 
   init(_ placeholder: String, text: Binding<String>, isSecure: Bool = false, accessibilityLabel: String? = nil,
-       minHeight: CGFloat? = nil,
+       minHeight: CGFloat? = nil, focusesOnAppear: Bool = false,
        onFocusChange: @escaping (Bool) -> Void = { _ in }, onSubmit: @escaping () -> Void = {}) {
     self.placeholder = placeholder
     _text = text
     self.isSecure = isSecure
     self.accessibilityLabel = accessibilityLabel
     self.minHeight = minHeight
+    self.focusesOnAppear = focusesOnAppear
     self.onFocusChange = onFocusChange
     self.onSubmit = onSubmit
   }
@@ -622,6 +683,7 @@ struct EnigmaTextField: View {
     .enigmaFocusRing(isFocused, palette: palette, cornerRadius: 8, outset: 0)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onChange(of: isFocused) { _, focused in onFocusChange(focused) }
+    .onAppear { if focusesOnAppear { isFocused = true } }
   }
 
   @ViewBuilder private var field: some View {
@@ -645,18 +707,16 @@ struct EnigmaTextField: View {
 struct EnigmaSectionHeader: View {
   let title: String
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var strong
 
   init(_ title: String) { self.title = title }
 
   var body: some View {
     Text(title)
-      .font(EnigmaTypography.ui(strong ? 13.5 : 11.5, weight: strong ? .semibold : .medium))
-      .foregroundStyle((strong ? palette.textPrimary : palette.textTertiary).color)
-      .padding(.top, strong ? 22 : 20)
-      .padding(.bottom, strong ? 12 : 4)
+      .font(EnigmaTypography.ui(11.5, weight: .medium))
+      .foregroundStyle(palette.textTertiary.color)
+      .padding(.top, 20)
+      .padding(.bottom, 4)
       .accessibilityAddTraits(.isHeader)
-      .settingsCardMark(.end, at: .top, if: strong)
       .enigmaTestMarker(title)
   }
 }
@@ -666,21 +726,28 @@ struct EnigmaHairline: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.displayScale) private var displayScale
-  @Environment(\.enigmaSettingsStyle) private var strong
 
   var body: some View {
-    // In Settings a group's closing line is the bottom of its card instead.
     Rectangle()
-      .fill(strong ? .clear : EnigmaEdge.hairline.color(in: palette, increasedContrast: contrast == .increased).color)
+      .fill(EnigmaEdge.hairline.color(in: palette, increasedContrast: contrast == .increased).color)
       .frame(height: 1 / displayScale)
-      .settingsCardMark(.end, at: .top, if: strong)
       .accessibilityHidden(true)
   }
 }
 
-extension EnvironmentValues {
-  /// Settings draws bold section headings and puts each group of rows on a card.
-  @Entry var enigmaSettingsStyle = false
+/// A one-pixel line down the side of something, like the sidebar or the activity's open list.
+struct EnigmaVerticalHairline: View {
+  var edge = EnigmaEdge.hairline
+  @Environment(\.enigmaPalette) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.displayScale) private var displayScale
+
+  var body: some View {
+    Rectangle()
+      .fill(edge.color(in: palette, increasedContrast: contrast == .increased).color)
+      .frame(width: 1 / displayScale)
+      .accessibilityHidden(true)
+  }
 }
 
 /// The small `accentText` dot that marks the selected row.
@@ -701,8 +768,8 @@ struct EnigmaSelectionDot: View {
   }
 }
 
-/// A plain row with a hairline above it: a title, an optional subtitle and
-/// details, optional trailing content, and an optional selection dot. With an
+/// A plain row with a hairline above it, or below it in Settings: a title, an optional subtitle
+/// and details, optional trailing content, and an optional selection dot. With an
 /// action, the whole row is a button that Tab can reach. Like `Button(action:)`,
 /// the action is passed with its `action:` label; a trailing closure is always
 /// the trailing content.
@@ -718,8 +785,9 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
   @ViewBuilder var detail: () -> Detail
   @ViewBuilder var trailing: () -> Trailing
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var strong
-  @Environment(\.settingsLanding) private var landing
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
+  @Environment(\.settingsIsInCard) private var isInCard
+  @Environment(\.settingsHasTightRows) private var isTight
   @FocusState private var isFocused: Bool
 
   init(_ title: String, badge: String? = nil, subtitle: String? = nil, info: String? = nil, selection: Bool? = nil,
@@ -752,13 +820,29 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
         content
       }
     }
-    .background { if let landing, landing.title == title { SettingsLandingFill(landing: landing) } }
-    .overlay(alignment: .top) { if !strong { EnigmaHairline() } }
-    .settingsCardMark(.row, at: .top, if: strong)
+    .settingsLandingTarget(title)
+    .overlay(alignment: isInSettings && !isInCard ? .bottom : .top) { EnigmaHairline() }
     .enigmaTestMarker(title)
   }
 
-  private var content: some View {
+  @ViewBuilder private var content: some View {
+    if isInSettings {
+      HStack(alignment: .center, spacing: 16) {
+        VStack(alignment: .leading, spacing: 1) {
+          SettingsRowText(title: title, tag: badge, subtitle: subtitle)
+          detail()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        trailing()
+      }
+      .padding(.vertical, isTight ? 6 : 10)
+      .frame(minHeight: SettingsMetrics.rowHeight(inCard: isInCard, isTight: isTight))
+    } else {
+      plain
+    }
+  }
+
+  private var plain: some View {
     HStack(alignment: .center, spacing: 14) {
       if let selection {
         EnigmaSelectionDot(isSelected: selection).frame(width: 8)
@@ -770,7 +854,7 @@ struct EnigmaRow<Detail: View, Trailing: View>: View {
             .foregroundStyle(Self.titleColor(selection: selection, in: palette).color)
           if let badge {
             Text(badge)
-              .font(EnigmaTypography.detail(11, settings: strong))
+              .font(EnigmaTypography.mono(11))
               .foregroundStyle(palette.accentText.color)
           }
           if let info { EnigmaInfoButton(title: title, text: info) }
@@ -854,13 +938,15 @@ private struct EnigmaRowButtonBody: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
   @State private var isHovered = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: isInSettings ? 10 : 8, style: .continuous)
+    let outset = isInSettings ? SettingsMetrics.hoverOutset : 8
     configuration.label
       .background {
-        if isHovered && isEnabled { shape.fill(palette.hover.color).padding(.horizontal, -8) }
+        if isHovered && isEnabled { shape.fill(palette.hover.color).padding(.horizontal, -outset) }
       }
       .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
       .scaleEffect(EnigmaControlStyle.pressScale(isPressed: configuration.isPressed, reduceMotion: reduceMotion,
@@ -868,7 +954,7 @@ private struct EnigmaRowButtonBody: View {
       .overlay {
         if isFocused && isEnabled {
           shape.strokeBorder(palette.accent.color, lineWidth: EnigmaControlStyle.focusRingWidth)
-            .padding(.horizontal, -8)
+            .padding(.horizontal, -outset)
             .allowsHitTesting(false)
         }
       }
@@ -933,10 +1019,11 @@ struct EnigmaStatusLine: View {
       Text(status.glyph).fontWeight(status.isSentence ? .bold : .regular)
         .foregroundStyle(status.color(in: palette).color)
       Text(text).fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle((tintsGlyphOnly || status.isSentence ? Self.quietTextColor(for: status, in: palette)
+        // Settings' words stay quiet, so a page of them doesn't turn green.
+        .foregroundStyle((tintsGlyphOnly || settingsStyle || status.isSentence ? Self.quietTextColor(for: status, in: palette)
                           : status.color(in: palette)).color)
     }
-    .font(EnigmaTypography.detail(11.5, settings: settingsStyle))
+    .font(EnigmaTypography.detail(settingsStyle ? 13 : 11.5, settings: settingsStyle))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(text)
     .enigmaTestMarker(text)
@@ -949,18 +1036,16 @@ struct EnigmaStatusLine: View {
 struct EnigmaNote: View {
   let text: String
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.enigmaSettingsStyle) private var strong
+  @Environment(\.enigmaSettingsStyle) private var isInSettings
 
   init(_ text: String) { self.text = text }
 
   var body: some View {
     Text(text)
-      .font(EnigmaTypography.ui(12))
+      .font(EnigmaTypography.ui(isInSettings ? 13 : 12))
       .foregroundStyle(palette.textSecondary.color)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
-      // In Settings a note often sits right above a card.
-      .padding(.bottom, strong ? 12 : 0)
   }
 }
 
@@ -1000,17 +1085,15 @@ struct EnigmaProgressBar: View {
 struct EnigmaOption<Value: Hashable>: Identifiable {
   let value: Value
   let title: String
-  var detail: String?
   var isEnabled = true
   /// What VoiceOver reads instead of `title`, where the title abbreviates.
   var accessibilityLabel: String?
 
   var id: Value { value }
 
-  init(_ value: Value, _ title: String, detail: String? = nil, isEnabled: Bool = true, accessibilityLabel: String? = nil) {
+  init(_ value: Value, _ title: String, isEnabled: Bool = true, accessibilityLabel: String? = nil) {
     self.value = value
     self.title = title
-    self.detail = detail
     self.isEnabled = isEnabled
     self.accessibilityLabel = accessibilityLabel
   }
@@ -1028,7 +1111,6 @@ struct EnigmaSwitch: View {
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
-  @FocusState private var isFocused: Bool
 
   init(_ label: String, isOn: Binding<Bool>) {
     self.label = label
@@ -1082,10 +1164,7 @@ struct EnigmaSwitch: View {
         .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: isOn)
         .contentShape(Capsule(style: .circular))
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: Self.trackSize.height / 2)
+    .enigmaPlainButtonStyle(cornerRadius: Self.trackSize.height / 2)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .accessibilityRepresentation {
       Toggle(label, isOn: $isOn).toggleStyle(.switch)
@@ -1150,7 +1229,6 @@ private struct EnigmaSegment: View {
   let action: () -> Void
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
-  @FocusState private var isFocused: Bool
   @State private var isHovered = false
 
   var body: some View {
@@ -1170,10 +1248,7 @@ private struct EnigmaSegment: View {
         }
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .focused($isFocused)
-    .focusEffectDisabled()
-    .enigmaFocusRing(isFocused && isEnabled, palette: palette, cornerRadius: 3)
+    .enigmaPlainButtonStyle(cornerRadius: 3)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { isHovered = $0 }
   }
@@ -1225,10 +1300,9 @@ struct EnigmaMenuSection {
   }
 
   /// Rows that pick one of `options` for `selection`, with a dot on the current one.
-  static func choosing<Value: Hashable>(_ options: [EnigmaOption<Value>], selection: Binding<Value>,
-                                        title: String? = nil) -> EnigmaMenuSection {
-    EnigmaMenuSection(title, items: options.map { option in
-      EnigmaMenuItem(id: AnyHashable(option.value), title: option.title, detail: option.detail,
+  static func choosing<Value: Hashable>(_ options: [EnigmaOption<Value>], selection: Binding<Value>) -> EnigmaMenuSection {
+    EnigmaMenuSection(items: options.map { option in
+      EnigmaMenuItem(id: AnyHashable(option.value), title: option.title,
                      isSelected: option.value == selection.wrappedValue, isEnabled: option.isEnabled) {
         selection.wrappedValue = option.value
       }
@@ -1704,11 +1778,11 @@ private struct EnigmaMenuList: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .enigmaTestMarker("Menu item \(item.title)")
     .disabled(!item.isEnabled)
     .opacity(item.isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .onHover { if $0 { highlighted = item.id } }
     .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
-    .enigmaTestMarker("Menu item \(item.title)")
   }
 
   private func move(by step: Int) {
@@ -1770,8 +1844,8 @@ enum EnigmaMenuTriggerStyle: Equatable, Sendable {
 }
 
 /// A trigger that opens an opaque menu from itself, springing with
-/// `EnigmaMotion.menu`. Inside `.enigmaMenuHost()` the menu draws above the
-/// whole window; without a host it opens in place. Build a picker with
+/// `EnigmaMotion.menu`. The menu draws above the whole window, in the
+/// `.enigmaMenuHost()` every window with a menu needs. Build a picker with
 /// `init(_:selection:options:)`, or pass sections of items for any other menu.
 struct EnigmaMenu<Label: View>: View {
   let title: String
@@ -1794,11 +1868,6 @@ struct EnigmaMenu<Label: View>: View {
   @Environment(\.isEnabled) private var isEnabled
   @State private var id = UUID()
   @State private var anchor: CGRect = .zero
-  @State private var isOpenInPlace = false
-  /// The in-place list was closed from inside, so it hands focus back once it's gone.
-  @State private var returnsFocusWhenListLeaves = false
-  /// Counts the times the in-place list was asked to take keyboard focus again.
-  @State private var inPlaceListFocusRequest = 0
   /// Counts the times a closed menu asked for focus back.
   @State private var focusReturnRequest = 0
   @FocusState private var isFocused: Bool
@@ -1848,7 +1917,7 @@ struct EnigmaMenu<Label: View>: View {
     // has asked for focus. While the menu is open, focus belongs to the list.
     .onChange(of: isFocused) { _, focused in
       guard focused, isOpen else { return }
-      if let presenter { presenter.refocusList(id) } else { inPlaceListFocusRequest += 1 }
+      presenter?.refocusList(id)
     }
     .onKeyPress(.space) { Task { toggle() }; return .handled }
     .onKeyPress(.return) { Task { toggle() }; return .handled }
@@ -1858,22 +1927,6 @@ struct EnigmaMenu<Label: View>: View {
     .onGeometryChange(for: CGRect.self) { proxy in
       proxy.frame(in: .named(EnigmaMenuPresenter.coordinateSpace))
     } action: { anchor = $0 }
-    .overlay(alignment: .topLeading) {
-      if isOpenInPlace {
-        EnigmaMenuList(presentation: presentation, maximumHeight: 320, focusRequest: inPlaceListFocusRequest) {
-          returnsFocusWhenListLeaves = true
-          isOpenInPlace = false
-          closeAction()
-        }
-        .onDisappear {
-          guard returnsFocusWhenListLeaves else { return }
-          returnsFocusWhenListLeaves = false
-          focusReturnAction()
-        }
-        .offset(y: anchor.height + EnigmaMenuPlacement.gap)
-      }
-    }
-    .zIndex(isOpenInPlace ? 1 : 0)
     // An open menu follows its trigger and shows its current rows.
     .onChange(of: anchor) { _, _ in presenter?.update(id, anchor: menuAnchor) }
     .onChange(of: anchorBounds) { _, _ in presenter?.update(id, anchor: menuAnchor) }
@@ -1884,7 +1937,6 @@ struct EnigmaMenu<Label: View>: View {
     .onAppear { if isPresented?.wrappedValue == true { setOpen(true) } }
     // The host draws the list outside the trigger's views, so a trigger that
     // turns disabled, as when the welcome covers the window, closes its menu.
-    // A list open in place is disabled with its trigger.
     .onChange(of: isEnabled) { _, enabled in
       guard !enabled, let presenter, presenter.presentation?.id == id else { return }
       presenter.dismiss(id, restoringFocus: false)
@@ -1934,10 +1986,7 @@ struct EnigmaMenu<Label: View>: View {
     return { request.wrappedValue += 1 }
   }
 
-  private var isOpen: Bool {
-    guard let presenter else { return isOpenInPlace }
-    return presenter.presentation?.id == id
-  }
+  private var isOpen: Bool { presenter?.presentation?.id == id }
 
   private func setOpen(_ open: Bool) {
     guard open != isOpen else { return }
@@ -1952,11 +2001,7 @@ struct EnigmaMenu<Label: View>: View {
 
   private func toggle(isInstant: Bool) {
     guard isEnabled else { return }
-    guard let presenter else {
-      isOpenInPlace.toggle()
-      if isPresented?.wrappedValue != isOpenInPlace { isPresented?.wrappedValue = isOpenInPlace }
-      return
-    }
+    guard let presenter else { return assertionFailure("\(title) needs .enigmaMenuHost() around it") }
     if presenter.presentation?.id == id {
       presenter.dismiss(id)
     } else {
@@ -1982,15 +2027,8 @@ extension EnigmaMenu where Label == EnigmaMenuValueLabel {
   /// with a dot. `placeholder` shows when nothing matches `selection`.
   init<Value: Hashable>(_ title: String, selection: Binding<Value>, options: [EnigmaOption<Value>],
                         placeholder: String = "Choose", style: EnigmaMenuTriggerStyle = .field) {
-    self.init(title, selection: selection, sections: [(nil, options)], placeholder: placeholder, style: style)
-  }
-
-  /// A picker whose choices are grouped under captions, like local and cloud models.
-  init<Value: Hashable>(_ title: String, selection: Binding<Value>,
-                        sections: [(title: String?, options: [EnigmaOption<Value>])],
-                        placeholder: String = "Choose", style: EnigmaMenuTriggerStyle = .field) {
-    let selected = sections.lazy.flatMap(\.options).first { $0.value == selection.wrappedValue }?.title
-    self.init(title, sections: sections.map { EnigmaMenuSection.choosing($0.options, selection: selection, title: $0.title) },
+    let selected = options.first { $0.value == selection.wrappedValue }?.title
+    self.init(title, sections: [EnigmaMenuSection.choosing(options, selection: selection)],
               style: style, accessibilityValue: selected) {
       EnigmaMenuValueLabel(text: selected ?? placeholder)
     }
@@ -2148,14 +2186,11 @@ struct EnigmaCardTitle: View {
 
   let title: String
   var systemImage: String?
-  /// An image from the asset catalog, drawn as a template, like the Messages glyph.
-  var assetImage: String?
   @Environment(\.enigmaPalette) private var palette
 
-  init(_ title: String, systemImage: String? = nil, assetImage: String? = nil) {
+  init(_ title: String, systemImage: String? = nil) {
     self.title = title
     self.systemImage = systemImage
-    self.assetImage = assetImage
   }
 
   var body: some View {
@@ -2163,9 +2198,6 @@ struct EnigmaCardTitle: View {
       Group {
         if let systemImage {
           Image(systemName: systemImage)
-        } else if let assetImage {
-          Image(assetImage).renderingMode(.template).resizable().scaledToFit().frame(width: 14, height: 14)
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
         }
       }
       .font(EnigmaTypography.symbol(12.5))
@@ -2180,97 +2212,3 @@ struct EnigmaCardTitle: View {
     .accessibilityAddTraits(.isHeader)
   }
 }
-
-// MARK: Previews
-
-#if DEBUG
-private struct EnigmaControlsPreview: View {
-  @Environment(\.enigmaPalette) private var palette
-  @State private var key = ""
-  @State private var selected = 0
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(spacing: 12) {
-        Button {} label: { HStack(spacing: 10) { Text("Get started"); EnigmaKeycap("↵") } }
-          .enigmaButtonStyle(.primary)
-        Button("Sign in") {}.enigmaButtonStyle(.secondary)
-        Button("Back") {}.enigmaButtonStyle(.text)
-        Button("Disabled") {}.enigmaButtonStyle(.secondary).disabled(true)
-      }
-      EnigmaHint("next: pick a local model, about a minute")
-      VStack(alignment: .leading, spacing: 0) {
-        EnigmaCommandLine(command: "⌥⌃ in any app", description: "opens over what you're doing")
-        EnigmaCommandLine(command: "/screen /search /edit", description: "do things, not just chat")
-      }
-      EnigmaTextField("API key", text: $key, isSecure: true).frame(width: 260)
-      VStack(spacing: 0) {
-        ForEach(0..<3) { index in
-          EnigmaRow("Choice \(index + 1)", badge: index == 0 ? "recommended" : nil,
-                    subtitle: "A short description", selection: selected == index, action: { selected = index })
-        }
-        EnigmaRow("Claude", subtitle: "Through your Claude plan") {
-          EnigmaStatusLine(.on, "connected")
-        }
-        EnigmaRow("ChatGPT", subtitle: "Through your ChatGPT plan") {
-          EnigmaStatusLine(.off, "not connected")
-        }
-        EnigmaHairline()
-      }
-      EnigmaStatusLine(.busy, "finish signing in in your browser")
-      EnigmaStatusLine(.problem, "The download couldn't be verified.")
-    }
-    .padding(28)
-    .frame(width: 520)
-    .background(palette.background.color)
-  }
-}
-
-/// The settings controls: a switch, the text segmented control, a menu, a
-/// secure field, a disclosure, a note, and progress.
-private struct EnigmaSettingsControlsPreview: View {
-  @Environment(\.enigmaPalette) private var palette
-  @State private var isOn = true
-  @State private var isOff = false
-  @State private var appearance = EnigmaAppearance.system
-  @State private var provider = "Claude"
-  @State private var key = ""
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      EnigmaSectionHeader("Look")
-      EnigmaRow("Appearance") {
-        EnigmaSegmentedControl("Appearance", selection: $appearance,
-                               options: EnigmaAppearance.allCases.map { EnigmaOption($0, $0.title) })
-      }
-      EnigmaRow("Search automatically", subtitle: "When fresh information is needed") {
-        EnigmaSwitch("Search automatically", isOn: $isOn)
-      }
-      EnigmaRow("Use location", subtitle: "Only for nearby questions") {
-        EnigmaSwitch("Use location", isOn: $isOff)
-      }
-      EnigmaRow("Preferred provider") {
-        EnigmaMenu("Preferred provider", selection: $provider,
-                   options: ["ChatGPT", "Claude", "OpenAI"].map { EnigmaOption($0, $0) })
-      }
-      EnigmaRow("Disabled switch") { EnigmaSwitch("Disabled switch", isOn: $isOn).disabled(true) }
-      EnigmaHairline()
-      EnigmaTextField("API key", text: $key, isSecure: true).padding(.top, 14)
-      EnigmaProgressBar(fraction: 0.4, width: nil).padding(.top, 14)
-      EnigmaDisclosure("Model details", isExpanded: true) {
-        EnigmaNote("Q4_K_M · 8192 token context")
-      }
-      .padding(.top, 10)
-    }
-    .padding(28)
-    .frame(width: 520, height: 520, alignment: .top)
-    .background(palette.background.color)
-    .enigmaMenuHost()
-  }
-}
-
-#Preview("Controls, Paper") { EnigmaControlsPreview().enigmaTheme(.paper) }
-#Preview("Controls, Ink") { EnigmaControlsPreview().enigmaTheme(.ink) }
-#Preview("Settings controls, Paper") { EnigmaSettingsControlsPreview().enigmaTheme(.paper) }
-#Preview("Settings controls, Ink") { EnigmaSettingsControlsPreview().enigmaTheme(.ink) }
-#endif

@@ -26,12 +26,6 @@ final class NativeWebSearchTests: XCTestCase {
   func testNativeWebSearchProviders() {
     XCTAssertEqual(CloudProviderID.nativeWebSearchProviders, [.chatGPT, .claudeCode],
                    "ChatGPT (CP4) and Claude Code (CP5) are on after their live checks")
-    XCTAssertTrue(CloudProviderID.chatGPT.supportsNativeWebSearch)
-    XCTAssertTrue(CloudProviderID.claudeCode.supportsNativeWebSearch)
-    XCTAssertFalse(CloudProviderID.gemini.supportsNativeWebSearch)
-    for provider in CloudProviderID.allCases {
-      XCTAssertEqual(provider.supportsNativeWebSearch, CloudProviderID.nativeWebSearchProviders.contains(provider))
-    }
   }
 
   func testLimits() {
@@ -71,54 +65,53 @@ final class NativeWebSearchTests: XCTestCase {
 
   // MARK: Sources
 
-  func testSelectSourcesPrefersCitedThenLinked() {
+  func testSelectSourcesPrefersTheAnswersLinks() {
     let selected = NativeWebSearch.selectSources(
-      cited: [source("https://b.com/1", "B"), source("https://a.com/1", "A")],
-      linked: [URL(string: "https://a.com/1")!, URL(string: "https://c.com/1")!],
-      discovered: [source("https://c.com/1", "C"), source("https://d.com/1", "D")])
+      linked: ["https://b.com/1", "https://a.com/1", "https://a.com/1", "https://c.com/1"].map { URL(string: $0)! },
+      discovered: [source("https://a.com/1", "A"), source("https://b.com/1", "B"), source("https://c.com/1", "C"),
+                   source("https://d.com/1", "D")])
     XCTAssertEqual(selected.map(\.url.absoluteString), ["https://b.com/1", "https://a.com/1", "https://c.com/1"])
     XCTAssertEqual(selected.map(\.title), ["B", "A", "C"], "A link takes its title from the result it came from")
   }
 
-  func testSelectSourcesFallsBackToDiscoveredWhenNothingCited() {
+  func testSelectSourcesFallsBackToDiscoveredWhenNothingLinked() {
     let discovered = [source("https://a.com/1", "A"), source("https://b.com/1", "B")]
-    XCTAssertEqual(NativeWebSearch.selectSources(cited: [], linked: [], discovered: discovered), discovered)
-    XCTAssertEqual(NativeWebSearch.selectSources(cited: [source("javascript:alert(1)")], linked: [], discovered: discovered),
-                   discovered, "Nothing usable was cited")
-    XCTAssertEqual(NativeWebSearch.selectSources(cited: [], linked: [URL(string: "https://c.com")!], discovered: discovered)
+    XCTAssertEqual(NativeWebSearch.selectSources(linked: [], discovered: discovered), discovered)
+    XCTAssertEqual(NativeWebSearch.selectSources(linked: [URL(string: "javascript:alert(1)")!], discovered: discovered),
+                   discovered, "Nothing usable was linked")
+    XCTAssertEqual(NativeWebSearch.selectSources(linked: [URL(string: "https://c.com")!], discovered: discovered)
       .map(\.url.absoluteString), ["https://c.com"], "A link counts, so the results aren't used")
   }
 
   func testSelectSourcesDropsFragmentDuplicates() {
     let selected = NativeWebSearch.selectSources(
-      cited: [source("https://a.com/page#one", "A"), source("https://a.com/page#two", "A again"), source("https://a.com/page")],
-      linked: [URL(string: "https://a.com/page#three")!, URL(string: "https://b.com/")!],
-      discovered: [])
+      linked: ["https://a.com/page#one", "https://a.com/page#two", "https://a.com/page", "https://a.com/page#three",
+               "https://b.com/"].map { URL(string: $0)! },
+      discovered: [source("https://a.com/page", "A"), source("https://a.com/page#two", "A again")])
     XCTAssertEqual(selected.map(\.url.absoluteString), ["https://a.com/page#one", "https://b.com/"])
     XCTAssertEqual(selected.first?.title, "A")
   }
 
   func testSelectSourcesDropsUnsafeLinks() {
     let selected = NativeWebSearch.selectSources(
-      cited: [source("javascript:alert(1)"), source("https://user:secret@a.com/"), source("/relative/path"),
-              source("ftp://files.example.com/x"), source("https://ok.com/")],
-      linked: [URL(string: "https://me@b.com/")!, URL(string: "file:///etc/hosts")!],
+      linked: ["javascript:alert(1)", "https://user:secret@a.com/", "/relative/path", "ftp://files.example.com/x",
+               "https://ok.com/", "https://me@b.com/", "file:///etc/hosts"].map { URL(string: $0)! },
       discovered: [])
     XCTAssertEqual(selected.map(\.url.absoluteString), ["https://ok.com/"])
   }
 
   func testSelectSourcesUsesSiteNameForMissingTitle() {
     let selected = NativeWebSearch.selectSources(
-      cited: [source("https://www.example.com/a", ""), source("https://news.site.org/b", "  ")],
-      linked: [URL(string: "https://www.other.com/c")!], discovered: [])
+      linked: ["https://www.example.com/a", "https://news.site.org/b", "https://www.other.com/c"].map { URL(string: $0)! },
+      discovered: [source("https://www.example.com/a", ""), source("https://news.site.org/b", "  ")])
     XCTAssertEqual(selected.map(\.title), ["example.com", "news.site.org", "other.com"])
   }
 
   func testSelectSourcesCapsAtEight() {
-    let cited = (1...12).map { source("https://site\($0).com/") }
-    let selected = NativeWebSearch.selectSources(cited: cited, linked: [], discovered: [])
-    XCTAssertEqual(selected, Array(cited.prefix(8)))
-    let discovered = NativeWebSearch.selectSources(cited: [], linked: [], discovered: cited)
+    let sources = (1...12).map { source("https://site\($0).com/") }
+    let selected = NativeWebSearch.selectSources(linked: sources.map(\.url), discovered: sources.reversed())
+    XCTAssertEqual(selected, Array(sources.prefix(8)))
+    let discovered = NativeWebSearch.selectSources(linked: [], discovered: sources)
     XCTAssertEqual(discovered.count, 8)
   }
 
@@ -139,20 +132,14 @@ final class NativeWebSearchTests: XCTestCase {
   func testCollectorSelection() {
     var collector = NativeWebSearchSources()
     XCTAssertFalse(collector.searched)
-    XCTAssertEqual(collector.selection(linksAreCitations: false), [])
+    XCTAssertEqual(collector.selection(), [])
     collector.discovered([source("https://a.com/", "A"), source("https://b.com/", "B")])
     XCTAssertTrue(collector.searched)
-    XCTAssertEqual(collector.selection(linksAreCitations: false).map(\.title), ["A", "B"], "Nothing cited: the results")
+    XCTAssertEqual(collector.selection().map(\.title), ["A", "B"], "Nothing linked: the results")
     collector.answered("Per [B](https://b.com/) ")
     collector.answered("and https://c.com/.")
-    XCTAssertEqual(collector.selection(linksAreCitations: true).map(\.url.absoluteString), ["https://b.com/", "https://c.com/"])
-    XCTAssertEqual(collector.selection(linksAreCitations: true).first?.title, "B")
-    collector.cited(source("https://a.com/", "A cited"))
-    XCTAssertEqual(collector.selection(linksAreCitations: false).map(\.url.absoluteString),
-                   ["https://a.com/", "https://b.com/", "https://c.com/"], "Citations first, then the answer's other links")
-    XCTAssertEqual(collector.selection(linksAreCitations: false).first?.title, "A cited")
-    XCTAssertEqual(collector.selection(linksAreCitations: true).map(\.url.absoluteString),
-                   ["https://b.com/", "https://c.com/", "https://a.com/"], "The answer's links are its citations")
+    XCTAssertEqual(collector.selection().map(\.url.absoluteString), ["https://b.com/", "https://c.com/"])
+    XCTAssertEqual(collector.selection().first?.title, "B")
   }
 
   // MARK: The instruction

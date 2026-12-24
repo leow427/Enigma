@@ -2,8 +2,8 @@
 
 On first launch, Enigma walks you through a short setup (a welcome, a local
 model, optional cloud plans) and then a hands-on tour of the real app. The
-Settings window has a page for each part of Enigma, grouped in a sidebar with
-search, and lets you change any shortcut. This page also covers how to open
+Settings window has six pages, with a search that lands on the setting itself, and
+lets you change any shortcut. This page also covers how to open
 Enigma and the keyboard-shortcut reference.
 
 ## Opening Enigma
@@ -23,7 +23,7 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
     draft**), queued messages, attached files, a selection, or a running reply.
   - Something typed in the panel stays there when you hide it, and the shortcut brings
     it back.
-  - **Settings → General → Open with ⌥⌃ → Window** always opens the full window.
+  - **Settings → General → The full window** always opens the full window.
 - The menu bar item, which shows the Enigma character as a monochrome icon. Its
   menu has **Open**, **New Chat**, **Privacy Hide** (hides the window),
   **Check for Updates…**, **Settings**, and **Quit**. When an update is
@@ -71,7 +71,7 @@ whatever you click. Each step has one primary button, which Return presses.
 
 3. **Want backup from the cloud?** Optional: **ChatGPT** and **Claude** use
    your plan, and **Free models** uses a free Gemini key, with the same rows
-   as **Settings → Cloud** (details behind each row's ⓘ). Search needs no
+   as **Settings → Models**, with details behind each row's ⓘ. Search needs no
    setup at all. See [ChatGPT-Setup.md](ChatGPT-Setup.md),
    [Claude-Code-Setup.md](Claude-Code-Setup.md) and
    [Free-Models.md](Free-Models.md).
@@ -83,8 +83,7 @@ whatever you click. Each step has one primary button, which Return presses.
    cloud connection is ready, this step says so: you'll need one before
    sending a message.
 
-Leaving setup selects **Auto** for the current chat and sets **Start mode** to
-Auto, whether or not a model or cloud account is ready. Setup doesn't grant any
+Leaving setup selects **Auto** for the current chat and for new chats, whether or not a model or cloud account is ready. Setup doesn't grant any
 permissions; the tour's last stop offers them.
 
 ### The tour
@@ -128,7 +127,8 @@ replays the tour. **Show me more** there goes on to five more stops:
 - **Bring your files**: attaching with **+** or ⇧⌘A, and undo.
 - **Your Messages, in your own words**: read and search a chat, ask for a
   text, and approve it on the real approval card. Nothing is sent.
-- **Start fresh anytime**: ⌘N or **New chat**.
+- **Start fresh anytime**: ⌘N or **New chat**, which is ringed in the sidebar, or
+  in the top bar when the sidebar is hidden.
 - **Auto is on by default**: the mode menu (⌘K), and what to expect.
 
 Help, at the bottom of the sidebar, opens any of these on its own under **Show
@@ -153,7 +153,7 @@ System Settings and come back to the same stop.
 - Quitting partway through resumes at the same step next time. Installation and
   account status are read from their own stores, so an interrupted model
   choice must be confirmed again.
-- **Settings → General → Welcome → Replay** starts again from the first step.
+- **Settings → General → Welcome and tour → Replay** starts again from the first step.
   It closes Settings and shows the window. Replay keeps your chats, installed
   models, and credentials, and is unavailable while a response is running or a
   model is being installed or checked.
@@ -163,9 +163,10 @@ System Settings and come back to the same stop.
 Open Settings with **⌘,** while Enigma is active, the menu bar item's
 **Settings**, the sidebar's **Settings** row (or the gear when the sidebar is
 hidden), or **Manage models…** in the mode and model menu (**⌘K**), which opens
-**On this Mac**, or in Cloud mode **Cloud** with **Advanced** open. Connection buttons elsewhere in the app open **Cloud**.
+**Models** at the models on this Mac, or in Cloud mode at the account in use. Buttons and
+messages elsewhere in the app open the page, and the row, they're about.
 
-The Settings window is 820 points wide and 680 tall, and can be made taller; it opens
+The Settings window is 880 points wide and 720 tall, and can be made taller; it opens
 at the height it was left at. It follows the appearance setting,
 floats at the same level as the chat window, and, like the chat window, asks
 macOS to leave it out of screen captures and sharing (best effort). System
@@ -174,80 +175,83 @@ Enigma's floating windows drop to the normal level, so a permission's pane is
 never hidden behind Enigma. Switching to any other app, Enigma included, floats
 them again.
 
-The sidebar groups the pages: **Enigma** (General, Shortcuts), **Models** (On
-this Mac, Cloud), **Abilities** (Search and maps, Selection, Screen, Files,
-Messages), **Privacy** (Permissions, Approvals), and **About**. The search
-field above it filters the pages word by word, by their names and the settings
-on them, including Advanced ones and the old page names, with up to three matching
-settings listed under each page. Choosing one opens its page, and Advanced if it's
-there, scrolls to the row and lights it for a moment. Return opens the best match.
+There are six pages, and under each one's name the sidebar says how it's set, such as
+"Auto: Bonsai 2 9B, ChatGPT" or "4 of 5 are ready". A setting is a plain line. A line with a `›` opens
+in place into a card with everything else about it, one card at a time on a page.
 
-Each section's rows sit on a card under a bold heading. Rows keep to a title
-and at most one short subtitle; a row's longer explanation is behind its ⓘ.
-Rarely needed settings are under a page's **› Advanced**.
+The search field above the pages finds settings by the words people use for them ("dark mode", "api key",
+"context size"), with the page each one is on. Choosing one opens its page and its row, and lights it for
+a moment. Return opens the best match. Esc or the ✕ clears the search.
 
 ![Settings, General](design/ui-revamp/screenshots/f14/settings-general-paper.png)
 
-- **General:** **Look → Appearance** (System by default, Light, or Dark; see
-  [design/UI-Style.md](design/UI-Style.md)); **New chats → Start mode** (Auto,
-  Local, or Cloud), **Open with ⌥⌃** (**Panel** or **Window** for a new question;
-  see [Opening Enigma](#opening-enigma)) and **Show sidebar**, used at launch, for each new chat, and
-  for each selection chat; **Commands → Recognize commands from your wording**
-  (off by default; see
-  [Slash-Commands.md](Slash-Commands.md#recognized-commands)); **Welcome →
-  Replay**.
+- **General:** pictures to choose from: how Enigma looks (**Light**, **Dark**, or **Match your Mac**, the default; see
+  [design/UI-Style.md](design/UI-Style.md)) and what the ⌥⌃ shortcut opens for a new question
+  (**A small panel** or **The full window**; see [Opening Enigma](#opening-enigma)). Then
+  **Show the sidebar** beside every new chat, and **Welcome and tour → Replay**.
+- **Models:** **Who should answer new chats?** (Auto, Local or Cloud, with a sentence on what that
+  does with the models and accounts you have), used at launch, for each new chat, and for each selection
+  chat. **On this Mac** lists every local model, then **Use your own model file** and **This Mac**; see
+  [Local-Model-Selection.md](Local-Model-Selection.md). **In the cloud** has ChatGPT, Claude, Free models
+  and API keys; see [Cloud-Model-Selection.md](Cloud-Model-Selection.md). The model and the account in
+  use say **✓ in use**; the others have **Use**, **Install** or a way to sign in.
+- **Abilities:** what Enigma can do besides chat, by what starts it, each **ready** or with **Turn on…** for the
+  permission it needs. Each opens into its settings:
+  - **Search the web and find places** (`/search`): **Search without being asked**, **Use my location for nearby
+    questions**, **Blocked sites**, and **Search with Brave instead**. See [Web-Search.md](Web-Search.md).
+  - **Ask about text you select** (⌥⌥): **Put edits straight back** after `/edit`, **Never save these
+    chats**, and the shortcut. See [Selection-Context.md](Selection-Context.md).
+  - **Ask about what's on your screen** (`/screen`): **Let cloud models see pictures**. See
+    [Screen-Skill.md](Screen-Skill.md).
+  - **Attach, change and save files** (⇧⌘A): **Save folder**, where files saved from a chat go, and **Saved file
+    changes**. See [File-Mode.md](File-Mode.md) and [Saving-Files.md](Saving-Files.md).
+  - **Read and send your texts** (`/messages`): Full Disk Access, Contacts and Automation, and where your texts
+    go. See [Messages.md](Messages.md).
+- **Privacy:** see [below](#the-privacy-page).
 - **Shortcuts:** every shortcut, changeable (see [Keyboard
   shortcuts](#keyboard-shortcuts)).
-- **On this Mac:** installed models, then **For this Mac**, **All models**, **Files** (the **Engine for imported models** and
-  **Saved file changes**), **Advanced: Import text GGUF…**, and this Mac in one line with **Check again**. See
-  [Local-Model-Selection.md](Local-Model-Selection.md).
-- **Cloud:** one row each for **ChatGPT**, **Claude** and **Free models**, with
-  their status and one button; checks and other ways to connect are under **Having trouble?**. **› Advanced** has the preferred provider and model, a manual
-  model ID, ChatGPT's thinking capacity or Claude's effort, the model list,
-  and **API keys** for OpenAI, Anthropic and Gemini. See
-  [Cloud-Model-Selection.md](Cloud-Model-Selection.md).
-- **Search and maps:** **Search automatically**, the web search status, and
-  **Use location for nearby questions**. **› Advanced** has the optional Brave
-  Search key and **Blocked sites**. See [Web-Search.md](Web-Search.md).
-- **Selection:** **Automatically replace selected text** for `/edit`, **Keep
-  selection chats private**, whether Accessibility is on, with **Turn on…** when it isn't, and a link to the selection
-  shortcut. See [Selection-Context.md](Selection-Context.md).
-- **Screen:** sending screenshots to the cloud, and whether Screen Recording is on, with **Turn on…** when it isn't.
-  See [Screen-Skill.md](Screen-Skill.md).
-- **Files:** how attaching and changes work, and **Save folder**, where files saved from a chat go.
-  See [File-Mode.md](File-Mode.md) and [Saving-Files.md](Saving-Files.md).
-- **Messages:** where your texts go, whether Full Disk Access and Contacts are on, with **Turn on…** when
-  they aren't, and a link to **Approvals**. See [Messages.md](Messages.md).
-- **Permissions:** every macOS permission Enigma uses, with its status and,
-  while it's off, **Turn on…**: Accessibility and Screen Recording; Full Disk
-  Access, Contacts and Automation for Messages; and Location. Turn on… first
-  clears any entry an older copy of Enigma left (it can say on and not apply;
-  Automation's only when it says no, which macOS can tell once Messages is open),
-  then asks macOS directly: its own dialog for Contacts, and for Automation
-  with Messages opened hidden for the question; Accessibility and Screen
-  Recording add Enigma to their list and open it, with the next step in the
-  row; Full Disk Access opens its list and shows Enigma in Finder to drag in.
-  Location shows macOS's own prompt until it's answered, and after a denial
-  opens Location Services (macOS lists Enigma there only once it has asked,
-  and that list has no + button). The tour's permissions stop uses the same
-  buttons.
-- **After an update from a differently signed copy** (anything before 0.13,
-  which wasn't signed with a Developer ID): on the first launch, for someone
-  who used Enigma before, the permissions that aren't working are cleared
-  once, and a card on the empty page asks **Turn these on again?** Working permissions,
-  new installs and debug builds are never touched; the signer is saved
-  (`permissions.signer.v1`) so it never runs twice.
-- **Approvals:** everything you've answered with **Always**, each with where
-  the text goes and **Remove**. See [Messages.md](Messages.md#permission-cards).
-- **About:** the version, when Enigma last checked, **Check Now**, and the
-  automatic update switches. See [Updates.md](Updates.md). Under
-  **Feedback**, **Report a Bug…** opens the bug report form; see
+- **About:** the character, the version, when Enigma last checked for updates, **Check now**, and the two update
+  switches. See [Updates.md](Updates.md). **Something wrong? → Report a bug…** opens the bug report form; see
   [Bug-Reports.md](Bug-Reports.md).
 
-![Settings, Permissions](design/ui-revamp/screenshots/f14/settings-permissions-paper.png)
+![Settings, Models](design/ui-revamp/screenshots/f14/settings-models-paper.png)
 
-Old links to the former pages still work: `general`, `local`, `cloud`,
-`selection`, and `discover` (which opens On this Mac).
+![Settings, Abilities](design/ui-revamp/screenshots/f14/settings-abilities-paper.png)
+
+### The Privacy page
+
+**What leaves this Mac** draws one line each for questions, pictures, messages, files, location and web
+searches. A line goes to whoever gets it, stops where Enigma or macOS asks first, or stays on this Mac, and
+a sentence says when. The drawing follows the settings that decide it: who answers new chats, the account
+in use, and the switches for pictures, location and automatic search, which are on their lines. ChatGPT
+and Claude Code run their own search, so Web searches names them when one of them is in use. Only the text of
+messages asks first: Messages' line says that names, numbers and times don't (see [Messages.md](Messages.md)).
+
+**What macOS lets Enigma do** has every macOS permission Enigma uses, those that are off first. One that's off has
+**Turn on…**, marked `!`: Accessibility and Screen Recording; Full Disk Access, Contacts and Automation for
+Messages; and Location. Automation has no mark until Messages is open, when macOS can tell. Turn on… first
+clears any entry an older copy of Enigma left (it can say on and not apply;
+Automation's only when it says no),
+then asks macOS directly: its own dialog for Contacts, and for Automation
+with Messages opened hidden for the question; Accessibility and Screen
+Recording add Enigma to their list and open it, with the next step in the
+row; Full Disk Access opens its list and shows Enigma in Finder to drag in.
+Location shows macOS's own prompt until it's answered, and after a denial
+opens Location Services (macOS lists Enigma there only once it has asked,
+and that list has no + button). The tour's permissions stop uses the same
+buttons.
+
+**After an update from a differently signed copy** (anything before 0.13,
+which wasn't signed with a Developer ID): on the first launch, for someone
+who used Enigma before, the permissions that aren't working are cleared
+once, and a card on the empty page asks **Turn these on again?** Working permissions,
+new installs and debug builds are never touched; the signer is saved
+(`permissions.signer.v1`) so it never runs twice.
+
+**What you always allow** lists everything you've answered with **Always**, each with where
+the text goes and **Remove**. See [Messages.md](Messages.md#permission-cards).
+
+![Settings, Privacy](design/ui-revamp/screenshots/f14/settings-privacy-paper.png)
 
 ## Location
 
@@ -256,7 +260,7 @@ name a place, Enigma can use your approximate location. This only happens as
 part of a search, places lookup or weather check.
 
 - macOS asks for location permission the first time a qualifying question is
-  sent, or when you choose **Turn on…** for Location in Settings → Permissions
+  sent, or when you choose **Turn on…** for Location in Settings → Privacy
   or the tour. The question waits for your answer, then requests the location;
   the answer is kept even if you take longer than the question waits.
 - Enigma requests one precise location. It rounds the coordinates to two
@@ -279,24 +283,25 @@ Detection is a local check of common English phrasing such as "near me",
 ## Keyboard shortcuts
 
 **Settings → Shortcuts** lists every shortcut, and any of them can be changed:
-click its button, then press the new shortcut. Esc cancels, Delete removes
-it, and **Reset** or **Restore Defaults** brings back the default.
+click its keys, then press the new ones. Esc cancels, Delete removes
+them, and **Reset** or **Restore defaults** brings back the default.
 
 ![Settings, Shortcuts](design/ui-revamp/screenshots/f14/settings-shortcuts-paper.png)
 
-- **Anywhere on your Mac:** **Open or hide Enigma** (⌥⌃) and **Ask about
+- **In any app:** **Open or hide Enigma** (⌥⌃) and **Ask about
   selected text** (⌥⌥) can be keys with modifiers, modifiers pressed together,
-  or a double tap of one modifier. **Same as summon** (off by default) makes
-  the summon shortcut also ask about text you've just selected, and otherwise
-  open Enigma as usual. **Backup for selected text** (⌥⇧Space) is always on.
-  **Double-tap speed** is Fast, Normal, or Relaxed.
+  or a double tap of one modifier. **More for selected text** opens into
+  **Use one shortcut for both** (off by default), which makes the first shortcut
+  also ask about text you've just selected, and otherwise open Enigma as usual;
+  **Double-tap speed** (Fast, Normal, or Relaxed); and the **Backup**
+  (⌥⇧Space), which is always on. Its line says when another app has the backup's keys.
 - **In Enigma:** New chat (⌘N), Choose a mode (⌘K), Stop a reply (⌘.), Next
   recent chat (⌃ Tab), Settings (⌘,), Show or hide the sidebar (⌃⌘S), Open a
   selection chat in the window (⌘O), Attach files (⇧⌘A), Copy the last reply
   (⇧⌘C), and Regenerate the last reply (⌘R). These need ⌘, ⌃
   or ⌥, so typing never sets them off. If you had already given one of these keys
   to something else, it stays yours, and the newer action starts without a shortcut.
-- **Commands:** any slash command can have its own shortcut, which starts it
+- **Give a command its own shortcut:** any slash command can have one, which starts it
   in the message box.
 
 A shortcut another Enigma action already has is refused. One macOS uses for
@@ -345,31 +350,32 @@ command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 | The tour: stops, steps, scripted replies, the rail card, placement, the invite | `Enigma/App/GuidedTour.swift` (`GuidedTour`, `GuidedTourPlacement`, `TourTarget`, `TourInvite`) |
 | The selection stop's pretend document | `Enigma/App/TourDocumentWindow.swift` (`TourDocumentWindow`, `TourScene`) |
 | The tour's window: growing by the rail, fades, display-synced moves | `Enigma/App/SpotlightPanelController.swift`, `Enigma/App/AppShellView.swift` |
-| Settings window, sidebar, search and destinations | `Enigma/App/SettingsView.swift` (`SettingsView`, `SettingsDestination`, `SettingsRequest`); window controller in `Enigma/App/AI_SpotlightApp.swift` |
+| Settings window, sidebar and old pages' places | `Enigma/App/SettingsView.swift` (`SettingsView`, `SettingsDestination`, `SettingsRequest`); window controller in `Enigma/App/AI_SpotlightApp.swift` |
+| Settings' pages, search, the sidebar's lines and what the Privacy drawing says | `Enigma/App/SettingsLogic.swift` (`SettingsPage`, `SettingsEntry`, `SettingsAnswers`, `SettingsRoutes`) |
+| Settings' rows and cards | `Enigma/App/SettingsRows.swift` (`SettingsOpenRow`, `SettingsNote`, `SettingsKeyField`) |
 | Settings pages, links and Advanced | `Enigma/App/SettingsPages.swift` |
 | Settings cards | `Enigma/App/SettingsCards.swift` |
 | Shortcuts you choose | `Enigma/App/ShortcutStore.swift` (`KeyBinding`, `ShortcutAction`, `ShortcutStore`), `Enigma/App/ShortcutEditor.swift` |
-| Global shortcuts | `Enigma/App/GlobalHotKeyMonitor.swift` (`PanelShortcutMonitor`, `ShortcutHotKeys`), `Enigma/App/SelectionShortcut.swift`, registered in `Enigma/App/ApplicationDelegate.swift` |
+| Global shortcuts | `Enigma/App/ModifierShortcutMonitor.swift`, `Enigma/App/GlobalHotKeyMonitor.swift` (`PanelShortcutChord`, `ShortcutHotKeys`), `Enigma/App/SelectionShortcut.swift`, started in `Enigma/App/ApplicationDelegate.swift` |
 | Help sheet | `Enigma/App/KeyboardShortcutsHelpView.swift`, `KeyboardShortcutsHelp` in `Enigma/App/EnigmaMainWindowLogic.swift` |
 | Appearance, start mode and sidebar | `Enigma/App/EnigmaAppearancePreference.swift`, `Enigma/App/StartPreferences.swift` |
 | Mac permission rows | `Enigma/Screen/MacPermissionRows.swift` |
 | Location | `Enigma/Search/LocationService.swift` |
-| Menu bar item | `Enigma/App/MenuBarController.swift`, `Enigma/App/AppCommand.swift` |
+| Menu bar item | `Enigma/App/MenuBarController.swift` |
 | Settings sections owned by features | `Enigma/Cloud/CloudSettingsPage.swift`, `Enigma/Cloud/CloudConnectionControls.swift`, `Enigma/Search/WebSearchSettingsSection.swift`, `Enigma/Screen/ScreenSettingsSection.swift`, `Enigma/LocalInference/LocalModelManagerSection.swift`, `Enigma/Messages/MessagesSettingsSection.swift` |
 
 Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, `location.enabled`, and
-`composer.inferCommands`. Invalid saved values fall back to the defaults.
+`startup.preferredMode`, `startup.showSidebar`, and `location.enabled`. Invalid saved values fall back to the defaults.
 Settings pages can be opened programmatically by posting `.settingsRequested`
 with a `SettingsView.SettingsDestination`, or a `SettingsView.SettingsRequest`
 to open the page's Advanced too.
 
 ## Limitations
 
-- Leaving setup, including after Replay, resets **Start mode** to Auto.
+- Leaving setup, including after Replay, sets **Who should answer new chats?** back to Auto.
 - ⌥⌃ and other modifier-only shortcuts can't be registered as system hot keys,
   so they're detected by watching modifier keys and need Accessibility to work
   in other apps. They are ignored while secure text entry is active.
@@ -391,10 +397,14 @@ to open the page's Advanced too.
   running the real panel over the pretend document, the Messages stop's real
   approval card, tour chats kept out of Recents, first-run versus existing
   install, and the Help shortcut text.
+- `EnigmaTests/GuidedTourTargetTests.swift`: every stop finds the control it points
+  at, with the sidebar shown and hidden, without showing a window.
 - `EnigmaTests/AppCommandTests.swift`: the setup and tour window sizes, leaving
   the tour from every stop, resuming after a restart, saved key names, default
   and changed shortcuts, refused and warned clashes, Help listing a changed
   shortcut, and a shortcut that fails to register.
+- `EnigmaTests/ModifierShortcutMonitorTests.swift`: which modifier presses set off
+  the two global shortcuts and which don't, with a pretend keyboard.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in
   Light and Dark, with Advanced open on Cloud and Search; old destination
   names; Manage models… opening Cloud with Advanced open; search; cards;

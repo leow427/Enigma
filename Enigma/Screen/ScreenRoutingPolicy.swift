@@ -43,7 +43,6 @@ struct LocalVisionConfiguration: Codable, Sendable, Equatable {
 extension LocalModel {
   var supportsText: Bool { true }
   var supportsVision: Bool { visionConfiguration != nil }
-  var isLocal: Bool { true }
   var provider: String { supportsVision ? "llama.cpp" : "local" }
   var visionProjectorPath: String? { visionConfiguration?.projectorURL.path }
   var screenModel: ScreenModel {
@@ -54,11 +53,7 @@ extension LocalModel {
 }
 
 extension LocalModelDescriptor {
-  var supportsText: Bool { true }
   var supportsVision: Bool { projector != nil && runtimeBuild == LocalVisionRuntime.build }
-  var isLocal: Bool { true }
-  var provider: String { "local" }
-  var visionProjectorPath: String? { nil }
 }
 
 extension CloudModel {
@@ -69,8 +64,6 @@ extension CloudModel {
     if provider == .chatGPT, let inputModalities { return inputModalities.contains("image") }
     return CloudModelCapabilities.takesImages(provider: provider, modelID: id)
   }
-  var isLocal: Bool { false }
-  var visionProjectorPath: String? { nil }
   var screenModel: ScreenModel {
     ScreenModel(id: id, provider: provider.rawValue, isLocal: false,
                 capabilities: ModelInputCapabilities(supportsText: supportsText, supportsVision: supportsVision))
@@ -78,7 +71,7 @@ extension CloudModel {
 }
 
 enum ScreenRoutingPolicy {
-  static let screenshotUploadDisabledMessage = "Screenshot upload is disabled. Enable it in Screen settings or select a local text-and-image model. Your draft has been kept."
+  static let screenshotUploadDisabledMessage = "Cloud models may not see pictures. Allow it in Settings → Privacy, or choose a local text-and-image model. Your draft has been kept."
 
   struct Request: Sendable {
     let prompt: String
@@ -153,7 +146,7 @@ enum ScreenRoutingPolicy {
     if !needsImage { return .text(selected) }
     if selected.isLocal {
       if selected.canUseVision { return .vision(selected) }
-      return .blocked("The selected local model is text-only. Install and select a recommended text-and-image package in Settings → On this Mac. Your screenshot and draft have been kept.")
+      return .blocked("The selected local model is text-only. Install and select a recommended text-and-image package in Settings → Models. Your screenshot and draft have been kept.")
     }
     if selected.canUseVision && request.allowCloudScreenshots && request.hasExplainedCloudPermission {
       return .vision(selected)

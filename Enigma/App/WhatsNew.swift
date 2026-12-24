@@ -149,15 +149,8 @@ struct WhatsNewView: View {
       EnigmaHairline()
       HStack {
         Spacer()
-        Button { dismiss() } label: {
-          HStack(spacing: 10) {
-            Text("Done")
-            EnigmaKeycap("↵")
-          }
-        }
-        .enigmaButtonStyle(.primary)
-        .keyboardShortcut(.defaultAction)
-        .enigmaTestMarker("Done")
+        EnigmaReturnButton("Done") { dismiss() }
+          .enigmaTestMarker("Done")
       }
       .padding(.horizontal, 28)
       .padding(.vertical, 14)

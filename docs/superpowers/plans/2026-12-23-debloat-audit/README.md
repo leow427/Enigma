@@ -7,6 +7,23 @@ Ten auditors each read one section at commit 092ef38 (`BRIEF.md` has their rules
 their reports). The main session then read every report, re-ran the searches behind about 40 dead-code claims, and compared
 the riskiest merges with the code. The audit changed, built and ran nothing. Line counts are estimates.
 
+## Outcome (2026-12-24)
+
+All 17 steps are built, in pull requests #106, #107, #109, #110, #112, #113, #115, #116, #118 to #125, and the one that adds this note.
+
+| | Estimated | Measured |
+| --- | --- | --- |
+| App (Swift) | about -1,700, owner decisions included | -1,434 |
+| Swift tests | about -1,500, owner decisions included | +2,871 |
+| Saved web pages for tests | about -2,500, owner decisions included | -2,531 |
+| Xcode project file | about -1,250 | -1,299 |
+| App binary | not estimated | 36.2 MB to 26.7 MB |
+
+The tests grew because most steps first pinned the old behaviour with new tests. The numbers leave out the Settings redesign
+(#117), which merged in between and added about 1,400 app lines, and two small changes made on the way (#111, #114).
+
+Step 17 differs from B-1: two actions can end up on one shortcut, so one monitor checks both in the old order.
+
 ## Result
 
 Enigma is already lean. Every auditor said so on its own, and the review two days earlier removed much of the real repetition.
@@ -45,7 +62,7 @@ One at a time, since many share files. Each follows `docs/Agent-Workflow.md`. ID
 | 1 | Turn off test-coverage code in shipped builds, and make the release script refuse it | J-1 | Low |
 | 2 | Delete saved pages and probes nothing uses; share the Python helpers | J-2, J-12, J-13, J-14 (the seven fixtures) | Low |
 | 3 | Let Xcode follow the folders | J-3 | Medium |
-| 4 | Dead code in the window, controls, Settings and tour | B-2, C-3, C-5, D-1, D-5, D-6, C-6 | Low |
+| 4 | Dead code in the window, controls, Settings and tour | B-2, C-3, C-5, D-1, D-6, C-6 | Low |
 | 5 | Dead code in the chat, models, cloud, search and files | E-1 (same as F-1), E-6, F-5 (small step only), F-8, G-1, G-2, G-4, G-9, G-10, H-1, H-4, I-1, I-3, I-8, F-11 | Low |
 | 6 | Chat controller: remove routing and search decisions only tests reach | A-1, A-2, A-3 | Low |
 | 7 | Chat controller: one place for routes and repeated steps | A-4, A-5, A-7 | Low |
@@ -92,10 +109,12 @@ These can't be tested automatically, so the owner tries them in a signed copy:
 
 Fixes change behaviour, so they stay out of the pull requests above.
 
-- **The bug report window shares the Settings window's size rules.** It takes Settings' minimum size, and resizing it saves its height as
-  Settings' (`AI_SpotlightApp.swift`:99-112, `ApplicationDelegate.swift`:200-222). Confirmed by reading, not tried.
-- **An edited question may never search by itself** on a model without native tools (A). From reading only.
-- **Cancelling a file question cancels whichever one is open** (`FileModeCoordinator.swift`:355). At worst an unwanted "no". From reading only.
+- **Fixed: the bug report window shared the Settings window's size rules.** It now has its own. It took Settings'
+  minimum size, and resizing it saved its height as Settings' (`AI_SpotlightApp.swift`:99-112, `ApplicationDelegate.swift`:200-222).
+- **Fixed: the tour's "Start fresh anytime" stop had no ring when the sidebar showed.** D-5 called the old `.tourTarget(.history)` mark dead,
+  but it replaced the New chat button's own mark inside it. It went in a pull request of its own, because people see the difference.
+- **Fixed: an edited question never searched by itself** on a model without native tools (A). It now does when a typed one would.
+- **Fixed: cancelling a file question cancelled whichever one was open** (`FileModeCoordinator.swift`:355). It now ends only its own.
 - **Cancelling an engine install can wait up to 30 seconds** if its helper tool ignores the polite stop (F). F-7 fixes it.
 
 ## Checked by the main session

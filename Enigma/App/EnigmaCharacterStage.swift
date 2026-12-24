@@ -57,11 +57,8 @@ enum EnigmaCharacterPacing: Equatable, Sendable {
     }
   }
 
-  static func resolve(windowVisible: Bool, reduceMotion: Bool, isAtRest: Bool, needsEveryFrame: Bool,
-                      isOnlyThinking: Bool = false) -> Self {
-    if !windowVisible || reduceMotion || isAtRest { return .paused }
-    if isOnlyThinking { return .thinking }
-    return needsEveryFrame ? .live : .ambient
+  static func resolve(windowVisible: Bool, reduceMotion: Bool, activity: Self) -> Self {
+    !windowVisible || reduceMotion ? .paused : activity
   }
 
   /// A window counts as visible when it is on screen and not fully covered.
@@ -75,14 +72,6 @@ enum EnigmaCharacterPacing: Equatable, Sendable {
 /// streamed token or `key()` for each keystroke.
 @MainActor
 final class EnigmaCharacterController: ObservableObject {
-  /// What the simulation needs from the stage's timeline.
-  enum Activity: Equatable, Sendable {
-    case rest
-    case ambient
-    case thinking
-    case live
-  }
-
   @Published var state: EnigmaCharacterState {
     didSet {
       model.state = state
@@ -116,7 +105,7 @@ final class EnigmaCharacterController: ObservableObject {
 
   /// The slot the character is at or heading to.
   @Published private(set) var activeSlot: EnigmaCharacterSlotID?
-  @Published private(set) var activity: Activity = .live
+  @Published private(set) var activity: EnigmaCharacterPacing = .live
 
   private(set) var model: EnigmaCharacterModel
   /// Whether the character is drawn: its slot has been laid out and is still there.
@@ -335,8 +324,8 @@ final class EnigmaCharacterController: ObservableObject {
   /// What the timeline should do after the latest frame. With nothing drawn,
   /// because no slot is chosen or it has left the layout, it rests: a slot
   /// coming back changes the anchors, which draws a frame and wakes it.
-  var neededActivity: Activity {
-    if !isPresent || model.isAtRest { return .rest }
+  var neededActivity: EnigmaCharacterPacing {
+    if !isPresent || model.isAtRest { return .paused }
     if model.isOnlyThinking { return .thinking }
     return model.needsEveryFrame ? .live : .ambient
   }
@@ -493,9 +482,7 @@ struct EnigmaCharacterStage: ViewModifier {
 
   func body(content: Content) -> some View {
     let pacing = EnigmaCharacterPacing.resolve(
-      windowVisible: isWindowVisible, reduceMotion: reduceMotion,
-      isAtRest: controller.activity == .rest, needsEveryFrame: controller.activity == .live,
-      isOnlyThinking: controller.activity == .thinking)
+      windowVisible: isWindowVisible, reduceMotion: reduceMotion, activity: controller.activity)
     content
       .modifier(PointerTracking(controller: controller, isOn: tracksPointer))
       .overlayPreferenceValue(EnigmaCharacterAnchorKey.self) { anchors in
@@ -661,115 +648,3 @@ struct EnigmaWindowVisibilityReader: NSViewRepresentable {
     }
   }
 }
-
-// MARK: Previews
-
-#if DEBUG
-private struct EnigmaCharacterPreview: View {
-  @StateObject private var character: EnigmaCharacterController
-  @Environment(\.enigmaPalette) private var palette
-  private let size: CGFloat
-
-  init(_ state: EnigmaCharacterState, size: CGFloat = 92) {
-    _character = StateObject(wrappedValue: EnigmaCharacterController(state: state, seed: 7))
-    self.size = size
-  }
-
-  var body: some View {
-    VStack(spacing: 22) {
-      Color.clear.enigmaCharacterSlot(id: "preview", size: size)
-      Text(character.state.accessibilityValue.lowercased())
-        .font(EnigmaTypography.mono(11))
-        .foregroundStyle(palette.textTertiary.color)
-        .enigmaCharacterTarget("label")
-    }
-    .padding(.horizontal, 60)
-    .padding(.top, size * 0.6)
-    .padding(.bottom, 24)
-    .background(palette.background.color)
-    .enigmaCharacterStage(character)
-    .task {
-      character.move(to: "preview", .instant)
-      if character.state == .listening { character.attention = "label" }
-      while !Task.isCancelled {
-        switch character.state {
-        case .answering:
-          character.token()
-          try? await Task.sleep(for: .milliseconds(45))
-        case .listening:
-          character.key()
-          try? await Task.sleep(for: .milliseconds(Int.random(in: 90...260)))
-        default:
-          try? await Task.sleep(for: .seconds(1))
-        }
-      }
-    }
-  }
-}
-
-private struct EnigmaCharacterFallPreview: View {
-  @StateObject private var character = EnigmaCharacterController(seed: 11)
-  @Environment(\.enigmaPalette) private var palette
-  @State private var isDown = false
-
-  var body: some View {
-    VStack(spacing: 0) {
-      Color.clear.enigmaCharacterSlot(id: "main", size: 92)
-        .padding(.top, 60)
-      Spacer(minLength: 120)
-      HStack(alignment: .top, spacing: 10) {
-        Color.clear.enigmaCharacterSlot(id: "reply", size: 30)
-        Text("Replies sit beside the character.")
-          .font(EnigmaTypography.reply)
-          .foregroundStyle(palette.textPrimary.color)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 26)
-      .padding(.bottom, 40)
-    }
-    .frame(width: 420, height: 420)
-    .background(palette.background.color)
-    .enigmaCharacterStage(character)
-    .onTapGesture {
-      isDown.toggle()
-      character.move(to: isDown ? "reply" : "main")
-    }
-    .task {
-      character.move(to: "main", .instant)
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2.5))
-        isDown.toggle()
-        character.move(to: isDown ? "reply" : "main")
-      }
-    }
-  }
-}
-
-private struct EnigmaMarkPreview: View {
-  @Environment(\.enigmaPalette) private var palette
-
-  var body: some View {
-    HStack(alignment: .bottom, spacing: 18) {
-      ForEach([14.0, 18, 24, 30], id: \.self) { side in
-        VStack(spacing: 8) {
-          EnigmaMark(style: .outline).frame(width: side, height: side)
-          EnigmaMark(style: .filled).frame(width: side, height: side)
-        }
-      }
-      EnigmaMark(style: .filled).frame(width: 96, height: 96)
-    }
-    .padding(24)
-    .background(palette.background.color)
-  }
-}
-
-#Preview("Idle") { EnigmaCharacterPreview(.idle).enigmaTheme(.system) }
-#Preview("Listening") { EnigmaCharacterPreview(.listening).enigmaTheme(.system) }
-#Preview("Asking") { EnigmaCharacterPreview(.asking).enigmaTheme(.system) }
-#Preview("Thinking") { EnigmaCharacterPreview(.thinking).enigmaTheme(.system) }
-#Preview("Answering") { EnigmaCharacterPreview(.answering).enigmaTheme(.system) }
-#Preview("Error") { EnigmaCharacterPreview(.error).enigmaTheme(.system) }
-#Preview("Chat size") { EnigmaCharacterPreview(.thinking, size: 30).enigmaTheme(.system) }
-#Preview("Fall between slots") { EnigmaCharacterFallPreview().enigmaTheme(.system) }
-#Preview("Mark") { EnigmaMarkPreview().enigmaTheme(.system) }
-#endif

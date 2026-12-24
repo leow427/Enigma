@@ -94,7 +94,7 @@ The ordinary model picker decides; there is no separate screenshot model.
 | **Auto** | Whichever model Auto picks | Auto's pick. If that's a cloud model that can't take the image, or uploads aren't allowed, the selected local model is used instead when it supports images. |
 
 To read images on your Mac, install a recommended text-and-image package in
-**Settings → On this Mac** and select it. Enigma never quietly switches to a
+**Settings → Models** and choose **Use**. Enigma never quietly switches to a
 different installed image model. A text-only local model still handles text-only
 requests; an image request with it stops with a message and keeps your screenshot
 and draft. See [Local model selection](Local-Model-Selection.md).
@@ -140,8 +140,8 @@ granting access Enigma may need to reopen; the card then has **Reopen Enigma**,
 which asks first if that would lose an unsent message, a reply or a download.
 Until you reopen it, your draft stays where it is.
 
-The permission's status and an **Open Settings…** button are also in
-**Settings → Permissions** and on the welcome tour's permissions stop. See
+The permission's status, with **Turn on…** while it's off, is also in
+**Settings → Privacy**, on its line in **Settings → Abilities**, and on the welcome tour's permissions stop. See
 [Welcome and settings](Welcome-and-Settings.md).
 
 Captures happen only when you run a command or press **Retake**. While one is in
@@ -170,7 +170,7 @@ while the sheet is open, your answer saves nothing and sends nothing.
 Once you've declined, a request that needs a cloud upload shows a
 card that says so, with **Review permission…** (the sheet again) and
 **Screen Settings**. The setting itself is
-**Allow screenshots to be sent to cloud models** in **Settings → Screen**. It's checked again before every image is sent,
+**Let cloud models see pictures**, on the pictures line in **Settings → Privacy** and in **Settings → Abilities**. It's checked again before every image is sent,
 including after a web search, and turning it off stops a cloud reply that is
 using an image.
 
@@ -204,7 +204,7 @@ Settings and the consent sheet, and watch what the other side sees.
 The capture flow runs from the composer to the request:
 
 1. `ComposerIntent` (`Enigma/App/ComposerIntent.swift`) resolves the draft's
-   commands with `ComposerCommands` (`Enigma/Screen/ScreenAttachment.swift`), and
+   commands with `ComposerCommands` (`Enigma/App/ComposerCommands.swift`), and
    `ComposerSubmission.plan` (`Enigma/App/ComposerSubmission.swift`) returns
    `.captureScreen` or `.screenAttachment`, or a conflict with files or Messages.
 2. `ScreenComposerCoordinator` (`Enigma/Screen/ScreenComposerCoordinator.swift`)
@@ -233,7 +233,7 @@ The capture flow runs from the composer to the request:
    part, and one longer than the overlap, such as a path, is split between two. `ScreenOCRResult` orders rows top to bottom, left to right, and puts
    ` | ` between items side by side on a row, such as two windows; it's usable at 40+ non-whitespace
    characters and confidence 0.55 or higher.
-6. `AppShellView.submitScreenAttachment` (`Enigma/App/AppShellView.swift`) asks
+6. `ComposerSender.submitScreenAttachment` (`Enigma/App/ComposerSender.swift`) asks
    `SendPlanner.screen` (`Enigma/App/SendPlanner.swift`), which asks `AutoRouter`
    for Auto's route, then `ScreenRoutingPolicy.decide`
    (`Enigma/Screen/ScreenRoutingPolicy.swift`) returns `.text`, `.vision`,

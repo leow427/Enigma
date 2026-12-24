@@ -129,9 +129,9 @@ final class CloudToolInstallTests: XCTestCase {
   func testLoginShellAnswerIsParsedAndCachedForTheSession() async throws {
     let root = try temporaryDirectory()
     let claude = try executable(at: root.appending(path: "bin/claude"))
-    let calls = CallCounter()
+    let calls = LockedStrings()
     let lookup = LoginShellToolLookup(shell: "/bin/sh", timeout: .seconds(3)) { shell, arguments, timeout in
-      calls.record("\(shell.path) \(arguments.joined(separator: " ")) \(timeout)")
+      calls.append("\(shell.path) \(arguments.joined(separator: " ")) \(timeout)")
       return "Welcome back!\n\(claude.path)\n"
     }
     XCTAssertNil(lookup.cachedPath(for: "claude"))
@@ -200,9 +200,9 @@ final class CloudToolInstallTests: XCTestCase {
     XCTAssertNotEqual(kill(child, 0), 0, "The profile's child process outlived the timeout")
 
     let found = try executable(at: root.appending(path: "bin/codex"))
-    let replies = CallCounter()
+    let replies = LockedStrings()
     let lookup = LoginShellToolLookup(shell: "/bin/sh") { _, _, timeout in
-      replies.record("asked")
+      replies.append("asked")
       XCTAssertEqual(timeout, .seconds(5))
       return replies.values.count == 1 ? nil : found.path
     }
@@ -214,8 +214,8 @@ final class CloudToolInstallTests: XCTestCase {
     _ = await lookup.resolve("codex")
     XCTAssertEqual(replies.values.count, 2)
 
-    let empty = CallCounter()
-    let nothing = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in empty.record("asked"); return "" }
+    let empty = LockedStrings()
+    let nothing = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in empty.append("asked"); return "" }
     let none = await nothing.resolve("claude")
     let again = await nothing.resolve("claude")
     XCTAssertNil(none)
@@ -226,9 +226,9 @@ final class CloudToolInstallTests: XCTestCase {
   func testForgettingNotFoundAsksAgainButKeepsAFoundPath() async throws {
     let root = try temporaryDirectory()
     let codex = try executable(at: root.appending(path: "bin/codex"))
-    let calls = CallCounter()
+    let calls = LockedStrings()
     let lookup = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in
-      calls.record("asked")
+      calls.append("asked")
       return calls.values.count == 1 ? "" : codex.path
     }
     let first = await lookup.resolve("codex")
@@ -244,8 +244,8 @@ final class CloudToolInstallTests: XCTestCase {
   }
 
   func testTheShellIsAskedOnlyForMissingTools() async {
-    let calls = CallCounter()
-    let lookup = LoginShellToolLookup(shell: "/bin/zsh") { _, arguments, _ in calls.record(arguments[1]); return "" }
+    let calls = LockedStrings()
+    let lookup = LoginShellToolLookup(shell: "/bin/zsh") { _, arguments, _ in calls.append(arguments[1]); return "" }
     await lookup.resolveMissing([("codex", true), ("claude", true)])
     XCTAssertEqual(calls.values, [])
     await lookup.resolveMissing([("codex", true), ("claude", false)])
@@ -255,8 +255,8 @@ final class CloudToolInstallTests: XCTestCase {
   func testTestHostsNeverAskTheRealShell() async {
     let found = await LoginShellToolLookup.shared.resolve("sh")
     XCTAssertNil(found)
-    let disabled = CallCounter()
-    let lookup = LoginShellToolLookup(isEnabled: false) { _, _, _ in disabled.record("asked"); return "/bin/sh" }
+    let disabled = LockedStrings()
+    let lookup = LoginShellToolLookup(isEnabled: false) { _, _, _ in disabled.append("asked"); return "/bin/sh" }
     let answer = await lookup.resolve("sh")
     XCTAssertNil(answer)
     XCTAssertTrue(disabled.values.isEmpty)
@@ -359,8 +359,8 @@ final class CloudToolInstallTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: installs.appending(path: "codex-\(CodexRuntime.version)/codex-path/rg").path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: old.deletingLastPathComponent().path),
                   "A running app server may still use an older folder, so install leaves it")
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), codex)
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), codex)
 
     // An installed runtime is used without downloading again.
     let reused = try await CodexRuntime.install(into: installs, session: noNetworkSession(),
@@ -372,7 +372,7 @@ final class CloudToolInstallTests: XCTestCase {
     let fresh = try stagingDirectory(in: installs)
     let newer = try executable(at: installs.appending(path: "codex-9.0.0/bin/codex"))
     let unparseable = try executable(at: installs.appending(path: "codex-foo/bin/codex"))
-    let defaults = try temporaryDefaults()
+    let defaults = scratchDefaults()
     let step = await CodexRuntime.maintainAtLaunch(in: installs, defaults: defaults,
                                                    upgrade: { _ in XCTFail("Already up to date") })
     XCTAssertEqual(step, .cleanUp(["codex-0.100.0"]))
@@ -405,11 +405,11 @@ final class CloudToolInstallTests: XCTestCase {
     ])
     XCTAssertEqual(search.executableURL(), newer)
     let pinned = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex"))
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), newer, "Without its helper it isn't used")
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), newer, "Without its helper it isn't used")
     _ = try executable(at: pinned.deletingLastPathComponent().appending(path: "codex-code-mode-host"))
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), pinned)
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), pinned)
     XCTAssertEqual(CodexRuntime.versionNumbers(ofFolder: "codex-0.163.0"), [0, 163, 0])
     XCTAssertNil(CodexRuntime.versionNumbers(ofFolder: "codex-"))
     XCTAssertNil(CodexRuntime.versionNumbers(ofFolder: "codex-1..2"))
@@ -449,15 +449,15 @@ final class CloudToolInstallTests: XCTestCase {
     let installs = root.appending(path: "Codex Runtime")
     let older = try executable(at: installs.appending(path: "codex-0.100.0/bin/codex"))
     let stale = try stagingDirectory(in: installs, age: .day)
-    let defaults = try temporaryDefaults()
-    let upgrades = CallCounter()
+    let defaults = scratchDefaults()
+    let upgrades = LockedStrings()
     let now = Date()
     let offline = await CodexRuntime.maintainAtLaunch(in: installs, defaults: defaults, now: now) { _ in
       throw URLError(.notConnectedToInternet)
     }
     XCTAssertEqual(offline, .upgrade)
     let failed = await CodexRuntime.maintainAtLaunch(in: installs, defaults: defaults, now: now) { directory in
-      upgrades.record(directory.path)
+      upgrades.append(directory.path)
       throw CodexRuntimeError.cannotStart
     }
     XCTAssertEqual(failed, .upgrade)
@@ -466,13 +466,13 @@ final class CloudToolInstallTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
 
     _ = await CodexRuntime.maintainAtLaunch(in: installs, defaults: defaults, now: now.addingTimeInterval(3600)) { _ in
-      upgrades.record("too soon")
+      upgrades.append("too soon")
     }
     XCTAssertEqual(upgrades.values.count, 1, "The same version isn't downloaded again within a day")
 
     let upgraded = await CodexRuntime.maintainAtLaunch(in: installs, defaults: defaults,
                                                        now: now.addingTimeInterval(25 * 3600)) { directory in
-      upgrades.record("upgrade")
+      upgrades.append("upgrade")
       let bin = directory.appending(path: "codex-\(CodexRuntime.version)/bin")
       try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
       for name in ["codex", "codex-code-mode-host"] {
@@ -497,12 +497,12 @@ final class CloudToolInstallTests: XCTestCase {
     _ = try executable(at: installs.appending(path: "codex-0.100.0/bin/codex"))
     let newer = try executable(at: installs.appending(path: "codex-9.0.0/bin/codex"))
     XCTAssertTrue(CodexRuntime.hasUsableNewerVersion(in: installs))
-    let step = await CodexRuntime.maintainAtLaunch(in: installs, defaults: try temporaryDefaults()) { _ in
+    let step = await CodexRuntime.maintainAtLaunch(in: installs, defaults: scratchDefaults()) { _ in
       XCTFail("Another build's newer copy is already in use")
     }
     XCTAssertEqual(step, .nothing)
-    XCTAssertEqual(CodexRuntimeConfiguration.executableURL(environment: [:], home: root.path, runtimeDirectory: installs,
-                                                           loginShellPath: nil), newer)
+    XCTAssertEqual(CodexRuntimeConfiguration.search(environment: [:], home: root.path, runtimeDirectory: installs,
+                                                    loginShellPath: nil).executableURL(), newer)
   }
 
   func testInstallRemovesOnlyStaleStagingBeforeDownloading() async throws {
@@ -598,6 +598,44 @@ final class CloudToolInstallTests: XCTestCase {
     }
   }
 
+  func testASetupToolsOutputEnvironmentAndTimeLimit() async throws {
+    let directory = try temporaryDirectory()
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    // Removing the file shows that the tool runs in the folder it was given.
+    try Data().write(to: directory.appending(path: "marker"))
+    let script = "echo \"$PATH $LC_ALL ${HOME-none}\"; rm marker && echo removed; echo problem >&2; /bin/cat; exit 3"
+    let result = try await CodexRuntime.run(shell, ["-c", script], in: directory)
+    XCTAssertEqual(result.status, 3, "The caller says what a failure means")
+    XCTAssertEqual(result.output, "/usr/bin:/bin en_US.UTF-8 none\nremoved\nproblem\n")
+    let custom = try await CodexRuntime.run(shell, ["-c", "echo $HOME"], in: directory, environment: ["HOME": "/x"])
+    XCTAssertEqual(custom.output, "/x\n")
+
+    let started = ContinuousClock.now
+    do {
+      _ = try await CodexRuntime.run(shell, ["-c", "trap '' TERM; while :; do :; done"], in: directory,
+                                     timeout: .milliseconds(300), grace: .milliseconds(200))
+      XCTFail("Expected a timeout")
+    } catch { XCTAssertEqual(error as? CodexRuntimeError, .timedOut) }
+    XCTAssertLessThan(ContinuousClock.now - started, .seconds(10))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [], "The output file goes too")
+  }
+
+  func testCancellingASetupToolIsNotATimeout() async throws {
+    let directory = try temporaryDirectory()
+    let ready = directory.appending(path: "ready")
+    let check = Task {
+      try await CodexRuntime.run(URL(fileURLWithPath: "/bin/sh"),
+                                 ["-c", "trap '' TERM; echo > '\(ready.path)'; while :; do :; done"], in: directory,
+                                 grace: .milliseconds(200))
+    }
+    for _ in 0..<1_000 where !FileManager.default.fileExists(atPath: ready.path) { try await Task.sleep(for: .milliseconds(5)) }
+    let cancelled = ContinuousClock.now
+    check.cancel()
+    let result = await check.result
+    XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    XCTAssertLessThan(ContinuousClock.now - cancelled, .seconds(4))
+  }
+
   func testAbsoluteLinksAreRejectedEvenWhenTheyPointInsideTheStagedFolder() async throws {
     let root = try temporaryDirectory()
     let installs = root.appending(path: "installs")
@@ -665,13 +703,6 @@ final class CloudToolInstallTests: XCTestCase {
     return staging
   }
 
-  private func temporaryDefaults() throws -> UserDefaults {
-    let suite = "CloudToolInstallTests-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-    return defaults
-  }
-
   @discardableResult
   private func executable(at url: URL, script: String = "#!/bin/sh\nexit 0\n") throws -> URL {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -687,18 +718,8 @@ final class CloudToolInstallTests: XCTestCase {
   }
 
   private func temporaryDirectory() throws -> URL {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "CloudToolInstallTests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return directory.resolvingSymlinksInPath()
+    try scratchFolder().resolvingSymlinksInPath()
   }
-}
-
-private final class CallCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var recorded: [String] = []
-  var values: [String] { lock.withLock { recorded } }
-  func record(_ value: String) { lock.withLock { recorded.append(value) } }
 }
 
 private final class OfflineProtocol: URLProtocol {

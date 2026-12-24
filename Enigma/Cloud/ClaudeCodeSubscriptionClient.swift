@@ -98,15 +98,6 @@ struct ClaudeCodeRuntime: Sendable {
     TestHost.isIsolated ? nil : search().executableURL()
   }
 
-  static func executableURL(
-    environment: [String: String] = ProcessInfo.processInfo.environment,
-    home: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    loginShellPath: String? = LoginShellToolLookup.shared.cachedPath(for: "claude"),
-    chosenPath: String? = EnigmaStorage.defaults.string(forKey: chosenPathKey)
-  ) -> URL? {
-    search(environment: environment, home: home, loginShellPath: loginShellPath, chosenPath: chosenPath).executableURL()
-  }
-
   static func search(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,
@@ -338,9 +329,7 @@ final class ClaudeCodeProcess: @unchecked Sendable {
   /// Writes one stream-json line in interactive mode. The write waits while the CLI isn't reading;
   /// cancelling ends the CLI, which ends the write.
   func send(_ message: CodexValue) async throws {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    let data = try encoder.encode(message) + Data([0x0a])
+    let data = try JSONEncoder(.withoutEscapingSlashes).encode(message) + Data([0x0a])
     do {
       try await withTaskCancellationHandler {
         try writeLock.withLock {
@@ -534,10 +523,6 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
 
   var isInstalled: Bool { runtime.executable() != nil }
 
-  func runtimeSignInScript() throws -> URL { try runtime.signInScript() }
-
-  func runtimeInstallScript() throws -> URL { try runtime.installScript() }
-
   /// Lets the live runtime ask the login shell before `isInstalled` is read.
   func prepareLookup(askAgain: Bool = false) async { await runtime.prepareLookup?(askAgain) }
 
@@ -579,66 +564,7 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
   }
 
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
-    AsyncThrowingStream { continuation in
-      let task = Task {
-        var process: ClaudeCodeProcess?
-        do {
-          guard request.route.providerID == CloudProviderID.claudeCode.rawValue else {
-            throw ClaudeCodeError.invalidResponse
-          }
-          let prompt = try Self.prompt(for: request)
-          let selectedEffort = ThinkCommand.enabled(in: request.messages) ? effort().forExtendedThinking : effort()
-          let running = try runtime.launch(
-            arguments: ClaudeCodeRuntime.chatArguments(model: request.route.modelID, effort: selectedEffort,
-                                                       streamsInput: request.image != nil),
-            input: try Self.standardInput(prompt: prompt, image: request.image)
-          )
-          process = running
-          var parser = ClaudeCodeStreamParser()
-          var streamedText = false
-          var completed = false
-          var reconnecting = false
-          outer: for await chunk in running.output {
-            try Task.checkCancellation()
-            for event in try parser.consume(chunk) {
-              switch event {
-              case .token(let text):
-                streamedText = true
-                if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
-                continuation.yield(.token(text))
-              case .retrying:
-                reconnecting = true
-                continuation.yield(.activity(.phase(.reconnecting)))
-              case .responseStarted where reconnecting:
-                reconnecting = false
-                continuation.yield(.activity(.phase(.thinking)))
-              case .completed(let result):
-                if !streamedText, let result, !result.isEmpty { continuation.yield(.token(result)) }
-                completed = true
-                break outer
-              case .failed(let message):
-                throw message.localizedCaseInsensitiveContains("not logged in")
-                  ? ClaudeCodeError.notSignedIn : ClaudeCodeError.server(message)
-              case .controlRequest, .toolsListed, .toolStarted, .searchStarted, .searchResults, .responseStarted:
-                continue // Ordinary chat declares no tools or MCP servers.
-              }
-            }
-          }
-          try Task.checkCancellation()
-          guard completed else {
-            try? await running.waitForExit(timeout: .seconds(2))
-            throw ClaudeCodeError.exited(running.isRunning ? -1 : running.terminationStatus, running.errorText)
-          }
-          continuation.yield(.completed)
-          continuation.finish()
-        } catch {
-          continuation.finish(throwing: Task.isCancelled ? CancellationError() : error)
-        }
-        // Stop and failures both end the child so generation does not continue unseen.
-        process?.terminate()
-      }
-      continuation.onTermination = { _ in task.cancel() }
-    }
+    reply(to: request, toolbox: nil)
   }
 
   static func prompt(for request: ChatRequest, toolbox: (any AgentToolbox)? = nil) throws -> String {

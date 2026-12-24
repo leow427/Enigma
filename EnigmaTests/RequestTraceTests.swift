@@ -79,7 +79,7 @@ final class RequestTraceTests: XCTestCase {
     await chat.refreshInstalledModel()
     chat.submit("PROMPT-MARKER")
     stream.continuation.yield("REPLY-MARKER")
-    await waitUntil { chat.hasReceivedResponse }
+    try await waitUntil { chat.hasReceivedResponse }
     let task = try XCTUnwrap(chat.stopStreaming())
     XCTAssertEqual(finished.count, 1)
     stream.continuation.finish(throwing: LocalInferenceError.bridgeFailure("FAILURE-MARKER"))
@@ -98,15 +98,15 @@ final class RequestTraceTests: XCTestCase {
       let chat = await makeChat(reply: stream.stream)
       chat.submit("Hello")
       stream.continuation.yield("Hi")
-      await waitUntil { chat.hasReceivedResponse }
+      try await waitUntil { chat.hasReceivedResponse }
       stream.continuation.finish(throwing: failure)
-      await waitUntil { !chat.isBusy }
+      try await waitUntil { !chat.isBusy }
       XCTAssertEqual(finished.last?.contains(" end=\(end) "), true, log.text())
     }
     XCTAssertEqual(finished.count, 2)
     let empty = await makeChat(reply: AsyncThrowingStream { $0.finish() })
     empty.submit("Hello")
-    await waitUntil { !empty.isBusy }
+    try await waitUntil { !empty.isBusy }
     XCTAssertEqual(finished.last?.contains(" end=failed error=emptyReply "), true, log.text())
   }
 
@@ -144,23 +144,11 @@ final class RequestTraceTests: XCTestCase {
     return chat
   }
 
-  private func waitUntil(_ condition: () -> Bool) async {
-    for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
-    XCTAssertTrue(condition())
-  }
 }
 
 private struct OneReplyEngine: ScriptedLocalEngine {
   let model: LocalModel?
   let reply: AsyncThrowingStream<String, Error>
-  func download(_ descriptor: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.unknownInstalledModel
-  }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { model.map { [$0] } ?? [] }
-  func selectModel(id: String) async throws {}
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { reply }
-  func unload() async {}
 }

@@ -103,22 +103,36 @@ extension LocalToolAgent {
   /// results are sized; the server checks the exact count before it answers.
   static func prepare(_ messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox) throws -> PreparedConversation {
     try ChatContextPreparer.prepare(messages, budget: budget(messages, model: model, toolbox: toolbox),
-      reserving: ToolStepBudget.reserve(cap: ToolStepBudget.localEvidenceTokens),
-      countTokens: { $0.reduce(0) { $0 + ContextEstimate.tokens($1.content) + messageTokens } })
+      reserving: ToolStepBudget.reserve(cap: ToolStepBudget.localEvidenceTokens), countTokens: count)
   }
 
   /// A chat template's wrapper around each message, in estimated tokens.
   static let messageTokens = 8
 
+  /// The chat in estimated tokens. File Mode counts with it too.
+  static func count(_ messages: [ChatMessage]) -> Int {
+    messages.reduce(0) { $0 + ContextEstimate.tokens($1.content) + messageTokens }
+  }
+
   /// The budget `prepare` trims to, which the loops' steps are measured against too.
   static func budget(_ messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox) -> ContextBudget {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    let tools = (try? encoder.encode(CodexValue.array(toolbox.definitions.map(\.llama)))).map { String(decoding: $0, as: UTF8.self) } ?? ""
     let system = ChatResponseStyle.instructions + toolbox.instructions + localInstructions
       + (ThinkCommand.enabled(in: messages) ? ThinkCommand.guidance : "")
+    return budget(messages, model: model, system: system, tools: toolbox.definitions)
+  }
+
+  /// What a request holds beside the chat: the finished system text, the tools and the reply.
+  static func budget(_ messages: [ChatMessage], model: LocalModel, system: String, tools: [AgentToolDefinition]) -> ContextBudget {
+    let json = (try? JSONEncoder(.sortedKeys).encode(CodexValue.array(tools.map(\.llama)))).map { String(decoding: $0, as: UTF8.self) } ?? ""
     return ContextBudget(contextWindow: model.contextWindow, outputTokens: ThinkCommand.enabled(in: messages) ? 2_048 : 1_024,
-                         overheadTokens: ContextEstimate.tokens(system + tools) + 64)
+                         overheadTokens: ContextEstimate.tokens(system + json) + 64)
+  }
+
+  /// A tool's result as the next step reads it.
+  static func resultMessage(_ result: AgentToolResult, callID: String) throws -> AgentInferenceMessage {
+    let output = (try? JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))) ?? .string(result.text)
+    let content = try JSONEncoder(.sortedKeys).encode(CodexValue.object(["success": .bool(result.success), "result": output]))
+    return AgentInferenceMessage(role: "tool", content: String(decoding: content, as: UTF8.self), toolCallID: callID)
   }
 
   /// The history after the system prompt, counted as `prepare` counts the chat, calls included.
@@ -163,8 +177,6 @@ extension LocalToolAgent {
                     onActivity: @Sendable (AssistantActivityEvent) async -> Void,
                     onText: @Sendable (String) async -> Void) async throws {
     var history = Self.history(messages, toolbox: toolbox)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
     let budget = Self.budget(messages, model: model, toolbox: toolbox)
     let steps = toolbox.stepBudget ?? ToolStepBudget()
     var searches: [Int] = []
@@ -211,11 +223,7 @@ extension LocalToolAgent {
       try Task.checkCancellation()
       if let error = result.stopError { throw error }
       if result.success { await onActivity(.used(toolbox.phase(for: call.function.name))) }
-      let output = (try? JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))) ?? .string(result.text)
-      let content = String(decoding: try encoder.encode(CodexValue.object([
-        "success": .bool(result.success), "result": output,
-      ])), as: UTF8.self)
-      history.append(AgentInferenceMessage(role: "tool", content: content, toolCallID: call.id))
+      history.append(try Self.resultMessage(result, callID: call.id))
       if call.function.name == WebSearchTool.name { searches.append(history.count - 1) }
       await onActivity(.phase(.thinking))
     }

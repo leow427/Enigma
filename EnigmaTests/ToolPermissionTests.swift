@@ -3,19 +3,12 @@ import XCTest
 
 @MainActor
 final class ToolPermissionTests: XCTestCase {
-  private var suiteName: String!
   private var defaults: UserDefaults!
   private let sessionA = UUID(), sessionB = UUID()
   private let mom = ToolPermission.readChat(chatGUID: "iMessage;-;+15550100", name: "Mom")
 
   override func setUpWithError() throws {
-    suiteName = "ToolPermissionTests-\(UUID())"
-    defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-  }
-
-  override func tearDown() {
-    defaults.removePersistentDomain(forName: suiteName)
-    defaults = nil
+    defaults = scratchDefaults()
   }
 
   private func store() -> ToolGrantStore { ToolGrantStore(defaults: defaults) }
@@ -219,8 +212,7 @@ final class ToolPermissionTests: XCTestCase {
   func testAnswersRecordAndReturn() async {
     for (answer, allowed, conversation, always) in [(ToolPermissionAnswer.deny, false, false, false),
                                                    (.conversation, true, true, false), (.always, true, true, true)] {
-      let store = ToolGrantStore(defaults: UserDefaults(suiteName: "\(suiteName!)-\(answer)")!)
-      defer { UserDefaults().removePersistentDomain(forName: "\(suiteName!)-\(answer)") }
+      let store = ToolGrantStore(defaults: scratchDefaults())
       let coordinator = ToolPermissionCoordinator(store: store)
       let session = sessionA, mom = mom
       let pending = Task { await coordinator.authorize(mom, destination: .google, session: session) }
@@ -456,9 +448,7 @@ final class ToolPermissionTests: XCTestCase {
   // MARK: Gate
 
   func testCoordinatorGateRecordsMessageText() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolPermissionTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = store()
     let coordinator = ToolPermissionCoordinator(store: store)
     let session = sessionA
@@ -487,9 +477,7 @@ final class ToolPermissionTests: XCTestCase {
   }
 
   func testStopWhileCardIsOpenEndsTheRequest() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolPermissionTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let coordinator = ToolPermissionCoordinator(store: store())
     let tools = MessagesTools(database: MessagesDatabase(url: try MessagesFixture(directory: root).url),
       contacts: FixtureContacts(), confirmSend: { _ in false },
@@ -508,9 +496,7 @@ final class ToolPermissionTests: XCTestCase {
   }
 
   func testBlankSearchFailsWithoutAsking() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolPermissionTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let store = store()
     let coordinator = ToolPermissionCoordinator(store: store)
     let tools = MessagesTools(database: MessagesDatabase(url: try MessagesFixture(directory: root).url),
@@ -565,6 +551,5 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertEqual(rows, ["Read your chat with Mom · Anthropic", "Read your chat with Mom · this Mac",
                           "Search all your messages · Google", "Search the web after reading messages",
                           "Find places after reading messages", "Check the weather after reading messages"])
-    XCTAssertEqual(MessagesSettingsSection.alwaysAllowedHeading, "Always allowed")
   }
 }

@@ -60,6 +60,40 @@ final class BugReportTests: XCTestCase {
     }
   }
 
+  /// The form's window has limits of its own, and neither takes Settings' saved height nor changes it.
+  @MainActor
+  func testTheFormsWindowKeepsItsOwnSizeAndLeavesSettingsHeightAlone() throws {
+    // With live tests on, these are the owner's own settings.
+    try XCTSkipUnless(TestHost.isIsolated)
+    let (defaults, key) = (EnigmaStorage.defaults, SettingsWindowController.heightKey)
+    defaults.set(760.0, forKey: key)
+    addTeardownBlock { EnigmaStorage.defaults.removeObject(forKey: SettingsWindowController.heightKey) }
+
+    let form = ApplicationDelegate().makeBugReportWindow()
+    let window = try XCTUnwrap(form.window)
+    defer { form.close(); window.contentView = nil }
+    XCTAssertEqual(window.contentLayoutRect.size, BugReportView.size, "The area below the title bar")
+    let size = window.frame.size
+    window.contentView?.layoutSubtreeIfNeeded()
+    XCTAssertEqual(window.frame.size, size, "The form fits as it opens")
+    XCTAssertEqual(window.minSize, size)
+    XCTAssertEqual(window.maxSize, NSSize(width: size.width, height: .greatestFiniteMagnitude))
+
+    window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: size.width, height: 700)), display: false)
+    NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+    XCTAssertEqual(defaults.double(forKey: key), 760)
+
+    // Settings still opens at the height it was left at, and saves a new one.
+    let controller = SettingsWindowController(contentView: NSView(), appearance: EnigmaAppearancePreference(defaults: scratchDefaults()))
+    let settings = try XCTUnwrap(controller.window)
+    defer { controller.close() }
+    XCTAssertEqual(settings.frame.height, max(settings.minSize.height, min(760, NSScreen.main?.visibleFrame.height ?? 760)))
+    XCTAssertEqual(settings.contentRect(forFrameRect: settings.frame).width, SettingsWindowController.contentSize.width)
+    settings.setFrame(NSRect(origin: settings.frame.origin, size: NSSize(width: settings.frame.width, height: 800)), display: false)
+    NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: settings)
+    XCTAssertEqual(defaults.double(forKey: key), 800)
+  }
+
   func testRequestIsAnonymousUnlessAReplyAddressIsGiven() throws {
     let endpoint = try XCTUnwrap(URL(string: "https://example.com/f/abc"))
     func fields(_ request: URLRequest) throws -> [String: String] {
@@ -101,8 +135,7 @@ final class BugReportTests: XCTestCase {
 
   @MainActor
   func testFailedSendOffersEmailAndASentReportCantBeSentTwice() async throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "BugReportSend-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let viewModel = LocalChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
@@ -117,7 +150,7 @@ final class BugReportTests: XCTestCase {
         .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
         .enigmaTheme(.paper)
         .transaction { $0.disablesAnimations = true })
-      let window = ReportTestWindow(contentRect: NSRect(origin: .zero, size: BugReportView.size),
+      let window = KeyableTestPanel(contentRect: NSRect(origin: .zero, size: BugReportView.size),
                                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       window.contentView = view
@@ -241,8 +274,7 @@ final class BugReportTests: XCTestCase {
 
   @MainActor
   func testOffersSavedChatsOnlyAndDefaultsToTheOpenOne() throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "BugReportChats-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let saved = chat()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([saved])
@@ -261,8 +293,7 @@ final class BugReportTests: XCTestCase {
 
   @MainActor
   func testRequestsLogTheirRouteButNeverTheirText() async throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "BugReportLog-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let log = EnigmaLog(directory: root.appending(path: "logs"), writesFile: true)
     let cloud = FailingCloud()
     let viewModel = LocalChatViewModel(
@@ -283,8 +314,7 @@ final class BugReportTests: XCTestCase {
 
   @MainActor
   func testScreenshots() throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "BugReport-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([chat()])
     let viewModel = LocalChatViewModel(
@@ -309,10 +339,6 @@ final class BugReportTests: XCTestCase {
       }
     }
   }
-}
-
-private final class ReportTestWindow: NSPanel {
-  override var canBecomeKey: Bool { true }
 }
 
 private struct ReportTransport: CloudNetworkTransport {
@@ -408,10 +434,7 @@ final class EnigmaTextFieldMultilineTests: XCTestCase {
 
   private func key(_ window: NSWindow, _ characters: String, code: UInt16) throws {
     for type in [NSEvent.EventType.keyDown, .keyUp] {
-      window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
-        with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, characters: characters,
-        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+      window.sendEvent(try keyEvent(characters, code: code, type: type, in: window))
     }
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
   }

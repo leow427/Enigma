@@ -45,7 +45,7 @@ final class EnigmaWelcomeTests: XCTestCase {
   /// Four stops, then the end, which goes on to the other five only when asked.
   @MainActor
   func testTheTourHasFourStopsAndMoreWhenAsked() {
-    let tour = GuidedTour(defaults: UserDefaults(suiteName: #function)!, persists: false)
+    let tour = GuidedTour(defaults: scratchDefaults(), persists: false)
     defer { tour.end() }
     func walk() -> [GuidedTour.Stop] {
       var stops: [GuidedTour.Stop] = []
@@ -80,8 +80,7 @@ final class EnigmaWelcomeTests: XCTestCase {
   }
 
   func testInviteShowsOnceToExistingUsersOnly() {
-    let defaults = UserDefaults(suiteName: #function)!
-    defaults.removePersistentDomain(forName: #function)
+    let defaults = scratchDefaults()
     XCTAssertTrue(GuidedTour.showsInvite(defaults: defaults, setupCompleted: true, isFreshSetup: false))
     XCTAssertFalse(GuidedTour.showsInvite(defaults: defaults, setupCompleted: true, isFreshSetup: true))
     XCTAssertFalse(GuidedTour.showsInvite(defaults: defaults, setupCompleted: false, isFreshSetup: false))
@@ -94,9 +93,7 @@ final class EnigmaWelcomeTests: XCTestCase {
   @MainActor
   func testFinishingSetupOrTakingTheTourRetiresTheInvite() {
     for takeTour in [false, true] {
-      let suite = "\(#function)-\(takeTour)"
-      let defaults = UserDefaults(suiteName: suite)!
-      defaults.removePersistentDomain(forName: suite)
+      let defaults = scratchDefaults()
       let setup = WelcomeSetup(defaults: defaults)
       setup.start(hasInstalledModels: false)
       setup.finish(takeTour: takeTour)
@@ -110,8 +107,7 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   @MainActor
   func testSetupInterruptedBeforeTheUpdateResumesWithoutAnInvite() {
-    let defaults = UserDefaults(suiteName: #function)!
-    defaults.removePersistentDomain(forName: #function)
+    let defaults = scratchDefaults()
     defaults.set(WelcomeSetup.Step.models.rawValue, forKey: WelcomeSetup.progressKey)
     let setup = WelcomeSetup(defaults: defaults)
     setup.start(hasInstalledModels: true)
@@ -122,8 +118,7 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   @MainActor
   func testExistingUsersCountAsSetUpBeforeLaunch() {
-    let defaults = UserDefaults(suiteName: #function)!
-    defaults.removePersistentDomain(forName: #function)
+    let defaults = scratchDefaults()
     let migrated = WelcomeSetup(defaults: defaults)
     migrated.start(hasInstalledModels: true)
     XCTAssertFalse(migrated.isPresented)
@@ -131,8 +126,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     let finished = WelcomeSetup(defaults: defaults)
     finished.start(hasInstalledModels: false)
     XCTAssertTrue(finished.wasCompletedBeforeLaunch)
-    let fresh = WelcomeSetup(defaults: UserDefaults(suiteName: #function + ".fresh")!)
-    UserDefaults(suiteName: #function + ".fresh")!.removePersistentDomain(forName: #function + ".fresh")
+    let fresh = WelcomeSetup(defaults: scratchDefaults())
     fresh.start(hasInstalledModels: false)
     XCTAssertFalse(fresh.wasCompletedBeforeLaunch)
   }
@@ -144,7 +138,7 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   @MainActor
   func testBackAndContinueStayWithinTheFourSteps() throws {
-    let setup = WelcomeSetup(defaults: try defaults())
+    let setup = WelcomeSetup(defaults: scratchDefaults())
     setup.replay()
     setup.goBack()
     XCTAssertEqual(setup.step, .welcome, "Back on the first step stays there")
@@ -167,12 +161,6 @@ final class EnigmaWelcomeTests: XCTestCase {
     for step in [WelcomeSetup.Step.models, .connections, .walkthrough] {
       XCTAssertEqual(WelcomeSetup.characterSlot(for: step), .header)
     }
-    XCTAssertEqual(WelcomeSetup.characterTransition(from: .welcome, to: .models), .glide)
-    XCTAssertEqual(WelcomeSetup.characterTransition(from: .models, to: .welcome), .automatic,
-                   "Back to the welcome drops it into the large slot")
-    XCTAssertNil(WelcomeSetup.characterTransition(from: .models, to: .connections),
-                 "Between later steps it stays in the header")
-    XCTAssertNil(WelcomeSetup.characterTransition(from: .welcome, to: .welcome))
   }
 
   @MainActor
@@ -202,8 +190,6 @@ final class EnigmaWelcomeTests: XCTestCase {
     let other: [LocalChatViewModel.ModelOperation?] = [nil, .deleting]
     XCTAssertTrue(installing.allSatisfy(WelcomeSetup.isInstalling))
     XCTAssertFalse(other.contains(where: WelcomeSetup.isInstalling))
-    XCTAssertTrue(WelcomeSetup.installFailed("The download couldn't be verified."))
-    XCTAssertFalse(WelcomeSetup.installFailed(nil), "A chat error is not an install failure")
   }
 
   @MainActor
@@ -220,14 +206,13 @@ final class EnigmaWelcomeTests: XCTestCase {
     XCTAssertEqual(action(selected, [current], selected.id, false), .proceed)
     XCTAssertNil(action(nil, [], nil, false), "Nothing to do before a model is chosen")
     XCTAssertEqual(action(nil, [], nil, true), .proceed, "Skipping local models continues")
-    // Continue is offered exactly when `canContinue` allows moving on.
+    // Continue is offered exactly when local models are skipped, or the chosen one is installed, current and in use.
     for selection in [selected, nil] as [LocalModelAssessment?] {
       for installed in [[], [current], [stale]] {
         for activeID in [nil, selected.id, "other"] {
           for skip in [false, true] {
             XCTAssertEqual(action(selection, installed, activeID, skip) == .proceed,
-                           WelcomeSetup.canContinue(selected: selection, installed: installed, activeID: activeID,
-                                                    skipLocal: skip, busy: false))
+                           skip || (selection != nil && activeID == selected.id && installed == [current]))
           }
         }
       }
@@ -330,9 +315,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     view.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
     func pressReturn() throws {
-      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      let event = try returnKey(in: window)
       _ = window.performKeyEquivalent(with: event)
     }
     try pressReturn()
@@ -386,7 +369,7 @@ final class EnigmaWelcomeTests: XCTestCase {
       }
     }
     // The selection stop's pretend document, beat by beat.
-    let sceneTour = GuidedTour(defaults: UserDefaults(suiteName: "GuidedTourScene-\(UUID())")!)
+    let sceneTour = GuidedTour(defaults: scratchDefaults())
     let beats: [(String, TourScene)] = [
       ("document", TourScene()),
       ("selected", TourScene(phase: .selected)),
@@ -415,16 +398,16 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   @MainActor
   func testTheModelStepChecksThisMacOncePerSetupBeforeRecommending() async throws {
-    let probes = ProbeCounter()
-    let fixture = try await Fixture(test: self, measureBandwidth: { probes.count += 1; return 400 })
-    XCTAssertEqual(probes.count, 1, "Launch measures once and saves it")
+    let probes = LockedBox(0)
+    let fixture = try await Fixture(test: self, measureBandwidth: { probes.update { $0 += 1 }; return 400 })
+    XCTAssertEqual(probes.value, 1, "Launch measures once and saves it")
     fixture.setup.replay()
     XCTAssertFalse(fixture.setup.hasCheckedMac)
     await fixture.setup.checkMac(with: fixture.advisor)
-    XCTAssertEqual(probes.count, 2, "Setup measures again, not the saved result")
+    XCTAssertEqual(probes.value, 2, "Setup measures again, not the saved result")
     XCTAssertTrue(fixture.setup.hasCheckedMac)
     await fixture.setup.checkMac(with: fixture.advisor)
-    XCTAssertEqual(probes.count, 2, "Once per setup")
+    XCTAssertEqual(probes.value, 2, "Once per setup")
     fixture.setup.replay()
     XCTAssertFalse(fixture.setup.hasCheckedMac, "Replaying setup checks again")
   }
@@ -435,9 +418,8 @@ final class EnigmaWelcomeTests: XCTestCase {
     let fixture = try await Fixture(test: self)
     let release = DispatchSemaphore(value: 0)
     let profile = hardware(memory: 32)
-    let root = FileManager.default.temporaryDirectory.appending(path: "EnigmaWelcomeTests-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let slow = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: fixture.defaults, trust: nil,
+    let root = scratchPath()
+    let slow = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: fixture.defaults,
                                  detect: { _ in release.wait(); return profile })
     let launch = Task { await slow.detectHardware() }
     try await waitForUI("launch's check") { slow.isDetecting }
@@ -531,14 +513,6 @@ final class EnigmaWelcomeTests: XCTestCase {
 
   // MARK: Helpers
 
-  @MainActor
-  private func defaults() throws -> UserDefaults {
-    let name = "EnigmaWelcomeTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
-    return defaults
-  }
-
   private func hardware(memory: Int) -> LocalHardwareProfile {
     LocalHardwareProfile(physicalMemory: Int64(memory) * gib, isAppleSilicon: true, hasMetal: true,
       hasUnifiedMemory: true, chip: "Apple M3 Pro", device: "MacBook Pro", cpuCount: 12, performanceCPUCount: 6,
@@ -577,14 +551,14 @@ final class EnigmaWelcomeTests: XCTestCase {
     let search: WebSearchSettings
     let screen = ScreenComposerCoordinator()
 
-    init(test: EnigmaWelcomeTests, engine: any LocalModelEngine = WelcomeTestEngine(),
-         searchCredentials: any WebSearchCredentialStore = WelcomeTestSearchCredentials(),
+    init(test: EnigmaWelcomeTests, engine: any LocalModelEngine = EmptyEngine(),
+         searchCredentials: any WebSearchCredentialStore = FixedCredentials(key: nil),
          measureBandwidth: (@Sendable () -> Double?)? = nil, memory: Int = 32) async throws {
       let root = FileManager.default.temporaryDirectory.appending(path: "EnigmaWelcomeTests-\(UUID())")
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      defaults = try test.defaults()
+      defaults = test.scratchDefaults()
       let profile = test.hardware(memory: memory)
-      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil,
+      advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
                                   detect: { _ in profile }, measureBandwidth: measureBandwidth)
       await advisor.detectHardware()
       let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
@@ -604,7 +578,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     }
 
     func welcome(character: EnigmaCharacterController) -> WelcomeSetupView {
-      WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud, search: search)
+      WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud)
     }
 
     func shell(preferences: StartPreferences? = nil) -> AppShellView {
@@ -614,26 +588,6 @@ final class EnigmaWelcomeTests: XCTestCase {
         appearance: EnigmaAppearancePreference(defaults: defaults))
     }
   }
-}
-
-private actor WelcomeTestEngine: ScriptedLocalEngine {
-  func install(_ model: LocalModel) async throws {}
-  func installedModel() async -> LocalModel? { nil }
-  func installedModels() async -> [LocalModel] { [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
-}
-
-private struct WelcomeTestSearchCredentials: WebSearchCredentialStore {
-  func apiKey() throws -> String? { nil }
-  func setAPIKey(_ value: String) throws {}
-  func removeAPIKey() throws {}
 }
 
 // MARK: Hosted interactions
@@ -666,17 +620,11 @@ extension EnigmaWelcomeTests {
       }
     }
 
-    func returnKey() throws -> NSEvent {
-      try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-    }
-
     /// Return through the window's key-equivalent path, where default buttons answer.
-    func pressReturnAsShortcut() throws { _ = window.performKeyEquivalent(with: try returnKey()) }
+    func pressReturnAsShortcut() throws { _ = window.performKeyEquivalent(with: try returnKey(in: window)) }
 
     /// Return as AppKit delivers it: key equivalents first, then the first responder.
-    func typeReturn() throws { window.sendEvent(try returnKey()) }
+    func typeReturn() throws { window.sendEvent(try returnKey(in: window)) }
 
     /// The visible marker named `name`, from `.enigmaTestMarker`.
     func marker(_ name: String) -> NSView? {
@@ -808,25 +756,13 @@ extension EnigmaWelcomeTests {
     }
     view.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
-    let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+    let event = try returnKey(in: window)
     _ = window.performKeyEquivalent(with: event)
     window.sendEvent(event)
     try await Task.sleep(for: .milliseconds(300))
     let downloads = await engine.downloads
     XCTAssertTrue(downloads.isEmpty, "Return in the model sheet must not download")
     XCTAssertEqual(fixture.chat.state, .idle)
-  }
-}
-
-/// Counts bandwidth probes, which run off the main actor.
-private final class ProbeCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value = 0
-  var count: Int {
-    get { lock.withLock { value } }
-    set { lock.withLock { value = newValue } }
   }
 }
 
@@ -837,7 +773,6 @@ private actor RecordingModelEngine: ScriptedLocalEngine {
   private let installed: [LocalModel]
 
   init(installed: [LocalModel] = []) { self.installed = installed }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { nil }
   func installedModels() async -> [LocalModel] { installed }
   func selectModel(id: String) async throws { selections.append(id) }
@@ -845,10 +780,6 @@ private actor RecordingModelEngine: ScriptedLocalEngine {
     downloads.append(model.id)
     throw LocalInferenceError.invalidModelFile
   }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 private final class RecordingSearchCredentials: WebSearchCredentialStore, @unchecked Sendable {

@@ -129,7 +129,7 @@ for (const element of document.querySelectorAll('[itemprop="dateModified"]')) {
 }
 addTime(modifiedTimes, metaValue("last-modified", "dcterms.modified"));
 
-// MARK: Title, site, byline, language
+// MARK: Title and site
 
 function firstName(...candidates) {
   for (const candidate of candidates) {
@@ -141,14 +141,6 @@ function firstName(...candidates) {
 const publisherNames = articleNodes.flatMap((node) => names(node.publisher));
 const siteName = firstName(article && article.siteName, metaValue("og:site_name"), publisherNames[0],
   metaValue("application-name"));
-const authorNames = articleNodes.flatMap((node) => names(node.author)).slice(0, 3);
-const metaAuthor = metaValue("author", "dc.creator", "parsely-author", "article:author");
-const readabilityByline = article && article.byline && article.byline.length <= 80 ? article.byline : null;
-const byline = firstName(authorNames.join(", "), metaAuthor && !/^https?:/i.test(metaAuthor) ? metaAuthor : null,
-  readabilityByline);
-const ogLocale = metaValue("og:locale");
-const lang = firstName(article && article.lang, document.documentElement.getAttribute("lang"),
-  metaValue("content-language"), ogLocale ? ogLocale.replace("_", "-") : null);
 const title = firstName(article && article.title, document.title) || "";
 
 // MARK: Blocks
@@ -243,8 +235,6 @@ if (article && article.content) walk(article.content);
 return JSON.stringify({
   title,
   siteName,
-  byline,
-  lang,
   publishedTimes,
   modifiedTimes,
   readerable,

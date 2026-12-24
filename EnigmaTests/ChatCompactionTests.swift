@@ -323,6 +323,26 @@ final class ChatCompactionSendTests: XCTestCase {
     return session
   }
 
+  /// Room is kept for the reply each request may get: a summary's own limit, or the turn's.
+  func testASummaryAndATurnArePreparedWithTheirOwnReplyLimits() async throws {
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    for asks in [false, true] {
+      try store.save([longSession()])
+      let engine = SummaryEngine()
+      let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+      chat.selectSession(id: store.load()[0].id)
+      await chat.refreshInstalledModel()
+      if asks { await chat.compactNow(route: engine.model.screenModel.route) } else { chat.submit("Now?") }
+      try await waitUntil { !chat.isBusy }
+      let summaries = engine.prepared.filter { $0.prompt.hasPrefix(ChatCompactor.instruction) }
+      let turns = engine.prepared.filter { ["Now?", "."].contains($0.prompt) && $0.messages.count > 1 }
+      XCTAssertFalse(summaries.isEmpty)
+      XCTAssertFalse(turns.isEmpty)
+      XCTAssertEqual(Set(summaries.map(\.maximumTokenCount)), [ChatCompactor.summaryOutputTokens])
+      XCTAssertEqual(Set(turns.map(\.maximumTokenCount)), [ModelContextPolicy.localOutputTokens])
+    }
+  }
+
   func testLocalSendCompactsInsteadOfDropping() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([longSession()])
@@ -606,21 +626,22 @@ private final class SummaryEngine: ScriptedLocalEngine, @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [LocalModelRequest] = []
   var requests: [LocalModelRequest] { lock.withLock { recorded } }
+  private var preparations: [LocalModelRequest] = []
+  /// What the chat asked to have prepared, with the reply limit each kept room for.
+  var prepared: [LocalModelRequest] { lock.withLock { preparations } }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
+  func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation {
+    lock.withLock { preparations.append(request) }
+    return try ChatContextPreparer.prepare(request.messages,
+      budget: ContextBudget(contextWindow: 4_096, outputTokens: request.maximumTokenCount, overheadTokens: 256),
+      countTokens: { $0.reduce(0) { $0 + $1.content.utf8.count + 32 } })
   }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     lock.withLock { recorded.append(request) }
     let summarizes = request.messages.last?.content.hasPrefix(ChatCompactor.instruction) == true
     return AsyncThrowingStream { $0.yield(summarizes ? Self.summary : "Reply."); $0.finish() }
   }
-  func unload() async {}
 }
 
 /// A cloud provider that answers like `SummaryEngine`.
@@ -1045,21 +1066,6 @@ final class BackgroundCompactionTests: XCTestCase {
   }
 }
 
-/// Opens once; waiters before and after pass.
-private actor Gate {
-  private var isOpen = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
-  func wait() async {
-    if isOpen { return }
-    await withCheckedContinuation { waiters.append($0) }
-  }
-  func open() {
-    isOpen = true
-    waiters.forEach { $0.resume() }
-    waiters = []
-  }
-}
-
 /// Summaries wait for `summaryGate`; replies answer at once unless told to wait or fail.
 private final class GatedEngine: ScriptedLocalEngine, @unchecked Sendable {
   static let summary = "Gated notes."
@@ -1091,14 +1097,9 @@ private final class GatedEngine: ScriptedLocalEngine, @unchecked Sendable {
     request.messages.last?.content.hasPrefix(ChatCompactor.instruction) == true
   }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
   func installedModels() async -> [LocalModel] { [model, other] }
   func selectModel(id: String) async throws { if selectWaits { await selectGate.wait() } }
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   func download(_ model: LocalModelDescriptor, beforeCommit: @escaping @Sendable () async throws -> Void,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     try await beforeCommit()
@@ -1150,10 +1151,6 @@ private final class SerialEngine: ScriptedLocalEngine, @unchecked Sendable {
   func installedModel() async -> LocalModel? { await serial { await inner.installedModel() } }
   func installedModels() async -> [LocalModel] { await serial { await inner.installedModels() } }
   func selectModel(id: String) async throws { try await serial { try await inner.selectModel(id: id) } }
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   func unload() async { await serial { await inner.unload() } }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in

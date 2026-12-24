@@ -245,9 +245,7 @@ struct MessagesTools: AgentToolbox {
   private struct NoRoom: Error {}
 
   private static func encoded(_ value: CodexValue) throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    return try encoder.encode(value)
+    try JSONEncoder([.sortedKeys, .withoutEscapingSlashes]).encode(value)
   }
 
   /// The tokens a result may take, the loops' wrappers allowed for. Asked before a card is shown,

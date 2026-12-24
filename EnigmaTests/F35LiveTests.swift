@@ -31,7 +31,7 @@ final class F35LiveTests: XCTestCase {
     let question = "Compare the current populations of Tokyo, Delhi, Shanghai, São Paulo and Mexico City. "
       + "Search for each city separately, then give one number for each."
     let started = ContinuousClock.now
-    let reply = NativeToolsEval.Reply()
+    let reply = LockedBox("")
     let prepared = try LocalToolAgent.prepare([ChatMessage(role: .user, content: question)], model: model, toolbox: tool)
     try await NativeToolsEval.withTimeout(.seconds(600)) {
       try await LocalToolAgent(inference: engine).runStreaming(messages: prepared.messages, model: model, toolbox: tool,
@@ -41,9 +41,9 @@ final class F35LiveTests: XCTestCase {
     let calls = await searches.calls
     print("LIVE F35 CP1 model=\(id) ctx=\(model.contextWindow) searches=\(calls.count)",
           "room/asked=\(calls.map { "\($0.room)/\($0.asked)" }.joined(separator: ","))",
-          "replyChars=\(reply.text.count) s=\(started.duration(to: .now).components.seconds)")
+          "replyChars=\(reply.value.count) s=\(started.duration(to: .now).components.seconds)")
     XCTAssertGreaterThanOrEqual(calls.count, 2, "The question should search more than once")
-    XCTAssertFalse(reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "The turn ends with an answer")
+    XCTAssertFalse(reply.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "The turn ends with an answer")
   }
 
   /// CP2: every installed catalogue model's server starts at the size chosen for this Mac and answers.
@@ -66,7 +66,7 @@ final class F35LiveTests: XCTestCase {
       XCTAssertEqual(arguments.drop { $0 != "--ctx-size" }.dropFirst().first, String(chosen), model.id)
       let engine = LlamaServerVisionEngine()
       let started = ContinuousClock.now
-      let reply = NativeToolsEval.Reply()
+      let reply = LockedBox("")
       do {
         let messages = [ChatMessage(role: .user, content: "Name three primary colors, in one short sentence.")]
         let prepared = try await engine.prepare(messages: messages, image: nil, model: model)
@@ -79,9 +79,9 @@ final class F35LiveTests: XCTestCase {
       await engine.unload()
       let memory = LocalContextWindowChoice.memory(descriptor, size: chosen).map { $0 / 1_000_000 } ?? -1
       print("LIVE F35 CP2 model=\(model.id) preference=\(preference.rawValue) ctx=\(chosen) estimateMB=\(memory)",
-            "budgetMB=\(hardware.inferenceMemoryBudget / 1_000_000) replyChars=\(reply.text.count)",
+            "budgetMB=\(hardware.inferenceMemoryBudget / 1_000_000) replyChars=\(reply.value.count)",
             "s=\(started.duration(to: .now).components.seconds)")
-      XCTAssertFalse(reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(model.id) answers")
+      XCTAssertFalse(reply.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(model.id) answers")
     }
   }
 
@@ -146,25 +146,25 @@ final class F35LiveTests: XCTestCase {
     let story = String(repeating: "The ferry leaves the north pier at nine and comes back before the tide turns. ", count: 60)
     let first = ChatMessage(role: .user, content: story + "When does the ferry leave? Answer in one sentence.")
     for model in models {
-      let timings = Timings()
-      let engine = LlamaServerVisionEngine(plainTimings: { timings.add($0) })
+      let timings = LockedBox<[String: Double]>([:])
+      let engine = LlamaServerVisionEngine(plainTimings: { sent in timings.update { $0 = sent } })
       func ask(_ messages: [ChatMessage]) async throws -> String {
-        let reply = NativeToolsEval.Reply()
+        let reply = LockedBox("")
         try await NativeToolsEval.withTimeout(.seconds(300)) {
           for try await text in engine.stream(messages: messages, image: nil, model: model) { reply.append(text) }
         }
-        return reply.text
+        return reply.value
       }
       do {
         let chat = [first, ChatMessage(role: .assistant, content: try await ask([first])),
                     ChatMessage(role: .user, content: "And when does it come back?")]
         _ = try await ask(chat)
-        let followUp = timings.last
+        let followUp = timings.value
         await engine.unload()
         let warmed = await engine.warm(messages: chat.dropLast() + [ChatMessage(role: .user, content: ".")], model: model)
         XCTAssertTrue(warmed, model.id)
         _ = try await ask(chat)
-        let afterWarmUp = timings.last
+        let afterWarmUp = timings.value
         print("LIVE V5-2 model=\(model.id) followUp reused/read=\(followUp["cache_n"] ?? -1)/\(followUp["prompt_n"] ?? -1)",
               "afterWarmUp=\(afterWarmUp["cache_n"] ?? -1)/\(afterWarmUp["prompt_n"] ?? -1)")
         XCTAssertGreaterThan(followUp["cache_n"] ?? 0, 0, "\(model.id) reads the whole chat again")
@@ -211,11 +211,4 @@ final class F35LiveTests: XCTestCase {
 private actor Counter {
   private(set) var calls: [(room: Int, asked: Int)] = []
   func add(room: Int, asked: Int) { calls.append((room, asked)) }
-}
-
-private final class Timings: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value: [String: Double] = [:]
-  var last: [String: Double] { lock.withLock { value } }
-  func add(_ timings: [String: Double]) { lock.withLock { value = timings } }
 }

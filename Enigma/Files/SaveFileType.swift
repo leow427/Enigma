@@ -141,12 +141,7 @@ enum SaveName {
     return part.trimmingCharacters(in: .whitespaces)
   }
 
-  /// A code block's file name, with its extension. `textAbove` is the reply's text just before the block.
-  static func code(_ code: String, language: String?, textAbove: String?) -> String {
-    codeName(code, language: language, textAbove: textAbove).name
-  }
-
-  /// A block's text with the marks its names were written with, for `code(_:language:textAbove:)`.
+  /// A block's text with the marks its names were written with, for `codeName(_:language:textAbove:)`.
   static func marked(_ text: AttributedString) -> String {
     text.runs.map { run in
       let part = String(text[run.range].characters)
@@ -155,6 +150,7 @@ enum SaveName {
     }.joined()
   }
 
+  /// A code block's file name, with its extension. `textAbove` is the reply's text just before the block.
   /// `isFallback` is true for code Enigma has no type for, which goes into a Markdown file.
   static func codeName(_ code: String, language: String?, textAbove: String?) -> (name: String, isFallback: Bool) {
     let known = language.flatMap(SaveFileType.extension(forLanguage:))

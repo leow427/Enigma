@@ -12,8 +12,6 @@ struct ArticleBlock: Equatable, Sendable {
 struct ExtractedArticle: Equatable, Sendable {
   let title: String
   let siteName: String?
-  let byline: String?
-  let language: String?
   let published: Date?
   /// The page's own last-modified date, when it gives one (D62). The stale check uses `published`.
   let modified: Date?
@@ -22,12 +20,10 @@ struct ExtractedArticle: Equatable, Sendable {
   /// Words in the blocks, by the system's word boundaries, so Japanese and Chinese count properly (D66).
   let wordCount: Int
 
-  init(title: String, siteName: String?, byline: String?, language: String?, published: Date?, modified: Date? = nil,
+  init(title: String, siteName: String?, published: Date?, modified: Date? = nil,
        blocks: [ArticleBlock], isReaderable: Bool) {
     self.title = title
     self.siteName = siteName
-    self.byline = byline
-    self.language = language
     self.published = published
     self.modified = modified
     self.blocks = blocks
@@ -94,8 +90,7 @@ enum ArticleDates {
             let match = expression.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) else { continue }
       let numbers = (1...3).compactMap { Range(match.range(at: $0), in: path).flatMap { Int(path[$0]) } }
       guard numbers.count == 3 else { continue }
-      var calendar = Calendar(identifier: .gregorian)
-      calendar.timeZone = TimeZone(identifier: "UTC")!
+      let calendar = Calendar.gregorianGMT
       let components = DateComponents(year: numbers[0], month: numbers[1], day: numbers[2])
       guard let date = calendar.date(from: components),
             calendar.dateComponents([.year, .month, .day], from: date) == components,
@@ -107,7 +102,6 @@ enum ArticleDates {
 
   // DateFormatter parsing is thread-safe; these are never mutated after creation.
   nonisolated(unsafe) private static let formatters: [DateFormatter] = {
-    let utc = TimeZone(identifier: "UTC")!
     let formats = [
       "yyyy-MM-dd'T'HH:mm:ssZZZZZ", "yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mmZZZZZ", "yyyy-MM-dd'T'HH:mm:ss",
       "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ssZZZZZ", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd HH:mm:ss",
@@ -116,12 +110,8 @@ enum ArticleDates {
       "MMMM d, yyyy", "MMM d, yyyy", "MMMM d, yyyy h:mm a", "d MMMM yyyy", "d MMM yyyy",
     ]
     return formats.map { format in
-      let formatter = DateFormatter()
-      formatter.locale = Locale(identifier: "en_US_POSIX")
-      formatter.calendar = Calendar(identifier: .gregorian)
-      formatter.timeZone = utc
+      let formatter = DateFormatter.fixed(format, .gmt)
       formatter.isLenient = false
-      formatter.dateFormat = format
       return formatter
     }
   }()
@@ -417,8 +407,6 @@ enum ArticleExtractorError: Error, Equatable {
     }
     let title: String
     let siteName: String?
-    let byline: String?
-    let lang: String?
     let publishedTimes: [String]
     let modifiedTimes: [String]
     let readerable: Bool
@@ -432,7 +420,7 @@ enum ArticleExtractorError: Error, Equatable {
     }
     let now = Date()
     return ExtractedArticle(
-      title: payload.title, siteName: payload.siteName, byline: payload.byline, language: payload.lang,
+      title: payload.title, siteName: payload.siteName,
       published: ArticleDates.first(of: payload.publishedTimes, now: now) ?? ArticleDates.fromURLPath(url, now: now),
       modified: ArticleDates.first(of: payload.modifiedTimes, now: now),
       blocks: payload.blocks.map { ArticleBlock(kind: $0.kind, text: $0.text) }, isReaderable: payload.readerable)

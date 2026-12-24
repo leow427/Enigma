@@ -44,6 +44,14 @@ enum CodexValue: Codable, Equatable, Sendable {
   }
 }
 
+extension JSONEncoder {
+  /// The formatting decides the bytes a model reads, its prompt cache and token counts, so each caller names its own.
+  convenience init(_ formatting: OutputFormatting) {
+    self.init()
+    outputFormatting = formatting
+  }
+}
+
 struct CodexNotification: Sendable {
   let method: String
   let params: CodexValue
@@ -104,16 +112,6 @@ struct CodexRuntimeConfiguration: Sendable {
   static func executableURL() -> URL? {
     // An isolated test host never finds, so never starts, the developer's own Codex.
     TestHost.isIsolated ? nil : search().executableURL()
-  }
-
-  static func executableURL(
-    environment: [String: String] = ProcessInfo.processInfo.environment,
-    home: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    runtimeDirectory: URL = CodexRuntime.directory,
-    loginShellPath: String? = LoginShellToolLookup.shared.cachedPath(for: "codex")
-  ) -> URL? {
-    search(environment: environment, home: home, runtimeDirectory: runtimeDirectory,
-           loginShellPath: loginShellPath).executableURL()
   }
 
   static func search(
@@ -467,9 +465,7 @@ actor CodexAppServer: CodexRPCTransport {
   /// pending request fails as `.disconnected`.
   private func write(_ value: CodexValue) throws {
     guard let input, process?.isRunning == true else { throw CodexError.disconnected }
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    var data = try encoder.encode(value)
+    var data = try JSONEncoder(.withoutEscapingSlashes).encode(value)
     data.append(0x0a)
     input.send(data)
   }

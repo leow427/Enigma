@@ -132,6 +132,7 @@ def main():
         parser.error("Output, log or metadata already exists; choose a new path to retain earlier results")
     repository = Path(__file__).resolve().parent.parent
     sources = sorted((repository / "Enigma/Files").glob("*.swift")) + [
+        repository / "Enigma/Chat/AgentToolLoop.swift",
         repository / "Enigma/LocalInference/LlamaServerVisionEngine.swift",
         repository / "EnigmaTests/FileModeRuntimeTests.swift"]
     with metadata.open("x") as stream:

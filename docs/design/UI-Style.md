@@ -18,12 +18,12 @@ interactive mockups, is in
   monospace, like command lines.
 - **No boxes around lists.** History rows and Settings navigation are plain
   text. The selected item has a small dot and darker text, not a filled
-  capsule. Settings pages are the one exception: each group of rows sits on a
-  card (below).
+  capsule. In Settings only the row that's open, the question on Models and
+  the drawing on Privacy sit on a card (below).
 
 ## Themes and color tokens
 
-Appearance is a System / Light / Dark choice in Settings → General (key
+Appearance is Light, Dark or Match your Mac in Settings → General (key
 `enigma.appearance`, default System). System follows the Mac. Every window
 and sheet applies it at its root with `.enigmaTheme(_:)`, which sets the
 palette in the environment and the matching color scheme.
@@ -92,7 +92,7 @@ Fonts come from `EnigmaTypography`.
 | Role | Font | Notes |
 | --- | --- | --- |
 | Chrome, labels, buttons, headings | System (SF Pro), `EnigmaTypography.ui` | Headings are semibold with slightly negative tracking. No italics. |
-| Assistant replies, and the question on a card the character asks from | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing; a question is 16.5 pt medium. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
+| Assistant replies, and the question on a card the character asks from | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing; a question is 16.5 pt medium, or 18.5 pt semibold at the top of Settings → Models. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
 | Commands, metadata, hints, stats | SF Mono, `EnigmaTypography.mono` | 11 to 12 pt, in `textTertiary` or `accentText`. |
 
 SF Symbols use the shared symbol tokens (`EnigmaTypography.symbol` and its
@@ -210,18 +210,17 @@ glyph is Stop, on the solid Send button.
   the character on the left, and a monospace hint row whose every hint is a
   real shortcut. Sending the first question moves the chat into the window,
   which travels from the panel to its normal frame.
-- **Settings.** Plain-text navigation in groups (Enigma, Models, Abilities,
-  Privacy, About) under a search field, with a dot on the selected page; a
-  semibold page heading with a one-line description. Each section is a 13.5 pt
-  semibold heading over a card: `surface` fill, 10 pt corners, a `border`
-  edge, reaching 14 pt past the rows on each side, with faint inset `hairline`
-  dividers between rows. A row has a title and at most one short subtitle; the
-  longer explanation is behind an ⓘ popover beside the title. Rarely needed
-  rows are under the page's **› Advanced** disclosure. Settings uses SF Pro
-  only, no monospace, apart from key caps and commands to paste. Appearance is
-  a System / Light / Dark text control, never pill segments. Cards are drawn by
-  `.settingsCards(inset:)` from marks rows leave behind, so pages stay flat
-  lists of headings, rows and closing hairlines.
+- **Settings.** 880 by 720 pt. A plain-text list of six pages under a search field, each with one
+  quiet line on how it's set, and a dot on the selected one. A page has a 26 pt semibold title, 15 pt semibold
+  headings, 14 pt medium row titles and 13 pt notes, in 40 pt margins. A setting is a plain row
+  with a `hairline` under it. A row with more behind it ends in `›` and opens in place into a card: `surface`
+  fill, 12 pt corners, a `border` edge, reaching 15 pt past the rows on each side, with a hairline over each
+  part. One card is open at a time, and that is the only way anything is hidden: no ⓘ, no Advanced.
+  A problem shows on the row even while it's closed. Choices with something to see are pictures: Light and
+  Dark, the panel and the window. Commands are monospace in `accentText`; the rest is SF Pro, apart from
+  the one question in serif. The character asks it on Models, and stands on About. What leaves this Mac
+  is drawn: a solid `statusCloud` line that goes, one that stops to ask, or a short `statusLocal` one that
+  stays.
 - **Welcome.** The character large on the first step, then a pinned header
   with the character in a 40 pt slot, a monospace `2/4` counter, hairline
   rows, and one primary button. The character flies between steps and to

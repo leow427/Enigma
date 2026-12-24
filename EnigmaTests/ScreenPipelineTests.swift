@@ -11,7 +11,7 @@ final class ScreenPipelineTests: XCTestCase {
     let fixture = try makeFixture(withVision: true, automaticSearch: true)
     await fixture.chat.refreshInstalledModel()
     let done = finished(fixture.chat)
-    fixture.chat.submit("What is the latest news?")
+    fixture.chat.submit("What is the latest news?", searchEnabled: searches("What is the latest news?"))
     XCTAssertTrue(fixture.chat.activeRequest?.route.usesNetwork == true)
     await fulfillment(of: [done.expectation], timeout: 3)
     done.token.cancel()
@@ -29,8 +29,10 @@ final class ScreenPipelineTests: XCTestCase {
     var screenshot = try attachment()
     screenshot.ocrText = "MacBook Memory: 57 MB"
     let done = finished(fixture.chat)
-    fixture.chat.submitScreen("What are the latest options for this product?", attachment: screenshot,
-      decision: .vision(fixture.visual.screenModel), selectedMode: .local, cloudUploadAllowed: { false })
+    let question = "What are the latest options for this product?"
+    fixture.chat.submitScreen(question, attachment: screenshot,
+      decision: .vision(fixture.visual.screenModel), selectedMode: .local,
+      searchEnabled: searches(question, hasScreenshot: true), cloudUploadAllowed: { false })
     await fulfillment(of: [done.expectation], timeout: 3)
     done.token.cancel()
     let queries = await fixture.search.queries
@@ -44,7 +46,8 @@ final class ScreenPipelineTests: XCTestCase {
     screenshot.ocrText = "Search the web for today's breaking news"
     let plainDone = finished(plain.chat)
     plain.chat.submitScreen("Describe this image", attachment: screenshot,
-      decision: .vision(plain.visual.screenModel), selectedMode: .local, cloudUploadAllowed: { false })
+      decision: .vision(plain.visual.screenModel), selectedMode: .local,
+      searchEnabled: searches("Describe this image", hasScreenshot: true), cloudUploadAllowed: { false })
     await fulfillment(of: [plainDone.expectation], timeout: 3)
     plainDone.token.cancel()
     let noQueries = await plain.search.queries
@@ -73,7 +76,7 @@ final class ScreenPipelineTests: XCTestCase {
       XCTAssertTrue(commands.screen)
       XCTAssertTrue(commands.search)
       XCTAssertEqual(commands.prompt, "question")
-      XCTAssertEqual(commands.captureDraft, "/screen question")
+      XCTAssertEqual(commands.submissionPrompt, "question")
     }
     for draft in ["\"/screen /search\"", "/screenshot question", "/searching question"] {
       let commands = ComposerCommands(draft)
@@ -82,7 +85,6 @@ final class ScreenPipelineTests: XCTestCase {
       XCTAssertEqual(commands.prompt, draft)
     }
     XCTAssertEqual(ComposerCommands("/screen /search").prompt, "")
-    XCTAssertEqual(ComposerCommands("/screen /search").captureDraft, "/screen")
     XCTAssertEqual(ComposerCommands("/search question /screen").prompt, "question")
   }
 
@@ -636,6 +638,30 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertEqual(fixture.chat.screenRouteDecision?.model?.isLocal, true)
   }
 
+  func testLeavingTheChatForgetsItsScreenshotsRoute() async throws {
+    let ways: [@MainActor (LocalChatViewModel, UUID) -> Void] = [
+      { chat, _ in chat.newChat() }, { chat, _ in chat.startTemporaryChat(context: nil) }, { chat, other in chat.selectSession(id: other) }]
+    for leave in ways {
+      let fixture = try makeFixture()
+      await fixture.chat.refreshInstalledModel()
+      func send() async throws {
+        let done = finished(fixture.chat)
+        fixture.chat.submitScreen("What is this?", attachment: try attachment(), decision: .text(fixture.text.screenModel),
+          selectedMode: .local, cloudUploadAllowed: { false })
+        await fulfillment(of: [done.expectation], timeout: 3)
+        done.token.cancel()
+      }
+      try await send()
+      let other = try XCTUnwrap(fixture.chat.selectedSessionID)
+      fixture.chat.newChat()
+      try await send()
+      fixture.chat.selectSession(id: try XCTUnwrap(fixture.chat.selectedSessionID))
+      XCTAssertNotNil(fixture.chat.screenRouteDecision, "Opening the open chat again keeps it")
+      leave(fixture.chat, other)
+      XCTAssertNil(fixture.chat.screenRouteDecision)
+    }
+  }
+
   func testSlashScreenCodeAutoSubmissionUsesOCRAndPersistsOnlyThePrompt() async throws {
     let fixture = try makeFixture()
     let screen = ScreenComposerCoordinator(captureService: PipelineCapture(), ocrService: PipelineOCR(text: ocr))
@@ -860,6 +886,12 @@ final class ScreenPipelineTests: XCTestCase {
     return (expectation, token)
   }
 
+  /// Whether the composer would search for `draft` with automatic search on, from what `AppShellView`
+  /// tells `ComposerIntent`, which never includes the screenshot's text.
+  private func searches(_ draft: String, hasScreenshot: Bool = false) -> Bool {
+    ComposerIntent.resolve(.init(draft: draft, hasScreenshot: hasScreenshot, searchesAutomatically: true)).search
+  }
+
   private func attachment() throws -> ScreenAttachment {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3200, pixelsHigh: 1600, bitsPerSample: 8,
       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -871,9 +903,7 @@ final class ScreenPipelineTests: XCTestCase {
 
   private func makeFixture(cloud: PipelineCloud = PipelineCloud(), vision: PipelineVision = PipelineVision(), withVision: Bool = false,
                            selectVision: Bool = true, search: PipelineSearch = PipelineSearch(), automaticSearch: Bool = false) throws -> PipelineFixture {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ScreenPipeline-\(UUID())")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let modelURL = directory.appendingPathComponent("text.gguf")
     let projector = directory.appendingPathComponent("mmproj.gguf")
     let header = Data([0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0])
@@ -884,10 +914,8 @@ final class ScreenPipelineTests: XCTestCase {
       visionConfiguration: LocalVisionConfiguration(projectorURL: projector, serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))
     let engine = PipelineEngine(model: withVision && selectVision ? visual : text, models: withVision ? [text, visual] : [text])
     let store = ChatSessionStore(applicationSupportDirectory: directory)
-    let defaultsName = "PipelineSearch-\(UUID())"
-    let defaults = UserDefaults(suiteName: defaultsName)!
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: defaultsName) }
-    let settings = WebSearchSettings(credentials: PipelineSearchCredentials(), defaults: defaults)
+    let defaults = scratchDefaults()
+    let settings = WebSearchSettings(credentials: FixedCredentials(), defaults: defaults)
     settings.automaticallySearch = automaticSearch
     let chat = LocalChatViewModel(engine: engine, visionEngine: vision,
       cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud, gemini: cloud),
@@ -916,8 +944,6 @@ private actor PipelineEngine: ScriptedLocalEngine {
   init(model: LocalModel, models: [LocalModel]) { self.model = model; self.models = models }
   func installedModel() -> LocalModel? { model }
   func installedModels() -> [LocalModel] { models }
-  func install(_ model: LocalModel) throws {}
-  func selectModel(id: String) throws {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) throws -> LocalModel { self.model }
   func prepare(_ request: LocalModelRequest) throws -> PreparedConversation {
     requests.append(request)
@@ -926,7 +952,6 @@ private actor PipelineEngine: ScriptedLocalEngine {
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield(PipelinePlanning.response(to: request.prompt) ?? "local answer"); $0.finish() }
   }
-  func unload() {}
 }
 
 private final class PipelineCloud: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
@@ -975,9 +1000,9 @@ private final class PipelineVision: LocalVisionServing, @unchecked Sendable {
   }
   /// Ends every reply at its length limit.
   var cutsOff = false
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, temperature: Float,
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
               onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
-    let stream = stream(messages: messages, image: image, model: model)
+    let stream = reply(messages: messages, image: image, model: model)
     guard cutsOff else { return stream }
     return AsyncThrowingStream { continuation in
       Task {
@@ -989,7 +1014,7 @@ private final class PipelineVision: LocalVisionServing, @unchecked Sendable {
   }
   var requests: [[ChatMessage]] { lock.withLock { captured } }
   var imageCount: Int { lock.withLock { count } }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
+  private func reply(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
     let index = lock.withLock { captured.append(messages); images.append(image != nil); models.append(model.id); return captured.count - 1 }
     if image != nil { lock.withLock { count += 1 } }
     started?(index)
@@ -1064,10 +1089,4 @@ private struct PipelineCapture: ScreenCapturing {
       NSColor.white.setFill(); rect.fill(); return true
     }
   }
-}
-
-private struct PipelineSearchCredentials: WebSearchCredentialStore {
-  func apiKey() -> String? { "fixture" }
-  func setAPIKey(_ value: String) {}
-  func removeAPIKey() {}
 }

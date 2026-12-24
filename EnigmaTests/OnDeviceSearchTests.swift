@@ -22,11 +22,11 @@ final class OnDeviceSearchTests: XCTestCase {
 
   static func article(_ name: String, topic: String = question, paragraphs: Int = 4, siteName: String? = nil,
                       published: Date? = nil, modified: Date? = nil) -> ExtractedArticle {
-    ExtractedArticle(title: "Article \(name)", siteName: siteName, byline: nil, language: "en", published: published,
+    ExtractedArticle(title: "Article \(name)", siteName: siteName, published: published,
                      modified: modified, blocks: prose(name, topic: topic, paragraphs: paragraphs), isReaderable: true)
   }
 
-  static let wall = ExtractedArticle(title: "Subscribe", siteName: nil, byline: nil, language: "en", published: nil,
+  static let wall = ExtractedArticle(title: "Subscribe", siteName: nil, published: nil,
     blocks: [ArticleBlock(kind: .paragraph, text: "Subscribe to continue reading this story about solar panels.")],
     isReaderable: false)
 
@@ -92,7 +92,7 @@ final class OnDeviceSearchTests: XCTestCase {
     var quality = SourceQualityFixture.quality()
     var resolver = FakeHostResolver()
     let health = EngineHealth()
-    let activity = LockedEvents()
+    let activity = LockedBox<[AssistantActivityEvent]>()
     var places = FakePlaces(error: URLError(.notConnectedToInternet))
     var weather = FakeWeather(error: URLError(.notConnectedToInternet))
     var geocoder = FakeGeocoder(error: URLError(.notConnectedToInternet))
@@ -177,6 +177,24 @@ final class OnDeviceSearchTests: XCTestCase {
     XCTAssertTrue(results[0].snippets[0].contains("Writer alpha explains alpha note"))
     XCTAssertEqual(results[0].source.title, "Article alpha")
     XCTAssertEqual(harness.extractor.warmUps, 1, "The web view warms up when a search starts")
+  }
+
+  /// A `text/plain` page skips the extractor: its paragraphs end at blank lines, and the line breaks
+  /// inside one fold into spaces.
+  func testPlainTextPageIsReadAsParagraphs() async throws {
+    let harness = Harness([("notes", .fail(.scriptFailed))])
+    let paragraphs = Self.prose("notes", paragraphs: 5).map(\.text)
+    let wrapped = paragraphs.map { $0.replacingOccurrences(of: ". Writer", with: ".\nWriter") }.joined(separator: "\n\n")
+    XCTAssertEqual(wrapped.components(separatedBy: "\n").count, 5 * 3 + 4, "Hard-wrapped, with blank lines between")
+    harness.client.stub(where: { $0.url?.host == Self.host("notes") },
+                        .response(status: 200, headers: ["Content-Type": "text/plain"], body: Data(wrapped.utf8)))
+    let results = try await harness.search()
+    XCTAssertEqual(results.map(\.kind), [.article])
+    XCTAssertEqual(results[0].source.title, "Title notes", "A text page has no title of its own")
+    let passages = results[0].snippets[0].components(separatedBy: "\n…\n")
+    XCTAssertEqual(passages.count, 3, "Two paragraphs of 66 words fit a passage")
+    XCTAssertEqual(passages.flatMap { $0.components(separatedBy: "\n") }.sorted(), paragraphs.sorted())
+    XCTAssertEqual(harness.extractor.extractions, 0)
   }
 
   func testResultsCarrySiteDateKind() async throws {
@@ -471,7 +489,7 @@ final class OnDeviceSearchTests: XCTestCase {
   }
 
   func testSnippetFallbackLeavesOutWrongLanguagePages() async throws {
-    let french = ExtractedArticle(title: "Barrière", siteName: nil, byline: nil, language: "fr", published: nil,
+    let french = ExtractedArticle(title: "Barrière", siteName: nil, published: nil,
       blocks: (0..<12).map { ArticleBlock(kind: .paragraph, text:
         "Le conseil municipal a voté mardi soir pour le nouveau projet de barrière contre les marées, selon le rapport numéro \($0) publié hier.") },
       isReaderable: true)
@@ -777,7 +795,6 @@ final class FakeExtractor: ArticleExtracting, @unchecked Sendable {
 
 final class RecordingEngine: SearchEngine, @unchecked Sendable {
   let id = SearchEngineID.duckDuckGo
-  let weight = 1.0
   private let outcome: EngineOutcome
   /// The answer to a search with no date filter, when it differs.
   private let undated: EngineOutcome?
@@ -795,11 +812,4 @@ final class RecordingEngine: SearchEngine, @unchecked Sendable {
     lock.withLock { recorded.append(query) }
     return query.recency == nil ? undated ?? outcome : outcome
   }
-}
-
-final class LockedEvents: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [AssistantActivityEvent] = []
-  func append(_ event: AssistantActivityEvent) { lock.withLock { storage.append(event) } }
-  var values: [AssistantActivityEvent] { lock.withLock { storage } }
 }

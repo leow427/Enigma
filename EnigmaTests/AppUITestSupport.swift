@@ -15,14 +15,8 @@ extension CloudSettingsModel {
 }
 
 extension WebSearchSettings {
-  private struct NoKey: WebSearchCredentialStore {
-    func apiKey() throws -> String? { nil }
-    func setAPIKey(_ value: String) throws {}
-    func removeAPIKey() throws {}
-  }
-
   static func offline(defaults: UserDefaults) -> WebSearchSettings {
-    WebSearchSettings(credentials: NoKey(), defaults: defaults)
+    WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
   }
 }
 
@@ -67,15 +61,87 @@ func waitForOpenMenuToTakeFocus(in hostingView: NSView, file: StaticString = #fi
   }
 }
 
+/// A key press in `window`, with the time it happens unless the test gives one. The test sends it.
+@MainActor
+func keyEvent(_ characters: String, code: UInt16, type: NSEvent.EventType = .keyDown, modifiers: NSEvent.ModifierFlags = [],
+              at time: TimeInterval = ProcessInfo.processInfo.systemUptime, in window: NSWindow?,
+              file: StaticString = #filePath, line: UInt = #line) throws -> NSEvent {
+  try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: time,
+    windowNumber: window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+    isARepeat: false, keyCode: code), file: file, line: line)
+}
+
+@MainActor
+func returnKey(modifiers: NSEvent.ModifierFlags = [], at time: TimeInterval = ProcessInfo.processInfo.systemUptime,
+               in window: NSWindow?, file: StaticString = #filePath, line: UInt = #line) throws -> NSEvent {
+  try keyEvent("\r", code: 36, modifiers: modifiers, at: time, in: window, file: file, line: line)
+}
+
 /// Waits for something that no view shows; for a view, `waitForUI` lays it out as well.
 @MainActor
-func waitUntil(_ condition: @MainActor () -> Bool, timeout: Duration = .seconds(10),
-               file: StaticString = #filePath, line: UInt = #line) async throws {
+func waitUntil(_ description: @autoclosure () -> String = "the condition", timeout: Duration = .seconds(10),
+               file: StaticString = #filePath, line: UInt = #line, _ condition: @MainActor () -> Bool) async throws {
   let deadline = ContinuousClock.now + timeout
   while !condition() {
-    guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
+    guard ContinuousClock.now < deadline else { return XCTFail("Timed out waiting for \(description())", file: file, line: line) }
     try await Task.sleep(for: .milliseconds(5))
   }
+}
+
+/// A panel that can be key even while another app is active, which happens on
+/// CI runners mid-run: a plain window then can't be key, and an open menu
+/// can't take keyboard focus.
+final class KeyableTestPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+}
+
+/// One view in a key window, with the test markers and the Paper palette.
+@MainActor
+final class CardHost {
+  let view: NSView
+  let window: NSWindow
+
+  /// Without `menuHost`, what the view shows has to work with no Enigma menus around it.
+  init<Content: View>(_ content: Content, size: CGSize = CGSize(width: 560, height: 560), menuHost: Bool = true,
+                      pasteboard: NSPasteboard? = nil, test: XCTestCase) {
+    let marker: @MainActor @Sendable (String) -> AnyView = { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }
+    let framed = content
+      .padding(20)
+      .frame(width: size.width, height: size.height, alignment: .top)
+    view = NSHostingView(rootView: (menuHost ? AnyView(framed.enigmaMenuHost()) : AnyView(framed))
+      .environment(\.enigmaTestMarker, marker)
+      .environment(\.enigmaPasteboard, pasteboard ?? .general)
+      .enigmaTheme(.paper)
+      .transaction { $0.disablesAnimations = true })
+    window = KeyableTestPanel(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.orderFrontRegardless()
+    window.makeKey()
+    view.layoutSubtreeIfNeeded()
+    test.addTeardownBlock { @MainActor [window] in
+      window.orderOut(nil)
+      window.contentView = nil
+    }
+  }
+
+  func shows(_ name: String) -> Bool { EnigmaMainWindowTests.Host.marker(name, in: view) != nil }
+}
+
+/// `content` with the test markers in an offscreen window that's never ordered front, so no test takes the screen.
+@MainActor
+func offscreenHost<Content: View>(_ content: Content, size: CGSize, test: XCTestCase) -> NSView {
+  let hosting = NSHostingView(rootView: content.frame(width: size.width)
+    .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }))
+  let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: size), styleMask: [.borderless],
+                        backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.contentView = hosting
+  hosting.frame = CGRect(origin: .zero, size: size)
+  hosting.layoutSubtreeIfNeeded()
+  test.addTeardownBlock { @MainActor in window.close() }
+  return hosting
 }
 
 extension GuidedTour {
@@ -248,6 +314,8 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     NSApp.yieldActivation(to: developerApp)
     developerApp.activate()
   }
+
+  func testBundleDidFinish(_ testBundle: Bundle) { try? FileManager.default.removeItem(at: scratchRoot) }
 
   private func rememberDeveloperApp() {
     guard let frontmost = NSWorkspace.shared.frontmostApplication,

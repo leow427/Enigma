@@ -17,14 +17,14 @@ search instead; see [Cloud models' own search](#cloud-models-own-search).
 None. Search works from the first launch, in Local, Cloud and Auto.
 
 **Brave Search, optional.** If you have a Brave Search API key with **LLM
-Context** access, you can paste it into **Settings → Search and maps → Advanced
-→ Use Brave Search instead** and choose **Save key**. While a key is
-saved, web searches go to Brave instead of running on this Mac, and the status
-row reads **Brave in use**; places and weather still use Apple Maps and
+Context** access, you can paste it into **Settings → Abilities**: open **Search the web
+and find places**, choose **Add key…** beside **Search with Brave instead**, and **Save**. While a key is
+saved, web searches go to Brave instead of running on this Mac, and the
+row reads **key saved**; places and weather still use Apple Maps and
 Open-Meteo. Brave bills its usage separately, and the key is stored in the macOS
-Keychain. **Remove key** goes back to on-device search from the next search.
+Keychain. **Remove** goes back to on-device search from the next search.
 
-![Settings → Search and maps, with Advanced open](design/ui-revamp/screenshots/f14/settings-search-advanced-paper.png)
+![Settings → Abilities, with web search open](design/ui-revamp/screenshots/f14/settings-abilities-search-paper.png)
 
 ## Automatic search
 
@@ -92,8 +92,7 @@ set up, a message that asks for a web lookup ("search the web", "look this up",
 "latest news", "current price" and similar) isn't sent. Enigma keeps the capture
 and draft and says "Use /search in your message to look this up on the web."
 See [How Auto decides](Cloud-Model-Selection.md#how-auto-decides).
-The chip follows the automatic-search setting, not **Recognize commands from
-your wording**. See [Slash commands](Slash-Commands.md#recognized-commands).
+The chip follows the automatic-search setting. See [Slash commands](Slash-Commands.md#recognized-commands).
 
 ## Explicit search with /search
 
@@ -107,7 +106,8 @@ See [Slash commands](Slash-Commands.md).
 
 Regenerating a reply searches again, for fresh sources, only if the old reply
 searched; it never adds a search the old reply didn't have. See
-[Chat](Chat.md#regenerating-a-reply).
+[Chat](Chat.md#regenerating-a-reply). An edited question is new text: it searches
+automatically when the same text typed in the message field would, with no chip shown.
 
 ## Places and weather
 
@@ -317,8 +317,8 @@ search the web in this chat?** *‹provider› writes the searches and runs them
 ‹company›'s servers. This chat includes text from your messages* (or what else it
 holds)*, and I can't check each search.*, with **Don't allow**, **For this conversation** and
 **Always**. ‹provider› is ChatGPT or Claude Code; a grant covers that provider
-only, and **Always** grants are listed, and removable, under **Settings →
-Approvals**. **Don't allow** sends the question with
+only, and **Always** grants are listed, and removable, in **Settings →
+Privacy**. **Don't allow** sends the question with
 no search at all, not even Enigma's. With a grant, a read in that reply goes
 straight to the provider.
 
@@ -355,8 +355,8 @@ coordinates.*, with **Don't allow**, **For this conversation** and
 region, country and time zone go with that question (Codex's search location
 setting; on Claude Code, a sentence in the instructions); coordinates never
 do. A grant covers that provider only: allowing ChatGPT doesn't allow Claude
-Code, or the OpenAI API. **Always** grants are listed, and removable, under
-**Settings → Approvals**. **Don't allow**, or
+Code, or the OpenAI API. **Always** grants are listed, and removable, in
+**Settings → Privacy**. **Don't allow**, or
 location off or unavailable, sends nothing, and the model asks which city you
 mean.
 
@@ -410,7 +410,7 @@ whichever search runs (Brave's results are filtered on this Mac too), and the
 reply already written doesn't change. Apple Maps and Open-Meteo sources can't be
 blocked. A Google News headlines source links Google News itself, so blocking it
 stops the headlines. Blocked sites, at most 500, are listed with **Remove** under
-**Settings → Search and maps → Advanced → Blocked sites**.
+**Blocked sites** in **Settings → Abilities**, in the web search row.
 
 If searching fails, Enigma doesn't quietly answer without evidence. It shows an
 error and keeps your draft: search sites limiting requests, no connection, an
@@ -491,10 +491,10 @@ and the answer.
 
 ### Location
 
-**Settings → Search and maps → Use location for nearby questions** is on by
+**Use my location for nearby questions**, in **Settings → Abilities** and on the location line in **Settings → Privacy**, is on by
 default. It's used only for a nearby question without a named place: places and
 weather near you. macOS asks for permission the first time, or when you choose
-**Turn on…** for Location in Settings → Permissions. The area is used for that
+**Turn on…** for Location in Settings → Privacy. The area is used for that
 question only and is not saved. A location within 100 m is used at once, otherwise
 the best one of the next 2 seconds; finding its city may take 2 seconds more, after
 which the answer goes on without it. Requests give up after 20 seconds (a minute
@@ -583,7 +583,7 @@ The files:
   the typed draft for the `search` chip, and drops it for dismissals, attached
   files and Messages requests.
 - `Enigma/LocalInference/LocalChatViewModel.swift`: `shouldSearch` combines
-  `/search`, `/maps` and the policy. The Local, Cloud, Auto and Screen paths call
+  the composer's decision and a typed `/maps`. The Local, Cloud, Auto and Screen paths call
   `search`, which removes slash commands, refines the query when text is
   attached, builds a `WebSearchRequest`, and picks Brave for web routes while a
   key is saved, on-device search otherwise. It also filters Brave's results by
@@ -615,9 +615,13 @@ The files:
 - `Enigma/Search/PageReader.swift`: downloads result pages and refuses local
   addresses. `ArticleExtractor.swift`: Readability in a sealed WebKit view.
 - `Enigma/Search/PassageRanker.swift`: splits and scores passages.
-- `Enigma/Search/PlaceSearch.swift` and `WeatherLookup.swift`: Apple Maps places,
-  and Open-Meteo's forecast and geocoder. `WeatherLookup.swift` also builds the
-  weather card's model (`WeatherCardModel`) and its days (`WeatherDays`).
+- `Enigma/Search/PlaceSearch.swift`: Apple Maps places.
+- `Enigma/Search/WeatherForecast.swift` and `OpenMeteoGeocoder.swift`: Open-Meteo's
+  forecast and geocoder. `WeatherLookup.swift` words the forecast for the model.
+- `Enigma/Search/WeatherCardModel.swift`: the weather card's model and its days
+  (`WeatherDays`).
+- `Enigma/Search/LookupTimeLimit.swift` and `FixedDates.swift`: the time limits
+  and fixed-format dates the searches share.
 - `Enigma/Chat/WeatherCard.swift` and `WeatherSky.swift`: the weather card and its
   flat animated sky. `Enigma/App/EnigmaCharacterCostume.swift`: the character's
   weather costumes, drawn by the stage.
@@ -630,9 +634,10 @@ The files:
 - `Enigma/Search/WebSearchContext.swift`: `WebSearchContext.prepare` fits the
   evidence into the selected model's context with the model's own token
   counting. The question is never cut.
-- `Enigma/Search/LocationService.swift`: `LocationIntent` decides when a question
-  is about nearby places; `LocationService` makes one bounded, cancellable
-  location request.
+- `Enigma/Search/LocationIntent.swift`: decides when a question is about nearby
+  places or the weather, and which place it names.
+- `Enigma/Search/LocationService.swift`: `LocationService` makes one bounded,
+  cancellable location request.
 - `Enigma/Screen/ScreenPromptContext.swift`: `ScreenSearchContext` holds the one
   query-writing prompt for screenshots and attached text, and checks the query
   it writes.
@@ -642,6 +647,8 @@ The files:
 - `Enigma/Chat/MapCard.swift`: the map card, its pins and **Open in Maps**.
 - `Enigma/Cloud/NativeWebSearch.swift`, `CodexSubscriptionClient.swift` and
   `ClaudeCodeSubscriptionClient.swift`: providers' own search (F30).
+- `Enigma/Cloud/ProviderSearchAccess.swift`: whether a provider may search, and
+  be told your area.
 - `Enigma/Resources/SearchData/`: the bundled lists (unsafe and spam sites,
   authority, Wikipedia's Perennial sources, unreadable sites, the Public Suffix
   List), Readability, and `manifest.json` with each list's version and date.
@@ -728,6 +735,8 @@ The files:
   tools on capable models, and the cards after message text.
 - `NativeWebSearchTests`, `CodexSubscriptionTests` and
   `ClaudeCodeSubscriptionTests`: providers' own search.
+- `ProviderSearchAccessTests`: which providers may search, and when the search
+  and share-location cards ask and what they remember.
 - `EnigmaSettingsTests`: the Settings section and blocked sites.
 
 The tests use fixtures and need no key or network. The opt-in live checks

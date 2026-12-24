@@ -10,18 +10,9 @@ enum SystemInput {
   }
 }
 
-enum GlobalHotKeyError: LocalizedError {
-  case eventHandlerInstallationFailed(OSStatus)
-  case registrationFailed(String, OSStatus)
-
-  var errorDescription: String? {
-    switch self {
-    case .eventHandlerInstallationFailed(let status):
-      "The keyboard event handler could not be installed (status \(status))."
-    case .registrationFailed(let name, let status):
-      "\(name) could not be registered (status \(status))."
-    }
-  }
+/// The log shows a case by its position, so keep their order.
+enum GlobalHotKeyError: Error {
+  case eventHandlerInstallationFailed, registrationFailed
 }
 
 // Carbon invokes handlers installed on the application event target on the main event loop.
@@ -32,18 +23,16 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
   private let keyCode: UInt32
   private let modifiers: UInt32
   private let identifier: UInt32
-  private let name: String
   private let handler: @MainActor () -> Void
   private var eventHandler: EventHandlerRef?
   private var hotKey: EventHotKeyRef?
 
   /// Any key and modifiers, for a shortcut chosen in Settings.
-  init(keyCode: UInt32, modifiers: UInt32, identifier: UInt32, name: String,
+  init(keyCode: UInt32, modifiers: UInt32, identifier: UInt32,
        handler: @escaping @MainActor () -> Void) {
     self.keyCode = keyCode
     self.modifiers = modifiers
     self.identifier = identifier
-    self.name = name
     self.handler = handler
   }
 
@@ -63,7 +52,7 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
       &eventHandler
     )
     guard handlerStatus == noErr else {
-      throw GlobalHotKeyError.eventHandlerInstallationFailed(handlerStatus)
+      throw GlobalHotKeyError.eventHandlerInstallationFailed
     }
 
     let hotKeyID = EventHotKeyID(
@@ -80,7 +69,7 @@ final class GlobalHotKeyMonitor: @unchecked Sendable {
     )
     guard registrationStatus == noErr else {
       stop()
-      throw GlobalHotKeyError.registrationFailed(name, registrationStatus)
+      throw GlobalHotKeyError.registrationFailed
     }
   }
 
@@ -193,77 +182,6 @@ struct PanelShortcutChord {
   private static let tracked: NSEvent.ModifierFlags = [.option, .control, .command, .shift, .function]
 }
 
-@MainActor
-final class PanelShortcutMonitor {
-  private var global: Any?
-  private var local: Any?
-  private var activationObserver: NSObjectProtocol?
-  private var accessibilityGranted = false
-  private var detector = PanelShortcutMonitor.makeDetector()
-  private let handler: @MainActor () -> Void
-  /// The action whose chord this watches for, as chosen in Settings.
-  private let action: ShortcutAction
-
-  init(action: ShortcutAction = .summon, handler: @escaping @MainActor () -> Void) {
-    self.action = action
-    self.handler = handler
-  }
-
-  func start() {
-    guard local == nil else { return }
-    accessibilityGranted = AXIsProcessTrusted()
-    detector.synchronize(modifiers: NSEvent.modifierFlags)
-    activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        if self.accessibilityGranted != AXIsProcessTrusted() {
-          self.stop()
-          self.start()
-        }
-      }
-    }
-    global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-      self?.receive(event)
-    }
-    local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-      self?.receive(event)
-      return event
-    }
-  }
-
-  func stop() {
-    if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
-    activationObserver = nil
-    if let global { NSEvent.removeMonitor(global) }
-    if let local { NSEvent.removeMonitor(local) }
-    global = nil
-    local = nil
-    detector = Self.makeDetector()
-  }
-
-  private static func makeDetector() -> PanelShortcutChord {
-    PanelShortcutChord { SystemInput.count([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) }
-  }
-
-  private func receive(_ event: NSEvent) {
-    let store = ShortcutStore.shared
-    guard !IsSecureEventInputEnabled(), !store.isRecording,
-          let binding = store.binding(action), binding.kind == .chord else {
-      detector.synchronize(modifiers: event.modifierFlags)
-      return
-    }
-    if detector.chord != binding.flags {
-      detector.chord = binding.flags
-      detector.synchronize(modifiers: event.modifierFlags)
-    }
-    if detector.flagsChanged(modifiers: event.modifierFlags) {
-      handler()
-    }
-  }
-}
-
 /// Global hot keys for the actions set to keys with modifiers in
 /// Settings → Shortcuts, and the ⌥⇧Space backup, registered again whenever the shortcuts change.
 /// None is registered while a shortcut is being recorded, so the recorder receives their keys.
@@ -325,7 +243,7 @@ final class ShortcutHotKeys {
   private func register(_ binding: KeyBinding, identifier: UInt32, handler: @escaping @MainActor () -> Void) -> Bool {
     let store = store
     let monitor = GlobalHotKeyMonitor(keyCode: UInt32(binding.keyCode), modifiers: Self.carbon(binding.flags),
-                                      identifier: identifier, name: binding.display) {
+                                      identifier: identifier) {
       if !store.isRecording { handler() }
     }
     do {

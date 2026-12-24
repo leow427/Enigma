@@ -246,8 +246,8 @@ version saved for them are ignored.
    style.
 10. **Switch over (done).** The new UI is the only UI. The old views and
     assets, the liquid-glass settings, and `docs/Liquid-Glass-UI.md` are
-    removed, and `UI-Style.md` describes the new style. Of the redrawn tool
-    icons only `MessagesTool` remains; no view showed the others.
+    removed, and `UI-Style.md` describes the new style. The redrawn
+    tool icons are gone too; no view showed them.
 
 Each phase is one focused commit on `feat/ui-revamp`, built and reviewed as
 described in [agent-workflow.md](agent-workflow.md), with its brief in

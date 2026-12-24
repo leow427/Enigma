@@ -5,7 +5,7 @@ import os
 /// The owner's lineup after CP0b is DuckDuckGo alone: Mojeek and Startpage refused URLSession.
 enum SearchEngineID: String, Sendable, CaseIterable { case duckDuckGo }
 
-/// `<country>-<language>`, lowercased, from the Mac's locale.
+/// A country and a language, lowercased, from the Mac's locale.
 struct SearchRegion: Equatable, Sendable {
   let country: String
   let language: String
@@ -15,9 +15,7 @@ struct SearchRegion: Equatable, Sendable {
     self.language = language.lowercased()
   }
 
-  var code: String { "\(country)-\(language)" }
-
-  /// Falls back to `us-en` when the locale has no region or language.
+  /// Falls back to the US and English when the locale has no region or language.
   static func current(_ locale: Locale = .current) -> SearchRegion {
     guard let country = locale.region?.identifier, let language = locale.language.languageCode?.identifier,
           !country.isEmpty, !language.isEmpty else {
@@ -46,8 +44,6 @@ enum EngineOutcome: Equatable, Sendable { case results([EngineResult]), noResult
 
 protocol SearchEngine: Sendable {
   var id: SearchEngineID { get }
-  /// DuckDuckGo 1.0 (spec §3.3), from `RankingTuning.engineWeights`.
-  var weight: Double { get }
   func search(_ query: EngineQuery, using client: any SearchHTTPClient) async -> EngineOutcome
 }
 
@@ -134,6 +130,11 @@ enum SearchFormEncoding {
 
   static func percentEncode(_ value: String) -> String {
     value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+  }
+
+  /// A URL's query in the given order, spaces as `%20`.
+  static func query(_ items: [(String, String)]) -> String {
+    items.map { "\(percentEncode($0.0))=\(percentEncode($0.1))" }.joined(separator: "&")
   }
 
   /// `application/x-www-form-urlencoded`, spaces as `+`, in the given order.

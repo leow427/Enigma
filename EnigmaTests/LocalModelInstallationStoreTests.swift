@@ -555,8 +555,7 @@ final class LocalModelInstallationStoreTests: XCTestCase {
   // MARK: File tools
 
   func testFileToolsInstallBesideAnOlderBuildAndReplaceIt() throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "FileTools-\(UUID().uuidString)")
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let tools = root.appending(path: "File Tools"), staged = root.appending(path: "staging/llama-b2")
     func add(_ path: String) throws {
       let url = root.appending(path: path)
@@ -574,8 +573,7 @@ final class LocalModelInstallationStoreTests: XCTestCase {
   }
 
   private func makeFixture() throws -> InstallationFixture {
-    let root = FileManager.default.temporaryDirectory.appending(path: "ModelIdentityTests-\(UUID().uuidString)")
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let fixture = InstallationFixture(root: root)
     try FileManager.default.createDirectory(at: fixture.modelsURL, withIntermediateDirectories: true)
     return fixture

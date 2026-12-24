@@ -19,19 +19,18 @@ final class LocalBandwidthProbeTests: XCTestCase {
 
   @MainActor
   func testBandwidthIsMeasuredOncePerFingerprintAndPowerMode() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let profile = LockedBox(mac())
     let probe = LockedBox(0)
     let measure: @Sendable () -> Double? = { probe.update { $0 += 1 }; return 267 }
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile.value }, measureBandwidth: measure)
     await advisor.detectHardware()
     await advisor.detectHardware()
     XCTAssertEqual(probe.value, 1)
     XCTAssertEqual(advisor.hardware?.measuredBandwidth, 267)
 
-    let restored = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let restored = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile.value }, measureBandwidth: measure)
     await restored.detectHardware()
     XCTAssertEqual(probe.value, 1)
@@ -46,11 +45,10 @@ final class LocalBandwidthProbeTests: XCTestCase {
 
   @MainActor
   func testFailedProbeLeavesBandwidthNil() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let probe = LockedBox(0)
     let profile = mac()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile }, measureBandwidth: { probe.update { $0 += 1 }; return nil })
     await advisor.detectHardware()
     XCTAssertNotNil(advisor.hardware)
@@ -62,7 +60,7 @@ final class LocalBandwidthProbeTests: XCTestCase {
     await advisor.detectHardware(remeasureBandwidth: true)
     XCTAssertEqual(probe.value, 2)
     XCTAssertFalse(advisor.isDetecting)
-    let relaunched = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil,
+    let relaunched = LocalModelAdvisor(directory: root, modelsDirectory: root,
       detect: { _ in profile }, measureBandwidth: { probe.update { $0 += 1 }; return nil })
     await relaunched.detectHardware()
     XCTAssertEqual(probe.value, 3, "A new launch tries again")
@@ -70,10 +68,9 @@ final class LocalBandwidthProbeTests: XCTestCase {
 
   @MainActor
   func testAdvisorWithoutAProbeNeverMeasures() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let profile = mac()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     XCTAssertNotNil(advisor.hardware)
     XCTAssertNil(advisor.hardware?.measuredBandwidth)
@@ -115,18 +112,4 @@ final class LocalBandwidthProbeTests: XCTestCase {
       availableDiskBytes: 200 * gib, metalRecommendedWorkingSet: 18 * gib, metalMaximumBufferLength: 8 * gib,
       lowPowerMode: false)
   }
-
-  private func temporaryDirectory() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("LocalBandwidthProbeTests-\(UUID())")
-    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    return url
-  }
-}
-
-private final class LockedBox<Value: Sendable>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var stored: Value
-  init(_ value: Value) { stored = value }
-  var value: Value { lock.withLock { stored } }
-  func update(_ change: (inout Value) -> Void) { lock.withLock { change(&stored) } }
 }

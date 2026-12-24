@@ -63,7 +63,7 @@ final class AutoRouterTests: XCTestCase {
 
   func testAutoMarkSurvivesTheSearchReroute() {
     let decision = AutoRouter.decide(AutoRouter.Request(
-      selectedMode: .auto, webSearchEnabled: true,
+      webSearchEnabled: true,
       prompt: "Write a Swift function that parses ISO dates and debug its stack trace",
       contextMessages: [], localModel: localModel, cloud: cloud))
     XCTAssertEqual(decision.route?.mode, .cloud)
@@ -78,47 +78,17 @@ final class AutoRouterTests: XCTestCase {
     XCTAssertEqual(decision.reason, .localPreferred)
   }
 
-  func testComplexityDoesNotOverrideLocalModeOrDisconnectedCloud() {
+  func testComplexityDoesNotOverrideDisconnectedCloud() {
     let prompt = "This is private. Design a resilient payment system and evaluate its failure modes."
-    let localDecision = AutoRouter.decide(request(selectedMode: .local, prompt: prompt))
-    let disconnectedDecision = AutoRouter.decide(AutoRouter.Request(
-      selectedMode: .auto,
+    let decision = AutoRouter.decide(AutoRouter.Request(
       prompt: prompt,
       contextMessages: [],
       localModel: localModel,
       cloud: nil
     ))
-    for decision in [localDecision, disconnectedDecision] {
-      XCTAssertEqual(decision.route?.mode, .local)
-      XCTAssertFalse(decision.route?.usesNetwork ?? true)
-    }
-    XCTAssertEqual(localDecision.reason, .explicitMode)
-    XCTAssertEqual(disconnectedDecision.reason, .cloudUnavailable)
-  }
-
-  func testComplexityStillRequiresAnAvailableReasoningCapableModel() {
-    let basicCloud = AutoRouter.CloudConfiguration(
-      provider: .openAI,
-      modelID: "basic-cloud-model",
-      capabilities: .localDefault
-    )
-    let decision = AutoRouter.decide(request(
-      prompt: "Evaluate the assumptions behind this strategy.", cloud: basicCloud
-    ))
-    let capableLocal = AutoRouter.ModelCapabilities(
-      maximumContextTokens: 4_096,
-      supportsCoding: false,
-      supportsWebSearch: false,
-      reasoningLevel: .advanced
-    )
-    let localDecision = AutoRouter.decide(request(
-      prompt: "Evaluate the assumptions behind this strategy.",
-      localCapabilities: capableLocal,
-      cloud: basicCloud
-    ))
-    XCTAssertNil(decision.route)
-    XCTAssertEqual(decision.limitation, .unavailableCapability(.advancedReasoning))
-    XCTAssertEqual(localDecision.route?.mode, .local)
+    XCTAssertEqual(decision.route?.mode, .local)
+    XCTAssertFalse(decision.route?.usesNetwork ?? true)
+    XCTAssertEqual(decision.reason, .cloudUnavailable)
   }
 
   func testOrdinaryWritingPrefersTheLowestLatencyLocalRoute() {
@@ -129,27 +99,18 @@ final class AutoRouterTests: XCTestCase {
     XCTAssertEqual(decision.reason, .localPreferred)
   }
 
-  func testExplicitModesOverrideAutoRouting() {
-    let localDecision = AutoRouter.decide(request(selectedMode: .local, prompt: "Write Swift code."))
-    let cloudDecision = AutoRouter.decide(request(selectedMode: .cloud, prompt: "Summarize this."))
-
-    XCTAssertEqual(localDecision.route?.mode, .local)
-    XCTAssertEqual(localDecision.reason, .explicitMode)
-    XCTAssertEqual(cloudDecision.route?.mode, .cloud)
-    XCTAssertEqual(cloudDecision.reason, .explicitMode)
-  }
-
   func testCloudDisconnectedSkipsAutomaticClassificationAndFallsBackToLocal() {
-    XCTAssertFalse(AutoRouter.shouldRun(for: .auto, cloud: nil))
+    // Each of these prompts would pick the cloud, or ask for /search, if it were examined.
+    for prompt in ["Write Swift code.", "Evaluate this strategy.", "Search the web for the latest news."] {
+      let unclassified = AutoRouter.decide(AutoRouter.Request(
+        prompt: prompt, contextMessages: [], localModel: localModel, cloud: nil))
+      XCTAssertEqual(unclassified, AutoRouter.localFallback(localModel: localModel), prompt)
+    }
 
     let decision = AutoRouter.localFallback(localModel: localModel)
 
     XCTAssertEqual(decision.route?.mode, .local)
     XCTAssertEqual(decision.reason, .cloudUnavailable)
-  }
-
-  func testLocalModeNeverRunsAutomaticClassification() {
-    XCTAssertFalse(AutoRouter.shouldRun(for: .local, cloud: cloud))
   }
 
   func testCodingAndComplexReasoningRouteToCloud() {
@@ -163,15 +124,10 @@ final class AutoRouterTests: XCTestCase {
   }
 
   func testContextBeyondTheLocalLimitRoutesToCloud() {
-    let localCapabilities = AutoRouter.ModelCapabilities(
-      maximumContextTokens: 600,
-      supportsCoding: false,
-      supportsWebSearch: false,
-      reasoningLevel: .basic
-    )
-    let decision = AutoRouter.decide(request(
-      prompt: String(repeating: "a", count: 1_000),
-      localCapabilities: localCapabilities
+    var small = localModel
+    small.runtimeContextWindow = 600
+    let decision = AutoRouter.decide(AutoRouter.Request(
+      prompt: String(repeating: "a", count: 1_000), contextMessages: [], localModel: small, cloud: cloud
     ))
 
     XCTAssertEqual(decision.route?.mode, .cloud)
@@ -201,7 +157,6 @@ final class AutoRouterTests: XCTestCase {
 
   func testPrivateWordingDoesNotRequireALocalModelInAuto() {
     let decision = AutoRouter.decide(AutoRouter.Request(
-      selectedMode: .auto,
       prompt: "This is private information. Draft a warm thank-you note.",
       contextMessages: [],
       localModel: nil,
@@ -214,28 +169,11 @@ final class AutoRouterTests: XCTestCase {
     XCTAssertNil(decision.limitation)
   }
 
-  func testWebRequestNeedsAWebCapableCloudModel() {
-    let noWebDecision = AutoRouter.decide(request(prompt: "Search the web for the latest news."))
-    let webCapabilities = AutoRouter.ModelCapabilities(
-      maximumContextTokens: 128_000,
-      supportsCoding: true,
-      supportsWebSearch: true,
-      reasoningLevel: .advanced
-    )
-    let webCloud = AutoRouter.CloudConfiguration(
-      provider: .openAI,
-      modelID: "web-model",
-      capabilities: webCapabilities
-    )
-    let webDecision = AutoRouter.decide(request(
-      prompt: "Search the web for the latest news.",
-      cloud: webCloud
-    ))
-
-    XCTAssertNil(noWebDecision.route)
-    XCTAssertEqual(noWebDecision.limitation, .unavailableCapability(.webSearch))
-    XCTAssertEqual(webDecision.route?.mode, .cloud)
-    XCTAssertEqual(webDecision.reason, .requiresWebSearch)
+  func testWebRequestAsksForSearch() {
+    let decision = AutoRouter.decide(request(prompt: "Search the web for the latest news."))
+    XCTAssertNil(decision.route)
+    XCTAssertEqual(decision.limitation, .unavailableCapability(.webSearch))
+    XCTAssertEqual(decision.reason, .requiresWebSearch)
   }
 
   /// F35 CP0: Auto's cloud check counts the system prompt, as the request will.
@@ -258,7 +196,7 @@ final class AutoRouterTests: XCTestCase {
       ChatMessage(role: .assistant, content: "answer"),
     ]
     let decision = AutoRouter.decide(AutoRouter.Request(
-      selectedMode: .auto, prompt: "Continue", contextMessages: longHistory, localModel: localModel, cloud: cloud
+      prompt: "Continue", contextMessages: longHistory, localModel: localModel, cloud: cloud
     ))
     XCTAssertEqual(decision.route?.mode, .cloud)
     XCTAssertEqual(decision.reason, .exceedsLocalContext)
@@ -277,38 +215,37 @@ final class AutoRouterTests: XCTestCase {
     let recent = (0..<2).flatMap { _ in
       [ChatMessage(role: .user, content: "short"), ChatMessage(role: .assistant, content: "answer")]
     }
-    var request = AutoRouter.Request(selectedMode: .auto, prompt: "Continue", contextMessages: older + recent,
+    var request = AutoRouter.Request(prompt: "Continue", contextMessages: older + recent,
                                      localModel: localModel, cloud: cloud)
     XCTAssertEqual(AutoRouter.decide(request).route?.mode, .local)
     request.summary = String(repeating: "s", count: 200_000)
     XCTAssertEqual(AutoRouter.decide(request).reason, .exceedsLocalContext, "The summary goes with the request")
-    let newest = AutoRouter.Request(selectedMode: .auto, prompt: "Continue", contextMessages: recent + older.suffix(4),
+    let newest = AutoRouter.Request(prompt: "Continue", contextMessages: recent + older.suffix(4),
                                     localModel: localModel, cloud: cloud)
     XCTAssertEqual(AutoRouter.decide(newest).reason, .exceedsLocalContext, "The newest turn always goes")
   }
 
   /// A chat that fits whole stays local: the compacted estimate only matters when it doesn't.
   func testAChatThatFitsWholeStaysLocal() {
-    let probe = AutoRouter.Request(selectedMode: .auto, prompt: "Continue", contextMessages: [], localModel: localModel, cloud: cloud)
-    let available = ContextBudget(contextWindow: probe.localCapabilities.maximumContextTokens,
+    let available = ContextBudget(contextWindow: localModel.contextWindow,
                                   outputTokens: ModelContextPolicy.localOutputTokens, overheadTokens: 256).availableInputTokens
     let history = [
       ChatMessage(role: .user, content: "Hi"), ChatMessage(role: .assistant, content: "Hello"),
       ChatMessage(role: .user, content: String(repeating: "x", count: Int(Double(available) * AutoRouter.localFitFraction) * 3 - 200)), ChatMessage(role: .assistant, content: "OK"),
     ]
-    let decision = AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: "Continue", contextMessages: history,
+    let decision = AutoRouter.decide(AutoRouter.Request(prompt: "Continue", contextMessages: history,
                                                         localModel: localModel, cloud: cloud))
     XCTAssertEqual(decision.route?.mode, .local)
   }
 
   /// Counted in tokens, as local requests are, not in bytes: 10 KB of English easily fits 8K.
   func testSizeIsCountedInTokensAgainstTheRoomTheLocalRouteHas() {
-    let small = AutoRouter.ModelCapabilities(maximumContextTokens: 8_192, supportsCoding: false, supportsWebSearch: false,
-                                             reasoningLevel: .basic)
+    var small = localModel
+    small.runtimeContextWindow = 8_192
     func decide(bytes: Int, room: Int? = nil) -> AutoRouter.Decision {
       let text = String(String(repeating: "The quarterly report covers revenue. ", count: bytes / 37 + 1).prefix(bytes))
-      return AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: text, question: "Summarize it", contextMessages: [],
-                                                  localModel: localModel, localCapabilities: small, localInputTokens: room,
+      return AutoRouter.decide(AutoRouter.Request(prompt: text, question: "Summarize it", contextMessages: [],
+                                                  localModel: small, localInputTokens: room,
                                                   cloud: cloud))
     }
     XCTAssertEqual(decide(bytes: 10_000).route?.mode, .local)
@@ -321,7 +258,7 @@ final class AutoRouterTests: XCTestCase {
   func testWordsInTheAttachedTextDoNotPickTheCloud() {
     let selection = "Write a function in Python, then analyze the stack trace and evaluate the design."
     func decide(_ question: String) -> AutoRouter.Decision {
-      AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: question + "\n\n" + selection, question: question,
+      AutoRouter.decide(AutoRouter.Request(prompt: question + "\n\n" + selection, question: question,
                                            contextMessages: [], localModel: localModel, cloud: cloud))
     }
     XCTAssertEqual(decide("What does this mean?").route?.mode, .local)
@@ -352,47 +289,19 @@ final class AutoRouterTests: XCTestCase {
     fileURL: URL(fileURLWithPath: "/tmp/local-model.gguf")
   )
 
-  func testInstallsOnAnOlderRuntimeKeepCodingAndReasoningRouting() throws {
-    let file = URL(fileURLWithPath: "/tmp/router-fixture.gguf")
-    let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
-    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
-    json["runtimeBuild"] = 10797
-    json["minimumLlamaBuild"] = 10797
-    let legacy = try JSONDecoder().decode(LocalModelDescriptor.self, from: JSONSerialization.data(withJSONObject: json))
-    XCTAssertFalse(legacy.supportsVision, "The descriptor is pinned to the old runtime")
-    let vision = LocalVisionConfiguration(projectorURL: file, serverExecutableURL: URL(fileURLWithPath: "/bin/echo"))
-    for descriptor in [current, legacy] {
-      let installed = LocalModel(id: descriptor.id, displayName: descriptor.displayName, fileURL: file,
-                                 catalogDescriptor: descriptor, visionConfiguration: vision)
-      let request = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: [],
-                                       localModel: installed, cloud: cloud)
-      XCTAssertTrue(request.localCapabilities.supportsCoding, "runtime \(descriptor.runtimeBuild ?? 0)")
-      XCTAssertEqual(request.localCapabilities.reasoningLevel, .advanced)
-    }
-    let imported = LocalModel(id: "imported", displayName: "Imported", fileURL: file)
-    let request = AutoRouter.Request(selectedMode: .auto, prompt: "Hi", contextMessages: [],
-                                     localModel: imported, cloud: cloud)
-    XCTAssertFalse(request.localCapabilities.supportsCoding)
-    XCTAssertEqual(request.localCapabilities.reasoningLevel, .basic)
-  }
-
   private let cloud = AutoRouter.CloudConfiguration(
     provider: .openAI,
     modelID: "cloud-model"
   )
 
   private func request(
-    selectedMode: ChatMode = .auto,
     prompt: String,
-    localCapabilities: AutoRouter.ModelCapabilities = .localDefault,
     cloud: AutoRouter.CloudConfiguration? = nil
   ) -> AutoRouter.Request {
     AutoRouter.Request(
-      selectedMode: selectedMode,
       prompt: prompt,
       contextMessages: [],
       localModel: localModel,
-      localCapabilities: localCapabilities,
       cloud: cloud ?? self.cloud
     )
   }
@@ -404,10 +313,10 @@ extension AutoRouterTests {
     let local = LocalModel(id: "local-model", displayName: "Local Model", fileURL: URL(fileURLWithPath: "/tmp/local-model.gguf"))
     let cloud = AutoRouter.CloudConfiguration(provider: .openAI, modelID: "cloud-model")
     for prompt in ["Search the web for the latest news.", "What is the current price of gold?", "Look this up for me: tide times"] {
-      let blocked = AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: prompt, contextMessages: [],
+      let blocked = AutoRouter.decide(AutoRouter.Request(prompt: prompt, contextMessages: [],
                                                          localModel: local, cloud: cloud))
       XCTAssertEqual(blocked.reason, .requiresWebSearch, prompt)
-      let chosen = AutoRouter.decide(AutoRouter.Request(selectedMode: .auto, prompt: prompt, contextMessages: [],
+      let chosen = AutoRouter.decide(AutoRouter.Request(prompt: prompt, contextMessages: [],
                                                         localModel: local, cloud: cloud, modelChoosesSearch: true))
       XCTAssertNotNil(chosen.route, prompt)
       XCTAssertNil(chosen.limitation, prompt)

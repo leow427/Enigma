@@ -42,8 +42,7 @@ final class ScreenNativeSmokeTests: XCTestCase {
       let expectedAnswerTerms: [String]?
     }
     let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: configURL))
-    let libraryURL = FileManager.default.temporaryDirectory.appendingPathComponent("ScreenNativeSmoke-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: libraryURL) }
+    let libraryURL = scratchPath()
     let source = LocalModel(id: "smoke-vision", displayName: "Temporary vision smoke test", fileURL: config.model,
       visionConfiguration: LocalVisionConfiguration(projectorURL: config.projector, serverExecutableURL: config.server))
     let installed = try LocalModelInstallationStore(modelsDirectory: libraryURL).install(source)
@@ -111,8 +110,7 @@ final class ScreenSearchNativeSmokeTests: XCTestCase {
     let visionModel = try XCTUnwrap(store.installedModels().first { $0.id == config.modelID })
     let log = NativeSmokeLog()
     let engine = LocalModelLibrary(installationStore: store)
-    let directory = FileManager.default.temporaryDirectory.appending(path: "ScreenSearchNative-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     var reports: [String] = []
     let cases = [
       ("serendipity", "Can you look up what this word means from the dictionary?", "serendipity", "dictionary definition", "Serendipity means finding something valuable or pleasant by chance.", "https://dictionary.cambridge.org/dictionary/english/serendipity"),
@@ -249,7 +247,9 @@ private struct NativeSmokeVision: LocalVisionServing {
   let log: NativeSmokeLog
   let runtime = LlamaServerVisionEngine()
   func unload() async { await runtime.unload() }
-  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel) -> AsyncThrowingStream<String, Error> {
-    log.wrap(runtime.stream(messages: messages, image: image, model: model), label: "Selected model")
+  func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
+              onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
+    log.wrap(runtime.stream(messages: messages, image: image, model: model, maximumTokens: maximumTokens, temperature: temperature,
+                            onCutOff: onCutOff), label: "Selected model")
   }
 }

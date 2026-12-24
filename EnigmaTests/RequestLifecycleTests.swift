@@ -239,7 +239,7 @@ final class RequestLifecycleTests: XCTestCase {
       let transport = LifecycleNetworkTransport(streams: [first, second])
       let viewModel = LocalChatViewModel(
         engine: LifecycleLocalEngine(),
-        cloudProviders: CloudProviderRegistry(credentialStore: LifecycleCredentials(), transport: transport),
+        cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport),
         sessionStore: makeStore()
       )
       viewModel.submitCloud("A", provider: provider, modelID: "model-a")
@@ -293,13 +293,11 @@ final class RequestLifecycleTests: XCTestCase {
   func testActiveCloudFeedbackSurvivesNextModeProviderAndModelChanges() async throws {
     let stream = ControlledStream<ChatEvent>()
     let provider = LifecycleCloudProvider(streams: [stream])
-    let credentials = LifecycleCredentials()
-    let suite = "RequestLifecycleTests.\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let credentials = FixedCredentials()
+    let defaults = scratchDefaults()
     let settings = CloudSettingsModel(
       credentialStore: credentials,
-      catalog: CloudModelCatalog(credentialStore: credentials, transport: LifecycleNoNetwork(), cacheDirectory: temporaryDirectory()),
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: NoNetworkTransport(), cacheDirectory: scratchPath()),
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false }
     )
     settings.preferredProvider = .chatGPT
@@ -405,7 +403,7 @@ final class RequestLifecycleTests: XCTestCase {
   }
 
   func testPersistenceFailureCannotAllowOverlappingGenerationOrDisableStop() async throws {
-    let root = temporaryDirectory()
+    let root = scratchPath()
     try Data("Not a directory".utf8).write(to: root)
     let stream = ControlledStream<String>()
     let engine = LifecycleLocalEngine(streams: [stream])
@@ -632,12 +630,6 @@ final class RequestLifecycleTests: XCTestCase {
     return viewModel
   }
 
-  private func waitUntil(_ description: String, _ condition: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(2)
-    while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
-    XCTAssertTrue(condition(), description)
-  }
-
   /// A whole reply: one with no text would be a failure, and hold the queue.
   private func answer(on stream: ControlledStream<String>) {
     stream.continuation.yield("Answer")
@@ -664,7 +656,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[2].started], timeout: 2)
     XCTAssertTrue(viewModel.messageQueue.isEmpty)
     answer(on: streams[2])
-    await waitUntil("the last reply ends") { !viewModel.isBusy }
+    try await waitUntil("the last reply ends") { !viewModel.isBusy }
     XCTAssertEqual(engine.requests.map(\.prompt), ["A", "B", "C"])
     XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A", "B", "C"])
   }
@@ -678,7 +670,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(viewModel.queueMessage("B"))
     XCTAssertTrue(viewModel.queueMessage("C"))
     streams[0].continuation.finish(throwing: LifecycleError.failed)
-    await waitUntil("the failure lands") { !viewModel.isBusy }
+    try await waitUntil("the failure lands") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.state, .failed("Controlled failure"), "The failed reply shows its error")
     XCTAssertTrue(viewModel.messageQueue.isHeld)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["B", "C"])
@@ -707,7 +699,7 @@ final class RequestLifecycleTests: XCTestCase {
     answer(on: streams[0])
     await fulfillment(of: [streams[1].started], timeout: 2)
     streams[1].continuation.finish(throwing: LifecycleError.failed)
-    await waitUntil("B's failure lands") { !viewModel.isBusy }
+    try await waitUntil("B's failure lands") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A", "B"])
     XCTAssertTrue(viewModel.messageQueue.isHeld)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["C"], "B isn't queued twice")
@@ -740,7 +732,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(viewModel.queueMessage("B"))
     XCTAssertTrue(viewModel.queueMessage("C"))
     answer(on: streams[0])
-    await waitUntil("B's preparation fails") { viewModel.state == .failed("Controlled failure") }
+    try await waitUntil("B's preparation fails") { viewModel.state == .failed("Controlled failure") }
     XCTAssertTrue(viewModel.messageQueue.isHeld)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), ["B", "C"], "B goes back in front, not lost")
     XCTAssertEqual(viewModel.messages.filter { $0.role == .user }.map(\.content), ["A"])
@@ -876,7 +868,7 @@ final class RequestLifecycleTests: XCTestCase {
     let task = try XCTUnwrap(viewModel.stopStreaming())
     await task.value
     XCTAssertTrue(viewModel.messageQueue.isHeld)
-    await waitUntil("the sent message is saved by the usual path") {
+    try await waitUntil("the sent message is saved by the usual path") {
       store.load().flatMap(\.messages).contains { $0.content == "A" }
     }
     let saved = store.load().flatMap(\.messages).map(\.content)
@@ -923,20 +915,20 @@ final class RequestLifecycleTests: XCTestCase {
   func testRegenerateKeepsTheOldReplyUntilItsFirstTokenThenReplacesIt() async throws {
     let streams = (0..<4).map { _ in ControlledStream<ChatEvent>() }
     let provider = LifecycleCloudProvider(streams: streams)
-    let writes = SavedSessions()
+    let writes = LockedBox<[[ChatSession]]>()
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider),
                                        sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
     var prompts: [String] = []
     let send = { (prompt: String, searches: Bool) in
       prompts.append(prompt)
       XCTAssertFalse(searches, "The old turn didn't search")
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
     viewModel.submitCloud("/think A", provider: .chatGPT, modelID: "model")
     await fulfillment(of: [streams[0].started], timeout: 2)
     await receive(.token("Old"), from: streams[0], in: viewModel, expecting: "Old")
     streams[0].continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
     let old = viewModel.messages
     let question = try XCTUnwrap(old.first)
     XCTAssertEqual(old.map(\.content), ["A", "Old"])
@@ -948,7 +940,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[1].started], timeout: 2)
     XCTAssertFalse(provider.requests[1].messages.contains { $0.content.contains("Old") }, "History stops before the question")
     streams[1].continuation.finish(throwing: CloudProviderError.offline)
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.messages, old)
     XCTAssertEqual(viewModel.state, .failed(CloudProviderError.offline.localizedDescription))
 
@@ -968,14 +960,14 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(Set(old.map(\.id)).isDisjoint(with: viewModel.messages.map(\.id)))
     XCTAssertTrue(removed.isSuperset(of: old.map(\.id)))
     streams[3].continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.selectedSession?.messages.map(\.content), ["A", "New"])
 
     // The saved file held the old turn until the new reply's first token, and never both.
     viewModel.sessionWriter.flush()
-    await waitUntil("the new reply is saved") { writes.last?.first?.messages.map(\.content) == ["A", "New"] }
+    try await waitUntil("the new reply is saved") { writes.value.last?.first?.messages.map(\.content) == ["A", "New"] }
     let newIDs = Set(viewModel.messages.map(\.id))
-    for saved in writes.all {
+    for saved in writes.value {
       let messages = saved.first?.messages ?? []
       XCTAssertLessThanOrEqual(messages.count, 2, "\(messages.map(\.content))")
       if messages.contains(where: { newIDs.contains($0.id) }) {
@@ -993,21 +985,21 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[0].started], timeout: 2)
     await receive(.token("First"), from: streams[0], in: viewModel, expecting: "First")
     streams[0].continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
     // A turn whose reply searched and proposed a revision.
     let source = WebSearchSource(title: "Example", url: URL(string: "https://example.com")!)
     let question = ChatMessage(role: .user, content: "B")
     var finished = false
     viewModel.tourAppend(question, script: TourScript(reply: "Searched", phases: [], sources: [source], phaseDuration: 0,
                                                       revision: "R")) { finished = true }
-    await waitUntil("the tour reply ends") { finished }
+    try await waitUntil("the tour reply ends") { finished }
     let reply = try XCTUnwrap(viewModel.messages.last)
     XCTAssertNotNil(viewModel.selectionRevisions[reply.id])
 
     var searched: [Bool] = []
     viewModel.resend(fromUserMessage: question.id, send: { prompt, searches in
       searched.append(searches)
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: false, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: false)
     })
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, send: { _, _ in XCTFail("One resend at a time") })
     XCTAssertEqual(searched, [true], "Search runs again because the old reply searched")
@@ -1030,11 +1022,11 @@ final class RequestLifecycleTests: XCTestCase {
     viewModel.tourAppend(tour, script: TourScript(reply: "Searched", phases: [], sources: [source], phaseDuration: 0)) {
       finished = true
     }
-    await waitUntil("the tour reply ends") { finished }
+    try await waitUntil("the tour reply ends") { finished }
     searched = []
     viewModel.resend(fromUserMessage: before[0].id, send: {
       searched.append($1)
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     XCTAssertEqual(searched, [false], "A later turn's search doesn't count")
     XCTAssertEqual(viewModel.presentationMessages.map(\.content), ["A", ""], "Later turns are hidden meanwhile")
@@ -1057,14 +1049,14 @@ final class RequestLifecycleTests: XCTestCase {
                                        sessionStore: store)
     viewModel.selectSession(id: saved.id)
     viewModel.resend(fromUserMessage: saved.messages[0].id, text: "A edited", send: {
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     await fulfillment(of: [stream.started], timeout: 2)
     await receive(.token("New"), from: stream, in: viewModel, expecting: "New")
     XCTAssertEqual(viewModel.messages.map(\.content), ["A edited", "New"])
     XCTAssertEqual(viewModel.selectedSession?.title, "Trip plans", "A title that isn't the first question's stays")
     stream.continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
   }
 
   /// What a failure's card is about, and what it may say, when the message isn't a plain draft.
@@ -1074,21 +1066,21 @@ final class RequestLifecycleTests: XCTestCase {
                                        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
                                        sessionStore: makeStore())
     let send = { (prompt: String, searches: Bool) in
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
-    func fail(_ index: Int, _ error: CloudProviderError) async {
+    func fail(_ index: Int, _ error: CloudProviderError) async throws {
       await fulfillment(of: [streams[index].started], timeout: 2)
       streams[index].continuation.finish(throwing: error)
-      await waitUntil("the reply ends") { !viewModel.isBusy }
+      try await waitUntil("the reply ends") { !viewModel.isBusy }
     }
     // A first try with no connection stayed here; so did the same question tried again.
     viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
-    await fail(0, .offline)
+    try await fail(0, .offline)
     let first = try XCTUnwrap(viewModel.messages.first)
     XCTAssertEqual(viewModel.failure?.questionID, first.id)
     XCTAssertEqual(viewModel.failure?.place?.text, "Your message didn't leave this Mac.")
     viewModel.resend(fromUserMessage: first.id, send: send)
-    await fail(1, .offline)
+    try await fail(1, .offline)
     XCTAssertEqual(viewModel.failure?.place?.text, "Your message didn't leave this Mac.")
     viewModel.newChat()
     for index in [2, 3] {
@@ -1096,14 +1088,14 @@ final class RequestLifecycleTests: XCTestCase {
       await fulfillment(of: [streams[index].started], timeout: 2)
       await receive(.token("Reply"), from: streams[index], in: viewModel, expecting: "Reply")
       streams[index].continuation.finish()
-      await waitUntil("the reply ends") { !viewModel.isBusy }
+      try await waitUntil("the reply ends") { !viewModel.isBusy }
     }
     let messages = viewModel.messages
     XCTAssertEqual(messages.count, 4)
 
     // Regenerating the first reply: its question went out before, and its card stays with it.
     viewModel.resend(fromUserMessage: messages[0].id, send: send)
-    await fail(4, .offline)
+    try await fail(4, .offline)
     let failure = try XCTUnwrap(viewModel.failure)
     XCTAssertEqual(failure.questionID, messages[0].id)
     XCTAssertEqual(failure.replyID, messages[1].id, "Not the last reply")
@@ -1113,16 +1105,16 @@ final class RequestLifecycleTests: XCTestCase {
 
     // An edit goes back to its editor, so there is no draft or question to send again.
     viewModel.resend(fromUserMessage: messages[2].id, text: "B edited", send: send)
-    await fail(5, .timedOut)
+    try await fail(5, .timedOut)
     XCTAssertNil(viewModel.failure?.questionID)
     XCTAssertEqual(viewModel.failure?.isDraft, false)
     XCTAssertEqual(viewModel.returnedEdit?.text, "B edited")
 
     // A question that timed out may have arrived, so offline afterwards says nothing about it.
     viewModel.submitCloud("C", provider: .chatGPT, modelID: "model")
-    await fail(6, .timedOut)
+    try await fail(6, .timedOut)
     viewModel.resend(fromUserMessage: try XCTUnwrap(viewModel.failure?.questionID), send: send)
-    await fail(7, .offline)
+    try await fail(7, .offline)
     XCTAssertNil(viewModel.failure?.place)
 
     // One refused before it starts is still the draft.
@@ -1140,45 +1132,45 @@ final class RequestLifecycleTests: XCTestCase {
                                        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
                                        sessionStore: makeStore())
     let cloud = { (prompt: String, searches: Bool) in
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
     let local = { (prompt: String, searches: Bool) in
-      viewModel.submit(prompt, searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submit(prompt, searchEnabled: searches)
     }
-    func fail(_ index: Int, _ error: CloudProviderError) async {
+    func fail(_ index: Int, _ error: CloudProviderError) async throws {
       await fulfillment(of: [streams[index].started], timeout: 2)
       streams[index].continuation.finish(throwing: error)
-      await waitUntil("the reply ends") { !viewModel.isBusy }
+      try await waitUntil("the reply ends") { !viewModel.isBusy }
     }
     func question() throws -> UUID { try XCTUnwrap(viewModel.messages.last { $0.role == .user }?.id) }
     let stayed = "Your message didn't leave this Mac."
 
     // It timed out, was answered here, and is asked again with no connection.
     cloud("A", false)
-    await fail(0, .timedOut)
+    try await fail(0, .timedOut)
     viewModel.resend(fromUserMessage: try question(), send: local)
     await fulfillment(of: [answer.started], timeout: 2)
     answer.continuation.yield("Here")
     answer.continuation.finish()
-    await waitUntil("the local reply") { !viewModel.isBusy }
+    try await waitUntil("the local reply") { !viewModel.isBusy }
     XCTAssertNil(viewModel.failure)
     viewModel.resend(fromUserMessage: try question(), send: cloud)
-    await fail(1, .offline)
+    try await fail(1, .offline)
     XCTAssertNil(viewModel.failure?.place)
 
     // It stayed once, then reached the server, which broke.
     viewModel.newChat()
     cloud("B", false)
-    await fail(2, .offline)
+    try await fail(2, .offline)
     XCTAssertEqual(viewModel.failure?.place?.text, stayed)
     viewModel.resend(fromUserMessage: try question(), send: cloud)
-    await fail(3, .requestFailed(statusCode: 500, message: nil))
+    try await fail(3, .requestFailed(statusCode: 500, message: nil))
     viewModel.resend(fromUserMessage: try question(), send: cloud)
-    await fail(4, .offline)
+    try await fail(4, .offline)
     XCTAssertNil(viewModel.failure?.place)
     // Its text unchanged in the editor is the same question.
     viewModel.resend(fromUserMessage: try question(), text: "B", send: cloud)
-    await fail(5, .offline)
+    try await fail(5, .offline)
     XCTAssertNil(viewModel.failure?.place)
 
     // Stopped on its way. A new chat's first message is another one.
@@ -1188,7 +1180,7 @@ final class RequestLifecycleTests: XCTestCase {
     viewModel.stopStreaming()
     viewModel.newChat()
     cloud("D", false)
-    await fail(7, .offline)
+    try await fail(7, .offline)
     XCTAssertEqual(viewModel.failure?.place?.text, stayed)
   }
 
@@ -1202,19 +1194,19 @@ final class RequestLifecycleTests: XCTestCase {
     })
     let viewModel = LocalChatViewModel(engine: engine, webSearch: BrokenSearch(), sessionStore: makeStore())
     viewModel.submit("A", searchEnabled: true)
-    await waitUntil("the search to fail") { !viewModel.isBusy }
+    try await waitUntil("the search to fail") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.failure?.isDraft, true)
     XCTAssertTrue(viewModel.failure?.sentence.contains("Search") == true, viewModel.failure?.sentence ?? "")
     XCTAssertNil(viewModel.failure?.place)
-    viewModel.submit("between", searchEnabled: false, allowsAutomaticSearch: false)
+    viewModel.submit("between", searchEnabled: false)
     await fulfillment(of: [answer.started], timeout: 2)
     answer.continuation.yield("Fine")
     answer.continuation.finish()
-    await waitUntil("the reply") { !viewModel.isBusy }
+    try await waitUntil("the reply") { !viewModel.isBusy }
     XCTAssertNil(viewModel.failure)
     runsOut.withLock { $0 = true }
-    viewModel.submit("A", searchEnabled: false, allowsAutomaticSearch: false)
-    await waitUntil("the model to fail") { !viewModel.isBusy }
+    viewModel.submit("A", searchEnabled: false)
+    try await waitUntil("the model to fail") { !viewModel.isBusy }
     XCTAssertNotNil(viewModel.failure)
     XCTAssertNil(viewModel.failure?.place)
   }
@@ -1234,7 +1226,7 @@ final class RequestLifecycleTests: XCTestCase {
     let long = String(repeating: "word ", count: 2_000_000).trimmingCharacters(in: .whitespaces)
     XCTAssertTrue(viewModel.queueMessage(long))
     streams[0].continuation.finish()
-    await waitUntil("the queued message is refused") { viewModel.failure != nil && !viewModel.isBusy }
+    try await waitUntil("the queued message is refused") { viewModel.failure != nil && !viewModel.isBusy }
     XCTAssertNil(viewModel.failure?.questionID)
     XCTAssertEqual(viewModel.failure?.isDraft, false)
     XCTAssertEqual(viewModel.messageQueue.messages.map(\.text), [long])
@@ -1242,7 +1234,7 @@ final class RequestLifecycleTests: XCTestCase {
 
   func testRegeneratingInATemporaryChatWritesNothing() async throws {
     let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
-    let writes = SavedSessions()
+    let writes = LockedBox<[[ChatSession]]>()
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
                                        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
                                        sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
@@ -1251,26 +1243,26 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [streams[0].started], timeout: 2)
     await receive(.token("Old"), from: streams[0], in: viewModel, expecting: "Old")
     streams[0].continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, send: {
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     await fulfillment(of: [streams[1].started], timeout: 2)
     await receive(.token("New"), from: streams[1], in: viewModel, expecting: "New")
     streams[1].continuation.finish()
-    await waitUntil("the new reply ends") { !viewModel.isBusy }
+    try await waitUntil("the new reply ends") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.messages.map(\.content), ["A", "New"])
     // Editing it (F9) writes nothing either.
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, text: "A edited", send: {
-      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1, allowsAutomaticSearch: false)
+      viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
     })
     await fulfillment(of: [streams[2].started], timeout: 2)
     await receive(.token("Edited"), from: streams[2], in: viewModel, expecting: "Edited")
     streams[2].continuation.finish()
-    await waitUntil("the edited reply ends") { !viewModel.isBusy }
+    try await waitUntil("the edited reply ends") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.messages.map(\.content), ["A edited", "Edited"])
     viewModel.sessionWriter.flush()
-    XCTAssertTrue(writes.all.allSatisfy { $0.isEmpty }, "\(writes.all)")
+    XCTAssertTrue(writes.value.allSatisfy { $0.isEmpty }, "\(writes.value)")
   }
 
   // MARK: Edit (F9)
@@ -1278,20 +1270,20 @@ final class RequestLifecycleTests: XCTestCase {
   func testEditingAMessageRewindsTheChatToItOnlyOnceTheNewReplyStarts() async throws {
     let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
     let provider = LifecycleCloudProvider(streams: streams)
-    let writes = SavedSessions()
+    let writes = LockedBox<[[ChatSession]]>()
     let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider),
                                        sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
     viewModel.submitCloud("/think A", provider: .chatGPT, modelID: "model")
     await fulfillment(of: [streams[0].started], timeout: 2)
     await receive(.token("Reply 0"), from: streams[0], in: viewModel, expecting: "Reply 0")
     streams[0].continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
     // A later turn whose reply searched.
     let source = WebSearchSource(title: "Example", url: URL(string: "https://example.com")!)
     var finished = false
     viewModel.tourAppend(ChatMessage(role: .user, content: "B"),
                          script: TourScript(reply: "Reply 1", phases: [], sources: [source], phaseDuration: 0)) { finished = true }
-    await waitUntil("the tour reply ends") { finished }
+    try await waitUntil("the tour reply ends") { finished }
     let old = viewModel.messages
     XCTAssertEqual(old.map(\.content), ["A", "Reply 0", "B", "Reply 1"])
     XCTAssertEqual(viewModel.selectedSession?.title, "A")
@@ -1305,7 +1297,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(viewModel.messages, old)
 
     let send = { (prompt: String, searches: Bool) in
-      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches, allowsAutomaticSearch: false)
+      viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
 
     // Stop before the first token: nothing was lost.
@@ -1332,13 +1324,13 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertTrue(removed.isSuperset(of: old.map(\.id)), "Every dropped message is reported, so its activity can close")
     XCTAssertTrue(removed.isSuperset(of: old.compactMap(\.activity?.id)))
     streams[2].continuation.finish()
-    await waitUntil("the reply ends") { !viewModel.isBusy }
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
 
     // The saved file held the old chat until the edited message's first token, and never both.
     viewModel.sessionWriter.flush()
-    await waitUntil("the edit is saved") { writes.last?.first?.messages.map(\.content) == ["A edited", "New"] }
+    try await waitUntil("the edit is saved") { writes.value.last?.first?.messages.map(\.content) == ["A edited", "New"] }
     let newIDs = Set(viewModel.messages.map(\.id))
-    for saved in writes.all {
+    for saved in writes.value {
       let messages = saved.first?.messages ?? []
       if messages.contains(where: { newIDs.contains($0.id) }) {
         XCTAssertEqual(messages.map(\.content).first, "A edited", "\(messages.map(\.content))")
@@ -1352,6 +1344,32 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertNotNil(viewModel.returnedEdit)
     viewModel.newChat()
     XCTAssertNil(viewModel.returnedEdit)
+  }
+
+  /// A reply that only saved a file is given words, so later requests and a reopened chat have some (F39).
+  func testAReplyThatOnlySavedAFileSaysSo() async throws {
+    let cases: [(cards: Int, token: String?, content: String)] = [
+      (0, nil, ""), (2, nil, "Saved 0.txt in Enigma. Saved 1.txt in Enigma."), (1, "Here it is.", "Here it is."),
+    ]
+    for (count, token, content) in cases {
+      let stream = ControlledStream<ChatEvent>()
+      let store = makeStore()
+      let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+        cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])), sessionStore: store)
+      viewModel.submitCloud("Save it", provider: .chatGPT, modelID: "model")
+      await fulfillment(of: [stream.started], timeout: 2)
+      let reply = try XCTUnwrap(viewModel.messages.last?.id)
+      for index in 0..<count {
+        viewModel.showSaveCard(SaveCard(SavedFile(name: "\(index).txt", folderName: "Enigma", url: URL(fileURLWithPath: "/tmp/\(index).txt"),
+                                                  changeSetID: UUID())), on: reply)
+      }
+      if let token { await receive(.token(token), from: stream, in: viewModel, expecting: token) }
+      stream.continuation.finish()
+      try await waitUntil("the reply ends") { !viewModel.isBusy }
+      XCTAssertEqual(viewModel.messages.last?.content, content)
+      viewModel.sessionWriter.flushSynchronously()
+      XCTAssertEqual(store.load().first?.messages.last?.content, content)
+    }
   }
 
   private func receive<Element>(_ token: Element, from stream: ControlledStream<Element>,
@@ -1369,27 +1387,12 @@ final class RequestLifecycleTests: XCTestCase {
   }
 
   private func registry(chatGPT: any ChatProvider) -> CloudProviderRegistry {
-    CloudProviderRegistry(credentialStore: LifecycleCredentials(), transport: LifecycleNoNetwork(), chatGPT: chatGPT)
+    CloudProviderRegistry(credentialStore: FixedCredentials(), transport: NoNetworkTransport(), chatGPT: chatGPT)
   }
 
   private func makeStore() -> ChatSessionStore {
-    ChatSessionStore(applicationSupportDirectory: temporaryDirectory())
+    ChatSessionStore(applicationSupportDirectory: scratchPath())
   }
-
-  private func temporaryDirectory() -> URL {
-    let root = FileManager.default.temporaryDirectory.appending(path: "RequestLifecycleTests-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-    return root
-  }
-}
-
-/// Every chat list the writer saved, in order.
-private final class SavedSessions: @unchecked Sendable {
-  private let lock = NSLock()
-  private var stored: [[ChatSession]] = []
-  func append(_ sessions: [ChatSession]) { lock.withLock { stored.append(sessions) } }
-  var all: [[ChatSession]] { lock.withLock { stored } }
-  var last: [ChatSession]? { all.last }
 }
 
 private enum LifecycleError: LocalizedError {
@@ -1433,16 +1436,10 @@ private final class LifecycleLocalEngine: ScriptedLocalEngine, @unchecked Sendab
   }
 
   var requests: [LocalModelRequest] { lock.withLock { storedRequests } }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? {
     LocalModel(id: "fixture", displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/fixture.gguf"))
   }
-  func installedModels() async -> [LocalModel] { await installedModel().map { [$0] } ?? [] }
   func selectModel(id: String) async throws { await selection() }
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LifecycleError.failed
-  }
-  func unload() async {}
   func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation { try await preparation(request) }
   static func prepareContext(_ request: LocalModelRequest) throws -> PreparedConversation {
     try ChatContextPreparer.prepare(request.messages,
@@ -1489,23 +1486,6 @@ private actor PreparationGate {
     }
   }
   func release() { continuation?.resume(); continuation = nil }
-}
-
-private struct LifecycleCredentials: CloudCredentialStore {
-  func apiKey(for provider: CloudProviderID) throws -> String? { "test-key" }
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
-  func removeAPIKey(for provider: CloudProviderID) throws {}
-}
-
-private struct LifecycleNoNetwork: CloudNetworkTransport {
-  func data(for request: URLRequest) async throws -> CloudDataResponse {
-    XCTFail("Unexpected network request")
-    throw LifecycleError.failed
-  }
-  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
-    XCTFail("Unexpected network stream")
-    return AsyncThrowingStream { $0.finish(throwing: LifecycleError.failed) }
-  }
 }
 
 private actor LifecycleCodexTransport: CodexRPCTransport {

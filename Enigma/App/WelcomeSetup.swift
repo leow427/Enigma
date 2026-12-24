@@ -80,15 +80,6 @@ final class WelcomeSetup: ObservableObject {
     }
     return choices
   }
-
-  static func canContinue(selected: LocalModelAssessment?, installed: [LocalModel], activeID: String?,
-                          skipLocal: Bool, busy: Bool) -> Bool {
-    guard !busy else { return false }
-    if skipLocal { return true }
-    guard let selected, selected.fit.canRun, activeID == selected.id,
-          let model = installed.first(where: { $0.id == selected.id }) else { return false }
-    return !selected.model.requiresUpdate(model)
-  }
 }
 
 // MARK: Flow for the welcome
@@ -110,14 +101,6 @@ extension WelcomeSetup {
   }
 
   static func characterSlot(for step: Step) -> CharacterSlot { step == .welcome ? .hero : .header }
-
-  /// How the character moves between two steps: it glides up from the welcome
-  /// into the header and drops back down on Back. Nil when it stays put.
-  static func characterTransition(from old: Step, to new: Step) -> EnigmaCharacterTransition? {
-    let from = characterSlot(for: old), to = characterSlot(for: new)
-    guard from != to else { return nil }
-    return to == .header ? .glide : .automatic
-  }
 
   /// What the character reacts to during setup.
   struct Activity: Equatable {
@@ -173,16 +156,13 @@ extension WelcomeSetup {
       : ("No model is ready yet. Connect Cloud or install a model in Settings before sending your first message.", false)
   }
 
-  /// A model failure, kept apart from chat errors.
-  static func installFailed(_ modelFailure: String?) -> Bool { modelFailure != nil }
-
   /// What the models step's one primary button does.
   enum ModelAction: Equatable {
     case install, update, use, proceed
   }
 
   /// Nil when nothing can be done yet, like before a model is chosen. `proceed`
-  /// matches `canContinue` whenever nothing is busy.
+  /// when local models are skipped, or the chosen one is installed, up to date and in use.
   static func modelAction(selected: LocalModelAssessment?, installed: [LocalModel], activeID: String?,
                           skipLocal: Bool) -> ModelAction? {
     if skipLocal { return .proceed }

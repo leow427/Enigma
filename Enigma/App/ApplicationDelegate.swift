@@ -1,14 +1,11 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   private var menuBarController: MenuBarController?
   private var panelController: SpotlightPanelController?
-  private var panelShortcut: PanelShortcutMonitor?
-  private var selectionShortcut: SelectionShortcutMonitor?
-  /// The other kinds each action can be set to in Settings → Shortcuts.
-  private var selectionChord: PanelShortcutMonitor?
-  private var summonDoubleTap: SelectionShortcutMonitor?
+  private var modifierShortcuts: ModifierShortcutMonitor?
   private var shortcutHotKeys: ShortcutHotKeys?
   private var settingsWindowController: SettingsWindowController?
   private(set) var bugReportWindowController: SettingsWindowController?
@@ -122,29 +119,19 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     let menuBarController = MenuBarController(panelController: panelController, updater: .shared,
       waitingReply: WaitingReply(moments: LocalChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible }))
     menuBarController.install()
-    AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork.confirmsRestart() }
+    AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork().confirmsRestart() }
 
     // Each global action fires from whichever kind of shortcut
     // Settings → Shortcuts gave it. With "Same as summon", the summon
     // shortcut asks about a fresh selection and otherwise opens Enigma.
     let summon: @MainActor () -> Void = { [weak self] in
-      self?.selectionShortcut?.reset()
+      self?.modifierShortcuts?.reset()
       if ShortcutStore.shared.selectionSameAsSummon { panelController.summonOrSelect() } else { panelController.summon() }
     }
     let select: @MainActor () -> Void = { panelController.summonSelectionContext() }
-    let panelShortcut = PanelShortcutMonitor(action: .summon, handler: summon)
-    panelShortcut.start()
-    self.panelShortcut = panelShortcut
-
-    let selectionShortcut = SelectionShortcutMonitor(action: .selection, handler: select)
-    selectionShortcut.start()
-    self.selectionShortcut = selectionShortcut
-    let selectionChord = PanelShortcutMonitor(action: .selection, handler: select)
-    selectionChord.start()
-    let summonDoubleTap = SelectionShortcutMonitor(action: .summon, handler: summon)
-    summonDoubleTap.start()
-    self.selectionChord = selectionChord
-    self.summonDoubleTap = summonDoubleTap
+    let modifierShortcuts = ModifierShortcutMonitor(summon: summon, selection: select)
+    modifierShortcuts.start()
+    self.modifierShortcuts = modifierShortcuts
     let shortcutHotKeys = ShortcutHotKeys(handlers: [.summon: summon, .selection: select])
     shortcutHotKeys.start()
     self.shortcutHotKeys = shortcutHotKeys
@@ -171,10 +158,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     if !TestHost.isActive { ClaudeCodeRuntime.live.removePromptFiles() }
     NotificationCenter.default.removeObserver(self)
     subscriptionRefreshTask?.cancel()
-    panelShortcut?.stop()
-    selectionShortcut?.stop()
-    selectionChord?.stop()
-    summonDoubleTap?.stop()
+    modifierShortcuts?.stop()
     shortcutHotKeys?.stop()
     // Without this line, the last launch in the log ended some other way.
     EnigmaLog.event("Enigma quit")
@@ -199,28 +183,31 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     guard panelController?.isCapturingScreen != true else { return }
     let window = bugReportWindowController?.window
     if window?.isVisible != true, window?.isMiniaturized != true {
-      // Each form closes its own window, never a newer one.
-      weak var controller: SettingsWindowController?
-      let close: @MainActor () -> Void = { controller?.close() }
-      let draft = bugReportDraft ?? BugReport()
-      // Made here: inside the content below, `self` would be held to make the weak reference.
-      let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
-      let newController = SettingsWindowController(contentView: SettingsWindowController.hostingView(
-        SettingsWindowContent(appearance: .shared) {
-          BugReportView(chat: .shared, diagnostics: .current(),
-                        recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
-                        endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),
-                        draft: draft, close: close,
-                        composed: { controller?.window?.level = .normal },
-                        keepDraft: keepDraft)
-        }))
-      newController.window?.title = "Report a Bug"
-      newController.window?.setContentSize(BugReportView.size)
-      newController.window?.center()
-      controller = newController
-      bugReportWindowController = newController
+      bugReportWindowController = makeBugReportWindow()
     }
     bugReportWindowController?.showSettings()
+  }
+
+  /// A new form's window, not shown yet.
+  func makeBugReportWindow() -> SettingsWindowController {
+    // Each form closes its own window, never a newer one.
+    weak var controller: SettingsWindowController?
+    let close: @MainActor () -> Void = { controller?.close() }
+    let draft = bugReportDraft ?? BugReport()
+    // Made here: inside the content below, `self` would be held to make the weak reference.
+    let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
+    let newController = SettingsWindowController(contentView: NSHostingView(
+      rootView: SettingsWindowContent(appearance: .shared) {
+        BugReportView(chat: .shared, diagnostics: .current(),
+                      recipient: BugReport.recipient(info: Bundle.main.infoDictionary ?? [:]),
+                      endpoint: BugReport.endpoint(info: Bundle.main.infoDictionary ?? [:]),
+                      draft: draft, close: close,
+                      composed: { controller?.window?.level = .normal },
+                      keepDraft: keepDraft)
+      }), size: BugReportView.size, heightKey: nil)
+    newController.window?.title = "Report a Bug"
+    controller = newController
+    return newController
   }
 
   func openSettings(destination: SettingsView.SettingsDestination? = nil, opensAdvanced: Bool = false) {

@@ -1,48 +1,48 @@
 import SwiftUI
 
-/// Cloud in Settings: the subscriptions, and under Advanced the provider and
-/// model settings and API keys, through `CloudSettingsForm`.
-struct CloudSettingsPage: View {
+/// The cloud half of Settings → Models: an account or a kind of key on each line, each opening into
+/// its sign-in and, for the one in use, its model.
+struct CloudAccountsSection: View {
   @ObservedObject var settings: CloudSettingsModel
 
+  static let keysNote = "Keys are kept in your Mac’s Keychain. A ChatGPT or Claude plan doesn’t include API use."
+  /// The providers that bill a key of your own.
+  static let keyProviders: [CloudProviderID] = [.openAI, .anthropic, .gemini]
+
   var body: some View {
+    let keyInUse = Self.keyProviders.contains(settings.preferredProvider) && settings.hasCloudAccess(for: settings.preferredProvider)
     VStack(alignment: .leading, spacing: 0) {
+      SettingsHeading("In the cloud", staysHere: false)
       ChatGPTConnectionControls(settings: settings)
       ClaudeCodeConnectionControls(settings: settings)
       FreeModelsConnectionControls(settings: settings)
-      if let discoveryError = settings.discoveryError {
-        EnigmaStatusLine(.problem, "\(settings.preferredProvider.displayName) models: \(discoveryError)")
-          .padding(.bottom, 12)
+      SettingsOpenRow("API keys", id: .apiKeys, subtitle: "Pay as you go, billed by each provider.",
+                      problem: keyInUse ? CloudModelRows.problem(in: settings) : nil) {
+        if keyInUse { SettingsInUse() }
+      } content: {
+        ForEach(Self.keyProviders) { provider in
+          APIKeyRow(settings: settings, provider: provider)
+          if keyInUse, settings.preferredProvider == provider { CloudModelRows(settings: settings, provider: provider) }
+        }
+        SettingsNote(Self.keysNote)
       }
-      EnigmaHairline()
-      SettingsAdvanced { advanced }
     }
     .task { await CloudSettingsForm.load(settings) }
     .onChange(of: settings.preferredProvider) { _, provider in
       Task { await CloudSettingsForm.preferredProviderChanged(to: provider, in: settings) }
     }
   }
-
-  private var advanced: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      AdvancedCloudSettings(settings: settings)
-
-      EnigmaSectionHeader("API keys")
-      APIKeyRow(settings: settings, provider: .openAI, title: "OpenAI API",
-                      subtitle: "Pay as you go with your own key. OpenAI API usage requires separate API billing; a ChatGPT subscription does not include API access.")
-      APIKeyRow(settings: settings, provider: .anthropic, title: "Anthropic API",
-                      subtitle: "Pay as you go with your own key. Separate billing.")
-      APIKeyRow(settings: settings, provider: .gemini, title: "Gemini API",
-                      subtitle: "Your own Gemini API key.")
-      EnigmaHairline()
-    }
-  }
 }
 
-/// The preferred provider, model, and the provider's thinking or effort setting.
-struct AdvancedCloudSettings: View {
+/// The model of the account in use, and how long it thinks.
+struct CloudModelRows: View {
   @ObservedObject var settings: CloudSettingsModel
+  /// The account these lines are in. They can still be closing once another is in use.
+  let provider: CloudProviderID
   @State private var typedModelID = ""
+
+  /// Whether the account in use lets people choose how long its models think.
+  static func hasThinking(_ settings: CloudSettingsModel) -> Bool { settings.preferredProvider.isPlan }
 
   /// The thinking levels to offer: the model's own when Codex lists them.
   static func thinkingOptions(for model: CloudModel?) -> [EnigmaOption<CodexThinkingCapacity?>] {
@@ -50,68 +50,9 @@ struct AdvancedCloudSettings: View {
     return [EnigmaOption(nil, own)] + (model?.thinkingLevels ?? CodexThinkingCapacity.allCases).map { EnigmaOption($0, $0.displayName) }
   }
 
-  private func useTypedModel() {
-    settings.useTypedModel(typedModelID)
-    typedModelID = settings.preferredModelID
-  }
-
-  var body: some View {
-    let compatibility = settings.selectedModelCompatibility
-    VStack(alignment: .leading, spacing: 0) {
-      EnigmaSectionHeader("Provider and model")
-      EnigmaRow("Preferred provider") {
-        EnigmaMenu("Preferred provider", selection: $settings.preferredProvider,
-                   options: CloudProviderID.selectableProviders.map { EnigmaOption($0, $0.displayName) })
-      }
-      EnigmaRow("Preferred model",
-                subtitle: settings.models.isEmpty ? CloudSettingsForm.emptyModelsNotice(in: settings) : nil) {
-        if !settings.models.isEmpty {
-          EnigmaMenu("Preferred model", selection: Binding { settings.preferredModelID } set: { settings.chooseModel($0) },
-                     options: CloudSettingsForm.modelChoices(models: settings.models,
-                                                             preferredModelID: settings.preferredModelID)
-                       .map { EnigmaOption($0.id, $0.title) })
-        }
-      }
-      EnigmaRow("Manual model ID") {
-        EnigmaStatusLine(Self.compatibilityStatus(compatibility), compatibility.message)
-          .padding(.top, 4)
-      } trailing: {
-        // Kept on Return or when the field is left, so half an ID is never used.
-        EnigmaTextField("Manual model ID", text: $typedModelID,
-                        onFocusChange: { if !$0 { useTypedModel() } }, onSubmit: useTypedModel)
-          .frame(width: 220)
-          .onChange(of: settings.preferredModelID, initial: true) { _, id in typedModelID = id }
-          // Two providers can share an ID, such as none; one's half-typed text isn't the other's.
-          .onChange(of: settings.preferredProvider) { typedModelID = settings.preferredModelID }
-          .onDisappear(perform: useTypedModel)
-      }
-      if settings.preferredProvider == .chatGPT {
-        let model = settings.models.first { $0.id == settings.preferredModelID }
-        EnigmaRow("Thinking capacity") {
-          EnigmaMenu("Thinking capacity", selection: Binding {
-            CodexThinkingCapacity.level(saved: settings.codexThinkingCapacity, isThinking: false, model: model)
-          } set: { settings.codexThinkingCapacity = $0 }, options: Self.thinkingOptions(for: model))
-        }
-      }
-      if settings.preferredProvider == .claudeCode {
-        EnigmaRow("Effort") {
-          EnigmaMenu("Effort", selection: $settings.claudeCodeEffort,
-                     options: ClaudeCodeEffort.allCases.map { EnigmaOption($0, $0.displayName) })
-        }
-      }
-      EnigmaRow("Model list", subtitle: "Find the compatible chat models for the preferred provider.") {
-      } trailing: {
-        HStack(spacing: 10) {
-          if settings.isDiscovering { EnigmaStatusLine(.busy, "refreshing") }
-          Button(CloudSettingsForm.refreshTitle(isDiscovering: settings.isDiscovering)) {
-            Task { await settings.discoverModels(forceRefresh: true) }
-          }
-          .enigmaButtonStyle(.secondary)
-          .disabled(!CloudSettingsForm.canRefreshModels(in: settings))
-        }
-      }
-      EnigmaHairline()
-    }
+  /// Why the account in use has no models to list, for its line.
+  static func problem(in settings: CloudSettingsModel) -> (status: EnigmaStatusLine.Status, text: String)? {
+    settings.discoveryError.map { (.problem, "Couldn’t list its models: \($0)") }
   }
 
   /// Unsupported models are a limit; a compatible one reads as on.
@@ -122,16 +63,66 @@ struct AdvancedCloudSettings: View {
     case .unselected, .unverified: .off
     }
   }
+
+  private func useTypedModel() {
+    settings.useTypedModel(typedModelID, for: provider)
+    typedModelID = settings.preferredModelID
+  }
+
+  var body: some View {
+    let compatibility = settings.selectedModelCompatibility
+    EnigmaRow("Model", subtitle: settings.models.isEmpty ? CloudSettingsForm.emptyModelsNotice(in: settings) : nil) {
+      if !settings.models.isEmpty {
+        EnigmaMenu("Cloud model", selection: Binding { settings.preferredModelID } set: { settings.chooseModel($0) },
+                   options: CloudSettingsForm.modelChoices(models: settings.models, preferredModelID: settings.preferredModelID)
+                     .map { EnigmaOption($0.id, $0.title) })
+      }
+    }
+    if settings.preferredProvider == .chatGPT {
+      let model = settings.models.first { $0.id == settings.preferredModelID }
+      EnigmaRow("Thinking", subtitle: "More takes longer and uses more of your plan.") {
+        EnigmaMenu("Thinking capacity", selection: Binding {
+          CodexThinkingCapacity.level(saved: settings.codexThinkingCapacity, isThinking: false, model: model)
+        } set: { settings.codexThinkingCapacity = $0 }, options: Self.thinkingOptions(for: model))
+      }
+    }
+    if settings.preferredProvider == .claudeCode {
+      EnigmaRow("Thinking", subtitle: "More takes longer and uses more of your plan.") {
+        EnigmaMenu("Effort", selection: $settings.claudeCodeEffort,
+                   options: ClaudeCodeEffort.allCases.map { EnigmaOption($0, $0.displayName) })
+      }
+    }
+    EnigmaRow("Model ID", subtitle: "For a model the list doesn’t have.") {
+      EnigmaStatusLine(Self.compatibilityStatus(compatibility), compatibility.message).padding(.top, 4)
+    } trailing: {
+      // Kept on Return or when the field is left, so half an ID is never used.
+      EnigmaTextField("Manual model ID", text: $typedModelID,
+                      onFocusChange: { if !$0 { useTypedModel() } }, onSubmit: useTypedModel)
+        .frame(width: 200)
+        .onChange(of: settings.preferredModelID, initial: true) { _, id in typedModelID = id }
+        // Two providers can share an ID, such as none; one's half-typed text isn't the other's.
+        .onChange(of: settings.preferredProvider) { typedModelID = settings.preferredModelID }
+        .onDisappear(perform: useTypedModel)
+    }
+    EnigmaRow("Model list", subtitle: "Looks up the models you can use now.") {
+      HStack(spacing: 10) {
+        if settings.isDiscovering { EnigmaStatusLine(.busy, "refreshing") }
+        Button("Refresh") { Task { await settings.discoverModels(forceRefresh: true) } }
+          .enigmaButtonStyle(.secondary)
+          .disabled(!CloudSettingsForm.canRefreshModels(in: settings))
+          .accessibilityLabel("Refresh the model list")
+          .enigmaTestMarker("Refresh Models")
+      }
+    }
+  }
 }
 
-/// One provider's API key: the secure field, Save to Keychain, Remove, Test
-/// connection, and the connection's status and errors.
+/// One provider's API key: whether there is one, the connection's status and errors, and the field to
+/// add or replace it.
 struct APIKeyRow: View {
   @ObservedObject var settings: CloudSettingsModel
   let provider: CloudProviderID
-  let title: String
-  let subtitle: String
-  @State private var apiKey = ""
+  @State private var isAddingKey = false
   @State private var error: String?
 
   static func status(_ status: CloudSettingsForm.ConnectionStatus) -> EnigmaStatusLine.Status {
@@ -143,40 +134,60 @@ struct APIKeyRow: View {
   }
 
   var body: some View {
+    let name = provider.displayName
+    let hasKey = settings.hasAPIKey(for: provider)
     VStack(alignment: .leading, spacing: 0) {
-      EnigmaRow(title, subtitle: subtitle)
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 8) {
-          EnigmaTextField(settings.hasAPIKey(for: provider) ? "Replace stored API key" : "API key",
-                          text: $apiKey, isSecure: true, accessibilityLabel: "\(title) key", onSubmit: save)
-          Button("Save to Keychain", action: save)
-          .enigmaButtonStyle(.secondary)
-          .disabled(!CloudSettingsForm.canSave(apiKey))
-          .enigmaTestMarker("Save \(title) key")
-          RemoveKeyButton("Remove", key: "\(title) key",
-                          isDisabled: !CloudSettingsForm.canRemoveAPIKey(for: provider, in: settings)) {
-            error = CloudSettingsForm.removeAPIKey(for: provider, in: settings)
+      EnigmaRow(name) {
+        VStack(alignment: .leading, spacing: 4) {
+          if let status = CloudSettingsForm.connectionStatus(for: provider, in: settings) {
+            EnigmaStatusLine(Self.status(status), status.text)
+            if let detail = status.detail { EnigmaNote(detail) }
           }
-          Button("Test connection") { Task { await settings.testConnection(to: provider) } }
+          if let error { EnigmaStatusLine(.problem, error) }
+          if hasKey { keyButtons(name) }
+        }
+      } trailing: {
+        if !hasKey {
+          if !isAddingKey {
+            Button("Add key…") { isAddingKey = true }
+              .enigmaButtonStyle(.secondary)
+              .accessibilityLabel("Add \(provider.anAPIKey)")
+              .enigmaTestMarker("Add \(name) API key")
+          }
+        } else if settings.preferredProvider == provider {
+          SettingsInUse()
+        } else {
+          Button("Use") { settings.preferredProvider = provider }
             .enigmaButtonStyle(.secondary)
-            .disabled(!CloudSettingsForm.canTestConnection(to: provider, in: settings))
-            .accessibilityLabel("Test \(title) connection")
-            .enigmaTestMarker("Test \(title) connection")
+            .accessibilityLabel("Use \(name)")
+            .enigmaTestMarker("Use \(name)")
         }
-        if let status = CloudSettingsForm.connectionStatus(for: provider, in: settings) {
-          EnigmaStatusLine(Self.status(status), status.text)
-          if let detail = status.detail { EnigmaNote(detail) }
-        }
-        if let error { EnigmaStatusLine(.problem, error) }
       }
-      .padding(.bottom, 12)
+      if isAddingKey {
+        SettingsKeyField(label: "\(name) API key", save: { CloudSettingsForm.saveAPIKey(&$0, for: provider, in: settings) }) {
+          isAddingKey = false
+        }
+      }
     }
   }
 
-  /// Return in the field saves too, as for the Brave key. Nothing typed, nothing saved.
-  private func save() {
-    guard CloudSettingsForm.canSave(apiKey) else { return }
-    error = CloudSettingsForm.saveAPIKey(&apiKey, for: provider, in: settings)
+  private func keyButtons(_ name: String) -> some View {
+    HStack(spacing: 2) {
+      Button("Test") { Task { await settings.testConnection(to: provider) } }
+        .enigmaButtonStyle(.text)
+        .disabled(!CloudSettingsForm.canTestConnection(to: provider, in: settings))
+        .accessibilityLabel("Test \(name) API connection")
+        .enigmaTestMarker("Test \(name) API connection")
+      Button("Replace…") { isAddingKey = true }
+        .enigmaButtonStyle(.text)
+        .disabled(isAddingKey)
+        .accessibilityLabel("Replace the \(name) API key")
+        .enigmaTestMarker("Add \(name) API key")
+      RemoveKeyButton("Remove", key: "\(name) API key") {
+        error = CloudSettingsForm.removeAPIKey(for: provider, in: settings)
+      }
+    }
+    .padding(.leading, -8)
   }
 }
 

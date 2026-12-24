@@ -1,13 +1,9 @@
 import AppKit
-import ApplicationServices
-import Carbon
 import SwiftUI
 
-enum SelectionModifier: String, CaseIterable, Identifiable {
+enum SelectionModifier: String, CaseIterable {
   case option, command, shift, control
-  var id: Self { self }
   var title: String { rawValue.capitalized }
-  var symbol: String { switch self { case .option: "⌥"; case .command: "⌘"; case .shift: "⇧"; case .control: "⌃" } }
   var flags: NSEvent.ModifierFlags {
     switch self { case .option: .option; case .command: .command; case .shift: .shift; case .control: .control }
   }
@@ -80,74 +76,5 @@ struct OptionDoubleTap {
     }
     releasedAt = timestamp
     return .first
-  }
-}
-
-@MainActor
-final class SelectionShortcutMonitor {
-  nonisolated static let modifierKey = "enigma.selection.modifier"
-  nonisolated static let enabledKey = "enigma.selection.doubleOption.enabled"
-  static let intervalKey = "enigma.selection.doubleOption.interval"
-  private var accessibilityGranted = false
-  private var activationObserver: NSObjectProtocol?
-  private var global: Any?
-  private var local: Any?
-  private var detector = OptionDoubleTap {
-    SystemInput.count([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel])
-  }
-  private let handler: @MainActor () -> Void
-  /// The action whose double tap this watches for, as chosen in Settings.
-  private let action: ShortcutAction
-
-  init(action: ShortcutAction = .selection, handler: @escaping @MainActor () -> Void) {
-    self.action = action
-    self.handler = handler
-  }
-
-  func reset() { detector.reset() }
-
-  func start() {
-    accessibilityGranted = AXIsProcessTrusted()
-    activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated {
-          guard let self else { return }
-          self.reset()
-          SelectionAccessibilityAccess.shared.refresh()
-          if self.accessibilityGranted != AXIsProcessTrusted() {
-            self.stop()
-            self.start()
-          }
-        }
-      }
-    // Only modifiers wake Enigma; keys, clicks and scrolls between taps show in the count.
-    global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in self?.receive(event) }
-    local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-      self?.receive(event)
-      return event
-    }
-  }
-
-  func stop() {
-    if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
-    activationObserver = nil
-    if let global { NSEvent.removeMonitor(global) }
-    if let local { NSEvent.removeMonitor(local) }
-    global = nil; local = nil; detector.reset()
-  }
-
-  private func receive(_ event: NSEvent) {
-    let store = ShortcutStore.shared
-    guard !IsSecureEventInputEnabled(), !store.isRecording, let binding = store.binding(action),
-          binding.kind == .doubleTap, let modifier = SelectionModifier(flags: binding.flags) else {
-      detector.reset(); return
-    }
-    if detector.modifier != modifier { detector.reset(); detector.modifier = modifier }
-    let configured = EnigmaStorage.defaults.double(forKey: Self.intervalKey)
-    detector.interval = configured >= 0.2 && configured <= 0.6 ? configured : 0.35
-    switch detector.tap(keyCode: event.keyCode, modifiers: event.modifierFlags, timestamp: event.timestamp) {
-    case .double: handler()
-    case .first, .none: break
-    }
   }
 }

@@ -73,7 +73,7 @@ install finishing), a short note over the composer says so; see
 Without a local model, Local and Auto ask you to choose one or to use Codex.
 A catalogue model comes with the engine that runs it. An imported one needs that engine too:
 Enigma offers it (13 MB) when you import the model, and it's under
-**Settings → On this Mac → Files → Engine for imported models → Install · 13 MB**.
+**Settings → Models → Use your own model file → Install · 13 MB**.
 An engine from an earlier version of Enigma, installed as local file tools, keeps working until then.
 If a compatible one is already on this Mac, for example from an installed
 catalogue model, Enigma uses it instead. The download contains only the engine and
@@ -140,8 +140,8 @@ back, including permissions, ACLs and extended attributes such as Finder tags. I
 a file was changed outside Enigma since the task, Undo stops with a conflict
 instead of overwriting your newer work. It also needs the folder where it was.
 When it can't run, the message says why, and **Save Original…** still works.
-Changes stay available after restarting or deleting the chat: **Settings → On
-this Mac → Files → Saved file changes → Review**. Changes made in a
+Changes stay available after restarting or deleting the chat: **Settings →
+Abilities → Attach, change and save files → Saved file changes → Review**. Changes made in a
 [temporary chat](Chat.md) can be undone only until that chat ends; the files
 themselves stay as they are.
 
@@ -190,7 +190,7 @@ confirmation. Edits made before Stop remain and can be undone.
   new contents in `~/Library/Application Support/AI Spotlight/File Changes`, in
   files readable only by you. They can contain sensitive text and are
   separate from chat history. A task's copies are deleted when you undo it, when
-  you delete them in **Settings → On this Mac → Saved file changes** (one task or
+  you delete them in **Settings → Abilities**, under **Saved file changes** (one task or
   **Delete All…**), and, for a temporary chat, when that chat ends or Enigma
   quits. A temporary task cut short by a crash keeps its copies, since its files
   may be half changed.

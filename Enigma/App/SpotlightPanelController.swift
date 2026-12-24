@@ -191,8 +191,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private let visibleFrame: @MainActor (NSWindow) -> NSRect?
   private var welcomeObservation: AnyCancellable?
   private var normalSize: NSSize?
+  /// The window's frame from before it became the compact panel, while it is one.
   private var selectionNormalFrame: NSRect?
-  private(set) var isSelectionComposer = false
+  var isSelectionComposer: Bool { selectionNormalFrame != nil }
   /// The compact panel holds a new question of its own, not one about a selection.
   private(set) var isQuestionPanel = false
   private let opensPanel: @MainActor () -> Bool
@@ -222,8 +223,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private var captureHiddenWindows: [NSWindow] = []
   private let now: @MainActor () -> Date
   private let chatState: @MainActor () -> ChatReturnState
-  private let readUnfinishedWork: @MainActor () -> UnfinishedWork
-  var unfinishedWork: UnfinishedWork { readUnfinishedWork() }
+  let unfinishedWork: @MainActor () -> UnfinishedWork
   private let captureSelection: @MainActor (_ isSummon: Bool) async -> SelectionCapture
   private let activeVisibleFrame: @MainActor () -> NSRect?
   /// When the user last hid the panel, for `ChatReturnPolicy`; nil while it's shown.
@@ -264,7 +264,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // by a test brings its own state.
     let screen = contentView == nil ? ScreenComposerCoordinator() : nil
     self.chatState = chatState ?? { ChatReturnState(chat: .shared, screen: screen) }
-    readUnfinishedWork = { ChatReturnState.unfinishedWork(chat: .shared, screen: screen) }
+    unfinishedWork = { ChatReturnState.unfinishedWork(chat: .shared, screen: screen) }
     self.reduceMotion = reduceMotion
     self.visibleFrame = visibleFrame
     panel = SpotlightPanel(
@@ -360,9 +360,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       if !panel.isVisible { hide() }
       return
     } else {
-      hiddenAt = nil
-      panel.orderFrontRegardless()
-      panel.makeKey()
+      bringForward()
     }
     NotificationCenter.default.post(name: .panelPresented, object: nil)
   }
@@ -460,17 +458,14 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   private func presentCompactPanel(at frame: NSRect, visible: NSRect, prepare: () -> Void) {
     finishMove()
     if selectionNormalFrame == nil { selectionNormalFrame = panel.frame }
-    isSelectionComposer = true
     panel.minSize = NSSize(width: 640, height: 72)
     panel.setFrame(frame, display: true)
     selectionRestingTop = panel.frame.maxY
     selectionAppliedFrame = panel.frame
     NotificationCenter.default.post(name: .selectionPanelPlaced, object: panel.frame.minY - visible.minY)
     prepare()
-    hiddenAt = nil
     cancelFade()
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    bringForward()
     NotificationCenter.default.post(name: .panelPresented, object: nil)
   }
 
@@ -573,7 +568,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     finishMove()
     guard let normal = selectionNormalFrame else { return }
     selectionNormalFrame = nil
-    isSelectionComposer = false
     isQuestionPanel = false
     selectionRestingTop = nil
     selectionAppliedFrame = nil
@@ -597,9 +591,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// the room it has here.
   @objc private func userDragEnded(_ notification: Notification) {
     guard notification.object as? NSWindow === panel, selectionNormalFrame != nil else { return }
-    selectionRestingTop = panel.frame.maxY - (isSelectionComposer ? selectionComposer?.roomAbove ?? 0 : 0)
+    selectionRestingTop = panel.frame.maxY - (selectionComposer?.roomAbove ?? 0)
     selectionAppliedFrame = panel.frame
-    guard isSelectionComposer, let visible = visibleFrame(panel) else { return }
+    guard let visible = visibleFrame(panel) else { return }
     NotificationCenter.default.post(name: .selectionPanelPlaced, object: panel.frame.minY - visible.minY)
   }
 
@@ -638,14 +632,19 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     fadeGeneration += 1
     let reduce = reduceMotion()
     if !panel.isVisible { panel.alphaValue = reduce ? 1 : 0 }
-    hiddenAt = nil
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    bringForward()
     NSAnimationContext.runAnimationGroup { context in
       context.duration = reduce ? 0 : duration
       context.timingFunction = CAMediaTimingFunction(name: .easeOut)
       panel.animator().alphaValue = 1
     }
+  }
+
+  /// Shows the window in front, with the keyboard, and no longer counts it as hidden.
+  private func bringForward() {
+    hiddenAt = nil
+    panel.orderFrontRegardless()
+    panel.makeKey()
   }
 
   /// A fade-out still running can't take a window shown again away.
@@ -676,7 +675,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     finishMove()
     guard let frame = selectionNormalFrame else { return }
     selectionNormalFrame = nil
-    isSelectionComposer = false
     isQuestionPanel = false
     panel.minSize = PanelSizeStore.minimumSize
     // The window stays on the display the panel is on; the one it came from may even be gone.
@@ -707,11 +705,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       NotificationCenter.default.post(name: .newChatRequested, object: nil)
       panel.contentView?.layoutSubtreeIfNeeded()
     }
-    hiddenAt = nil
     cancelFade()
     centerOnActiveDisplay()
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    bringForward()
     NotificationCenter.default.post(name: .panelPresented, object: nil)
   }
 
@@ -733,9 +729,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     captureHiddenWindows.forEach { $0.orderFrontRegardless() }
     captureHiddenWindows = []
     isCapturingScreen = false
-    hiddenAt = nil
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    bringForward()
     panel.contentView?.needsLayout = true
     panel.contentView?.needsDisplay = true
     NotificationCenter.default.post(name: .panelPresented, object: nil)
@@ -757,11 +751,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     hiddenAt = hiddenAt ?? now()
     panel.orderOut(nil)
     NotificationCenter.default.post(name: .panelHidden, object: nil)
-  }
-
-  func toggle() {
-    guard !isCapturingScreen else { return }
-    isInFront ? hide() : show()
   }
 
   /// A resize started while the panel moves into the window starts from the

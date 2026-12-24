@@ -314,6 +314,12 @@ final class ChatCopyTests: XCTestCase {
     return NSPasteboard(name: name)
   }
 
+  /// `content` with its own pasteboard, and no menu host: copying must work without one.
+  @MainActor
+  private func copyHost(_ content: some View, pasteboard: NSPasteboard) -> CardHost {
+    CardHost(content, size: CGSize(width: 560, height: 460), menuHost: false, pasteboard: pasteboard, test: self)
+  }
+
   func testWritingReplacesThePasteboardWithPlainAndRichText() throws {
     let board = scratchPasteboard()
     board.clearContents()
@@ -335,8 +341,8 @@ final class ChatCopyTests: XCTestCase {
   @MainActor
   func testCopyCodeButtonCopiesTheTerminalCommandsAndShowsACheckMarkBriefly() async throws {
     let board = scratchPasteboard()
-    let host = CopyHost(ChatMarkdownView(content: "Run it:\n\n```bash\n$ swift build\nBuild complete!\n```\n\n```python\nprint(1)\n```"),
-                        pasteboard: board, test: self)
+    let host = copyHost(ChatMarkdownView(content: "Run it:\n\n```bash\n$ swift build\nBuild complete!\n```\n\n```python\nprint(1)\n```"),
+                        pasteboard: board)
     try await waitForUI("the code blocks", in: host.view) { host.shows("Copy code") }
     XCTAssertNil(board.string(forType: .string))
     try await clickTestControl("Copy code", in: host.view)
@@ -351,8 +357,8 @@ final class ChatCopyTests: XCTestCase {
   @MainActor
   func testAShortIconTakesClicksJustOutsideIt() async throws {
     var clicks = 0
-    let host = CopyHost(ChatIconButton(symbol: "pencil", label: "Edit") { clicks += 1 }.padding(40),
-                        pasteboard: scratchPasteboard(), test: self)
+    let host = copyHost(ChatIconButton(symbol: "pencil", label: "Edit") { clicks += 1 }.padding(40),
+                        pasteboard: scratchPasteboard())
     try await waitForUI("the icon", in: host.view) { host.shows("Edit") }
     XCTAssertEqual(try XCTUnwrap(EnigmaMainWindowTests.Host.marker("Edit", in: host.view)).bounds.size, CGSize(width: 24, height: 18), "It takes no more room")
     try await clickTestControl("Edit", in: host.view, below: 2)
@@ -367,8 +373,8 @@ final class ChatCopyTests: XCTestCase {
     let board = scratchPasteboard()
     var answer = ChatMessage(role: .assistant, content: "Dear **Sam**,\n\n- one\n- two\n\nThanks")
     answer.origin = ReplyOrigin(mode: .local, providerID: "local", modelName: "Fixture 8B")
-    let host = CopyHost(TranscriptPreview(messages: [ChatMessage(role: .user, content: "Write a note"), answer]),
-                        pasteboard: board, test: self)
+    let host = copyHost(TranscriptPreview(messages: [ChatMessage(role: .user, content: "Write a note"), answer]),
+                        pasteboard: board)
     // Not hovered: dimmed, but still in the view tree and clickable, so keyboard and VoiceOver users reach it.
     try await waitForUI("the reply's copy button", in: host.view) { host.shows("Copy reply") }
     XCTAssertNil(board.string(forType: .string))
@@ -395,22 +401,22 @@ final class ChatCopyTests: XCTestCase {
       if case .reply(let reply) = row { return reply }
       return nil
     }.first)
-    let host = CopyHost(EnigmaReplyView(reply: replyRow), pasteboard: board, test: self)
+    let host = copyHost(EnigmaReplyView(reply: replyRow), pasteboard: board)
     try await waitForUI("the reply", in: host.view) { host.view.fittingSize.height > 1 }
     XCTAssertFalse(host.shows("Copy reply"))
     let streaming = ConversationTranscript.Reply(id: UUID(), message: ChatMessage(role: .assistant, content: "Partial te"),
                                                  activity: nil, isLatest: true, isInProgress: true)
-    let streamingHost = CopyHost(EnigmaReplyView(reply: streaming), pasteboard: board, test: self)
+    let streamingHost = copyHost(EnigmaReplyView(reply: streaming), pasteboard: board)
     try await waitForUI("the streamed text", in: streamingHost.view) { streamingHost.shows("Reply") }
     XCTAssertFalse(streamingHost.shows("Copy reply"), "A reply that is still streaming has no meta line or copy button")
     let empty = ConversationTranscript.Reply(id: UUID(), message: ChatMessage(role: .assistant, content: ""),
                                              activity: nil, isLatest: true, isInProgress: false)
-    let emptyHost = CopyHost(EnigmaReplyView(reply: empty), pasteboard: board, test: self)
+    let emptyHost = copyHost(EnigmaReplyView(reply: empty), pasteboard: board)
     try await waitForUI("the finished reply", in: emptyHost.view) { emptyHost.shows("Reply meta") }
     XCTAssertFalse(emptyHost.shows("Copy reply"), "A reply with no text has nothing to copy")
     let blank = ConversationTranscript.Reply(id: UUID(), message: ChatMessage(role: .assistant, content: " \n\n "),
                                              activity: nil, isLatest: true, isInProgress: false)
-    let blankHost = CopyHost(EnigmaReplyView(reply: blank), pasteboard: board, test: self)
+    let blankHost = copyHost(EnigmaReplyView(reply: blank), pasteboard: board)
     try await waitForUI("the blank reply", in: blankHost.view) { blankHost.shows("Reply meta") }
     XCTAssertFalse(blankHost.shows("Copy reply"), "Whitespace isn't worth replacing the clipboard with")
   }
@@ -427,7 +433,7 @@ final class ChatCopyTests: XCTestCase {
     }
     XCTAssertEqual(replies.count, 2)
     let hosts = replies.map {
-      CopyHost(EnigmaReplyView(reply: $0, regenerate: { _ in }, canRegenerate: true) { EmptyView() }, pasteboard: board, test: self)
+      copyHost(EnigmaReplyView(reply: $0, regenerate: { _ in }, canRegenerate: true) { EmptyView() }, pasteboard: board)
     }
     for host in hosts { try await waitForUI("the reply", in: host.view) { host.shows("Copy reply") } }
     XCTAssertTrue(hosts[0].shows(ChatRegenerateButton.earlierLabel), "An earlier reply can be regenerated, and says what goes")
@@ -441,7 +447,7 @@ extension ChatCopyTests {
   func testThePencilEditsInPlaceAndCancelOrEscapeChangesNothing() async throws {
     let message = ChatMessage(role: .user, content: "Old question")
     let box = EditBox()
-    let host = CopyHost(EditHarness(box: box, message: message), pasteboard: scratchPasteboard(), test: self)
+    let host = copyHost(EditHarness(box: box, message: message), pasteboard: scratchPasteboard())
     try await waitForUI("the pencil", in: host.view) { host.shows(EnigmaUserMessage.editLabel) }
     // Beside the bubble, centred on it, so the message is no taller for it.
     let pencil = try XCTUnwrap(EnigmaMainWindowTests.Host.marker(EnigmaUserMessage.editLabel, in: host.view))
@@ -449,14 +455,12 @@ extension ChatCopyTests {
     let (pencilFrame, bubbleFrame) = (host.view.convert(pencil.bounds, from: pencil), host.view.convert(bubble.bounds, from: bubble))
     XCTAssertEqual(pencilFrame.maxX, bubbleFrame.minX - 6, accuracy: 0.5)
     XCTAssertEqual(pencilFrame.midY, bubbleFrame.midY, accuracy: 1)
-    let plain = CopyHost(EnigmaUserMessage(message: message), pasteboard: scratchPasteboard(), test: self)
+    let plain = copyHost(EnigmaUserMessage(message: message), pasteboard: scratchPasteboard())
     try await waitForUI("the message", in: plain.view) { plain.shows("Your message") }
     XCTAssertFalse(plain.shows(EnigmaUserMessage.editLabel), "No pencil without an edit action")
 
     func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws {
-      host.window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
-        timestamp: 1, windowNumber: host.window.windowNumber, context: nil, characters: characters,
-        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+      host.window.sendEvent(try keyEvent(characters, code: code, modifiers: modifiers, at: 1, in: host.window))
     }
     func openEditor() async throws -> NSTextView {
       try await clickTestControl(EnigmaUserMessage.editLabel, in: host.view)
@@ -575,40 +579,4 @@ private struct EditHarness: View {
                       returnedText: box.returned, takeReturnedText: { box.returned = nil },
                       editNote: ConversationTranscript.editKeepsActionsNote)
   }
-}
-
-/// A view in a key window with the test markers, the Paper palette and its own pasteboard.
-@MainActor
-private final class CopyHost {
-  let view: NSView
-  let window: NSWindow
-
-  init<Content: View>(_ content: Content, pasteboard: NSPasteboard, test: XCTestCase) {
-    let marker: @MainActor @Sendable (String) -> AnyView = { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }
-    let size = CGSize(width: 560, height: 460)
-    view = NSHostingView(rootView: content
-      .padding(20)
-      .frame(width: size.width, height: size.height, alignment: .top)
-      .environment(\.enigmaTestMarker, marker)
-      .environment(\.enigmaPasteboard, pasteboard)
-      .enigmaTheme(.paper)
-      .transaction { $0.disablesAnimations = true })
-    window = CopyKeyableWindow(contentRect: NSRect(origin: .zero, size: size),
-                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = view
-    window.orderFrontRegardless()
-    window.makeKey()
-    view.layoutSubtreeIfNeeded()
-    test.addTeardownBlock { @MainActor [window] in
-      window.orderOut(nil)
-      window.contentView = nil
-    }
-  }
-
-  func shows(_ name: String) -> Bool { EnigmaMainWindowTests.Host.marker(name, in: view) != nil }
-}
-
-private final class CopyKeyableWindow: NSPanel {
-  override var canBecomeKey: Bool { true }
 }

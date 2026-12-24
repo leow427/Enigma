@@ -82,18 +82,9 @@ final class AppCommandTests: XCTestCase {
     XCTAssertTrue(chord.flagsChanged(modifiers: []))
   }
 
-  func testMenuCommandsHaveExpectedOrderAndTitles() {
-    XCTAssertEqual(
-      AppCommand.allCases.map(\.rawValue),
-      ["Open", "New Chat", "Privacy Hide", "Restart to Update", "Check for Updates…", "Report a Bug…", "Settings", "Quit"]
-    )
-  }
-
   @MainActor
   func testStartupPreferencesPersistAndRecoverInvalidValues() {
-    let name = "StartPreferencesTests-\(UUID())"
-    let defaults = UserDefaults(suiteName: name)!
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = scratchDefaults()
     let preferences = StartPreferences(defaults: defaults)
     XCTAssertEqual(preferences.mode, .auto)
     XCTAssertFalse(preferences.showsSidebar)
@@ -117,9 +108,7 @@ final class AppCommandTests: XCTestCase {
     controller.show()
     defer { controller.hide() }
     let window = try XCTUnwrap(field.window)
-    let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-      modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
-      context: nil, characters: "o", charactersIgnoringModifiers: "o", isARepeat: false, keyCode: 31))
+    let event = try keyEvent("o", code: 31, modifiers: .command, at: 0, in: window)
     XCTAssertFalse(window.performKeyEquivalent(with: event), "⌘O is left alone outside the selection panel")
     XCTAssertEqual(field.stringValue, "Keep my unsent text")
     XCTAssertTrue(controller.isVisible)
@@ -134,9 +123,7 @@ final class AppCommandTests: XCTestCase {
     let window = try XCTUnwrap(field.window)
     XCTAssertTrue(window.makeFirstResponder(field))
     let delivered = expectation(forNotification: .sidebarToggleRequested, object: nil)
-    let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-      modifierFlags: [.control, .command], timestamp: 0, windowNumber: window.windowNumber,
-      context: nil, characters: "\u{13}", charactersIgnoringModifiers: "\u{13}", isARepeat: false, keyCode: 1))
+    let event = try keyEvent("\u{13}", code: 1, modifiers: [.control, .command], at: 0, in: window)
     XCTAssertTrue(window.performKeyEquivalent(with: event))
     wait(for: [delivered], timeout: 1)
     XCTAssertEqual(field.stringValue, "Keep my unsent text")
@@ -144,9 +131,8 @@ final class AppCommandTests: XCTestCase {
   }
 
   func testPanelSizeStoreUsesDefaultAndPersistsOnlySize() {
-    let suiteName = "PanelSizeStoreTests.\(UUID().uuidString)"
+    let suiteName = scratchSuite()
     let defaults = UserDefaults(suiteName: suiteName)!
-    defer { defaults.removePersistentDomain(forName: suiteName) }
     let store = PanelSizeStore(defaults: defaults)
 
     XCTAssertEqual(store.load(), PanelSizeStore.defaultSize)
@@ -166,9 +152,7 @@ final class AppCommandTests: XCTestCase {
   /// fully shown, the page at full width, and no pretend document left open.
   @MainActor
   func testLeavingTheTourFromAnyStopRestoresTheWindow() async throws {
-    let suite = "TourExit-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = PanelSizeStore(defaults: defaults)
     let normal = NSSize(width: 900, height: 610)
     store.save(normal)
@@ -201,9 +185,7 @@ final class AppCommandTests: XCTestCase {
   /// the way End tour does; ⌘N at the new-chat stop is that stop's step.
   @MainActor
   func testHidingTheWindowOrANewChatLeavesTheTour() async throws {
-    let suite = "TourLeave-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let view = NSView()
     let controller = SpotlightPanelController(sizeStore: PanelSizeStore(defaults: defaults), contentView: view,
                                               welcomeSetup: WelcomeSetup(defaults: defaults))
@@ -256,9 +238,7 @@ final class AppCommandTests: XCTestCase {
   /// shown again; the next stop grows it back.
   @MainActor
   func testPermissionsStopShrinksTheWindowToItsCardAtTheRightEdge() async throws {
-    let suite = "TourRail-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = PanelSizeStore(defaults: defaults)
     let normal = NSSize(width: 900, height: 610)
     store.save(normal)
@@ -300,9 +280,7 @@ final class AppCommandTests: XCTestCase {
   /// the window opens as the card at the right edge, not at the tour's size.
   @MainActor
   func testARestartAtThePermissionsStopOpensAsTheCard() async throws {
-    let suite = "TourRailResume-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = PanelSizeStore(defaults: defaults)
     let normal = NSSize(width: 900, height: 610)
     store.save(normal)
@@ -334,9 +312,7 @@ final class AppCommandTests: XCTestCase {
 
   @MainActor
   func testARestartMidTourResumesAtTheSavedStop() throws {
-    let suite = "TourResume-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let before = GuidedTour(defaults: defaults, persists: true)
     before.go(.messages)
     // Quitting mid-tour never calls end(), so the stop stays saved.
@@ -351,9 +327,7 @@ final class AppCommandTests: XCTestCase {
 
   @MainActor
   func testWelcomeTemporarilyEnlargesPanelThroughTourWithoutSavingItsSize() async throws {
-    let suite = "WelcomePanel-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = PanelSizeStore(defaults: defaults)
     let normal = NSSize(width: 900, height: 610)
     store.save(normal)
@@ -530,9 +504,7 @@ final class AppCommandTests: XCTestCase {
   /// The Settings window, whatever the installed app's appearance setting is.
   @MainActor
   private func isolatedSettingsWindowController() throws -> SettingsWindowController {
-    let name = "AppCommandTests-Settings-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+    let defaults = scratchDefaults()
     return SettingsWindowController(contentView: NSView(), appearance: EnigmaAppearancePreference(defaults: defaults))
   }
 
@@ -549,10 +521,9 @@ final class AppCommandTests: XCTestCase {
 
   // MARK: Shortcuts you choose
 
+  @MainActor
   private func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
-    try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                                   context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                                   keyCode: code))
+    try keyEvent("", code: code, modifiers: flags, at: 0, in: nil)
   }
 
   @MainActor
@@ -564,9 +535,7 @@ final class AppCommandTests: XCTestCase {
 
   @MainActor
   func testDefaultShortcutsAreTodaysAndChangesPersistAndReset() throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     let expected: [(UInt16, NSEvent.ModifierFlags, PanelShortcut)] = [
       (45, .command, .newChat), (40, .command, .modePalette), (47, .command, .stopStreaming),
@@ -621,9 +590,7 @@ final class AppCommandTests: XCTestCase {
 
   @MainActor
   func testAShortcutThatIsTakenIsRefused() throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     XCTAssertEqual(store.conflict(.keys("n", .command), for: .command(.search)),
                    ShortcutConflict(message: "⌘N is already New chat.", blocks: true))
@@ -647,9 +614,7 @@ final class AppCommandTests: XCTestCase {
   /// so the global shortcuts and typing elsewhere come back.
   @MainActor
   func testRecordingStopsWhenItsWindowLosesFocusOrCloses() throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     let recorder = ShortcutRecorder(store: store)
     let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
@@ -664,9 +629,7 @@ final class AppCommandTests: XCTestCase {
 
   @MainActor
   func testAMacOSShortcutWarnsButIsAllowed() throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     let conflict = try XCTUnwrap(store.conflict(.keys(" ", .command, keyCode: 49), for: .panel(.newChat)))
     XCTAssertFalse(conflict.blocks)
@@ -677,9 +640,7 @@ final class AppCommandTests: XCTestCase {
 
   @MainActor
   func testHelpListsAChangedShortcut() throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     store.set(.keys("j", .command), for: .panel(.newChat))
     let shortcuts = KeyboardShortcutsHelp.windowShortcuts(store)
@@ -690,9 +651,7 @@ final class AppCommandTests: XCTestCase {
   /// Labels name what asks about a selection now: a double tap, keys, the summon shortcut, or nothing.
   @MainActor
   func testSelectionLabelsFollowTheChosenShortcut() throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     func labels() -> [String] {
       [KeyboardShortcutsHelp.selectionChat(store).keys, GuidedTour.Stop.selectionStep(store.selectionBinding)]
@@ -719,21 +678,19 @@ final class AppCommandTests: XCTestCase {
   /// Recording a shortcut takes Enigma's own global keys, so they're off until it ends.
   @MainActor
   func testGlobalKeysAreOffWhileAShortcutIsRecorded() async throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     store.set(.keys("h", [.control, .option, .command], keyCode: 4), for: .summon)
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}, .selection: {}])
     hotKeys.start()
     defer { hotKeys.stop() }
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("both shortcuts to register") { hotKeys.monitors.count == 2 }
     XCTAssertEqual(hotKeys.monitors.count, 2, "Summon and the ⌥⇧Space backup")
     store.isRecording = true
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("recording to turn them off") { hotKeys.monitors.isEmpty }
     XCTAssertEqual(hotKeys.monitors.count, 0)
     store.isRecording = false
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("both to register again") { hotKeys.monitors.count == 2 }
     XCTAssertEqual(hotKeys.monitors.count, 2)
     XCTAssertTrue(store.failedActions.isEmpty)
   }
@@ -741,23 +698,21 @@ final class AppCommandTests: XCTestCase {
   /// ⌥⇧Space held by something else: Settings says the backup is off, until it registers again.
   @MainActor
   func testABackupThatFailsToRegisterSaysSo() async throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     let blocker = GlobalHotKeyMonitor(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey),
-                                      identifier: 97, name: "test") {}
+                                      identifier: 97) {}
     try blocker.start()
     defer { blocker.stop() }
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.selection: {}])
     hotKeys.start()
     defer { hotKeys.stop() }
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("the backup to fail") { !store.failedActions.isEmpty }
     XCTAssertEqual(store.failedActions, [ShortcutStore.selectionBackupID])
     blocker.stop()
     store.isRecording = true
     store.isRecording = false
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("the backup to register") { store.failedActions.isEmpty && hotKeys.monitors.count == 1 }
     XCTAssertTrue(store.failedActions.isEmpty)
     XCTAssertEqual(hotKeys.monitors.count, 1)
   }
@@ -776,9 +731,7 @@ final class AppCommandTests: XCTestCase {
   /// A small display cuts the window to fit; the next one gets the size you chose back.
   @MainActor
   func testTheChosenSizeReturnsAfterASmallDisplay() throws {
-    let suite = "SmallDisplay-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = PanelSizeStore(defaults: defaults)
     store.save(NSSize(width: 900, height: 610))
     var visible = NSRect(x: 0, y: 0, width: 700, height: 500)
@@ -816,20 +769,19 @@ final class AppCommandTests: XCTestCase {
   /// clears the note.
   @MainActor
   func testAFailedChangeFromTheDefaultKeepsTheDefault() async throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     let original = store.binding(.summon)
     let blocker = GlobalHotKeyMonitor(keyCode: 38, modifiers: UInt32(cmdKey | optionKey | controlKey),
-                                      identifier: 98, name: "test") {}
+                                      identifier: 98) {}
     try blocker.start()
     defer { blocker.stop() }
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}])
     hotKeys.start()
     defer { hotKeys.stop() }
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("the default to be in use") { hotKeys.registered[.summon] == original }
     store.set(.keys("j", [.control, .option, .command], keyCode: 38), for: .summon)
+    // The kept shortcut registers again after the failure, which must not clear the note.
     try await Task.sleep(for: .milliseconds(200))
     XCTAssertEqual(store.binding(.summon), original, "⌥⌃ still works")
     XCTAssertTrue(store.failedActions.contains(ShortcutAction.summon.id))
@@ -844,24 +796,22 @@ final class AppCommandTests: XCTestCase {
   /// the row says so and the shortcut before it keeps working.
   @MainActor
   func testAShortcutThatFailsToRegisterSaysSo() async throws {
-    let suite = "ShortcutStoreTest-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let store = ShortcutStore(defaults: defaults)
     let free = KeyBinding.keys("h", [.control, .option, .command], keyCode: 4)
     let taken = KeyBinding.keys("j", [.control, .option, .command], keyCode: 38)
     let blocker = GlobalHotKeyMonitor(keyCode: 38, modifiers: UInt32(cmdKey | optionKey | controlKey),
-                                      identifier: 99, name: "test") {}
+                                      identifier: 99) {}
     try blocker.start()
     defer { blocker.stop() }
     store.set(free, for: .summon)
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}])
     hotKeys.start()
     defer { hotKeys.stop() }
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("the free shortcut to register") { hotKeys.registered[.summon] == free }
     XCTAssertFalse(store.failedActions.contains(ShortcutAction.summon.id))
     store.set(taken, for: .summon)
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("the taken shortcut to fail") { store.failedActions.contains(ShortcutAction.summon.id) }
     XCTAssertTrue(store.failedActions.contains(ShortcutAction.summon.id))
     XCTAssertEqual(hotKeys.registered[.summon], free, "The shortcut before it stays registered")
     try await Task.sleep(for: .milliseconds(100))
@@ -872,4 +822,43 @@ final class AppCommandTests: XCTestCase {
     XCTAssertEqual(ShortcutEditor.failureNote, "Couldn’t set this shortcut. Another app may be using it.")
   }
 
+}
+
+/// The menu bar's menu as it is made, without a status item or a window.
+@MainActor
+final class MenuBarTests: XCTestCase {
+  func testMenuCommandsHaveExpectedOrderAndTitles() throws {
+    let defaults = scratchDefaults()
+    let updater = AppUpdater(backend: FakeUpdaterBackend())
+    let controller = MenuBarController(panelController: SpotlightPanelController(contentView: NSView()), updater: updater,
+                                       shortcuts: ShortcutStore(defaults: defaults), isSecureInputOn: { false })
+    let menu = controller.makeMenu()
+    func rows() -> [String] {
+      menu.items.map { item in
+        guard !item.isSeparatorItem else { return "-" }
+        let keys = item.keyEquivalent.isEmpty ? "" : " [\(item.keyEquivalentModifierMask == .command ? "⌘" : "?")\(item.keyEquivalent)]"
+        return item.title + keys + " > " + (item.action.map(NSStringFromSelector) ?? "none") + (item.isHidden ? " (hidden)" : "")
+      }
+    }
+    let expected = [
+      "Shortcuts paused: an app is using secure input > none (hidden)",
+      "Open > openApp", "New Chat [⌘n] > startNewChat", "Privacy Hide > hideApp", "-",
+      "Restart to Update > performPendingUpdate (hidden)", "Check for Updates… > checkForUpdates", "Report a Bug… > reportBug",
+      "Settings [⌘,] > openSettings", "-", "Quit > quitApp",
+    ]
+    XCTAssertEqual(rows(), expected)
+    // AppKit names the items that were given no identifier after their action.
+    XCTAssertEqual(menu.items.map { $0.identifier?.rawValue },
+                   ["secureInput", "open", "newChat", "hideApp", nil, "pendingUpdate", "checkForUpdates", "reportBug", "settings", nil, "quitApp"])
+    for item in menu.items where item.action != nil { XCTAssertTrue(item.target === controller, item.title) }
+    XCTAssertEqual(menu.items[1].badge?.stringValue, "⌃⌥")
+
+    // An update's own title goes with it.
+    updater.backendUpdateAvailable(version: "0.14.0")
+    controller.menuNeedsUpdate(menu)
+    XCTAssertEqual(menu.items[5].title, "Update to 0.14.0 Available…")
+    updater.backendSessionEnded()
+    controller.menuNeedsUpdate(menu)
+    XCTAssertEqual(rows(), expected)
+  }
 }

@@ -553,9 +553,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testRecordSavesRuntimeSize() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     let descriptor = catalog.models[0]
     var installed = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
@@ -581,9 +581,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testLatestBenchmarkMatchesSize() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     let descriptor = LocalModelManifest.bundled.models[0]
     var installed = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
@@ -599,9 +599,9 @@ final class LocalModelSelectionTests: XCTestCase {
   /// A model that isn't updated keeps its older runtime, and its checks still show.
   @MainActor
   func testLatestBenchmarkMatchesTheInstalledRuntime() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     let old = WiderCatalogue.installed(try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" }))
     var installed = LocalModel(id: old.id, displayName: old.displayName,
@@ -619,12 +619,12 @@ final class LocalModelSelectionTests: XCTestCase {
                                fileURL: URL(fileURLWithPath: "/tmp/m.gguf"), catalogDescriptor: descriptor)
     installed.runtimeContextWindow = 32_768
     XCTAssertEqual(LocalModelSettingsLogic.contextDetail(for: descriptor, installed: [installed]),
-                   "\(descriptor.quantization) · 32768 token context · \(descriptor.performanceClass)")
+                   "\(descriptor.quantization), 32768 token context, \(descriptor.performanceClass)")
     // Not installed: the size it would run at here.
     XCTAssertEqual(LocalModelSettingsLogic.contextDetail(for: descriptor, installed: [], runtimeSize: { _ in 16_384 }),
-                   "\(descriptor.quantization) · 16384 token context · \(descriptor.performanceClass)")
+                   "\(descriptor.quantization), 16384 token context, \(descriptor.performanceClass)")
     XCTAssertEqual(LocalModelSettingsLogic.contextDetail(for: descriptor, installed: [], runtimeSize: { _ in nil }),
-                   "\(descriptor.quantization) · \(descriptor.recommendedContextSize) token context · \(descriptor.performanceClass)")
+                   "\(descriptor.quantization), \(descriptor.recommendedContextSize) token context, \(descriptor.performanceClass)")
   }
 
   func testFastRealMeasurementsCanPromoteASmarterModelWithoutOverridingMemorySafety() throws {
@@ -647,51 +647,19 @@ final class LocalModelSelectionTests: XCTestCase {
     XCTAssertEqual(LocalModelSelector.assess(model, hardware: mac, measurements: [record]).fit, .memory)
   }
 
-  func testSignedCatalogAcceptsTrustedUpdateAndRejectsTamperingWrongKeyAndRollback() throws {
-    let key = Curve25519.Signing.PrivateKey()
-    let trust = LocalCatalogTrust(url: URL(string: "https://example.com/catalog.json")!, publicKey: key.publicKey.rawRepresentation)
-    let updated = LocalModelManifest(version: catalog.version + 1, models: catalog.models)
-    let signed = try signedData(updated, key: key)
-    XCTAssertEqual(try trust.verify(signed, minimumVersion: 1), updated)
-    XCTAssertThrowsError(try trust.verify(signed, minimumVersion: updated.version + 1))
-    XCTAssertThrowsError(try trust.verify(signedData(updated, key: .init()), minimumVersion: 1))
-    let envelope = try JSONDecoder().decode(SignedLocalModelCatalog.self, from: signed)
-    let tampered = SignedLocalModelCatalog(payload: Data("tampered".utf8), signature: envelope.signature)
-    XCTAssertThrowsError(try trust.verify(JSONEncoder().encode(tampered), minimumVersion: 1))
-    XCTAssertThrowsError(try trust.verify(Data(repeating: 0, count: 1_048_577), minimumVersion: 1))
+  func testAnUnknownArchitectureIsNeverRecommended() throws {
     let unsupported = LocalModelManifest(version: 3, models: [try modifying(catalog.models[0], ["architecture": "future"] )])
-    let validButUnsupported = try trust.verify(signedData(unsupported, key: key), minimumVersion: 1)
-    XCTAssertNil(LocalModelSelector.select(manifest: validButUnsupported, hardware: hardware()).recommended)
-  }
-
-  func testMonthlyCadenceAndCachedCatalogFallback() async throws {
-    let root = try temporaryDirectory()
-    let key = Curve25519.Signing.PrivateKey()
-    let trust = LocalCatalogTrust(url: URL(string: "https://example.invalid/catalog.json")!, publicKey: key.publicKey.rawRepresentation)
-    let updated = LocalModelManifest(version: catalog.version + 1, models: catalog.models)
-    let now = Date()
-    try signedData(updated, key: key).write(to: root.appending(path: "signed-model-catalog.json"))
-    try JSONEncoder().encode(now).write(to: root.appending(path: "catalog-last-check.json"))
-    let updater = LocalCatalogUpdater(directory: root, trust: trust)
-    let cached = await updater.catalog(now: now)
-    XCTAssertEqual(cached, updated)
-    try Data("corrupt".utf8).write(to: root.appending(path: "signed-model-catalog.json"))
-    let fallback = await updater.catalog(now: now)
-    XCTAssertEqual(fallback, .bundled)
-    XCTAssertTrue(LocalCatalogUpdater.isDue(lastCheck: nil, now: now))
-    XCTAssertFalse(LocalCatalogUpdater.isDue(lastCheck: now, now: now.addingTimeInterval(29 * 86_400)))
-    XCTAssertTrue(LocalCatalogUpdater.isDue(lastCheck: now, now: now.addingTimeInterval(30 * 86_400)))
+    try unsupported.validate()
+    XCTAssertNil(LocalModelSelector.select(manifest: unsupported, hardware: hardware()).recommended)
   }
 
   @MainActor
   func testFirstRunOnlyPresentsWithNoModelsAndDeveloperReplayDoesNotResetLibrary() async throws {
-    let root = try temporaryDirectory()
-    let suite = "ModelAdvisorTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let profile = hardware()
     func makeAdvisor() -> LocalModelAdvisor {
-      LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in profile })
+      LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
     }
     let advisor = makeAdvisor()
     await advisor.start(installedModels: [])
@@ -715,9 +683,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testBenchmarksPersistLocallyAndDoNotChangeSelectedModel() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     let descriptor = catalog.models[0]
     let source = root.appending(path: "test.gguf")
@@ -727,7 +695,7 @@ final class LocalModelSelectionTests: XCTestCase {
       fileURL: source, catalogDescriptor: descriptor))
     XCTAssertEqual(store.installedModel()?.catalogDescriptor, descriptor)
     advisor.record(benchmark(model: descriptor, hardware: profile).metrics, model: installed, prediction: nil)
-    let restored = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let restored = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await restored.detectHardware()
     XCTAssertEqual(restored.measurements, advisor.measurements)
     XCTAssertNotNil(restored.latestBenchmark(for: installed))
@@ -736,9 +704,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testRecordedBenchmarksKeepActiveParameters() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 64)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     let descriptor = try XCTUnwrap(catalog.models.first { $0.id == "gemma-4-26b-a4b-q4_k_m" })
     let source = root.appending(path: "test.gguf")
@@ -755,9 +723,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testBenchmarksOfInstallsSavedBefore011RecordTheProfilesActiveParameters() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 64)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
     let current = try XCTUnwrap(catalog.models.first { $0.id == "gemma-4-26b-a4b-q4_k_m" })
     // An installed record written by 0.10.x: no active parameters, old total.
@@ -778,11 +746,11 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testOnboardingAndModelManagerRenderWithRealSelectionResults() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 32)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
-    let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     try render(LocalModelOnboardingView(advisor: advisor, chat: chat, useThisMac: {}).enigmaTheme(.paper),
                size: NSSize(width: 560, height: 650), name: "local-model-onboarding")
     try render(LocalModelManagerSection(advisor: advisor, chat: chat).padding(24)
@@ -793,9 +761,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testInstallationBenchmarksBeforeAllowingChatAndKeepsSelectionOnSlowResult() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let mac = hardware(memory: 32)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in mac })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
     await advisor.detectHardware()
     let candidate = try XCTUnwrap(advisor.recommendations(installedModels: []).recommended)
     let started = expectation(description: "Benchmark started after installation")
@@ -827,7 +795,7 @@ final class LocalModelSelectionTests: XCTestCase {
   /// included, even when another model was already in use.
   @MainActor
   func testADownloadedModelBecomesTheActiveModel() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let current = LocalModel(id: "current", displayName: "Current", fileURL: URL(fileURLWithPath: "/tmp/current.gguf"))
     let engine = KeepsActiveModelEngine(active: current)
     let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
@@ -846,9 +814,9 @@ final class LocalModelSelectionTests: XCTestCase {
   @MainActor
   func testBenchmarkFailureAndCancellationKeepVerifiedInstallationUsable() async throws {
     for cancel in [false, true] {
-      let root = try temporaryDirectory()
+      let root = try scratchFolder()
       let mac = hardware()
-      let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in mac })
+      let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
       await advisor.detectHardware()
       let started = expectation(description: "Benchmark started")
       let engine = SelectionWorkflowEngine(started: { started.fulfill() })
@@ -871,11 +839,11 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testDownloadConfirmationRechecksCurrentResources() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     var mac = hardware()
     mac.availableDiskBytes = 0
     let current = mac
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in current })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in current })
     do {
       _ = try await advisor.confirmDownload(LocalModelManifest.bundled.models[0], installedModels: [])
       XCTFail("Must reject a model when disk space is no longer available")
@@ -886,9 +854,9 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testRetiredGemmaPackageIsNotOfferedForNewDownload() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 24)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     let gemma = try XCTUnwrap(LegacyModelFixtures.models.first { $0.id == "gemma-4-12b-it-qat-q4_0-gguf" })
 
     do {
@@ -927,7 +895,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let bytes = Data("GGUF test transport bytes".utf8)
     let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     for scenario in ["valid", "checksum", "truncated", "overlong", "http", "disk"] {
-      let root = try temporaryDirectory()
+      let root = try scratchFolder()
       let store = LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))
       let source = root.appending(path: "old.gguf")
       try Data("old model".utf8).write(to: source)
@@ -970,60 +938,20 @@ final class LocalModelSelectionTests: XCTestCase {
     }
   }
 
-  func testRemoteRefreshCachesOnlyVerifiedUpdatesAndRetainsCacheAfterFailure() async throws {
-    let root = try temporaryDirectory()
-    let key = Curve25519.Signing.PrivateKey()
-    let url = URL(string: "https://example.com/\(UUID())/catalog.json")!
-    let trust = LocalCatalogTrust(url: url, publicKey: key.publicKey.rawRepresentation)
-    let session = fixtureSession()
-    defer { session.invalidateAndCancel() }
-    let updater = LocalCatalogUpdater(directory: root, trust: trust, session: session)
-    let next = LocalModelManifest(version: catalog.version + 1, models: catalog.models)
-    ModelTransportProtocol.responses.set(url, body: try signedData(next, key: key))
-    let refreshed = await updater.catalog(force: true)
-    XCTAssertEqual(refreshed, next)
-    let cacheURL = root.appending(path: "signed-model-catalog.json")
-    let cache = try Data(contentsOf: cacheURL)
-    ModelTransportProtocol.responses.set(url, body: Data("invalid signature".utf8))
-    let untrusted = await updater.catalog(force: true)
-    XCTAssertEqual(untrusted, next)
-    XCTAssertEqual(try Data(contentsOf: cacheURL), cache)
-    ModelTransportProtocol.responses.set(url, body: Data(), status: 503)
-    let unavailable = await updater.catalog(force: true)
-    XCTAssertEqual(unavailable, next)
-    XCTAssertEqual(try Data(contentsOf: cacheURL), cache)
-    ModelTransportProtocol.responses.set(url, body: try signedData(catalog, key: key))
-    let rollback = await updater.catalog(force: true)
-    XCTAssertEqual(rollback, next)
-  }
-
-  /// F27: the signature covers the raw payload, so a catalogue with or without `allowsSensitiveTools` verifies,
-  /// and one without it allows no model to change files or send messages.
-  func testSignedCatalogueVerifiesWithAndWithoutSensitiveTools() async throws {
-    let root = try temporaryDirectory()
-    let key = Curve25519.Signing.PrivateKey()
-    let url = URL(string: "https://example.com/\(UUID())/catalog.json")!
-    let session = fixtureSession()
-    defer { session.invalidateAndCancel() }
-    let updater = LocalCatalogUpdater(directory: root, trust: LocalCatalogTrust(url: url, publicKey: key.publicKey.rawRepresentation),
-                                      session: session)
-    let with = LocalModelManifest(version: catalog.version + 1, models: catalog.models)
-    ModelTransportProtocol.responses.set(url, body: try signedData(with, key: key))
-    let refreshed = await updater.catalog(force: true)
-    XCTAssertEqual(refreshed, with)
-    XCTAssertTrue(refreshed.models.contains { $0.allowsSensitiveTools == true })
-    let without = LocalModelManifest(version: catalog.version + 2, models: catalog.models)
-    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(without)) as? [String: Any])
+  /// F27: a catalogue without `allowsSensitiveTools` still decodes and verifies, and allows no model to change
+  /// files or send messages.
+  func testCatalogueWithoutSensitiveToolsLetsNoUnreviewedPackageUseThem() throws {
+    let root = try scratchFolder()
+    XCTAssertTrue(catalog.models.contains { $0.allowsSensitiveTools == true })
+    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
     json["models"] = try XCTUnwrap(json["models"] as? [[String: Any]]).map { model in
       var model = model
       model["allowsSensitiveTools"] = nil
       return model
     }
-    let payload = try JSONSerialization.data(withJSONObject: json)
-    ModelTransportProtocol.responses.set(url, body: try JSONEncoder().encode(
-      SignedLocalModelCatalog(payload: payload, signature: key.signature(for: payload))))
-    let older = await updater.catalog(force: true)
-    XCTAssertEqual(older.version, catalog.version + 2)
+    let older = try JSONDecoder().decode(LocalModelManifest.self, from: JSONSerialization.data(withJSONObject: json))
+    try older.validate()
+    XCTAssertEqual(older.version, catalog.version)
     XCTAssertTrue(older.models.allSatisfy { $0.allowsSensitiveTools == nil })
     let model = try XCTUnwrap(older.models.first { $0.familyID == "Gemma 4 12B" })
     let renamed = try modifying(model, ["id": "unreviewed-package"])
@@ -1059,32 +987,6 @@ final class LocalModelSelectionTests: XCTestCase {
         promptTokenCount: 140, generatedTokenCount: 64, modelLoadSeconds: 0.5),
       predictedTokensPerSecond: 20, predictedTimeToFirstToken: 1)
   }
-
-  private func signedData(_ manifest: LocalModelManifest, key: Curve25519.Signing.PrivateKey) throws -> Data {
-    let payload = try JSONEncoder().encode(manifest)
-    return try JSONEncoder().encode(SignedLocalModelCatalog(payload: payload, signature: key.signature(for: payload)))
-  }
-
-  private func temporaryDirectory() throws -> URL {
-    let root = FileManager.default.temporaryDirectory.appending(path: "LocalSelectionTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-    return root
-  }
-}
-
-private actor SelectionTestEngine: ScriptedLocalEngine {
-  func install(_ model: LocalModel) async throws {}
-  func installedModel() async -> LocalModel? { nil }
-  func installedModels() async -> [LocalModel] { [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 /// Adds a download beside the models it has without making it active, until asked.
@@ -1106,11 +1008,6 @@ private actor KeepsActiveModelEngine: ScriptedLocalEngine {
     models.append(model)
     return model
   }
-  func benchmark() async throws -> LocalBenchmarkMetrics? { nil }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 private actor SelectionWorkflowEngine: ScriptedLocalEngine {
@@ -1122,8 +1019,6 @@ private actor SelectionWorkflowEngine: ScriptedLocalEngine {
   init(started: @escaping @Sendable () -> Void) { self.started = started }
   func install(_ model: LocalModel) async throws { self.model = model }
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { model.map { [$0] } ?? [] }
-  func selectModel(id: String) async throws {}
   func download(_ descriptor: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     downloadCount += 1
     let model = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
@@ -1144,10 +1039,6 @@ private actor SelectionWorkflowEngine: ScriptedLocalEngine {
     continuation?.resume(returning: result)
     continuation = nil
   }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 private final class ModelTransportProtocol: URLProtocol, @unchecked Sendable {
@@ -1184,17 +1075,10 @@ private final class ModelTransportProtocol: URLProtocol, @unchecked Sendable {
 }
 
 extension LocalModelSelectionTests {
-  @MainActor
-  private func welcomeDefaults() throws -> UserDefaults {
-    let name = "WelcomeSetupTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
-    return defaults
-  }
 
   @MainActor
   func testWelcomeResumesIncompleteSetupAndCompletionPersists() throws {
-    let defaults = try welcomeDefaults()
+    let defaults = scratchDefaults()
     let setup = WelcomeSetup(defaults: defaults)
     setup.start(hasInstalledModels: false)
     XCTAssertTrue(setup.isPresented)
@@ -1216,7 +1100,7 @@ extension LocalModelSelectionTests {
   @MainActor
   func testWelcomeMigrationAndReplayPreserveExistingPreferences() throws {
     for hasModel in [false, true] {
-      let defaults = try welcomeDefaults()
+      let defaults = scratchDefaults()
       defaults.set(!hasModel, forKey: "localModelOnboardingDismissed")
       defaults.set("cloud", forKey: StartPreferences.modeKey)
       let setup = WelcomeSetup(defaults: defaults)
@@ -1249,34 +1133,11 @@ extension LocalModelSelectionTests {
   }
 
   @MainActor
-  func testWelcomeNextRequiresVerifiedSelectedInstallationOrExplicitSkip() throws {
-    let recommendations = LocalModelSelector.select(manifest: catalog, hardware: hardware(memory: 32))
-    let selected = try XCTUnwrap(WelcomeSetup.choices(recommendations).first)
-    let descriptor = selected.model
-    let file = URL(fileURLWithPath: "/tmp/welcome-fixture.gguf")
-    let installed = LocalModel(id: selected.id, displayName: descriptor.displayName, fileURL: file,
-      catalogDescriptor: descriptor, visionConfiguration: LocalVisionConfiguration(projectorURL: file,
-        serverExecutableURL: URL(fileURLWithPath: "/bin/echo"), contextWindow: descriptor.recommendedContextSize,
-        packageRevision: descriptor.packageRevision))
-    XCTAssertTrue(WelcomeSetup.canContinue(selected: selected, installed: [installed], activeID: selected.id, skipLocal: false, busy: false))
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [installed], activeID: "other", skipLocal: false, busy: false))
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [], activeID: selected.id, skipLocal: false, busy: false))
-    var stale = installed
-    stale.visionConfiguration?.packageRevision = "old"
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [stale], activeID: selected.id, skipLocal: false, busy: false))
-    for busy in [false, true] {
-      XCTAssertEqual(WelcomeSetup.canContinue(selected: nil, installed: [], activeID: nil, skipLocal: true, busy: busy), !busy)
-    }
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: selected, installed: [installed], activeID: selected.id, skipLocal: false, busy: true))
-    XCTAssertFalse(WelcomeSetup.canContinue(selected: nil, installed: [], activeID: nil, skipLocal: false, busy: false))
-  }
-
-  @MainActor
   func testWelcomeSuppressesLegacyAutomaticModelSheet() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try welcomeDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let mac = hardware()
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in mac })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in mac })
     await advisor.start(installedModels: [], presentOnboarding: false)
     XCTAssertNotNil(advisor.hardware)
     XCTAssertFalse(advisor.isOnboardingPresented)
@@ -1286,11 +1147,11 @@ extension LocalModelSelectionTests {
 
   @MainActor
   func testChatBecomesEditableImmediatelyAfterEveryWelcomeExit() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try welcomeDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let profile = hardware(memory: 32)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in profile })
-    let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
+    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let screen = ScreenComposerCoordinator()
     addTeardownBlock { @MainActor in
       await chat.stopStreaming()?.value
@@ -1305,7 +1166,7 @@ extension LocalModelSelectionTests {
     preferences.mode = .cloud
     let view = NSHostingView(rootView: AppShellView(cloudSettings: cloud,
       localChat: chat, screen: screen, modelAdvisor: advisor,
-      searchSettings: WebSearchSettings(credentials: WelcomeEmptySearchCredentials(), defaults: defaults),
+      searchSettings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults),
       startPreferences: preferences, welcomeSetup: setup, appearance: EnigmaAppearancePreference(defaults: defaults))
       .transaction { $0.disablesAnimations = true })
     let controller = SpotlightPanelController(sizeStore: PanelSizeStore(defaults: defaults),
@@ -1342,33 +1203,33 @@ extension LocalModelSelectionTests {
 
   @MainActor
   func testWelcomeScreensRenderAtMinimumAndDefaultPanelSizes() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try welcomeDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let profile = hardware(memory: 32)
-    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, trust: nil, detect: { _ in profile })
+    let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
     await advisor.detectHardware()
-    let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let credentials = ScreenTestCredentialStore()
     let cloud = CloudSettingsModel(credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
-    let search = WebSearchSettings(credentials: WelcomeEmptySearchCredentials(), defaults: defaults)
+    let search = WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
     let setup = WelcomeSetup(defaults: defaults)
     setup.replay()
     for step in WelcomeSetup.Step.allCases {
       setup.step = step
       for size in [NSSize(width: 640, height: 420), NSSize(width: 1000, height: 780)] {
         let character = EnigmaCharacterController(seed: 3)
-        try render(WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud,
-                                    search: search).enigmaCharacterStage(character).enigmaTheme(.paper),
+        try render(WelcomeSetupView(setup: setup, character: character, advisor: advisor, chat: chat, cloud: cloud)
+                     .enigmaCharacterStage(character).enigmaTheme(.paper),
                    size: size, name: "welcome-\(step)-\(Int(size.width))", roundedWindow: true)
       }
     }
     try render(SettingsView(settings: cloud, advisor: advisor, chat: chat, search: search, updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
-               size: NSSize(width: 820, height: 680), name: "settings-permissions")
+               size: SettingsView.windowSize, name: "settings-permissions")
     try render(SettingsView(settings: cloud, initialDestination: .selection, advisor: advisor, chat: chat, search: search,
                             updater: AppUpdater(backend: FakeUpdaterBackend())).enigmaTheme(.paper),
-               size: NSSize(width: 820, height: 680), name: "selection-permissions")
+               size: SettingsView.windowSize, name: "selection-permissions")
     setup.step = .welcome
     let shell = AppShellView(cloudSettings: cloud,
       localChat: chat, modelAdvisor: advisor, searchSettings: search,
@@ -1377,13 +1238,6 @@ extension LocalModelSelectionTests {
     try render(shell, size: NSSize(width: 640, height: 420), name: "welcome-window-rounded", roundedWindow: true)
   }
 }
-
-private struct WelcomeEmptySearchCredentials: WebSearchCredentialStore {
-  func apiKey() throws -> String? { nil }
-  func setAPIKey(_ value: String) throws {}
-  func removeAPIKey() throws {}
-}
-
 
 // Official publisher GGUF/LFS metadata and llama.cpp b10797 reviewed 2026-09-06.
 // See docs/Local-Model-Selection.md for evidence, memory policy and limitations.
@@ -1396,7 +1250,7 @@ private enum LegacyModelFixtures {
       expectedByteCount: 2497281664, license: "Apache-2.0", checksumSHA256: "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a",
       revision: "1cd86afb9a95c410a6038ab3b40d8b578c892266", quantization: "Q4_K_M", architecture: "qwen3vl",
       chatTemplate: "qwen3-vl-instruct", minimumLlamaBuild: 10797,
-      estimatedRuntimeMemory: LocalModelDescriptor.multimodalMemory(weights: 2497281664, projector: 836180256, parameters: 4, context: 8192),
+      estimatedRuntimeMemory: 7355597504,
       largestTensorBytes: LocalHardwareProfile.gib, recommendedContextSize: 8192,
       qualityScore: 76, performanceClass: "General text and visual reasoning", parameterBillions: 4,
       minimumMemory: 12 * LocalHardwareProfile.gib, recommendedMemory: 16 * LocalHardwareProfile.gib,

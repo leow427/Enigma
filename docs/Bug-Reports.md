@@ -17,7 +17,7 @@ app instead.
   covers a message or a code block's Copy button. It isn't in the compact
   selection panel or during the guided tour.
 - **Help** (the sidebar's Help button): **Report a Bug…** at the bottom left.
-- **Settings → About → Feedback**: **Report a Bug…**. Searching Settings for
+- **Settings → About → Something wrong?**: **Report a bug…**. Searching Settings for
   "bug" or "feedback" finds it.
 - The **menu-bar menu**: **Report a Bug…**.
 
@@ -25,6 +25,9 @@ Each opens the form in its own window. Opening it again while it's open, or
 minimized, brings the same window, with its draft, to the front. Closing it
 keeps the draft in memory for the next time, until the report is sent, its email
 opens, or Enigma quits. **Include logs** always starts off.
+
+The window opens at the form's size, 520 × 580 pt below the title bar, and gets
+no smaller. It can be made taller, not wider. Its height isn't saved.
 
 ## The form
 
@@ -154,13 +157,14 @@ chosen, and that a failed request logs its route but never its prompt, reply or
 failure text;
 `LocalInferenceTests.testRequestLogsTheModelItSettlesOn` checks a request that
 settles its model on the way; `testScreenshots` renders the form when
-`ENIGMA_SNAPSHOT_DIR` is set. `EnigmaLogTests` covers the file's lines,
+`ENIGMA_SNAPSHOT_DIR` is set. `testTheFormsWindowKeepsItsOwnSizeAndLeavesSettingsHeightAlone` checks the window's
+limits. `EnigmaLogTests` covers the file's lines,
 rolling over, the no-file mode, and the newest-whole-lines text a sent report
 carries. `RequestTraceTests` checks the request line, that no error's text
 gets into its kind, that a stopped request is logged once, and refusals.
 `EnigmaTextFieldMultilineTests` checks that
-Return inserts a new line in a multi-line field. `AppCommandTests` checks the menu-bar
-command list. `EnigmaMainWindowTests.testReportABugSitsInTheCornerClearOfTheChat`
+Return inserts a new line in a multi-line field. `MenuBarTests` checks the menu bar's
+menu. `EnigmaMainWindowTests.testReportABugSitsInTheCornerClearOfTheChat`
 checks the ladybug's corner, floating clear of the chat in a wide window and in
 the bar in a narrow one, that it opens the form, and that the tour hides it;
 `testWhatsNewSitsTopRight…` checks the ghost button sits just left of it and

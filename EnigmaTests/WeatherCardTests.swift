@@ -12,19 +12,11 @@ final class WeatherCardTests: XCTestCase {
   private static let hour: TimeInterval = 3_600
 
   private var root: URL!
-  private var suiteName: String!
   private var defaults: UserDefaults!
 
   override func setUpWithError() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent("WeatherCardTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    suiteName = "WeatherCardTests-\(UUID())"
-    defaults = UserDefaults(suiteName: suiteName)
-  }
-
-  override func tearDownWithError() throws {
-    defaults.removePersistentDomain(forName: suiteName)
-    try? FileManager.default.removeItem(at: root)
+    root = try scratchFolder()
+    defaults = scratchDefaults()
   }
 
   // MARK: Fixtures
@@ -66,6 +58,13 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(hours.map(\.time), ["4 PM", "5 PM", "6 PM", "7 PM", "8 PM", "9 PM"])
     XCTAssertEqual(card.speed(wind), "6 mph")
     XCTAssertEqual(card.accessibilityLabel, "Chicago, 63 degrees, overcast, high 64, low 53")
+  }
+
+  func testAnEmptyListInTheForecastIsLeftOut() throws {
+    let card = try card { Self.set(&$0, "daily", "precipitation_probability_max", [Double]()) }
+    guard case let .now(_, _, high, _, rainChance, _, _) = card.content else { return XCTFail("Today shows now") }
+    XCTAssertNil(rainChance)
+    XCTAssertEqual(high, 63.7)
   }
 
   func testNightComesFromIsDayAndTwilightFromTheSun() throws {
@@ -237,17 +236,10 @@ final class WeatherCardTests: XCTestCase {
 
   // MARK: get_weather
 
-  private final class Cards: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: [WeatherCardModel] = []
-    var values: [WeatherCardModel] { lock.withLock { stored } }
-    func add(_ card: WeatherCardModel) { lock.withLock { stored.append(card) } }
-  }
-
-  private func weatherTool(_ weather: FakeWeather = FakeWeather(), cards: Cards) -> WeatherTool {
+  private func weatherTool(_ weather: FakeWeather = FakeWeather(), cards: LockedBox<[WeatherCardModel]>) -> WeatherTool {
     WeatherTool(weather: weather, geocoder: FakeGeocoder((PlacesAndWeatherFixtures.chicago, "Chicago, Illinois, United States")),
                 location: { nil }, units: { .us }, mayQuery: { _ in true }, onSources: { _ in },
-                onCard: { cards.add($0) }, now: { Self.fixtureNow })
+                onCard: { cards.append($0) }, now: { Self.fixtureNow })
   }
 
   private func json(_ text: String) throws -> [String: Any] {
@@ -255,7 +247,7 @@ final class WeatherCardTests: XCTestCase {
   }
 
   func testGetWeatherOffersADateRange() throws {
-    let definition = try XCTUnwrap(weatherTool(cards: Cards()).definitions.first)
+    let definition = try XCTUnwrap(weatherTool(cards: LockedBox<[WeatherCardModel]>()).definitions.first)
     XCTAssertEqual(Set(definition.properties.keys), ["place", "start_date", "end_date"])
     XCTAssertEqual(definition.required, [])
   }
@@ -273,7 +265,7 @@ final class WeatherCardTests: XCTestCase {
   }
 
   func testGetWeatherWithoutARangeShowsToday() async throws {
-    let cards = Cards()
+    let cards = LockedBox<[WeatherCardModel]>()
     let result = await weatherTool(cards: cards).execute(name: "get_weather", arguments: .object(["place": .string("Chicago")]))
     XCTAssertTrue(result.success)
     XCTAssertEqual(cards.values.map(\.caption), ["Now · Tue 27 Oct"])
@@ -283,19 +275,19 @@ final class WeatherCardTests: XCTestCase {
   }
 
   func testGetWeatherWithARangeShowsThoseDays() async throws {
-    let cards = Cards()
+    let cards = LockedBox<[WeatherCardModel]>()
     let result = await weatherTool(cards: cards).execute(name: "get_weather", arguments: .object([
       "place": .string("Chicago"), "start_date": .string("2026-10-31"), "end_date": .string("2026-11-01")]))
     XCTAssertTrue(result.success)
     XCTAssertEqual(cards.values.map(\.caption), ["This weekend · Sat 31 Oct – Sun 1 Nov"])
-    let single = Cards()
+    let single = LockedBox<[WeatherCardModel]>()
     _ = await weatherTool(cards: single).execute(name: "get_weather", arguments: .object([
       "place": .string("Chicago"), "start_date": .string("2026-10-28")]))
     XCTAssertEqual(single.values.map(\.caption), ["Tomorrow · Wed 28 Oct"])
   }
 
   func testGetWeatherPastTheForecastShowsNoCard() async throws {
-    let cards = Cards()
+    let cards = LockedBox<[WeatherCardModel]>()
     let result = await weatherTool(cards: cards).execute(name: "get_weather", arguments: .object([
       "place": .string("Chicago"), "start_date": .string("2026-11-10"), "end_date": .string("2026-11-12")]))
     XCTAssertTrue(result.success, "The forecast still answers")
@@ -308,7 +300,7 @@ final class WeatherCardTests: XCTestCase {
     for arguments: [String: CodexValue] in [["start_date": .string("tomorrow")], ["end_date": .string("2026-10-28")],
                                             ["start_date": .string("2026-10-29"), "end_date": .string("2026-10-28")],
                                             ["start_date": .string("2026-02-30")], ["start_date": .number(20261028)]] {
-      let cards = Cards()
+      let cards = LockedBox<[WeatherCardModel]>()
       let result = await weatherTool(cards: cards).execute(name: "get_weather", arguments: .object(arguments))
       XCTAssertFalse(result.success, "\(arguments)")
       XCTAssertTrue(result.text.hasPrefix("Invalid tool arguments"), "\(arguments)")
@@ -317,7 +309,7 @@ final class WeatherCardTests: XCTestCase {
   }
 
   func testAFailedLookupShowsNoCard() async {
-    let cards = Cards()
+    let cards = LockedBox<[WeatherCardModel]>()
     let result = await weatherTool(FakeWeather(error: WeatherLookupError.timedOut), cards: cards)
       .execute(name: "get_weather", arguments: .object(["place": .string("Chicago")]))
     XCTAssertFalse(result.success)
@@ -335,26 +327,10 @@ final class WeatherCardTests: XCTestCase {
 
   private func makeSmallChat(results: [WebSearchResult], engine: MapCardEngine,
                              store: ChatSessionStore? = nil) -> (LocalChatViewModel, NativeSearchProvider) {
-    let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: nil), defaults: defaults)
     let search = NativeSearchProvider(results: results)
-    let cloud = MapCardCloud()
-    let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
-                                  toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
-                                  visionEngine: engine,
-                                  cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
-                                  webSearch: search, searchSettings: settings,
-                                  sessionStore: store ?? ChatSessionStore(applicationSupportDirectory: root),
-                                  nativeToolsEnabled: false)
+    let chat = makeSmallModelChat(search: search, engine: engine, cloud: MapCardCloud(),
+                                  store: store ?? ChatSessionStore(applicationSupportDirectory: root), defaults: defaults)
     return (chat, search)
-  }
-
-  private func waitUntil(_ description: String, timeout: Duration = .seconds(3), file: StaticString = #filePath,
-                         line: UInt = #line, _ condition: @MainActor () -> Bool) async throws {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-      guard ContinuousClock.now < deadline else { return XCTFail("Timed out waiting for \(description)", file: file, line: line) }
-      try await Task.sleep(for: .milliseconds(5))
-    }
   }
 
   func testWordingRouteShowsTheCardWhileTheReplyStreamsAndNeverSavesIt() async throws {
@@ -379,7 +355,7 @@ final class WeatherCardTests: XCTestCase {
   /// A capable model's get_weather puts its card on the reply; a failed lookup puts none.
   func testToolLookupPutsItsCardOnTheReply() async throws {
     for fails in [false, true] {
-      let settings = WebSearchSettings(credentials: NativeSearchCredentials(key: nil), defaults: defaults)
+      let settings = WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
       let chat = LocalChatViewModel(
         engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
         selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
@@ -499,8 +475,7 @@ final class WeatherCardTests: XCTestCase {
   /// The tour's weather stop shows a card above its example reply, and the character dresses for it.
   @MainActor
   func testTheToursWeatherReplyShowsACard() async throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "WeatherTour-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let chat = LocalChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
@@ -653,17 +628,7 @@ final class WeatherCardTests: XCTestCase {
 
   /// An offscreen window that's never ordered front, so no test takes the screen.
   private func host<V: View>(_ view: V, width: CGFloat = 520) -> NSView {
-    let content = AnyView(view.frame(width: width).enigmaTheme(.paper)
-      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }))
-    let hosting = NSHostingView(rootView: content)
-    let window = NSWindow(contentRect: CGRect(x: -10_000, y: -10_000, width: width, height: 900), styleMask: [.borderless],
-                          backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = hosting
-    hosting.frame = CGRect(x: 0, y: 0, width: width, height: 900)
-    hosting.layoutSubtreeIfNeeded()
-    addTeardownBlock { window.close() }
-    return hosting
+    offscreenHost(view.frame(width: width).enigmaTheme(.paper), size: CGSize(width: width, height: 900), test: self)
   }
 
   private func markers(_ name: String, in view: NSView) -> [NSView] {

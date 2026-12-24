@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Enigma
 
@@ -56,7 +57,7 @@ final class CloudModelSelectionTests: XCTestCase {
   }
 
   func testLegacyCacheIsFilteredOnEveryReadWithoutNetworkOrPreferenceReplacement() async throws {
-    let root = temporaryDirectory()
+    let root = scratchPath()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     struct Entry: Encodable { let fetchedAt: Date; let models: [CloudModel] }
     struct Archive: Encodable { let providers: [String: Entry] }
@@ -67,14 +68,14 @@ final class CloudModelSelectionTests: XCTestCase {
     try encoder.encode(Archive(providers: ["openai": Entry(fetchedAt: .now, models: rawModels)]))
       .write(to: root.appending(path: "cloud-models.json"))
     let transport = SelectionTransport(ids: [])
-    let catalog = CloudModelCatalog(credentialStore: SelectionCredentials(), transport: transport, cacheDirectory: root)
+    let catalog = CloudModelCatalog(credentialStore: FixedCredentials(), transport: transport, cacheDirectory: root)
     let cached = await catalog.cachedModels(for: .openAI)
     let reused = try await catalog.models(for: .openAI)
     XCTAssertEqual(cached?.map(\.id), ["gpt-5.6-luna", "gpt-4o-mini"])
     XCTAssertEqual(reused, cached)
     let (_, preferences, _) = makeSettings(ids: [], selected: "gpt-4o-mini")
     let settings = CloudSettingsModel(
-      credentialStore: SelectionCredentials(), catalog: catalog, preferences: preferences, codexAvailable: { false }
+      credentialStore: FixedCredentials(), catalog: catalog, preferences: preferences, codexAvailable: { false }
     )
     await settings.loadCachedModels()
     XCTAssertEqual(settings.models, reused)
@@ -95,8 +96,8 @@ final class CloudModelSelectionTests: XCTestCase {
       XCTAssertEqual(settings.selectedModelCompatibility, .compatible)
       XCTAssertTrue(settings.isConfigured)
       let restored = CloudSettingsModel(
-        credentialStore: SelectionCredentials(),
-        catalog: CloudModelCatalog(credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: []), cacheDirectory: temporaryDirectory()),
+        credentialStore: FixedCredentials(),
+        catalog: CloudModelCatalog(credentialStore: FixedCredentials(), transport: SelectionTransport(ids: []), cacheDirectory: scratchPath()),
         preferences: preferences, codexAvailable: { false }
       )
       XCTAssertEqual(restored.preferredModelID, selected)
@@ -151,6 +152,15 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
   }
 
+  /// A field that closes after another account was chosen holds the last account's ID.
+  func testAnIDTypedForAnotherAccountIsLeftOut() {
+    let (settings, _, _) = makeSettings(ids: ["gpt-5.6-luna"], selected: "gpt-5.6-luna")
+    settings.useTypedModel("claude-opus-5-6", for: .anthropic)
+    XCTAssertEqual(settings.preferredModelID, "gpt-5.6-luna")
+    settings.useTypedModel("custom", for: .openAI)
+    XCTAssertEqual(settings.preferredModelID, "custom")
+  }
+
   func testANewKeyForgetsTheOldKeysModels() async throws {
     let (settings, _, _) = makeSettings(ids: ["gpt-6-luna"])
     await settings.discoverModels(forceRefresh: true)
@@ -170,7 +180,7 @@ final class CloudModelSelectionTests: XCTestCase {
     let center = NotificationCenter()
     let settings = CloudSettingsModel(
       credentialStore: credentials,
-      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: temporaryDirectory()),
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: scratchPath()),
       preferences: makeSettings(ids: []).1, codexAvailable: { false }, notificationCenter: center)
     let start = credentials.checks
     credentials.fails = true
@@ -186,14 +196,78 @@ final class CloudModelSelectionTests: XCTestCase {
     XCTAssertFalse(settings.hasAPIKey(for: .openAI), "Removed in Keychain Access")
   }
 
+  /// Whether there is a key isn't published itself, so views learn of a change from what is.
+  func testSavingAndRemovingAKeyRedrawsEvenForAProviderNotInUse() throws {
+    let credentials = ScreenTestCredentialStore()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: scratchPath()),
+      preferences: makeSettings(ids: []).1, codexAvailable: { false })
+    XCTAssertEqual(settings.preferredProvider, .openAI)
+    var redraws = 0
+    let observer = settings.objectWillChange.sink { redraws += 1 }
+    defer { observer.cancel() }
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
+      redraws = 0
+      try settings.saveAPIKey("test-only-key", for: provider)
+      XCTAssertGreaterThan(redraws, 0, "Saving \(provider)")
+      redraws = 0
+      try settings.removeAPIKey(for: provider)
+      XCTAssertGreaterThan(redraws, 0, "Removing \(provider)")
+    }
+  }
+
+  /// Every row that can remove a key, drawn without and then with one. The window is never shown.
+  func testRemoveIsOfferedOnlyForASavedKey() async throws {
+    let defaults = scratchDefaults()
+    let credentials = ScreenTestCredentialStore()
+    let settings = CloudSettingsModel(
+      credentialStore: credentials,
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: scratchPath()),
+      preferences: makeSettings(ids: []).1, codexAvailable: { false })
+    let search = WebSearchSettings(credentials: MemorySearchCredentials(), defaults: defaults)
+    let rows = VStack {
+      ForEach([CloudProviderID.openAI, .anthropic, .gemini]) { APIKeyRow(settings: settings, provider: $0) }
+      FreeModelsConnectionControls(settings: settings)
+      FreeModelsConnectionControls(settings: settings).environment(\.enigmaSettingsStyle, true)
+        .environment(\.settingsOpenRow, .constant(.freeModels))
+      WebSearchSettingsSection(settings: search)
+    }
+    let view = NSHostingView(rootView: rows.enigmaTheme(.paper)
+      .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
+      .transaction { $0.disablesAnimations = true })
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 2_000), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    func shown(_ prefix: String) -> [String] {
+      func search(_ node: NSView) -> [String] {
+        if node is TestControlMarker.Marker { return [node.identifier?.rawValue ?? ""] }
+        return node.subviews.flatMap(search)
+      }
+      return search(view).filter { $0.hasPrefix(prefix) }.sorted()
+    }
+    let names = [CloudProviderID.openAI, .anthropic, .gemini].map(\.displayName)
+    let adds = (["Add Brave key"] + names.map { "Add \($0) API key" }).sorted()
+    let removes = (["Remove Brave key", "Remove Gemini key", "Remove Gemini key"] + names.map { "Remove \($0) API key" }).sorted()
+
+    try await waitForUI("the rows", in: view) { shown("Add ") == adds }
+    XCTAssertEqual(shown("Remove "), [], "Nothing to remove")
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] { try settings.saveAPIKey("test-only-key", for: provider) }
+    try search.saveAPIKey("test-only-key")
+    try await waitForUI("a Remove for each key", in: view) { shown("Remove ") == removes }
+    for provider in [CloudProviderID.openAI, .anthropic, .gemini] { try settings.removeAPIKey(for: provider) }
+    try search.removeAPIKey()
+    try await waitForUI("no Remove again", in: view) { shown("Remove ").isEmpty }
+  }
+
   /// The picker lists every connected provider from the lists on this Mac, and a pick moves to it.
   func testThePickerListsEveryConnectedProvidersSavedModels() async throws {
-    let directory = temporaryDirectory()
-    let credentials = MemoryCredentials()
+    let directory = scratchPath()
+    let credentials = ScreenTestCredentialStore()
     try credentials.setAPIKey("test-key", for: .openAI)
     let saved = CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: ["gpt-5.6-luna"]), cacheDirectory: directory)
     _ = try await saved.models(for: .openAI)
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "PickerModels-\(UUID())"))
+    let defaults = scratchDefaults()
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: OfflineTransport(), cacheDirectory: directory),
@@ -216,10 +290,10 @@ final class CloudModelSelectionTests: XCTestCase {
 
   func testCompatibilityDoesNotClaimCredentialAccess() {
     let (_, preferences, _) = makeSettings(ids: [], selected: "gpt-5.6-luna")
-    let credentials = SelectionCredentials(key: nil)
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
-      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: temporaryDirectory()),
+      catalog: CloudModelCatalog(credentialStore: credentials, transport: SelectionTransport(ids: []), cacheDirectory: scratchPath()),
       preferences: preferences, codexAvailable: { false }
     )
     XCTAssertEqual(settings.selectedModelCompatibility, .compatible)
@@ -260,7 +334,7 @@ final class CloudModelSelectionTests: XCTestCase {
   func testCompatibleAndUnknownManualModelsStillReachResponsesWithBoundedRequests() async throws {
     for id in ["gpt-4o-mini-2024-07-18", "gpt-5.6", "ft:gpt-4o-mini-2024-07-18:custom"] {
       let transport = SelectionTransport(ids: [])
-      let client = OpenAIResponsesClient(credentialStore: SelectionCredentials(), transport: transport)
+      let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
       var events: [ChatEvent] = []
       for try await event in client.stream(request(modelID: id)) { events.append(event) }
       XCTAssertEqual(events, [.completed])
@@ -278,7 +352,7 @@ final class CloudModelSelectionTests: XCTestCase {
 
   func testUnsupportedModelsFailAtRequestBoundaryBeforeAnyNetwork() async {
     let transport = SelectionTransport(ids: [])
-    let client = OpenAIResponsesClient(credentialStore: SelectionCredentials(), transport: transport)
+    let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
     for id in ["dall-e-3", "gpt-image-2", "text-embedding-3-small", "gpt-audio", "gpt-4o-mini-realtime-preview", "whisper-1", "sora-2", "omni-moderation-latest"] {
       do {
         for try await _ in client.stream(request(modelID: id)) {}
@@ -292,7 +366,7 @@ final class CloudModelSelectionTests: XCTestCase {
   }
 
   func testRejectedUnsupportedModelPreservesDraftAndTranscript() throws {
-    let root = temporaryDirectory()
+    let root = scratchPath()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([ChatSession(messages: [
       ChatMessage(role: .user, content: "Earlier question"),
@@ -302,7 +376,7 @@ final class CloudModelSelectionTests: XCTestCase {
     let transport = SelectionTransport(ids: [])
     let viewModel = LocalChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
-      cloudProviders: CloudProviderRegistry(credentialStore: SelectionCredentials(), transport: transport),
+      cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport),
       sessionStore: store
     )
     viewModel.selectSession(id: baseline[0].id)
@@ -380,14 +454,14 @@ final class CloudModelSelectionTests: XCTestCase {
   }
 
   func testAnOldListIsShownWhenTheRefreshFails() async throws {
-    let directory = temporaryDirectory()
-    let online = CloudModelCatalog(credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: ["gpt-5.6-luna"]),
+    let directory = scratchPath()
+    let online = CloudModelCatalog(credentialStore: FixedCredentials(), transport: SelectionTransport(ids: ["gpt-5.6-luna"]),
                                    cacheDirectory: directory)
     _ = try await online.models(for: .openAI, now: .now.addingTimeInterval(-40 * 86_400))
-    let preferences = CloudPreferencesStore(defaults: UserDefaults(suiteName: "CloudModelSelectionTests.\(UUID())")!)
+    let preferences = CloudPreferencesStore(defaults: scratchDefaults())
     preferences.setPreferredProvider(.openAI)
-    let settings = CloudSettingsModel(credentialStore: SelectionCredentials(),
-      catalog: CloudModelCatalog(credentialStore: SelectionCredentials(), transport: OfflineTransport(), cacheDirectory: directory),
+    let settings = CloudSettingsModel(credentialStore: FixedCredentials(),
+      catalog: CloudModelCatalog(credentialStore: FixedCredentials(), transport: OfflineTransport(), cacheDirectory: directory),
       preferences: preferences, codexAvailable: { false })
     await settings.discoverModels()
     XCTAssertEqual(settings.models.map(\.id), ["gpt-5.6-luna"])
@@ -395,9 +469,9 @@ final class CloudModelSelectionTests: XCTestCase {
   }
 
   func testAFetchedListSurvivesACacheThatCannotBeWritten() async throws {
-    let file = temporaryDirectory()
+    let file = scratchPath()
     try Data().write(to: file)
-    let catalog = CloudModelCatalog(credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: ["gpt-5.6-luna"]),
+    let catalog = CloudModelCatalog(credentialStore: FixedCredentials(), transport: SelectionTransport(ids: ["gpt-5.6-luna"]),
                                     cacheDirectory: file.appending(path: "inside-a-file"))
     let models = try await catalog.models(for: .openAI)
     XCTAssertEqual(models.map(\.id), ["gpt-5.6-luna"])
@@ -407,8 +481,8 @@ final class CloudModelSelectionTests: XCTestCase {
     let names = ["gemini-3.6-flash", "gemini-3-pro-image", "gemini-2.5-flash-preview-tts", "gemini-live-2.5-flash", "gemini-2.5-flash-live-001"]
     let models = names.map { #"{"name":"models/\#($0)","supportedGenerationMethods":["generateContent"]}"# }.joined(separator: ",")
     let answers = AnswerQueue([.success(#"{"models":[\#(models)]}"#), .success("not-json")])
-    let catalog = CloudModelCatalog(credentialStore: SelectionCredentials(),
-      transport: SelectionTransport(ids: [], dataHandler: { _ in try answers.next() }), cacheDirectory: temporaryDirectory())
+    let catalog = CloudModelCatalog(credentialStore: FixedCredentials(),
+      transport: SelectionTransport(ids: [], dataHandler: { _ in try answers.next() }), cacheDirectory: scratchPath())
     let listed = try await catalog.models(for: .gemini, forceRefresh: true)
     XCTAssertEqual(listed.map(\.id), ["gemini-3.6-flash"])
     do {
@@ -457,11 +531,9 @@ final class CloudModelSelectionTests: XCTestCase {
       ("gpt-5.4-mini", 400_000), ("gpt-5.6", 1_050_000),
     ] {
       let model = CloudModel(id: id, displayName: id, provider: .openAI)
-      let budget = model.contextBudget
+      let budget = ModelContextPolicy.cloud(provider: model.provider, modelID: model.id)
       // Reviewed windows below the 256K minimum are raised to it (owner, 2026-11-03).
       XCTAssertEqual(budget.contextWindow, max(window, 262_144))
-      XCTAssertEqual(AutoRouter.CloudConfiguration(provider: .openAI, modelID: id).capabilities.maximumContextTokens,
-                     max(window, 262_144))
       XCTAssertEqual(budget.outputTokens, 4_096)
       XCTAssertEqual(budget.overheadTokens, 512)
       // F35: about three serialized bytes a token, after Enigma's own system prompt.
@@ -482,9 +554,7 @@ final class CloudModelSelectionTests: XCTestCase {
   }
 
   private func store() -> CloudPreferencesStore {
-    let suite = "CloudModelSelectionTests.\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     return CloudPreferencesStore(defaults: defaults)
   }
 
@@ -733,8 +803,8 @@ final class CloudModelSelectionTests: XCTestCase {
     let store = store()
     store.setPreferredProvider(.openAI)
     store.setPreferredModel("gpt-5.6-luna", for: .openAI)
-    let settings = CloudSettingsModel(credentialStore: SelectionCredentials(), catalog: CloudModelCatalog(
-      credentialStore: SelectionCredentials(), transport: SelectionTransport(ids: ["gpt-6-luna"]), cacheDirectory: temporaryDirectory()),
+    let settings = CloudSettingsModel(credentialStore: FixedCredentials(), catalog: CloudModelCatalog(
+      credentialStore: FixedCredentials(), transport: SelectionTransport(ids: ["gpt-6-luna"]), cacheDirectory: scratchPath()),
       preferences: store, codexAvailable: { false }, notificationCenter: center)
     await settings.discoverModels(forceRefresh: true)
     XCTAssertEqual(settings.preferredModelID, "gpt-6-luna")
@@ -753,27 +823,19 @@ final class CloudModelSelectionTests: XCTestCase {
   private func makeSettings(
     ids: [String], selected: String = "", dataHandler: SelectionTransport.DataHandler? = nil
   ) -> (CloudSettingsModel, CloudPreferencesStore, SelectionTransport) {
-    let suite = "CloudModelSelectionTests.\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let preferences = CloudPreferencesStore(defaults: defaults)
     preferences.setPreferredProvider(.openAI)
     preferences.setPreferredModel(selected, for: .openAI)
-    let credentials = SelectionCredentials()
+    let credentials = FixedCredentials()
     let transport = SelectionTransport(ids: ids, dataHandler: dataHandler)
     let catalog = CloudModelCatalog(
-      credentialStore: credentials, transport: transport, cacheDirectory: temporaryDirectory()
+      credentialStore: credentials, transport: transport, cacheDirectory: scratchPath()
     )
     return (CloudSettingsModel(
       credentialStore: credentials, catalog: catalog, preferences: preferences,
       codexAvailable: { false }
     ), preferences, transport)
-  }
-
-  private func temporaryDirectory() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(path: "CloudModelSelection-\(UUID())")
-    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-    return url
   }
 }
 
@@ -830,13 +892,6 @@ private final class AnswerQueue: @unchecked Sendable {
   func next() throws -> CloudDataResponse {
     CloudDataResponse(data: Data(try lock.withLock { answers.removeFirst() }.get().utf8), statusCode: 200)
   }
-}
-
-private struct SelectionCredentials: CloudCredentialStore {
-  var key: String? = "test-only-key"
-  func apiKey(for provider: CloudProviderID) throws -> String? { key }
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
-  func removeAPIKey(for provider: CloudProviderID) throws {}
 }
 
 private final class SelectionTransport: CloudNetworkTransport, @unchecked Sendable {

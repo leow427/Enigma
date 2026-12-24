@@ -26,15 +26,8 @@ struct FinderWorkspacePicker: WorkspacePicking {
 
   /// The picked locations, or nil if the panel was cancelled.
   static func choose(with panel: NSOpenPanel) async -> [URL]? {
-    await withCheckedContinuation { continuation in
-      if let window = NSApp.keyWindow {
-        panel.beginSheetModal(for: window) { result in
-          continuation.resume(returning: result == .OK ? panel.urls : nil)
-        }
-      } else {
-        panel.begin { result in continuation.resume(returning: result == .OK ? panel.urls : nil) }
-      }
-    }
+    let result = if let window = NSApp.keyWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+    return result == .OK ? panel.urls : nil
   }
 }
 
@@ -78,6 +71,8 @@ final class FileModeCoordinator: ObservableObject {
   /// Records of kept chats that still say temporary, since marking them failed.
   private var notKept: Set<UUID> = []
   private var selectionRevision = UUID()
+  /// Which question `confirmation` is: two can ask the same thing.
+  private var confirmationID: UUID?
   private var confirmationContinuation: CheckedContinuation<Bool, Never>?
   private var confirmationOpening = CardOpening()
   private var activeWorkspace: WorkspaceService?
@@ -89,9 +84,9 @@ final class FileModeCoordinator: ObservableObject {
     confirmationOpening.delay = grantDelay
     self.journalDirectory = journalDirectory
     // Discovery reads app-owned recovery metadata only, never attached files.
-    loading = Task { [weak self, journal] in
+    loading = Task { [weak self, journal, launch = Date()] in
       let found = await Task.detached(priority: .utility) {
-        (lock: journal.open(), summaries: journal.summaries())
+        (lock: journal.open(now: launch), summaries: journal.summaries())
       }.value
       guard let self else { return }
       lock = found.lock
@@ -344,15 +339,23 @@ final class FileModeCoordinator: ObservableObject {
     return (prompt, modelID)
   }
 
-  private func confirm(_ change: WorkspaceConfirmation) async -> Bool {
+  func confirm(_ change: WorkspaceConfirmation) async -> Bool {
     guard isWorking, confirmationContinuation == nil, !Task.isCancelled else { return false }
+    let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         confirmation = change
+        confirmationID = id
         confirmationOpening.start()
         confirmationContinuation = continuation
       }
-    } onCancel: { Task { @MainActor [weak self] in self?.cancelPendingConfirmation() } }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        // This can run after the question was answered and the next one opened.
+        guard let self, confirmationID == id else { return }
+        cancelPendingConfirmation()
+      }
+    }
   }
 
   /// The user's answer to the card for `asked`. As on permission cards, a click meant for the card
