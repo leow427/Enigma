@@ -61,46 +61,29 @@ final class KeyboardHandBackTests: XCTestCase {
     return window
   }
 
-  func testHidingEnigmaGivesTheKeyboardBack() async throws {
+  func testFacts() async throws {
     let (controller, view) = makePanel()
-    controller.show()
-    try await waitForUI("the panel (\(state))") { view.window?.isKeyWindow == true }
-    controller.hide()
-    try await waitForUI("Finder to get the keyboard back (\(state))") { finderHasKeyboard }
-  }
-
-  func testAfterSettingsInEitherOrderAndEnigmaStillComesBack() async throws {
-    for closesSettingsFirst in [true, false] {
-      let (controller, view) = makePanel()
-      controller.show()
-      let settings = try await openSettings()
-      if closesSettingsFirst { settings.close(); controller.hide() } else { controller.hide(); settings.close() }
-      try await waitForUI("Finder to get the keyboard back, Settings first: \(closesSettingsFirst) (\(state))") { finderHasKeyboard }
-      controller.show()
-      try await waitForUI("the panel again (\(state))") { view.window?.isKeyWindow == true && view.window?.isVisible == true }
-      try await Task.sleep(for: .milliseconds(500))
-      XCTAssertFalse(NSApp.isActive, "Showing the panel leaves Finder in front (\(state))")
-      XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, finder.processIdentifier, state)
-      controller.hide()
-      try await waitForUI("Finder to get the keyboard back again (\(state))") { finderHasKeyboard }
+    func note(_ what: String) async throws {
+      try await Task.sleep(for: .milliseconds(700))
+      let number = view.window?.windowNumber ?? 0
+      let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+      let isOnScreen = list.contains { $0[kCGWindowNumber as String] as? Int == number }
+      XCTFail("\(what): \(state), hidden: \(NSApp.isHidden), on screen: \(isOnScreen)")
     }
-  }
-
-  /// Hiding the app would take Settings, or the windows a screenshot brings back, with it.
-  func testItWaitsWhileAnotherWindowIsOpenOrAScreenshotIsTaken() async throws {
-    let (controller, _) = makePanel()
     controller.show()
-    let settings = try await openSettings()
+    try await note("1 first open")
     controller.hide()
-    try await Task.sleep(for: .milliseconds(500))
-    XCTAssertTrue(settings.isVisible, state)
-    XCTAssertFalse(NSApp.isHidden, state)
-    NotificationCenter.default.post(name: .screenCaptureBegan, object: nil)
-    controller.hide()
-    try await Task.sleep(for: .milliseconds(500))
-    XCTAssertFalse(NSApp.isHidden, "A screenshot brings its windows back itself")
-    NotificationCenter.default.post(name: .screenCaptureEnded, object: nil)
-    XCTAssertTrue(settings.isVisible, state)
+    try await note("2 hidden without Settings")
+    controller.show()
+    try await note("3 open again without Settings")
+    for (name, usesController) in [("with the call", true), ("without the call", false)] {
+      let settings = try await openSettings()
+      settings.close()
+      controller.hide()
+      try await note("4 hidden after Settings, \(name)")
+      if usesController { controller.show() } else { view.window?.orderFrontRegardless(); view.window?.makeKey() }
+      try await note("5 open after that, \(name)")
+    }
     controller.hide()
   }
 }
