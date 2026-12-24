@@ -3,6 +3,59 @@
     <channel>
         <title>Enigma</title>
         <item>
+            <title>0.13.4</title>
+            <pubDate>Thu, 24 Dec 2026 10:51:07 +0100</pubDate>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>0.13.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[# Enigma 0.13.4
+
+A privacy fix, new Settings, answers saved as files, smaller local models, and many repairs that make Enigma steadier and clearer.
+
+**If you use your own API key or the free models, please read the first item under Fixed.**
+
+## New
+
+- **Save answers as files.** **Save code** and **Save reply** put a code block or a whole reply on your Mac, as Word, PDF, Markdown or plain text. Cloud models and capable local models can also do it when you ask: "save that as a Word document". Files go to Documents › Enigma, or to a folder you attached with **Read & Edit**. Each one has Undo.
+- **Temporary chat from a ghost button.** The small ghost in the window's top-right corner starts a chat that is never saved, titled or listed in Recents. The character wears a bedsheet while you're in one. Click the ghost again for an ordinary new chat.
+- **A small panel for quick questions.** With nothing to come back to, the shortcut that opens Enigma (⌥⌃) now shows a small panel. Your chat moves to the window when you send. **Settings → General** can always open the full window instead.
+- **One menu for who answers.** Press ⌘K to see every model in one list, and where your words would go. Type to filter it.
+- **Whom do you mean?** When a name fits several people, Enigma asks before it writes a message. After a send, the chat keeps a line that says what happened.
+- **Undo any recent file task** from the chat it ran in, not only the last one.
+
+## Improved
+
+- **New Settings.** Six pages instead of twelve, in bigger type. The sidebar says how each page is set, and a line opens in place instead of hiding things under **› Advanced**. **Models** asks who should answer new chats, **Abilities** shows what each command can do and whether it's ready, and **Privacy** draws what leaves this Mac. Search finds the setting itself.
+- **Three local models, in smaller files.** Bonsai 2 4B, Bonsai 2 9B and Bonsai 2.5 27B can all see images, change files, and send the messages you approve. If you have an older Bonsai, choose **Update** in **Settings → Models**. Other models you installed keep working, but get no more updates.
+- **Imported models need a small engine once.** It's a 13 MB download, under **Settings → Models**. Until then, a model you imported earlier won't answer. Imported models, and the older Qwen3.5 2B and 4B and Gemma 4 E4B, can't change files or send messages.
+- **Commands without a slash, always.** Enigma recognizes what you mean from your wording, and the setting for it is gone. You can still type the slash.
+- **Clearer cards.** A card that asks for permission says who would get what, and ignores a click in its first half second. When something fails, one card says what went wrong, whether your message left this Mac, and what you can do.
+- **More questions before anything leaves.** Once a chat holds names, numbers or files from this Mac, web, place and weather searches ask first. In Auto, a chat that used your files stays on this Mac.
+- **Sources under the reply.** A reply that searched the web ends with a **Sources** button showing the sites it used.
+- **A charcoal dark theme.** If you never chose a look, Enigma now follows your Mac's light or dark setting.
+- **Faster.** Long chats stream smoothly, local follow-ups reuse what the model already read, and searching years of Messages no longer makes you wait. The app itself is about 10 MB smaller.
+- **Newest cloud models.** The cloud model you picked from the list moves to its next version when there is one, and the reply says so.
+- **Better VoiceOver and contrast.** VoiceOver says when a reply ends or a card needs you, and faint text is easier to read.
+
+## Fixed
+
+- **Cloud requests no longer leave a copy in a cache.** Earlier versions could leave prompts, replies and the API key in a cache file on this Mac, temporary chats included. Enigma no longer caches these requests, and deletes the old cache when it opens. That cache was only on this Mac, but if you added an API key, replacing it is the safest choice. Chats through ChatGPT, Claude Code or a local model weren't affected. Chats in Recents are still saved on this Mac, as before.
+- **Chats and drafts are safer.** Quitting keeps the reply so far, one damaged chat no longer takes the others with it, and **Restore draft** brings back text you hadn't sent.
+- **Messages go to the right person.** Phone numbers must match exactly, and a send that got no answer isn't sent twice.
+- **File edits keep the file as it was**: its dates, tags, permissions and line endings. An edit is refused when another app saves the same file at that moment.
+- **Your clipboard comes back** after Enigma reads or pastes text, and a revision is pasted only where it came from.
+- **Model downloads go on** after a lost connection or a quit, instead of starting over.
+- **Weather and places** find the town and the days you asked about more often.
+- **Large and multiple screens** are read in full by **/screen**.
+- **Cut-off replies say so**, and **Stop** really stops ChatGPT, Claude Code and local models.
+- **An edited question searches the web** when the same words in a new message would.
+- **Cancelling a file task** no longer answers the next task's question with "no".
+- Resizing the bug report window no longer changes the height of Settings.
+- The latest message stays in view when a card opens over the message field.
+]]></description>
+            <enclosure url="https://github.com/leow427/Enigma/releases/download/v0.13.4/Enigma-0.13.4.zip" length="15285243" type="application/octet-stream" sparkle:edSignature="DiNXQ8pumnKKoV0HIuBpXni/9yqy1SWcKPrfAb0HPJb/XSfWHU153QsrtbnAiX8jU28+Epy5mhPeTCyxDZuqAA=="/>
+        </item>
+        <item>
             <title>0.13.3</title>
             <pubDate>Thu, 05 Nov 2026 17:59:10 -0600</pubDate>
             <sparkle:version>9</sparkle:version>
