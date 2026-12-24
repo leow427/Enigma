@@ -885,12 +885,12 @@ window: `ApplicationDelegate.applicationDidFinishLaunching` ends with
   time Enigma is opened.
 - Only a copy in Applications offers it (`InstallLocation`), so a login item
   never points at a copy in Downloads.
-- **Owner to decide:** the default. Recommended: off, with the switch also on
-  setup's last step, so nobody gets a login item they didn't choose.
+- Off by default, with the switch also on setup's last step, so nobody gets a
+  login item they didn't choose (owner, 2026-12-24).
 
 **Files:** `Enigma/App/ApplicationDelegate.swift` (quiet launch),
 `SettingsPages.swift` (the row), `SettingsLogic.swift` (settings search),
-`WelcomeSetupView.swift` if setup offers it, and a small new type around
+`WelcomeSetupView.swift` (the switch in setup), and a small new type around
 `SMAppService` that does nothing while `TestHost.isActive`.
 
 **Tests:** with a fake login-item service: the switch follows each status, a
@@ -904,6 +904,50 @@ a new General screenshot.
 
 **Out of scope:** opening a chat or a model at login. The model still loads with
 the first question.
+
+### F45. Show Enigma in the Dock
+
+**Today:** Enigma has only its menu bar icon. `LSUIElement` in `Info.plist` and
+`setActivationPolicy(.accessory)` in `ApplicationDelegate` keep it out of the
+Dock and the ⌘Tab switcher. A notch or a full menu bar can hide that icon, and
+then the ways back are the shortcut or opening the app again.
+
+**Wanted:**
+
+- A **Show in the Dock** switch in **Settings → General**, under **Open at
+  login** (F41). It takes effect at once (`setActivationPolicy(.regular)` or
+  `.accessory`), with no relaunch, and is applied at every launch.
+- Its line says what comes with it: Enigma also appears in ⌘Tab, and has its own
+  menus at the top of the screen while it's in front.
+- Clicking the Dock icon opens Enigma as opening the app again does
+  (`applicationShouldHandleReopen`). Its right-click menu has **New Chat** and
+  **Settings**.
+- The menu bar icon stays either way, and so does everything else: ⌥⌃, the
+  selection shortcut, and the small panel opening over a full-screen app without
+  taking that app out of full screen. Turning the switch off keeps the Settings
+  window open and in front.
+- With both this and Open at login on, a login shows the Dock icon and no window.
+- **Owner to confirm:** the default. Recommended: off, with the switch on setup's
+  last step beside Open at login. Enigma is opened with a shortcut from any app,
+  so most people would gain little from a Dock icon, and it would appear unasked
+  for everyone who updates. Setup is where a new person who wants one finds it.
+
+**Files:** `ApplicationDelegate.swift` (policy at launch, Dock menu),
+`StartPreferences.swift` (the setting), `SettingsPages.swift` (the row),
+`SettingsLogic.swift` (settings search) and `WelcomeSetupView.swift`. Leave
+`LSUIElement` as it is, so no icon flashes at launch while the switch is off.
+
+**Tests:** the setting is off by default and remembered, and each value asks for
+the right policy, through a fake so the test host never gets a Dock icon. By
+hand on a signed copy: the full-screen and Settings window behaviour above.
+
+**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", and
+the first line of `docs/Distribution.md`, which both say there's no Dock icon.
+
+**Depends on / blocks:** build it with F41, which changes the same page, launch
+code and setup step.
+
+**Out of scope:** hiding the menu bar icon, and a badge on the Dock icon.
 
 ### F42. Read a link you paste
 
@@ -936,21 +980,20 @@ redirects), `ArticleExtractor` and `PassageRanker`.
   Enigma says so and suggests pasting the text or `/screen`. It never answers as
   if it had read it.
 - Nothing about the page is saved or logged, as with search.
-- **Owner to decide:**
-  - Whether links are read when automatic search is off. Recommended: yes,
-    because pasting a link with a question asks for that page.
-  - Whether web PDFs come with this. Recommended: yes, with File Mode's PDF
-    limits, since papers and forms are often linked. `PageReader` skips them
-    today.
+- Links are read even when automatic search is off, because pasting a link with a
+  question asks for that page (owner, 2026-12-24).
+- Web PDFs are read too, with File Mode's PDF limits, since papers and forms are
+  often linked (owner, 2026-12-24). `PageReader` skips them today.
 
 **Files:** a new toolbox in `Enigma/Search/`; `AssistantToolbox.swift` and
-`SearchRouting.swift` for when it's offered; `PageReader.swift` if PDFs are
-included; `AssistantActivity.swift` for the status line.
+`SearchRouting.swift` for when it's offered; `PageReader.swift` for PDFs;
+`AssistantActivity.swift` for the status line.
 
 **Tests:** offline, with the fake search client: a pasted link is read; an
 address that isn't in the person's messages is refused, including one planted in
 a page; local addresses and redirects to them are refused; a page that can't be
-read gives the honest answer; a long page is cut to the budget and says so.
+read gives the honest answer; a long page is cut to the budget and says so;
+a linked PDF is read, and one over the limits says why not.
 
 **Docs:** `docs/Web-Search.md` (a new section, its Privacy section and
 Limitations) and `docs/Slash-Commands.md` → "Models that choose their own
@@ -1025,8 +1068,8 @@ group, after General.
   for full access to calendars and reminders in `Info.plist`, and the calendars
   entitlement the hardened runtime requires (check whether Reminders needs its
   own). macOS asks for each the first time it's used, not in setup.
-- **Owner to decide:** whether it needs a `/calendar` command for models without
-  tools. Recommended: no, since every catalogue model has them.
+- No `/calendar` command: every catalogue model can choose tools (owner,
+  2026-12-24).
 
 ### F44. Read Word, Excel, PowerPoint and scanned PDFs
 
