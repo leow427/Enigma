@@ -5,20 +5,13 @@ import XCTest
 @MainActor
 final class WhatsNewTests: XCTestCase {
   private var defaults: UserDefaults!
-  private var suiteName: String!
 
   private let allNotes = ["0.12.0", "0.11.0", "0.10.1", "0.10.0", "0.9.0"]
     .map { ReleaseNote(version: $0, markdown: "# Enigma \($0)") }
 
   override func setUp() {
     super.setUp()
-    suiteName = "WhatsNewTests.\(UUID().uuidString)"
-    defaults = UserDefaults(suiteName: suiteName)
-  }
-
-  override func tearDown() {
-    defaults.removePersistentDomain(forName: suiteName)
-    super.tearDown()
+    defaults = scratchDefaults()
   }
 
   private func launch(_ version: String, build: String, notes: [ReleaseNote]? = nil) -> WhatsNew {
@@ -161,9 +154,7 @@ final class WhatsNewTests: XCTestCase {
   }
 
   func testNotesLoadFromAFolderAndSkipOtherFiles() throws {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     for version in ["0.9.0", "0.10.0", "0.10.1"] {
       try "# Enigma \(version)\n".write(to: folder.appendingPathComponent("\(version).md"), atomically: true,
                                         encoding: .utf8)

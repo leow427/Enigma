@@ -17,8 +17,8 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testOpenAIStreamsResponsesStatelesslyWithStorageDisabled() async throws {
-    let credentials = MockCredentialStore(keys: [.openAI: "openai-secret"])
-    let transport = MockCloudTransport(streamHandler: { _ in
+    let credentials = ScreenTestCredentialStore(keys: [.openAI: "openai-secret"])
+    let transport = ScreenTestTransport(streamHandler: { _ in
       AsyncThrowingStream { continuation in
         continuation.yield(.response(statusCode: 200))
         continuation.yield(.data(Data("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\n\n".utf8)))
@@ -47,8 +47,8 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testAnthropicStreamsMessagesWithRequiredHeaders() async throws {
-    let credentials = MockCredentialStore(keys: [.anthropic: "anthropic-secret"])
-    let transport = MockCloudTransport(streamHandler: { _ in
+    let credentials = ScreenTestCredentialStore(keys: [.anthropic: "anthropic-secret"])
+    let transport = ScreenTestTransport(streamHandler: { _ in
       AsyncThrowingStream { continuation in
         continuation.yield(.response(statusCode: 200))
         continuation.yield(.data(Data("event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".utf8)))
@@ -74,9 +74,9 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testMissingCredentialsDoNotStartANetworkRequest() async {
-    let transport = MockCloudTransport()
+    let transport = ScreenTestTransport()
     let client = OpenAIResponsesClient(
-      credentialStore: MockCredentialStore(),
+      credentialStore: ScreenTestCredentialStore(),
       transport: transport
     )
 
@@ -90,14 +90,14 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testAuthenticationAndRateLimitResponsesAreTyped() async {
-    let credentials = MockCredentialStore(keys: [
+    let credentials = ScreenTestCredentialStore(keys: [
       .openAI: "openai-secret",
       .anthropic: "anthropic-secret",
     ])
-    let authenticationTransport = MockCloudTransport(streamHandler: { _ in
+    let authenticationTransport = ScreenTestTransport(streamHandler: { _ in
       Self.failedStream(statusCode: 401, message: "Invalid key")
     })
-    let rateLimitTransport = MockCloudTransport(streamHandler: { _ in
+    let rateLimitTransport = ScreenTestTransport(streamHandler: { _ in
       Self.failedStream(statusCode: 429, message: "Slow down")
     })
 
@@ -123,7 +123,7 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testPartialOutputIsDeliveredBeforeUnexpectedStreamFailure() async {
-    let transport = MockCloudTransport(streamHandler: { _ in
+    let transport = ScreenTestTransport(streamHandler: { _ in
       AsyncThrowingStream { continuation in
         continuation.yield(.response(statusCode: 200))
         continuation.yield(.data(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Partial\"}\n\n".utf8)))
@@ -131,7 +131,7 @@ final class CloudModeTests: XCTestCase {
       }
     })
     let client = OpenAIResponsesClient(
-      credentialStore: MockCredentialStore(keys: [.openAI: "secret"]),
+      credentialStore: ScreenTestCredentialStore(keys: [.openAI: "secret"]),
       transport: transport
     )
     var events: [ChatEvent] = []
@@ -148,11 +148,10 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testOfflineModelDiscoveryReturnsAnOfflineError() async throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let catalog = CloudModelCatalog(
-      credentialStore: MockCredentialStore(keys: [.openAI: "secret"]),
-      transport: MockCloudTransport(dataHandler: { _ in
+      credentialStore: ScreenTestCredentialStore(keys: [.openAI: "secret"]),
+      transport: ScreenTestTransport(dataHandler: { _ in
         throw URLError(.notConnectedToInternet)
       }),
       cacheDirectory: root
@@ -167,16 +166,15 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testModelDiscoveryCacheIsReusedForTwentyFourHours() async throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let transport = MockCloudTransport(dataHandler: { _ in
+    let root = try scratchFolder()
+    let transport = ScreenTestTransport(dataHandler: { _ in
       CloudDataResponse(
         data: Data("{\"data\":[{\"id\":\"gpt-4o-mini\"}]}".utf8),
         statusCode: 200
       )
     })
     let catalog = CloudModelCatalog(
-      credentialStore: MockCredentialStore(keys: [.openAI: "secret"]),
+      credentialStore: ScreenTestCredentialStore(keys: [.openAI: "secret"]),
       transport: transport,
       cacheDirectory: root
     )
@@ -198,16 +196,16 @@ final class CloudModeTests: XCTestCase {
     XCTAssertEqual(transport.dataRequests.count, 2)
   }
 
-  func testCancellingCloudStreamCancelsUnderlyingNetworkStream() async {
-    let cancellation = CloudCancellationProbe()
-    let transport = MockCloudTransport(streamHandler: { _ in
+  func testCancellingCloudStreamCancelsUnderlyingNetworkStream() async throws {
+    let cancellation = LockedBox(false)
+    let transport = ScreenTestTransport(streamHandler: { _ in
       AsyncThrowingStream { continuation in
         continuation.yield(.response(statusCode: 200))
-        continuation.onTermination = { @Sendable _ in cancellation.record() }
+        continuation.onTermination = { @Sendable _ in cancellation.update { $0 = true } }
       }
     })
     let client = OpenAIResponsesClient(
-      credentialStore: MockCredentialStore(keys: [.openAI: "secret"]),
+      credentialStore: ScreenTestCredentialStore(keys: [.openAI: "secret"]),
       transport: transport
     )
     let request = makeRequest(provider: .openAI)
@@ -215,18 +213,17 @@ final class CloudModeTests: XCTestCase {
       for try await _ in client.stream(request) {}
     }
 
-    await waitUntil { !transport.streamRequests.isEmpty }
+    try await waitFor { !transport.streamRequests.isEmpty }
     task.cancel()
     _ = await task.result
-    await waitUntil { cancellation.wasRecorded }
+    try await waitFor { cancellation.value }
 
-    XCTAssertTrue(cancellation.wasRecorded)
+    XCTAssertTrue(cancellation.value)
   }
 
   func testManualPreferredModelIsPersistedPerProvider() {
-    let suiteName = "CloudPreferencesStoreTests.\(UUID().uuidString)"
+    let suiteName = scratchSuite()
     let defaults = UserDefaults(suiteName: suiteName)!
-    defer { defaults.removePersistentDomain(forName: suiteName) }
     let preferences = CloudPreferencesStore(defaults: defaults)
 
     preferences.setPreferredModel("gpt-manual", for: .openAI)
@@ -242,7 +239,7 @@ final class CloudModeTests: XCTestCase {
 
   func testDirectProvidersBoundRequestsAndReserveOutputAtSerializationBoundary() async throws {
     for provider in [CloudProviderID.openAI, .anthropic] {
-      let transport = MockCloudTransport(streamHandler: { _ in
+      let transport = ScreenTestTransport(streamHandler: { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.response(statusCode: 200))
           let event = provider == .openAI ? "response.completed" : "message_stop"
@@ -251,7 +248,7 @@ final class CloudModeTests: XCTestCase {
         }
       })
       let registry = CloudProviderRegistry(
-        credentialStore: MockCredentialStore(keys: [provider: "fixture-key"]), transport: transport
+        credentialStore: ScreenTestCredentialStore(keys: [provider: "fixture-key"]), transport: transport
       )
       let base = makeRequest(provider: provider)
       let messages = [
@@ -272,9 +269,9 @@ final class CloudModeTests: XCTestCase {
 
   func testDirectProvidersRejectOversizedPromptBeforeNetwork() async {
     for provider in [CloudProviderID.openAI, .anthropic] {
-      let transport = MockCloudTransport()
+      let transport = ScreenTestTransport()
       let registry = CloudProviderRegistry(
-        credentialStore: MockCredentialStore(keys: [provider: "fixture-key"]), transport: transport
+        credentialStore: ScreenTestCredentialStore(keys: [provider: "fixture-key"]), transport: transport
       )
       let base = makeRequest(provider: provider)
       let request = ChatRequest(sessionID: base.sessionID, messages: [
@@ -290,11 +287,10 @@ final class CloudModeTests: XCTestCase {
 
   @MainActor
   func testFreeReplyLabelNamesTheModelThatAnswered() async throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "FreeLabel-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let gemini = ScriptedFreeProvider(["gemini-2.5-flash": .fail(CloudProviderError.rateLimited(.gemini))])
     let registry = CloudProviderRegistry(
-      credentialStore: MockCredentialStore(keys: [:]), transport: MockCloudTransport(),
+      credentialStore: ScreenTestCredentialStore(keys: [:]), transport: ScreenTestTransport(),
       free: FreeModelPool(gemini: gemini, apple: nil, models: { ["gemini-2.5-flash", "gemini-3.8-flash"] },
                           allowsGeminiInAuto: { false }, onSwitch: { _ in }))
     let viewModel = LocalChatViewModel(
@@ -307,11 +303,10 @@ final class CloudModeTests: XCTestCase {
 
   @MainActor
   func testAutoCloudSendReachesFreeModelsMarkedAuto() async throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: "FreeAuto-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = scratchPath()
     let marked = expectation(description: "Free models received the request")
     let registry = CloudProviderRegistry(
-      credentialStore: MockCredentialStore(keys: [:]), transport: MockCloudTransport(),
+      credentialStore: ScreenTestCredentialStore(keys: [:]), transport: ScreenTestTransport(),
       free: ContextCompletionProvider(onRequest: { request in
         XCTAssertTrue(request.route.isAuto)
         marked.fulfill()
@@ -327,8 +322,7 @@ final class CloudModeTests: XCTestCase {
   @MainActor
   func testCloudTrimmingPreservesStoredTranscriptForEveryProvider() async throws {
     for provider in CloudProviderID.allCases {
-      let root = FileManager.default.temporaryDirectory.appending(path: "CloudContextPersistence-\(UUID())")
-      defer { try? FileManager.default.removeItem(at: root) }
+      let root = scratchPath()
       let store = ChatSessionStore(applicationSupportDirectory: root)
       let original = [
         ChatMessage(role: .user, content: "old"),
@@ -347,7 +341,7 @@ final class CloudModeTests: XCTestCase {
         XCTAssertTrue(contents == ["current"] || contents.count == 1 && contents[0].hasPrefix(ChatCompactor.instruction), "\(contents.count)")
         ended.fulfill()
       }
-      let transport = MockCloudTransport(streamHandler: { _ in
+      let transport = ScreenTestTransport(streamHandler: { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.response(statusCode: 200))
           let event = provider == .openAI ? "response.completed" : "message_stop"
@@ -358,7 +352,7 @@ final class CloudModeTests: XCTestCase {
       })
       let registry = CloudProviderRegistry(
         // Free models run on the Gemini key (F34).
-        credentialStore: MockCredentialStore(keys: [provider == .free ? .gemini : provider: "fixture-key"]),
+        credentialStore: ScreenTestCredentialStore(keys: [provider == .free ? .gemini : provider: "fixture-key"]),
         transport: transport,
         chatGPT: ContextCompletionProvider(onRequest: sent),
         claudeCode: ContextCompletionProvider(onRequest: sent)
@@ -419,110 +413,6 @@ final class CloudModeTests: XCTestCase {
     }
   }
 
-  private func makeTemporaryDirectory() throws -> URL {
-    let directory = FileManager.default.temporaryDirectory
-      .appending(path: "CloudModeTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    return directory
-  }
-
-  private func waitUntil(
-    _ condition: @escaping @Sendable () -> Bool
-  ) async {
-    // Scheduler yields do not provide a time budget on a busy CI runner.
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while ContinuousClock.now < deadline {
-      if condition() { return }
-      try? await Task.sleep(for: .milliseconds(10))
-    }
-    XCTFail("Condition was not satisfied")
-  }
-}
-
-private final class MockCredentialStore: CloudCredentialStore, @unchecked Sendable {
-  private let lock = NSLock()
-  private var keys: [CloudProviderID: String]
-
-  init(keys: [CloudProviderID: String] = [:]) {
-    self.keys = keys
-  }
-
-  func apiKey(for provider: CloudProviderID) throws -> String? {
-    access { keys[provider] }
-  }
-
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {
-    access { keys[provider] = apiKey }
-  }
-
-  func removeAPIKey(for provider: CloudProviderID) throws {
-    _ = access { keys.removeValue(forKey: provider) }
-  }
-
-  private func access<T>(_ operation: () -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return operation()
-  }
-}
-
-private final class MockCloudTransport: CloudNetworkTransport, @unchecked Sendable {
-  typealias DataHandler = @Sendable (URLRequest) async throws -> CloudDataResponse
-  typealias StreamHandler = @Sendable (URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error>
-
-  private let lock = NSLock()
-  private let dataHandler: DataHandler
-  private let streamHandler: StreamHandler
-  private var storedDataRequests: [URLRequest] = []
-  private var storedStreamRequests: [URLRequest] = []
-
-  init(
-    dataHandler: @escaping DataHandler = { _ in
-      CloudDataResponse(data: Data(), statusCode: 200)
-    },
-    streamHandler: @escaping StreamHandler = { _ in
-      AsyncThrowingStream { $0.finish() }
-    }
-  ) {
-    self.dataHandler = dataHandler
-    self.streamHandler = streamHandler
-  }
-
-  var dataRequests: [URLRequest] { access { storedDataRequests } }
-  var streamRequests: [URLRequest] { access { storedStreamRequests } }
-
-  func data(for request: URLRequest) async throws -> CloudDataResponse {
-    access { storedDataRequests.append(request) }
-    return try await dataHandler(request)
-  }
-
-  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
-    access { storedStreamRequests.append(request) }
-    return streamHandler(request)
-  }
-
-  private func access<T>(_ operation: () -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return operation()
-  }
-}
-
-private final class CloudCancellationProbe: @unchecked Sendable {
-  private let lock = NSLock()
-  private var recorded = false
-
-  var wasRecorded: Bool { access { recorded } }
-
-  func record() {
-    access { recorded = true }
-  }
-
-  private func access<T>(_ operation: () -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return operation()
-  }
 }
 
 private struct ContextCompletionProvider: ChatProvider {

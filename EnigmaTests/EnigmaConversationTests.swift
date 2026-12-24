@@ -1679,9 +1679,7 @@ final class EnigmaConversationTests: XCTestCase {
     let window = try XCTUnwrap(view.window)
     func shows(_ name: String) -> Bool { Host.marker(name, in: view) != nil }
     func escape() throws {
-      NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-        isARepeat: false, keyCode: 53)))
+      NSApp.sendEvent(try keyEvent("\u{1b}", code: 53, at: 0, in: window))
     }
     try await waitForUI("the composer", in: view) { composerEditor(in: view)?.isEditable == true }
     // Once with the keyboard in the field, and once with it nowhere.
@@ -2288,54 +2286,17 @@ final class EnigmaConversationTests: XCTestCase {
 
 @MainActor
 private func pressCommandReturn(in window: NSWindow) throws {
-  let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+  let event = try returnKey(modifiers: .command, in: window)
   _ = window.performKeyEquivalent(with: event)
 }
 
-/// One card in a key window, with the test markers and the Paper palette.
-@MainActor
-private final class CardHost {
-  let view: NSView
-  let window: NSWindow
-
-  init<Content: View>(_ content: Content, size: CGSize = CGSize(width: 560, height: 560), test: XCTestCase) {
-    let marker: @MainActor @Sendable (String) -> AnyView = { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }
-    view = NSHostingView(rootView: content
-      .padding(20)
-      .frame(width: size.width, height: size.height, alignment: .top)
-      .enigmaMenuHost()
-      .environment(\.enigmaTestMarker, marker)
-      .enigmaTheme(.paper)
-      .transaction { $0.disablesAnimations = true })
-    window = ConversationKeyableWindow(contentRect: NSRect(origin: .zero, size: size),
-                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = view
-    window.orderFrontRegardless()
-    window.makeKey()
-    view.layoutSubtreeIfNeeded()
-    test.addTeardownBlock { @MainActor [window] in
-      window.orderOut(nil)
-      window.contentView = nil
-    }
-  }
-
+private extension CardHost {
   func pressCommandReturn() throws { try EnigmaTests.pressCommandReturn(in: window) }
 
   func press(_ characters: String, keyCode: UInt16) throws {
-    let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
-      isARepeat: false, keyCode: keyCode))
+    let event = try keyEvent(characters, code: keyCode, in: window)
     window.sendEvent(event)
   }
-
-  func shows(_ name: String) -> Bool { EnigmaMainWindowTests.Host.marker(name, in: view) != nil }
-}
-
-private final class ConversationKeyableWindow: NSPanel {
-  override var canBecomeKey: Bool { true }
 }
 
 extension ConversationTranscript {

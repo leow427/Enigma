@@ -43,8 +43,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testAppServerInitializesAndCorrelatesARealPipeResponse() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let executable = try makeExecutable(in: root, script: """
       #!/bin/sh
       while IFS= read -r line; do
@@ -61,8 +60,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testFileModeProbeUsesIsolatedEnvironmentAndWorkingDirectory() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let executable = try makeExecutable(in: root, script: """
       #!/bin/sh
       [ "$1" = app-server ] && [ "$2" = generate-json-schema ] || exit 20
@@ -78,8 +76,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testFileModeSchemaAcceptsBothLayoutsAndRejectsMissingSafetyContracts() throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     try FileManager.default.createDirectory(at: root.appending(path: "v2"), withIntermediateDirectories: true)
     let thread = root.appending(path: "v2/ThreadStartParams.json")
     let validThread = #"{"properties":{"environments":{"description":"Empty disables environment access"},"dynamicTools":{}},"definitions":{"DynamicToolSpec":{}}}"#
@@ -99,8 +96,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testFileModeStartupFailureIdentifiesTheCheckWithoutPrescribingAnUpdate() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let executable = try makeExecutable(in: root, script: "#!/bin/sh\nexit 42\n")
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")), executable: { executable })
     do { try await server.prepareFileMode(); XCTFail("Expected a startup error") }
@@ -114,8 +110,7 @@ final class CodexSubscriptionTests: XCTestCase {
     guard let path = ProcessInfo.processInfo.environment["AI_SPOTLIGHT_CODEX_TEST_PATH"] else {
       throw XCTSkip("Set AI_SPOTLIGHT_CODEX_TEST_PATH to check the installed CLI through the app-hosted File Mode path.")
     }
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
       executable: { URL(fileURLWithPath: path) })
     try await server.prepareFileMode()
@@ -123,8 +118,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testAppServerTimesOutAnUnansweredRequestAfterInitialization() async throws {
-    let root = try temporaryDirectory()
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let executable = try makeUnansweredServer(in: root)
     let deadline = ControlledCodexDeadline()
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
@@ -157,8 +151,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testAppServerEOFDisconnectsAnUnansweredRequest() async throws {
-    let root = try temporaryDirectory()
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let executable = try makeUnansweredServer(in: root)
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
       executable: { executable }, requestTimeout: .seconds(5))
@@ -179,8 +172,7 @@ final class CodexSubscriptionTests: XCTestCase {
 
   /// A long file task used to end mid-edit at its 257th call: finished calls counted too.
   func testAppServerAnswersMoreThan256CallsInATurnAndRunsAReplayOnce() async throws {
-    let root = try temporaryDirectory()
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     // Each answer starts the next call; the last one repeats the first call's ID.
     let executable = try makeExecutable(in: root, script: """
       #!/bin/sh
@@ -221,8 +213,7 @@ final class CodexSubscriptionTests: XCTestCase {
   /// A call still running when its thread's handler is removed (Stop, or a provider-search restart
   /// in F30) is never answered; a call that finishes while the handler is set is.
   func testAppServerDropsTheAnswerOfACallWhoseHandlerWasRemoved() async throws {
-    let root = try temporaryDirectory()
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let executable = try makeExecutable(in: root, script: """
       #!/bin/sh
       while IFS= read -r line; do
@@ -393,8 +384,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testOldCachesWithoutInputTypesCountAsTextOnlyUntilRefreshed() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let fetchedAt = ISO8601DateFormatter().string(from: Date())
     try Data("""
       {"providers":{"chatgpt-codex":{"fetchedAt":"\(fetchedAt)","models":[
@@ -402,7 +392,7 @@ final class CodexSubscriptionTests: XCTestCase {
       """.utf8).write(to: root.appending(path: "cloud-models.json"))
     let listed = CodexListedModels()
     let transport = MockCodexTransport(modelEntries: [modelEntry("gpt-5.6-luna", isDefault: true)])
-    let catalog = CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(),
+    let catalog = CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport,
       cacheDirectory: root, codex: CodexSubscriptionClient(transport: transport), codexListedModels: listed)
     let maybeCached = await catalog.cachedModels(for: .chatGPT)
     let cached = try XCTUnwrap(maybeCached)
@@ -415,7 +405,7 @@ final class CodexSubscriptionTests: XCTestCase {
     let refreshed = try await catalog.models(for: .chatGPT, forceRefresh: true)
     XCTAssertEqual(refreshed.first?.inputModalities, ["text", "image"])
     XCTAssertEqual(listed.models.first?.isDefault, true)
-    let maybeReread = await CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(),
+    let maybeReread = await CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport,
       cacheDirectory: root, codexListedModels: CodexListedModels()).cachedModels(for: .chatGPT)
     let reread = try XCTUnwrap(maybeReread)
     XCTAssertEqual(reread, refreshed, "The new fields are cached")
@@ -492,9 +482,7 @@ final class CodexSubscriptionTests: XCTestCase {
 
   func testCodexDefaultPreferenceMigrationKeepsOnlyRealChoices() {
     func preferences(saved: String?, lunaMigrationRan: Bool) -> CloudPreferencesStore {
-      let suite = "CodexSettings.\(UUID().uuidString)"
-      let defaults = UserDefaults(suiteName: suite)!
-      addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+      let defaults = scratchDefaults()
       if let saved { defaults.set(saved, forKey: "aiSpotlight.cloud.preferredModel.chatgpt-codex") }
       if lunaMigrationRan { defaults.set(true, forKey: "aiSpotlight.cloud.didAdoptLunaDefault") }
       return CloudPreferencesStore(defaults: defaults)
@@ -508,9 +496,7 @@ final class CodexSubscriptionTests: XCTestCase {
                    "Sol chosen after the Luna migration is a real choice")
     XCTAssertEqual(preferences(saved: "gpt-6-sol", lunaMigrationRan: true).chosenModel(for: .chatGPT), "gpt-6-sol")
 
-    let suite = "CodexSettings.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     CloudPreferencesStore(defaults: defaults).setPreferredModel("gpt-5.6-luna", for: .chatGPT)
     XCTAssertEqual(CloudPreferencesStore(defaults: defaults).chosenModel(for: .chatGPT), "gpt-5.6-luna",
                    "The migration runs once, so a later explicit Luna stays")
@@ -518,16 +504,13 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testChatGPTFollowsCodexDefaultUntilThePersonChooses() async throws {
-    let root = try temporaryDirectory()
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let transport = MockCodexTransport(modelEntries: [modelEntry("gpt-6-sol"), modelEntry("gpt-6-luna", isDefault: true)])
     let client = CodexSubscriptionClient(transport: transport)
-    let suite = "CodexSettings.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let settings = CloudSettingsModel(
       credentialStore: CodexTestCredentials(),
-      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(),
+      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport,
                                  cacheDirectory: root, codex: client),
       preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true })
     await settings.refreshChatGPTAccount()
@@ -564,9 +547,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testNewCloudPreferencesDefaultToLunaWithoutChangingAPIDefaults() {
-    let suite = "CodexSettings.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let preferences = CloudPreferencesStore(defaults: defaults)
     XCTAssertEqual(preferences.preferredProvider(), .chatGPT)
     XCTAssertEqual(preferences.preferredModel(for: .chatGPT), "gpt-5.6-luna")
@@ -581,9 +562,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testPreviousSolDefaultMigratesOnlyOnceAndPreservesAPISettings() {
-    let suite = "CodexSettings.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     defaults.set("gpt-5.6-sol", forKey: "aiSpotlight.cloud.preferredModel.chatgpt-codex")
     defaults.set("openai", forKey: "aiSpotlight.cloud.preferredProvider")
     defaults.set("openai-model", forKey: "aiSpotlight.cloud.preferredModel.openai")
@@ -600,9 +579,7 @@ final class CodexSubscriptionTests: XCTestCase {
   }
 
   func testLunaDefaultMigrationPreservesOtherSavedChatGPTModels() {
-    let suite = "CodexSettings.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     defaults.set("custom-model", forKey: "aiSpotlight.cloud.preferredModel.chatgpt-codex")
     XCTAssertEqual(CloudPreferencesStore(defaults: defaults).preferredModel(for: .chatGPT), "custom-model")
   }
@@ -656,15 +633,14 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testAFailedAccountCheckKeepsTheSignIn() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "CodexKept.\(UUID().uuidString)"))
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let prepared = expectation(description: "Tools prepared once")
     func model(_ transport: any CodexRPCTransport) -> CloudSettingsModel {
       let client = CodexSubscriptionClient(transport: transport, prepareTools: { prepared.fulfill() })
       return CloudSettingsModel(
         credentialStore: CodexTestCredentials(),
-        catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+        catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client),
         preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true })
     }
     let first = model(MockCodexTransport())
@@ -779,7 +755,7 @@ final class CodexSubscriptionTests: XCTestCase {
 
   func testMissingLoginNeverFallsBackToStoredAPIKey() async {
     let codex = CodexSubscriptionClient(transport: MockCodexTransport(account: .null))
-    let registry = CloudProviderRegistry(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), chatGPT: codex)
+    let registry = CloudProviderRegistry(credentialStore: CodexTestCredentials(), transport: noAPITransport, chatGPT: codex)
     do {
       _ = try await collect(registry.provider(for: .chatGPT).stream(request()))
       XCTFail("Expected sign-in requirement")
@@ -788,14 +764,12 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testSettingsRestoreAccountAndSignOutWithoutTouchingAPIKeys() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let suite = "CodexSettings.\(UUID().uuidString)"
+    let root = try scratchFolder()
+    let suite = scratchSuite()
     let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
     let transport = MockCodexTransport()
     let client = CodexSubscriptionClient(transport: transport)
-    let catalog = CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client)
+    let catalog = CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client)
     let settings = CloudSettingsModel(
       credentialStore: CodexTestCredentials(), catalog: catalog,
       preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true }
@@ -826,14 +800,13 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testCheckSignInReportsEveryOutcomeAndClearsRunningFlag() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     func model(_ transport: any CodexRPCTransport, installed: Bool) -> CloudSettingsModel {
       let client = CodexSubscriptionClient(transport: transport)
-      let defaults = UserDefaults(suiteName: "CodexCheck.\(UUID().uuidString)")!
+      let defaults = scratchDefaults()
       return CloudSettingsModel(
         credentialStore: CodexTestCredentials(),
-        catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+        catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client),
         preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { installed }
       )
     }
@@ -876,8 +849,7 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testSignInWithoutCodexDownloadsItThenContinuesIntoBrowserSignIn() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let installed = InstallState()
     let transport = MockCodexTransport(loginSuccess: true)
     let settings = settingsModel(transport: transport, root: root, installed: installed) { progress in
@@ -902,8 +874,7 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testCancellingOrFailingTheCodexDownloadNeverStartsSignInAndCanRetry() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let installed = InstallState()
     let transport = MockCodexTransport(loginSuccess: true)
     let settings = settingsModel(transport: transport, root: root, installed: installed) { progress in
@@ -961,17 +932,14 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testCheckSignInAsksTheShellAgainAfterACachedNotFound() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let asked = InstallState()
     let lookup = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in asked.record("asked"); return "" }
     let client = CodexSubscriptionClient(transport: MockCodexTransport())
-    let suite = "CodexShellRetry.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let settings = CloudSettingsModel(
       credentialStore: CodexTestCredentials(),
-      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client),
       preferences: CloudPreferencesStore(defaults: defaults), codex: client,
       codexAvailable: { false }, codexShellLookup: lookup
     )
@@ -985,17 +953,14 @@ final class CodexSubscriptionTests: XCTestCase {
 
   @MainActor
   func testBackgroundRefreshSkipsTheShellWhenCodexIsFound() async throws {
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let asked = InstallState()
     let lookup = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in asked.record("asked"); return "" }
     let client = CodexSubscriptionClient(transport: MockCodexTransport())
-    let suite = "CodexShellSkip.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let settings = CloudSettingsModel(
       credentialStore: CodexTestCredentials(),
-      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client),
       preferences: CloudPreferencesStore(defaults: defaults), codex: client,
       codexAvailable: { true }, codexShellLookup: lookup
     )
@@ -1010,8 +975,7 @@ final class CodexSubscriptionTests: XCTestCase {
   @MainActor
   func testSignInWithCodexPresentSkipsTheDownload() async throws {
 
-    let root = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let installed = InstallState()
     installed.isInstalled = true
     let settings = settingsModel(transport: MockCodexTransport(loginSuccess: true), root: root, installed: installed) { _ in
@@ -1059,12 +1023,10 @@ final class CodexSubscriptionTests: XCTestCase {
   private func settingsModel(transport: MockCodexTransport, root: URL, installed: InstallState,
                              install: @escaping CloudSettingsModel.CodexInstall) -> CloudSettingsModel {
     let client = CodexSubscriptionClient(transport: transport)
-    let suite = "CodexInstall.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     return CloudSettingsModel(
       credentialStore: CodexTestCredentials(),
-      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: NoNetworkTransport(), cacheDirectory: root, codex: client),
+      catalog: CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client),
       preferences: CloudPreferencesStore(defaults: defaults), codex: client,
       codexAvailable: { installed.isInstalled }, installCodex: install
     )
@@ -1107,12 +1069,6 @@ final class CodexSubscriptionTests: XCTestCase {
     var events: [ChatEvent] = []
     for try await event in stream { events.append(event) }
     return events
-  }
-
-  private func temporaryDirectory() throws -> URL {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "CodexTests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    return directory
   }
 
   private func makeExecutable(in directory: URL, script: String) throws -> URL {
@@ -1234,21 +1190,12 @@ private actor MockCodexTransport: CodexRPCTransport {
   private func removeObserver(_ id: UUID) { observers.removeValue(forKey: id)?.finish() }
 }
 
+private let noAPITransport = NoNetworkTransport(failure: "Subscription mode must not use an API-key transport")
+
 private struct CodexTestCredentials: CloudCredentialStore {
   func apiKey(for provider: CloudProviderID) throws -> String? { provider == .chatGPT ? nil : "unused-api-key" }
   func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
   func removeAPIKey(for provider: CloudProviderID) throws { XCTFail("Subscription sign-out must not remove API keys") }
-}
-
-private struct NoNetworkTransport: CloudNetworkTransport {
-  func data(for request: URLRequest) async throws -> CloudDataResponse {
-    XCTFail("Subscription mode must not use an API-key transport")
-    throw CodexError.invalidResponse
-  }
-  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
-    XCTFail("Subscription mode must not use an API-key transport")
-    return AsyncThrowingStream { $0.finish(throwing: CodexError.invalidResponse) }
-  }
 }
 
 /// Advance only the deadline under test; initialization still uses the real pipe.

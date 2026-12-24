@@ -150,7 +150,7 @@ final class ToolStepBudgetTests: XCTestCase {
     }
     let steps = ToolStepBudget()
     steps.measure(budget, usedTokens: 6_144 - 2 * 300)
-    let reported = LockedSizes()
+    let reported = LockedBox<[Int]>()
     let tool = WebSearchTool(search: { _, _, _ in results }, evidenceCap: 8_192, stepBudget: steps,
                              mayQuery: { _ in true }, onSources: { reported.append($0.count) })
     let result = await tool.execute(name: "web_search", jsonArguments: #"{"query":"news"}"#)

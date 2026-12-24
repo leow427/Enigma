@@ -360,9 +360,7 @@ final class ChatContextTests: XCTestCase {
   }
 
   func testCodexFileModeCountsItsInstructionsAndTools() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "f35-\(UUID().uuidString)", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let selection = WorkspaceSelection(attachments: [try .select(folder)])
     let thread = CodexFileMode.threadParameters(model: "gpt-5.6-luna", selection: selection)
     let sent = ContextEstimate.tokens((thread["baseInstructions"].string ?? "") + (thread["developerInstructions"].string ?? ""))

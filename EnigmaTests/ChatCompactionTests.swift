@@ -630,14 +630,7 @@ private final class SummaryEngine: ScriptedLocalEngine, @unchecked Sendable {
   /// What the chat asked to have prepared, with the reply limit each kept room for.
   var prepared: [LocalModelRequest] { lock.withLock { preparations } }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   func prepare(_ request: LocalModelRequest) async throws -> PreparedConversation {
     lock.withLock { preparations.append(request) }
     return try ChatContextPreparer.prepare(request.messages,
@@ -649,7 +642,6 @@ private final class SummaryEngine: ScriptedLocalEngine, @unchecked Sendable {
     let summarizes = request.messages.last?.content.hasPrefix(ChatCompactor.instruction) == true
     return AsyncThrowingStream { $0.yield(summarizes ? Self.summary : "Reply."); $0.finish() }
   }
-  func unload() async {}
 }
 
 /// A cloud provider that answers like `SummaryEngine`.
@@ -1074,21 +1066,6 @@ final class BackgroundCompactionTests: XCTestCase {
   }
 }
 
-/// Opens once; waiters before and after pass.
-private actor Gate {
-  private var isOpen = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
-  func wait() async {
-    if isOpen { return }
-    await withCheckedContinuation { waiters.append($0) }
-  }
-  func open() {
-    isOpen = true
-    waiters.forEach { $0.resume() }
-    waiters = []
-  }
-}
-
 /// Summaries wait for `summaryGate`; replies answer at once unless told to wait or fail.
 private final class GatedEngine: ScriptedLocalEngine, @unchecked Sendable {
   static let summary = "Gated notes."
@@ -1120,14 +1097,9 @@ private final class GatedEngine: ScriptedLocalEngine, @unchecked Sendable {
     request.messages.last?.content.hasPrefix(ChatCompactor.instruction) == true
   }
 
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
   func installedModels() async -> [LocalModel] { [model, other] }
   func selectModel(id: String) async throws { if selectWaits { await selectGate.wait() } }
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   func download(_ model: LocalModelDescriptor, beforeCommit: @escaping @Sendable () async throws -> Void,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     try await beforeCommit()
@@ -1179,10 +1151,6 @@ private final class SerialEngine: ScriptedLocalEngine, @unchecked Sendable {
   func installedModel() async -> LocalModel? { await serial { await inner.installedModel() } }
   func installedModels() async -> [LocalModel] { await serial { await inner.installedModels() } }
   func selectModel(id: String) async throws { try await serial { try await inner.selectModel(id: id) } }
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   func unload() async { await serial { await inner.unload() } }
   func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in

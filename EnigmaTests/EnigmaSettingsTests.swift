@@ -34,7 +34,7 @@ final class EnigmaSettingsTests: XCTestCase {
 
   @MainActor
   func testAppearanceFollowsTheMacUntilChosenAndIsSaved() throws {
-    let defaults = try makeDefaults()
+    let defaults = scratchDefaults()
     let preference = EnigmaAppearancePreference(defaults: defaults)
     XCTAssertEqual(preference.appearance, .system)
     preference.appearance = .ink
@@ -62,7 +62,7 @@ final class EnigmaSettingsTests: XCTestCase {
 
   @MainActor
   func testSettingsWindowFollowsTheAppearanceLive() async throws {
-    let defaults = try makeDefaults()
+    let defaults = scratchDefaults()
     let appearance = EnigmaAppearancePreference(defaults: defaults)
     let controller = SettingsWindowController(contentView: NSView(), appearance: appearance)
     let window = try XCTUnwrap(controller.window)
@@ -94,7 +94,7 @@ final class EnigmaSettingsTests: XCTestCase {
 
   @MainActor
   func testSettingsWindowStartsInTheSavedAppearance() throws {
-    let defaults = try makeDefaults()
+    let defaults = scratchDefaults()
     let appearance = EnigmaAppearancePreference(defaults: defaults)
     appearance.appearance = .ink
     let controller = SettingsWindowController(contentView: NSView(), appearance: appearance)
@@ -325,7 +325,7 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testChatGPTCanBeSignedOutOfWithoutAnAnswerAboutTheAccount() async throws {
     let credentials = ScreenTestCredentialStore()
-    let preferences = CloudPreferencesStore(defaults: try makeDefaults())
+    let preferences = CloudPreferencesStore(defaults: scratchDefaults())
     preferences.setIsSignedIn(true, to: .chatGPT)
     let cloud = CloudSettingsModel(
       credentialStore: credentials,
@@ -1154,9 +1154,8 @@ final class EnigmaSettingsTests: XCTestCase {
   /// before; a new install, the same signer, or an unsigned build clear nothing.
   @MainActor
   func testUpdateCleanupClearsOnlyStalePermissionsOncePerSigner() async throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-    defaults.removePersistentDomain(forName: #function)
-    defer { defaults.removePersistentDomain(forName: #function) }
+    let suite = scratchSuite()
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     var resets: [MacPermission] = []
     let granted: [MacPermission: Bool?] = [.accessibility: true, .screenRecording: false, .fullDiskAccess: false,
                                            .contacts: true, .automation: nil]
@@ -1173,7 +1172,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let run3 = await run(signer: "TEAM", usedBefore: true)
     XCTAssertEqual(run3, [], "The same signer again clears nothing")
 
-    defaults.removePersistentDomain(forName: #function)
+    defaults.removePersistentDomain(forName: suite)
     let run4 = await run(signer: "TEAM", usedBefore: true)
     XCTAssertEqual(run4, [.screenRecording, .fullDiskAccess],
                    "An updater's stale entries; working ones and Automation stay")
@@ -1426,10 +1425,10 @@ final class EnigmaSettingsTests: XCTestCase {
     init(test: XCTestCase, cloudCredentials: any CloudCredentialStore = ScreenTestCredentialStore(),
          transport: ScreenTestTransport = ScreenTestTransport(),
          searchCredentials: any WebSearchCredentialStore = MemorySearchCredentials(),
-         engine: any LocalModelEngine = SettingsTestEngine(), memory: Int = 32) async throws {
+         engine: any LocalModelEngine = EmptyEngine(), memory: Int = 32) async throws {
       let root = FileManager.default.temporaryDirectory.appending(path: "EnigmaSettingsTests-\(UUID())")
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      defaults = try test.makeDefaults()
+      defaults = test.scratchDefaults()
       let profile = test.hardware(memory: memory, bandwidth: 267)
       let probe = probe
       advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
@@ -1482,8 +1481,8 @@ final class EnigmaSettingsTests: XCTestCase {
         .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
         .transaction { $0.disablesAnimations = true }
       view = NSHostingView(rootView: root)
-      window = SettingsKeyableTestWindow(contentRect: NSRect(origin: .zero, size: size),
-                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+      window = KeyableTestPanel(contentRect: NSRect(origin: .zero, size: size),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       window.hidesOnDeactivate = false
       window.colorSpace = .sRGB
@@ -1525,9 +1524,7 @@ final class EnigmaSettingsTests: XCTestCase {
     /// A key press as AppKit delivers it.
     func key(_ code: UInt16, _ characters: String) throws {
       for type: NSEvent.EventType in [.keyDown, .keyUp] {
-        window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        window.sendEvent(try keyEvent(characters, code: code, type: type, in: window))
       }
     }
 
@@ -1628,34 +1625,6 @@ final class EnigmaSettingsTests: XCTestCase {
   }
 }
 
-/// A panel that can be key even while another app is active, which happens on
-/// CI runners mid-run: a plain window then can't be key, and an open menu
-/// can't take keyboard focus.
-private final class SettingsKeyableTestWindow: NSPanel {
-  override var canBecomeKey: Bool { true }
-}
-
-private actor SettingsTestEngine: ScriptedLocalEngine {
-  func install(_ model: LocalModel) async throws {}
-  func installedModel() async -> LocalModel? { nil }
-  func installedModels() async -> [LocalModel] { [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
-}
-
-private final class MemorySearchCredentials: WebSearchCredentialStore, @unchecked Sendable {
-  private var key: String?
-  func apiKey() throws -> String? { key }
-  func setAPIKey(_ value: String) throws { key = value }
-  func removeAPIKey() throws { key = nil }
-}
-
 private struct FailingSearchCredentials: WebSearchCredentialStore {
   struct Failure: LocalizedError {
     var errorDescription: String? { "The keychain refused the Brave key." }
@@ -1674,13 +1643,6 @@ private struct FailingCloudCredentials: CloudCredentialStore {
   func removeAPIKey(for provider: CloudProviderID) throws { throw Failure() }
 }
 
-private final class TransferLog: @unchecked Sendable {
-  private let lock = NSLock()
-  private var names: [String] = []
-  var files: [String] { lock.withLock { names.sorted() } }
-  func append(_ name: String) { lock.withLock { names.append(name) } }
-}
-
 /// Records what the Local models page asks of the engine. Downloads fail, so nothing installs.
 private actor SettingsRecordingEngine: ScriptedLocalEngine {
   private(set) var downloads: [String] = []
@@ -1693,7 +1655,6 @@ private actor SettingsRecordingEngine: ScriptedLocalEngine {
     self.installed = installed
     self.selected = selected
   }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { selected }
   func installedModels() async -> [LocalModel] { installed }
   func selectModel(id: String) async throws { selections.append(id) }
@@ -1705,10 +1666,6 @@ private actor SettingsRecordingEngine: ScriptedLocalEngine {
     downloads.append(model.id)
     throw LocalInferenceError.invalidModelFile
   }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 @MainActor
@@ -1755,13 +1712,6 @@ private final class BandwidthProbeCounter: @unchecked Sendable {
 }
 
 private extension XCTestCase {
-  @MainActor
-  func makeDefaults() throws -> UserDefaults {
-    let name = "EnigmaSettingsTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
-    return defaults
-  }
 
   func hardware(memory: Int, bandwidth: Double? = nil) -> LocalHardwareProfile {
     let gib = LocalHardwareProfile.gib
@@ -1878,7 +1828,7 @@ final class SettingsPageTests: XCTestCase {
 
   /// A recorder takes every key in the window, so it never runs with its line out of sight.
   func testClosingOrChangingTheOpenLineStopsRecording() async throws {
-    let store = ShortcutStore(defaults: try makeDefaults())
+    let store = ShortcutStore(defaults: scratchDefaults())
     let recorder = ShortcutRecorder(store: store)
     addTeardownBlock { @MainActor in recorder.stop() }
     for next in [nil, SettingsRowID.moreForSelection] {
@@ -2007,7 +1957,7 @@ final class SettingsSnapshotTests: XCTestCase {
   private func save(_ shots: [Shot], _ fixture: EnigmaSettingsTests.Fixture, to folder: URL) async throws {
     var views: [(name: String, view: NSView, window: NSWindow)] = []
     for appearance in [EnigmaAppearance.paper, .ink] {
-      let look = EnigmaAppearancePreference(defaults: try makeDefaults())
+      let look = EnigmaAppearancePreference(defaults: scratchDefaults())
       look.appearance = appearance
       for shot in shots {
         let size = CGSize(width: SettingsView.windowSize.width, height: shot.height)

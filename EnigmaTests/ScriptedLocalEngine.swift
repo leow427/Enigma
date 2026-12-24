@@ -21,7 +21,19 @@ protocol ScriptedLocalEngine: LocalModelEngine, LocalVisionServing {
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel
 }
 
+/// What a script says nothing about: one model at most, nothing recorded, no reply and no download.
+///
+/// A fake's method with a slightly different signature from the one here isn't used, and nothing
+/// says so. After writing one, delete the default for a moment and check that the fake still compiles.
 extension ScriptedLocalEngine {
+  func install(_ model: LocalModel) async throws {}
+  func installedModels() async -> [LocalModel] { await installedModel().map { [$0] } ?? [] }
+  func selectModel(id: String) async throws {}
+  func download(_ model: LocalModelDescriptor,
+                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
+    throw LocalInferenceError.invalidModelFile
+  }
+  func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
   func checkLibrary() async throws {}
   func startNewLibrary() async throws {}
   func deleteModel(id: String) async throws {
@@ -52,6 +64,11 @@ extension ScriptedLocalEngine {
                              temperature: temperature))
   }
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { try await benchmark() }
+}
+
+/// A Mac with no model installed.
+struct EmptyEngine: ScriptedLocalEngine {
+  func installedModel() async -> LocalModel? { nil }
 }
 
 extension LocalVisionServing {

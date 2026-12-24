@@ -44,9 +44,7 @@ final class NativeToolsLatencyTests: XCTestCase {
     let run = try NativeToolsEval.Run.fromEnvironment()
     try TestHost.requireRealData()
     let messages = try NativeToolsEval.MessagesWorld()
-    let suite = "NativeToolsLatency-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let coordinator = ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults))
     let destination = try XCTUnwrap(ToolDestination(route: run.route))
     let log = NativeToolsEval.CallLog()

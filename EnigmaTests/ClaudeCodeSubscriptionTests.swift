@@ -61,7 +61,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testAccountReadsSubscriptionStatus() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let signedIn = try client(root: root, script: """
       #!/bin/sh
       [ "$1" = "auth" ] && [ "$2" = "status" ] || exit 9
@@ -96,7 +96,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testStreamSendsConversationOnStandardInputAndStreamsTokens() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let client = try client(root: root, effort: .low, script: """
       #!/bin/sh
       /usr/bin/printf '%s\\n' "$@" > '\(root.path)/arguments'
@@ -119,7 +119,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testScreenshotIsSentAsOneStreamJSONUserMessage() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let client = try client(root: root, script: """
       #!/bin/sh
       /usr/bin/printf '%s\\n' "$@" > '\(root.path)/arguments'
@@ -153,7 +153,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testALargeScreenshotSurvivesACLIThatExitsWithoutReadingIt() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let client = try client(root: root, script: """
       #!/bin/sh
       echo 'error: unknown option' >&2
@@ -165,7 +165,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testToolModeWriteToAnExitedCLIReportsItsExit() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let process = try ClaudeCodeProcess(executableURL: URL(fileURLWithPath: "/bin/sh"),
       arguments: ["-c", "echo 'bad flag' >&2; exit 3"], environment: [:], currentDirectory: root,
       input: nil, interactive: true)
@@ -176,7 +176,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   /// The program chosen as Claude Code may never answer, such as an app that just opens.
   func testAHungSignInCheckTimesOutAndCanBeCancelled() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let script = """
       #!/bin/sh
       trap '' TERM
@@ -198,7 +198,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testStopEndsAWriteTheCLIIsNotReading() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let process = try ClaudeCodeProcess(executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["10"],
       environment: [:], currentDirectory: root, input: nil, interactive: true)
     let write = Task { try await process.send(.object(["text": .string(String(repeating: "a", count: 1_000_000))])) }
@@ -224,7 +224,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fine."}}}"#,
       #"{"type":"result","subtype":"success","is_error":false,"result":"Fine."}"#,
     ]
-    let client = try client(root: try temporaryDirectory(), script: """
+    let client = try client(root: try scratchFolder(), script: """
       #!/bin/sh
       \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
       exec /bin/sleep 10
@@ -245,7 +245,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"More follows."}}}"#,
       #"{"type":"result","subtype":"success","is_error":false,"result":"More follows."}"#,
     ]
-    let client = try client(root: try temporaryDirectory(), script: """
+    let client = try client(root: try scratchFolder(), script: """
       #!/bin/sh
       \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
       exec /bin/sleep 10
@@ -256,7 +256,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testAChildThatIgnoresTerminationIsKilled() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let ready = root.appending(path: "ready")
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -270,7 +270,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testTextAroundAToolCallIsSeparateParagraphsAndARetryShows() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     func text(_ value: String) -> String {
       #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\#(value)"}}}"#
     }
@@ -296,7 +296,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testClosedInputReportsTheCLIsExitWhenItFollows() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let process = try ClaudeCodeProcess(executableURL: URL(fileURLWithPath: "/bin/sh"),
       arguments: ["-c", "exec 0<&-; /bin/sleep 0.3; echo 'stopped early' >&2; exit 4"], environment: [:],
       currentDirectory: root, input: nil, interactive: true)
@@ -311,7 +311,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testStoppingWhileTheCLIStartsWithALargeScreenshotIsSafe() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let client = try client(root: root, script: """
       #!/bin/sh
       exec /bin/sleep 5
@@ -336,7 +336,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testCompletedResultWithoutDeltasIsStillShown() async throws {
-    let client = try client(root: try temporaryDirectory(), script: """
+    let client = try client(root: try scratchFolder(), script: """
       #!/bin/sh
       /bin/cat > /dev/null
       /usr/bin/printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Whole answer"}'
@@ -346,7 +346,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testSignedOutAndUnexpectedExitBecomeErrors() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let signedOut = try client(root: root, script: """
       #!/bin/sh
       /bin/cat > /dev/null
@@ -364,7 +364,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testStopTerminatesTheClaudeCodeProcess() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let pidFile = root.appending(path: "pid")
     let client = try client(root: root, script: """
       #!/bin/sh
@@ -390,7 +390,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testTerminalToolResultStopsTheProcessWithTheMessagesError() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let pidFile = root.appending(path: "pid")
     let call = #"{"type":"control_request","request_id":"req-1","request":{"subtype":"mcp_message","server_name":"enigma","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup","arguments":{"query":"x"}}}}}"#
     let client = try client(root: root, script: """
@@ -414,15 +414,15 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testSettingsUseClaudeCodeAccessAndDefaultModel() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let claudeCode = try client(root: root, script: """
       #!/bin/sh
       /usr/bin/printf '%s\\n' '{"loggedIn":true,"authMethod":"claude.ai","email":"person@example.com","subscriptionType":"pro"}'
       """)
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeSettings-\(UUID())"))
+    let defaults = scratchDefaults()
     let preferences = CloudPreferencesStore(defaults: defaults)
     preferences.setPreferredProvider(.claudeCode)
-    let credentials = ClaudeCodeTestCredentials()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -451,7 +451,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testCheckSignInReportsEveryOutcomeAndClearsRunningFlag() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     func model(script: String?, name: String) throws -> CloudSettingsModel {
       let claudeCode: ClaudeCodeSubscriptionClient
       if let script {
@@ -460,8 +460,8 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
         let runtime = ClaudeCodeRuntime(directory: root.appending(path: "none"), executable: { nil })
         claudeCode = ClaudeCodeSubscriptionClient(runtime: runtime)
       }
-      let credentials = ClaudeCodeTestCredentials()
-      let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeCheck-\(UUID())"))
+      let credentials = FixedCredentials(key: nil)
+      let defaults = scratchDefaults()
       return CloudSettingsModel(
         credentialStore: credentials,
         catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -515,7 +515,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testSignInOpensTerminalScriptAndSelectsClaudeOnceStatusReportsLogin() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let marker = root.appending(path: "signed-in")
     let claudeCode = try client(root: root, script: """
       #!/bin/sh
@@ -525,8 +525,8 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
         /usr/bin/printf '%s\\n' '{"loggedIn":false}'
       fi
       """)
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeSignIn-\(UUID())"))
-    let credentials = ClaudeCodeTestCredentials()
+    let defaults = scratchDefaults()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -554,7 +554,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testSigningInWithConsoleBillingSaysSoInsteadOfWaiting() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let marker = root.appending(path: "signed-in")
     let claudeCode = try client(root: root, script: """
       #!/bin/sh
@@ -565,12 +565,12 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
         : > '\(marker.path)'
       fi
       """)
-    let credentials = ClaudeCodeTestCredentials()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
                                  cacheDirectory: root.appending(path: "cache"), claudeCode: claudeCode),
-      preferences: CloudPreferencesStore(defaults: try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeBilling-\(UUID())"))),
+      preferences: CloudPreferencesStore(defaults: scratchDefaults()),
       codexAvailable: { false }, claudeCode: claudeCode, claudeCodeSignInPollInterval: .milliseconds(20))
     settings.signInToClaudeCode { _ in true }
     let deadline = ContinuousClock.now.advanced(by: .seconds(10))
@@ -582,7 +582,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testInstallRunsTheOfficialInstallerThenWaitsForSignIn() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let installedMarker = root.appending(path: "installed")
     let signedInMarker = root.appending(path: "signed-in")
     let executable = root.appending(path: "fake-claude")
@@ -599,10 +599,8 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
       FileManager.default.fileExists(atPath: installedMarker.path) ? executable : nil
     })
     let claudeCode = ClaudeCodeSubscriptionClient(runtime: runtime, statusTimeout: .seconds(10))
-    let suite = "ClaudeCodeInstall-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let credentials = ClaudeCodeTestCredentials()
+    let defaults = scratchDefaults()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -649,12 +647,10 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testCancellingTheInstallWaitStopsWaitingAndTerminalFailureIsReported() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let claudeCode = ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: { nil }))
-    let suite = "ClaudeCodeInstallCancel-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let credentials = ClaudeCodeTestCredentials()
+    let defaults = scratchDefaults()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -676,12 +672,10 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testChoosingClaudeCodeSavesOnlyAnExecutableFile() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let claudeCode = ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: { nil }))
-    let suite = "ClaudeCodeChoose-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let credentials = ClaudeCodeTestCredentials()
+    let defaults = scratchDefaults()
+    let credentials = FixedCredentials(key: nil)
     let preferences = CloudPreferencesStore(defaults: defaults)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
@@ -711,14 +705,14 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testChoosingAFileThatIsNotClaudeCodeKeepsTheLastChoice() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "ClaudeCodeChoose-\(UUID())"))
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let preferences = CloudPreferencesStore(defaults: defaults)
     let suite = SendableDefaults(defaults)
     let claudeCode = ClaudeCodeSubscriptionClient(runtime: ClaudeCodeRuntime(directory: root, executable: {
       CloudPreferencesStore(defaults: suite.value).chosenClaudeCodePath().map { URL(fileURLWithPath: $0) }
     }))
-    let credentials = ClaudeCodeTestCredentials()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -749,7 +743,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testPromptFilesLeftByACrashGoAtLaunchAndTheRestAtQuit() throws {
-    let runtime = ClaudeCodeRuntime(directory: try temporaryDirectory())
+    let runtime = ClaudeCodeRuntime(directory: try scratchFolder())
     let folder = runtime.directory.appending(path: "prompts")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let launch = Date()
@@ -766,7 +760,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   /// Other accounts on the Mac can read a process's arguments.
   func testTheSystemPromptIsInAPrivateFileThatGoesWithTheProcess() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let seen = root.appending(path: "seen")
     let claudeCode = try client(root: root, script: """
       #!/bin/sh
@@ -794,21 +788,19 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   @MainActor
   func testBackgroundRefreshSkipsTheShellWhenClaudeCodeIsFound() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let executable = root.appending(path: "fake-claude")
     try Data("""
       #!/bin/sh
       /usr/bin/printf '%s\\n' '{"loggedIn":false}'
       """.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-    let asked = ShellCalls()
+    let asked = LockedBox(0)
     let runtime = ClaudeCodeRuntime(directory: root.appending(path: "runtime"), executable: { executable },
-                                    prepareLookup: { _ in asked.record() })
+                                    prepareLookup: { _ in asked.update { $0 += 1 } })
     let claudeCode = ClaudeCodeSubscriptionClient(runtime: runtime, statusTimeout: .seconds(10))
-    let suite = "ClaudeCodeShellSkip-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let credentials = ClaudeCodeTestCredentials()
+    let defaults = scratchDefaults()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -817,26 +809,24 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     )
     let result = await settings.refreshClaudeCodeAccount()
     XCTAssertEqual(result, .notSignedIn)
-    XCTAssertEqual(asked.count, 0, "The shell ranks below a found Claude Code, so it isn't asked")
+    XCTAssertEqual(asked.value, 0, "The shell ranks below a found Claude Code, so it isn't asked")
     await settings.checkClaudeCodeSignIn()
-    XCTAssertEqual(asked.count, 1, "The explicit check still asks")
+    XCTAssertEqual(asked.value, 1, "The explicit check still asks")
   }
 
   @MainActor
   func testCheckAgainAsksTheShellAgainAfterACachedNotFound() async throws {
 
-    let root = try temporaryDirectory()
-    let asked = ShellCalls()
-    let lookup = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in asked.record(); return "" }
+    let root = try scratchFolder()
+    let asked = LockedBox(0)
+    let lookup = LoginShellToolLookup(shell: "/bin/sh") { _, _, _ in asked.update { $0 += 1 }; return "" }
     let runtime = ClaudeCodeRuntime(directory: root, executable: { nil }, prepareLookup: { askAgain in
       if askAgain { lookup.forgetNotFound("claude") }
       _ = await lookup.resolve("claude")
     }, lookedIn: { "~/somewhere and PATH" })
     let claudeCode = ClaudeCodeSubscriptionClient(runtime: runtime)
-    let suite = "ClaudeCodeShellRetry-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let credentials = ClaudeCodeTestCredentials()
+    let defaults = scratchDefaults()
+    let credentials = FixedCredentials(key: nil)
     let settings = CloudSettingsModel(
       credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: URLSessionCloudTransport.shared,
@@ -845,16 +835,16 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     )
     await settings.refreshClaudeCodeAccount()
     await settings.refreshClaudeCodeAccount()
-    XCTAssertEqual(asked.count, 1, "Background refreshes use the cached \"not found\"")
+    XCTAssertEqual(asked.value, 1, "Background refreshes use the cached \"not found\"")
     await settings.checkClaudeCodeSignIn()
-    XCTAssertEqual(asked.count, 2, "Check again asks the shell again")
+    XCTAssertEqual(asked.value, 2, "Check again asks the shell again")
     XCTAssertEqual(settings.claudeCodeCheck, .notInstalled)
     XCTAssertEqual(settings.claudeCodeLookedIn, "~/somewhere and PATH", "\"Looked in\" comes from the injected runtime")
   }
 
   /// F35 CP0: tool mode sends the history trimmed with its toolbox's prompt and tools counted.
   func testToolModeSendsHistoryTrimmedWithItsToolbox() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let input = root.appending(path: "input")
     let client = try client(root: root, script: """
       #!/bin/sh
@@ -914,7 +904,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testPlainChatLaunchArgumentsAndStandardInputAreExact() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let client = try client(root: root, effort: .medium, script: """
       #!/bin/sh
       for argument in "$@"; do /usr/bin/printf '%s\\n' "[$argument]"; done > '\(root.path)/arguments'
@@ -956,7 +946,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   /// Without tools there is nothing to initialize or answer: the prompt is all that is ever written.
   func testPlainChatSendsNoControlMessageAndIgnoresAControlRequest() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let call = #"{"type":"control_request","request_id":"req-1","request":{"subtype":"mcp_message","server_name":"enigma","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup","arguments":{}}}}}"#
     let permission = #"{"type":"control_request","request_id":"req-2","request":{"subtype":"can_use_tool","tool_name":"Bash"}}"#
     let client = try client(root: root, script: """
@@ -973,7 +963,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   }
 
   func testStoppingPlainChatHalfwayEndsAProcessThatIgnoresIt() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let pidFile = root.appending(path: "pid")
     let client = try client(root: root, script: """
       #!/bin/sh
@@ -1022,7 +1012,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   func testPlainChatFailuresKeepTheirMessageOrSaySignInIsNeeded() async throws {
     func failure(_ message: String) -> String { #"{"type":"result","subtype":"success","is_error":true,"result":"\#(message)"}"# }
     // A failure ends the process too, so Claude Code can't go on unseen.
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let pidFile = root.appending(path: "pid")
     for (message, expected) in [("Error: NOT LOGGED IN", ClaudeCodeError.notSignedIn), ("Usage limit reached", .server("Usage limit reached"))] {
       let client = try client(root: root, script: """
@@ -1065,7 +1055,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
 
   /// A Claude Code that prints `lines` once it has read its input, then runs `command`.
   private func plainClient(printing lines: [String], then command: String = "") throws -> ClaudeCodeSubscriptionClient {
-    try client(root: try temporaryDirectory(), script: """
+    try client(root: try scratchFolder(), script: """
       #!/bin/sh
       /bin/cat > /dev/null
       \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
@@ -1148,26 +1138,6 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
     return arguments[index + 1]
   }
-
-  private func temporaryDirectory() throws -> URL {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "ClaudeCodeTests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return directory
-  }
-}
-
-private struct ClaudeCodeTestCredentials: CloudCredentialStore {
-  func apiKey(for provider: CloudProviderID) throws -> String? { nil }
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
-  func removeAPIKey(for provider: CloudProviderID) throws {}
-}
-
-private final class ShellCalls: @unchecked Sendable {
-  private let lock = NSLock()
-  private var calls = 0
-  var count: Int { lock.withLock { calls } }
-  func record() { lock.withLock { calls += 1 } }
 }
 
 // MARK: - Provider search (F30 CP5)
@@ -1288,7 +1258,7 @@ extension ClaudeCodeSubscriptionTests {
   }
 
   func testInitWithoutWebSearchIsUnavailable() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let pidFile = root.appending(path: "pid")
     let fixture = CloudSearchFixture.url("claude-code-init-without-websearch.jsonl")
     let text = #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Too early"}}}"#
@@ -1324,7 +1294,7 @@ extension ClaudeCodeSubscriptionTests {
   }
 
   func testClaudeCodeSourcesFromAnswerLinks() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let fixture = CloudSearchFixture.url("claude-code-web-search.jsonl")
     let client = try client(root: root, script: """
       #!/bin/sh
@@ -1372,7 +1342,7 @@ extension ClaudeCodeSubscriptionTests {
   }
 
   func testClaudeCodeRestartDeliversNothing() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let pidFile = root.appending(path: "pid")
     let inputLog = root.appending(path: "input")
     let initLine = #"{"type":"system","subtype":"init","tools":["WebSearch","mcp__enigma__lookup"]}"#
@@ -1404,7 +1374,7 @@ extension ClaudeCodeSubscriptionTests {
   }
 
   func testClaudeCodeFailureAfterSearchKeepsSources() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let lines = [
       #"{"type":"system","subtype":"init","tools":["WebSearch","mcp__enigma__lookup"]}"#,
       #"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu-1","name":"WebSearch","input":{}}}}"#,
@@ -1441,7 +1411,7 @@ extension ClaudeCodeSubscriptionTests {
       #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"See [Example](https://example.com/page)."}}}"#,
       #"{"type":"result","subtype":"success","is_error":false,"result":"See [Example](https://example.com/page)."}"#,
     ]
-    let client = try client(root: try temporaryDirectory(), script: """
+    let client = try client(root: try scratchFolder(), script: """
       #!/bin/sh
       \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
       exec /bin/sleep 10
@@ -1462,7 +1432,7 @@ extension ClaudeCodeSubscriptionTests {
       #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"there"}}}"#,
       #"{"type":"result","subtype":"success","is_error":false,"result":"Hello there"}"#,
     ]
-    let client = try client(root: try temporaryDirectory(), script: """
+    let client = try client(root: try scratchFolder(), script: """
       #!/bin/sh
       \(lines.map { "/usr/bin/printf '%s\\n' '\($0)'" }.joined(separator: "\n"))
       exec /bin/sleep 10

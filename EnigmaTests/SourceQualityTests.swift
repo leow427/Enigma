@@ -133,9 +133,7 @@ final class SourceQualityTests: XCTestCase {
   }
 
   func testBundleLoadRejectsMalformedHashFile() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "SearchData-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     for name in ["public_suffix_list.dat", "reliability.tsv", "authority.txt", "unreadable.txt", "enigma-blocked.txt"] {
       try Data("com\n".utf8).write(to: folder.appending(path: name))
     }
@@ -147,9 +145,7 @@ final class SourceQualityTests: XCTestCase {
   }
 
   func testBundleLoadParsesTextFiles() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "SearchData-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let files = [
       "public_suffix_list.dat": "com\nexample\n",
       "reliability.tsv": "reliable.example\tgr\nodd.example\tzz\n\nbad.example\tb\n",

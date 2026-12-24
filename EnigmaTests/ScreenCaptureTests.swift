@@ -305,9 +305,7 @@ final class ScreenCaptureTests: XCTestCase {
   }
 
   func testLeftoversOfACrashAreRemoved() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("enigma-leftovers-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let old = Date(timeIntervalSinceNow: -3_600)
     for name in ["enigma-screen-1.png", "enigma-screen-new.png", "enigma-screen-notes.txt", "other.png"] {
       let file = directory.appendingPathComponent(name)
@@ -484,8 +482,7 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertNil(screen.attachment)
     XCTAssertEqual(screen.error, ScreenCaptureError.imageTooLarge.localizedDescription)
 
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
-    defer { try? FileManager.default.removeItem(at: file) }
+    let file = scratchPath()
     XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
     let handle = try FileHandle(forWritingTo: file)
     try handle.truncate(atOffset: UInt64(ScreenAttachment.imageByteLimit + 1)) // Sparse: no 50 MB written.
@@ -498,8 +495,7 @@ final class ScreenCaptureTests: XCTestCase {
     XCTAssertNil(screen.attachment)
     XCTAssertEqual(screen.error, ScreenCaptureError.unreadableImage.localizedDescription)
 
-    let png = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
-    defer { try? FileManager.default.removeItem(at: png) }
+    let png = scratchPath()
     try Self.png().write(to: png)
     await screen.attach(imageAt: png)
     XCTAssertEqual(screen.attachment?.source, .attachedImage)
@@ -862,10 +858,7 @@ final class SlashCommandTests: XCTestCase {
     window.isReleasedWhenClosed = false
     window.contentView = host
     host.layoutSubtreeIfNeeded()
-    func find(_ view: NSView) -> SlashCommandTextView? {
-      view as? SlashCommandTextView ?? view.subviews.lazy.compactMap(find).first
-    }
-    let editor = try XCTUnwrap(find(host))
+    let editor = try XCTUnwrap(composerEditor(in: host))
     addTeardownBlock { @MainActor in window.contentView = nil }
     // The field takes focus a moment later, which would end a composition.
     let deadline = ContinuousClock.now + .seconds(3)
@@ -969,8 +962,7 @@ final class SlashCommandTests: XCTestCase {
   func testShiftReturnPassedOnByAnInputMethodAddsALine() async throws {
     let (draft, editor, _) = try await hostedField()
     func press(_ modifiers: NSEvent.ModifierFlags) throws {
-      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
-        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      let event = try returnKey(modifiers: modifiers, at: 0, in: nil)
       NSApp.postEvent(event, atStart: true)
       XCTAssertNotNil(NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true))
       XCTAssertEqual(NSApp.currentEvent?.keyCode, 36)
@@ -992,8 +984,7 @@ final class SlashCommandTests: XCTestCase {
 
   func testOnlyShiftReturnIsANewLine() throws {
     func event(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
-      try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
-        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: code))
+      try keyEvent("\r", code: code, modifiers: modifiers, at: 0, in: nil)
     }
     XCTAssertTrue(SlashCommandTextView.isShiftReturn(try event(36, .shift)))
     XCTAssertTrue(SlashCommandTextView.isShiftReturn(try event(76, [.shift, .numericPad])))

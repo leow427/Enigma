@@ -38,9 +38,7 @@ final class FileModeRuntimeTests: XCTestCase {
       throw XCTSkip("Set AI_SPOTLIGHT_CODEX_FILE_SMOKE=1 to test the signed-in Codex connection with synthetic RTF text.")
     }
     try TestHost.requireRealData()
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let file = root.appendingPathComponent("fixture.rtf")
     let original = try WorkspaceDocument.create(path: "fixture.rtf", content: "Dictionary entry: before.")
     try original.write(to: file)

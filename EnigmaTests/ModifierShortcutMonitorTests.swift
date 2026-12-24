@@ -464,9 +464,7 @@ final class PretendMac {
   private let activations = NotificationCenter()
 
   init(test: XCTestCase) throws {
-    let suite = "ModifierShortcutMonitorTests-\(UUID())"
-    defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    test.addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+    defaults = test.scratchDefaults()
     store = ShortcutStore(defaults: defaults)
     makeMonitor()
   }

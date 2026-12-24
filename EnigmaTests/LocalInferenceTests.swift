@@ -70,36 +70,36 @@ final class LocalInferenceTests: XCTestCase {
 
   /// The chosen model can go between the last look at the library and a send.
   @MainActor
-  func testAModelGoneByTheTimeAQuestionIsPreparedAsksForAnother() async {
+  func testAModelGoneByTheTimeAQuestionIsPreparedAsksForAnother() async throws {
     let engine = MockLocalModelEngine(installedModel: fixtureModel())
     let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
     await chat.refreshInstalledModel()
     engine.forgetsSelection = true
     chat.submit("Hello")
-    await waitUntil { !chat.isBusy }
+    try await waitUntil { !chat.isBusy }
     XCTAssertEqual(chat.state, .failed(LocalInferenceError.noModelInstalled.localizedDescription))
     XCTAssertTrue(chat.messages.isEmpty)
   }
 
   /// An imported model's question is in the chat before the reply's first word, so a reply that never starts keeps it.
   @MainActor
-  func testAQuestionToAnImportedModelJoinsTheChatOnceItIsPrepared() async {
+  func testAQuestionToAnImportedModelJoinsTheChatOnceItIsPrepared() async throws {
     let (reply, continuation) = AsyncThrowingStream<String, Error>.makeStream()
     let chat = LocalChatViewModel(engine: MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in reply }),
                                   sessionStore: makeSessionStore())
     await chat.refreshInstalledModel()
     var isAccepted = false
     chat.submit("Hello", onAccepted: { isAccepted = true })
-    await waitUntil { isAccepted }
+    try await waitUntil { isAccepted }
     XCTAssertEqual(chat.messages.map(\.content), ["Hello", ""])
     XCTAssertNil(chat.pendingUserMessage)
     continuation.finish(throwing: MockError.failed)
-    await waitUntil { !chat.isBusy }
+    try await waitUntil { !chat.isBusy }
     XCTAssertEqual(chat.messages.first?.content, "Hello")
   }
 
   @MainActor
-  func testViewModelStreamsPartialMarkdownIntoAssistantMessage() async {
+  func testViewModelStreamsPartialMarkdownIntoAssistantMessage() async throws {
     let installedModel = fixtureModel()
     let engine = MockLocalModelEngine(
       installedModel: installedModel,
@@ -115,7 +115,7 @@ final class LocalInferenceTests: XCTestCase {
     await viewModel.refreshInstalledModel()
 
     viewModel.submit("Hello")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
 
     XCTAssertEqual(viewModel.messages[0].content, "Hello")
     XCTAssertEqual(viewModel.messages[1].content, "**Local response**")
@@ -123,7 +123,7 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testNextReplyNoticeShowsOnTheLocalReplyOnce() async {
+  func testNextReplyNoticeShowsOnTheLocalReplyOnce() async throws {
     let engine = MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in
       AsyncThrowingStream { $0.yield("Hi"); $0.finish() }
     })
@@ -132,20 +132,19 @@ final class LocalInferenceTests: XCTestCase {
     viewModel.nextReplyNotice = "Free models are out until 9:00. Answered on this Mac."
 
     viewModel.submit("Hello")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
     XCTAssertEqual(viewModel.messages[1].activity?.notice, "Free models are out until 9:00. Answered on this Mac.")
     XCTAssertNil(viewModel.nextReplyNotice)
 
     viewModel.submit("Again")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 4 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 4 }
     XCTAssertNil(viewModel.messages[3].activity?.notice)
   }
 
   /// A request that settles its model on the way logs the change, and bug reports name the model that ran (F12).
   @MainActor
   func testRequestLogsTheModelItSettlesOn() async throws {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "RouteLog-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     let log = EnigmaLog(directory: directory, writesFile: true)
     let engine = MockLocalModelEngine(installedModel: fixtureModel(), stream: { _ in
       AsyncThrowingStream { $0.yield("Hi"); $0.finish() }
@@ -153,7 +152,7 @@ final class LocalInferenceTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(), log: log)
     // Before the model library loads, the request starts on a placeholder name.
     viewModel.submit("Hello")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
     XCTAssertEqual(viewModel.lastRouteName, "Local · Fixture")
     let text = try log.files.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
     XCTAssertTrue(text.contains("Request moved to: Local · imported model"), text)
@@ -164,20 +163,18 @@ final class LocalInferenceTests: XCTestCase {
   func testViewModelInstallsSelectedModelThroughEngine() async throws {
     let engine = MockLocalModelEngine()
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
-    let folder = FileManager.default.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let selectedURL = folder.appending(path: "My Model.gguf"), page = folder.appending(path: "Page.gguf")
     try Data("<!doctype html>".utf8).write(to: page)
     try GGUFFixture.chat.write(to: selectedURL)
 
     viewModel.installModel(from: page)
-    await waitUntil { viewModel.modelFailure != nil && !viewModel.isManagingModels }
+    try await waitUntil { viewModel.modelFailure != nil && !viewModel.isManagingModels }
     XCTAssertEqual(viewModel.modelFailure, LocalInferenceError.invalidModelFile.localizedDescription)
     XCTAssertNil(viewModel.installedModel, "A page saved as .gguf isn't a model")
 
     viewModel.installModel(from: selectedURL)
-    await waitUntil { viewModel.installedModel != nil && viewModel.modelOperation == nil && !viewModel.isManagingModels }
+    try await waitUntil { viewModel.installedModel != nil && viewModel.modelOperation == nil && !viewModel.isManagingModels }
 
     XCTAssertEqual(viewModel.installedModel?.displayName, "My Model")
     XCTAssertEqual(viewModel.installedModel?.fileURL, selectedURL)
@@ -185,9 +182,7 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   private func importFile(_ data: Data) throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let file = folder.appending(path: "Mine.gguf")
     try data.write(to: file)
     return file
@@ -202,7 +197,7 @@ final class LocalInferenceTests: XCTestCase {
       let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
       await chat.refreshInstalledModel()
       chat.installModel(from: try importFile(file))
-      await waitUntil { chat.modelFailure != nil && !chat.isManagingModels }
+      try await waitUntil { chat.modelFailure != nil && !chat.isManagingModels }
       XCTAssertEqual(chat.modelFailure, "This model has no chat template. Choose a GGUF instruct/chat model.")
       XCTAssertEqual(chat.installedModel, old)
       XCTAssertEqual(engine.unloadCount, 0, "Nothing changed, so the model in use stays loaded")
@@ -225,7 +220,7 @@ final class LocalInferenceTests: XCTestCase {
     chat.installModel(from: file, installsEngine: true)
     guard case .downloading = chat.modelOperation else { return XCTFail("\(String(describing: chat.modelOperation))") }
     XCTAssertEqual(chat.downloadedModelName, LocalFileToolsInstallation.name)
-    await waitUntil { chat.installedModel != nil && !chat.isManagingModels }
+    try await waitUntil { chat.installedModel != nil && !chat.isManagingModels }
     XCTAssertEqual(chat.installedModel?.displayName, "Mine")
     XCTAssertEqual(installs.withLock { $0 }, 1)
     XCTAssertFalse(chat.importNeedsEngine(file), "The next import needs no download")
@@ -248,10 +243,10 @@ final class LocalInferenceTests: XCTestCase {
       await chat.refreshInstalledModel()
       chat.installModel(from: file, installsEngine: true)
       if name == "cancelled" {
-        await waitUntil { started.withLock { $0 } }
+        try await waitUntil { started.withLock { $0 } }
         chat.cancelInstallation()
       }
-      await waitUntil { !chat.isManagingModels }
+      try await waitUntil { !chat.isManagingModels }
       XCTAssertEqual(chat.modelFailure, failure, name)
       XCTAssertEqual(chat.installedModel, old, name)
       XCTAssertEqual(chat.installedModels, [old], name)
@@ -281,14 +276,14 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testViewModelDeletesInstalledModelAfterUnloadingIt() async {
+  func testViewModelDeletesInstalledModelAfterUnloadingIt() async throws {
     let installed = fixtureModel()
     let engine = MockLocalModelEngine(installedModel: installed)
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
     await viewModel.refreshInstalledModel()
 
     viewModel.deleteModel(id: installed.id)
-    await waitUntil { viewModel.modelOperation == nil && !viewModel.isManagingModels && viewModel.installedModels.isEmpty }
+    try await waitUntil { viewModel.modelOperation == nil && !viewModel.isManagingModels && viewModel.installedModels.isEmpty }
 
     XCTAssertNil(viewModel.installedModel)
     XCTAssertEqual(engine.deletedIDs, [installed.id])
@@ -296,7 +291,7 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testViewModelPreservesPartialOutputWhenStreamFails() async {
+  func testViewModelPreservesPartialOutputWhenStreamFails() async throws {
     let engine = MockLocalModelEngine(
       installedModel: fixtureModel(),
       stream: { _ in
@@ -309,7 +304,7 @@ final class LocalInferenceTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
 
     viewModel.submit("Hello")
-    await waitUntil {
+    try await waitUntil {
       if case .failed = viewModel.state { return true }
       return false
     }
@@ -319,15 +314,15 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testStopStreamingCancelsTheUnderlyingStream() async {
-    let cancellation = CancellationProbe()
+  func testStopStreamingCancelsTheUnderlyingStream() async throws {
+    let cancellation = LockedBox(false)
     let engine = MockLocalModelEngine(
       installedModel: fixtureModel(),
       stream: { _ in
         AsyncThrowingStream { continuation in
           continuation.yield("First")
           continuation.onTermination = { @Sendable _ in
-            cancellation.record()
+            cancellation.update { $0 = true }
           }
         }
       }
@@ -335,9 +330,9 @@ final class LocalInferenceTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
 
     viewModel.submit("Hello")
-    await waitUntil { viewModel.messages.last?.content == "First" }
+    try await waitUntil { viewModel.messages.last?.content == "First" }
     viewModel.stopStreaming()
-    await waitUntil { cancellation.wasRecorded }
+    try await waitUntil { cancellation.value }
 
     XCTAssertEqual(viewModel.state, .idle)
     XCTAssertEqual(viewModel.messages.last?.content, "First")
@@ -351,19 +346,19 @@ final class LocalInferenceTests: XCTestCase {
     let store = makeSessionStore()
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: store)
     viewModel.submit("First question")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
     let firstSession = try XCTUnwrap(viewModel.selectedSessionID)
     viewModel.submit("Second question")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 4 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 4 }
     XCTAssertEqual(engine.requests[1].messages.map(\.content), ["First question", "response", "Second question"])
     XCTAssertEqual(engine.requests[1].messages.map(\.role), [.user, .assistant, .user])
     viewModel.newChat()
     viewModel.submit("Separate question")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
     XCTAssertEqual(engine.requests[2].messages.map(\.content), ["Separate question"])
     viewModel.selectSession(id: firstSession)
     viewModel.submit("Third question")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 6 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 6 }
     XCTAssertEqual(engine.requests[3].messages.map(\.content), ["First question", "response", "Second question", "response", "Third question"])
     await viewModel.sessionWriter.waitForPendingWrites()
     let saved = try XCTUnwrap(store.load().first { $0.id == firstSession }?.messages)
@@ -395,7 +390,7 @@ final class LocalInferenceTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: store)
     viewModel.selectSession(id: store.load()[0].id)
     viewModel.submit("current")
-    await waitUntil { viewModel.state == .idle && engine.requests.count == 2 }
+    try await waitUntil { viewModel.state == .idle && engine.requests.count == 2 }
     XCTAssertTrue(engine.requests[0].messages.first?.content.hasPrefix(ChatCompactor.instruction) == true)
     XCTAssertEqual(engine.requests[1].messages.map(\.content), ["current"])
     await viewModel.sessionWriter.waitForPendingWrites()
@@ -405,7 +400,7 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testContextRejectionPreservesDraftAndDoesNotPersistOrGenerate() async {
+  func testContextRejectionPreservesDraftAndDoesNotPersistOrGenerate() async throws {
     let engine = MockLocalModelEngine(installedModel: fixtureModel())
     let store = makeSessionStore()
     let probe = ChatArchiveWriteProbe(store: store)
@@ -415,7 +410,7 @@ final class LocalInferenceTests: XCTestCase {
     let original = "  " + String(repeating: "x", count: 200_000) + "\n"
     var draft = original
     viewModel.submit(draft, onAccepted: { draft = "" })
-    await waitUntil { if case .failed = viewModel.state { return true }; return false }
+    try await waitUntil { if case .failed = viewModel.state { return true }; return false }
     XCTAssertEqual(draft, original)
     XCTAssertTrue(engine.requests.isEmpty)
     await viewModel.sessionWriter.waitForPendingWrites()
@@ -433,13 +428,13 @@ final class LocalInferenceTests: XCTestCase {
   }
 
   @MainActor
-  func testAcceptedLocalRequestClearsDraftOnlyAfterPreparation() async {
+  func testAcceptedLocalRequestClearsDraftOnlyAfterPreparation() async throws {
     let engine = MockLocalModelEngine(installedModel: fixtureModel())
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore())
     var draft = "Hello"
     viewModel.submit(draft, onAccepted: { draft = "" })
     XCTAssertEqual(draft, "Hello")
-    await waitUntil { viewModel.state == .idle && engine.requests.count == 1 }
+    try await waitUntil { viewModel.state == .idle && engine.requests.count == 1 }
     XCTAssertEqual(draft, "")
   }
 
@@ -473,7 +468,7 @@ final class LocalInferenceTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: store)
     for index in 1...3 {
       viewModel.submit("Question \(index)")
-      await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
+      try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
       viewModel.newChat()
       XCTAssertNil(viewModel.selectedSessionID, "A new chat is no chat selected, as at launch")
       XCTAssertNil(viewModel.files.conversationID)
@@ -562,7 +557,7 @@ final class LocalInferenceTests: XCTestCase {
     let viewModel = LocalChatViewModel(engine: engine, sessionStore: store)
     viewModel.submit("Question")
     stream.continuation.yield("Partial")
-    await waitUntil { viewModel.messages.last?.content == "Partial" }
+    try await waitUntil { viewModel.messages.last?.content == "Partial" }
     let asked = try XCTUnwrap(viewModel.selectedSessionID)
     XCTAssertTrue(ChatReturnState(chat: viewModel, screen: nil).isBusy, "A streaming reply holds the chat")
     viewModel.newChat()
@@ -587,7 +582,7 @@ final class LocalInferenceTests: XCTestCase {
     XCTAssertEqual(viewModel.historySessions.map(\.id), [used.id])
     viewModel.selectSession(id: used.id)
     viewModel.submit("Again")
-    await waitUntil { viewModel.state == .idle && viewModel.messages.count == 3 }
+    try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 3 }
     await viewModel.sessionWriter.waitForPendingWrites()
     XCTAssertEqual(store.load().map(\.id), [used.id], "The next save cleans the file")
   }
@@ -603,13 +598,13 @@ final class LocalInferenceTests: XCTestCase {
     let chat = LocalChatViewModel(engine: MockLocalModelEngine(installedModel: LocalModel(id: "m", displayName: "M", fileURL: URL(fileURLWithPath: "/tmp/m.gguf")),
       stream: { _ in AsyncThrowingStream { $0.finish(throwing: URLError(.badServerResponse)) } }), sessionStore: store)
     await chat.refreshInstalledModel()
-    func fail() async {
+    func fail() async throws {
       chat.submit("Hello")
-      await waitUntil { if case .failed = chat.state { true } else { false } }
+      try await waitUntil { if case .failed = chat.state { true } else { false } }
     }
     for opens in [{ chat.selectSession(id: saved[1].id) }, { _ = chat.cycleRecentChat() }] {
       chat.selectSession(id: saved[0].id)
-      await fail()
+      try await fail()
       chat.selectSession(id: saved[0].id)
       if case .failed = chat.state {} else { XCTFail("Reselecting the open chat keeps its error") }
       opens()
@@ -652,22 +647,10 @@ final class LocalInferenceTests: XCTestCase {
     XCTAssertEqual(ChatReturnState(chat: viewModel, screen: nil).lastUsedAt, stamp)
     // Too long for the context: it fails before it's accepted.
     viewModel.submit(String(repeating: "x", count: 40_000))
-    await waitUntil { if case .failed = viewModel.state { return true }; return false }
+    try await waitUntil { if case .failed = viewModel.state { return true }; return false }
     XCTAssertEqual(viewModel.selectedSession?.lastActivityAt, stamp, "Its place in Recents is unchanged")
     let lastUsed = try XCTUnwrap(ChatReturnState(chat: viewModel, screen: nil).lastUsedAt)
     XCTAssertGreaterThan(lastUsed, Date(timeIntervalSinceNow: -60), "The failure counts as use")
-  }
-
-  @MainActor
-  private func waitUntil(
-    _ condition: @escaping @MainActor () -> Bool,
-    iterations: Int = 1_000
-  ) async {
-    for _ in 0..<iterations {
-      if condition() { return }
-      await Task.yield()
-    }
-    XCTFail("Condition was not satisfied")
   }
 
   private func fixtureModel() -> LocalModel {
@@ -825,23 +808,6 @@ private final class MockLocalModelEngine: ScriptedLocalEngine, @unchecked Sendab
   }
 }
 
-private final class CancellationProbe: @unchecked Sendable {
-  private let lock = NSLock()
-  private var recorded = false
-
-  var wasRecorded: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return recorded
-  }
-
-  func record() {
-    lock.lock()
-    recorded = true
-    lock.unlock()
-  }
-}
-
 /// Installing a model runs beside chat: only the final commit and the
 /// performance check wait for, and briefly hold, an idle chat.
 @MainActor
@@ -961,8 +927,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
 
   func testTheModelSheetCanCloseWhileAModelDownloads() async throws {
     let engine = InstallingEngine()
-    let directory = FileManager.default.temporaryDirectory.appending(path: "EnigmaLog-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     let log = EnigmaLog(directory: directory, writesFile: true)
     let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(), log: log)
     await chat.refreshInstalledModel()
@@ -1024,9 +989,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
       hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * gib, metalRecommendedWorkingSet: nil, metalMaximumBufferLength: 8 * gib, lowPowerMode: false)
     for check in [true, false] {
-      let root = FileManager.default.temporaryDirectory.appending(path: "DownloadCheck-\(UUID().uuidString)")
-      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+      let root = try scratchFolder()
       let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
       await advisor.detectHardware()
       let engine = InstallingEngine()
@@ -1185,9 +1148,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
   }
 
   private func roomyAdvisor(disk: Int64 = 500 << 30) async throws -> (LocalModelAdvisor, FixtureMac) {
-    let root = FileManager.default.temporaryDirectory.appending(path: "FixtureMac-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let root = try scratchFolder()
     let mac = FixtureMac(disk: disk)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in
       LocalHardwareProfile(physicalMemory: 32 << 30, isAppleSilicon: true, hasMetal: true, hasUnifiedMemory: true,
@@ -1282,8 +1243,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
     engine.addModel(id: "other")
     engine.addModel(id: "third")
     engine.holdSelections()
-    let directory = FileManager.default.temporaryDirectory.appending(path: "EnigmaLog-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = scratchPath()
     let log = EnigmaLog(directory: directory, writesFile: true)
     let chat = LocalChatViewModel(engine: engine, sessionStore: makeSessionStore(), log: log)
     await chat.refreshInstalledModel()
@@ -1357,12 +1317,7 @@ private struct ReportingEngine: ScriptedLocalEngine {
     for update in updates { await progress(update) }
     throw URLError(.notConnectedToInternet)
   }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { nil }
-  func installedModels() async -> [LocalModel] { [] }
-  func selectModel(id: String) async throws {}
-  func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
-  func unload() async {}
 }
 
 private final class InstallingEngine: ScriptedLocalEngine, @unchecked Sendable {

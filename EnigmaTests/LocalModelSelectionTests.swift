@@ -553,7 +553,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testRecordSavesRuntimeSize() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
@@ -581,7 +581,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testLatestBenchmarkMatchesSize() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
@@ -599,7 +599,7 @@ final class LocalModelSelectionTests: XCTestCase {
   /// A model that isn't updated keeps its older runtime, and its checks still show.
   @MainActor
   func testLatestBenchmarkMatchesTheInstalledRuntime() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
@@ -655,10 +655,8 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testFirstRunOnlyPresentsWithNoModelsAndDeveloperReplayDoesNotResetLibrary() async throws {
-    let root = try temporaryDirectory()
-    let suite = "ModelAdvisorTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let profile = hardware()
     func makeAdvisor() -> LocalModelAdvisor {
       LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
@@ -685,7 +683,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testBenchmarksPersistLocallyAndDoNotChangeSelectedModel() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
@@ -706,7 +704,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testRecordedBenchmarksKeepActiveParameters() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 64)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
@@ -725,7 +723,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testBenchmarksOfInstallsSavedBefore011RecordTheProfilesActiveParameters() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 64)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
@@ -748,11 +746,11 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testOnboardingAndModelManagerRenderWithRealSelectionResults() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
-    let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     try render(LocalModelOnboardingView(advisor: advisor, chat: chat, useThisMac: {}).enigmaTheme(.paper),
                size: NSSize(width: 560, height: 650), name: "local-model-onboarding")
     try render(LocalModelManagerSection(advisor: advisor, chat: chat).padding(24)
@@ -763,7 +761,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testInstallationBenchmarksBeforeAllowingChatAndKeepsSelectionOnSlowResult() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let mac = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
     await advisor.detectHardware()
@@ -797,7 +795,7 @@ final class LocalModelSelectionTests: XCTestCase {
   /// included, even when another model was already in use.
   @MainActor
   func testADownloadedModelBecomesTheActiveModel() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let current = LocalModel(id: "current", displayName: "Current", fileURL: URL(fileURLWithPath: "/tmp/current.gguf"))
     let engine = KeepsActiveModelEngine(active: current)
     let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
@@ -816,7 +814,7 @@ final class LocalModelSelectionTests: XCTestCase {
   @MainActor
   func testBenchmarkFailureAndCancellationKeepVerifiedInstallationUsable() async throws {
     for cancel in [false, true] {
-      let root = try temporaryDirectory()
+      let root = try scratchFolder()
       let mac = hardware()
       let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
       await advisor.detectHardware()
@@ -841,7 +839,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testDownloadConfirmationRechecksCurrentResources() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     var mac = hardware()
     mac.availableDiskBytes = 0
     let current = mac
@@ -856,7 +854,7 @@ final class LocalModelSelectionTests: XCTestCase {
 
   @MainActor
   func testRetiredGemmaPackageIsNotOfferedForNewDownload() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let profile = hardware(memory: 24)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     let gemma = try XCTUnwrap(LegacyModelFixtures.models.first { $0.id == "gemma-4-12b-it-qat-q4_0-gguf" })
@@ -897,7 +895,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let bytes = Data("GGUF test transport bytes".utf8)
     let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     for scenario in ["valid", "checksum", "truncated", "overlong", "http", "disk"] {
-      let root = try temporaryDirectory()
+      let root = try scratchFolder()
       let store = LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))
       let source = root.appending(path: "old.gguf")
       try Data("old model".utf8).write(to: source)
@@ -943,7 +941,7 @@ final class LocalModelSelectionTests: XCTestCase {
   /// F27: a catalogue without `allowsSensitiveTools` still decodes and verifies, and allows no model to change
   /// files or send messages.
   func testCatalogueWithoutSensitiveToolsLetsNoUnreviewedPackageUseThem() throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     XCTAssertTrue(catalog.models.contains { $0.allowsSensitiveTools == true })
     var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
     json["models"] = try XCTUnwrap(json["models"] as? [[String: Any]]).map { model in
@@ -989,27 +987,6 @@ final class LocalModelSelectionTests: XCTestCase {
         promptTokenCount: 140, generatedTokenCount: 64, modelLoadSeconds: 0.5),
       predictedTokensPerSecond: 20, predictedTimeToFirstToken: 1)
   }
-
-  private func temporaryDirectory() throws -> URL {
-    let root = FileManager.default.temporaryDirectory.appending(path: "LocalSelectionTests-\(UUID())")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-    return root
-  }
-}
-
-private actor SelectionTestEngine: ScriptedLocalEngine {
-  func install(_ model: LocalModel) async throws {}
-  func installedModel() async -> LocalModel? { nil }
-  func installedModels() async -> [LocalModel] { [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 /// Adds a download beside the models it has without making it active, until asked.
@@ -1031,11 +1008,6 @@ private actor KeepsActiveModelEngine: ScriptedLocalEngine {
     models.append(model)
     return model
   }
-  func benchmark() async throws -> LocalBenchmarkMetrics? { nil }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 private actor SelectionWorkflowEngine: ScriptedLocalEngine {
@@ -1047,8 +1019,6 @@ private actor SelectionWorkflowEngine: ScriptedLocalEngine {
   init(started: @escaping @Sendable () -> Void) { self.started = started }
   func install(_ model: LocalModel) async throws { self.model = model }
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { model.map { [$0] } ?? [] }
-  func selectModel(id: String) async throws {}
   func download(_ descriptor: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
     downloadCount += 1
     let model = LocalModel(id: descriptor.id, displayName: descriptor.displayName,
@@ -1069,10 +1039,6 @@ private actor SelectionWorkflowEngine: ScriptedLocalEngine {
     continuation?.resume(returning: result)
     continuation = nil
   }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }
 
 private final class ModelTransportProtocol: URLProtocol, @unchecked Sendable {
@@ -1109,17 +1075,10 @@ private final class ModelTransportProtocol: URLProtocol, @unchecked Sendable {
 }
 
 extension LocalModelSelectionTests {
-  @MainActor
-  private func welcomeDefaults() throws -> UserDefaults {
-    let name = "WelcomeSetupTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
-    return defaults
-  }
 
   @MainActor
   func testWelcomeResumesIncompleteSetupAndCompletionPersists() throws {
-    let defaults = try welcomeDefaults()
+    let defaults = scratchDefaults()
     let setup = WelcomeSetup(defaults: defaults)
     setup.start(hasInstalledModels: false)
     XCTAssertTrue(setup.isPresented)
@@ -1141,7 +1100,7 @@ extension LocalModelSelectionTests {
   @MainActor
   func testWelcomeMigrationAndReplayPreserveExistingPreferences() throws {
     for hasModel in [false, true] {
-      let defaults = try welcomeDefaults()
+      let defaults = scratchDefaults()
       defaults.set(!hasModel, forKey: "localModelOnboardingDismissed")
       defaults.set("cloud", forKey: StartPreferences.modeKey)
       let setup = WelcomeSetup(defaults: defaults)
@@ -1175,8 +1134,8 @@ extension LocalModelSelectionTests {
 
   @MainActor
   func testWelcomeSuppressesLegacyAutomaticModelSheet() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try welcomeDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let mac = hardware()
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in mac })
     await advisor.start(installedModels: [], presentOnboarding: false)
@@ -1188,11 +1147,11 @@ extension LocalModelSelectionTests {
 
   @MainActor
   func testChatBecomesEditableImmediatelyAfterEveryWelcomeExit() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try welcomeDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let profile = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
-    let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let screen = ScreenComposerCoordinator()
     addTeardownBlock { @MainActor in
       await chat.stopStreaming()?.value
@@ -1207,7 +1166,7 @@ extension LocalModelSelectionTests {
     preferences.mode = .cloud
     let view = NSHostingView(rootView: AppShellView(cloudSettings: cloud,
       localChat: chat, screen: screen, modelAdvisor: advisor,
-      searchSettings: WebSearchSettings(credentials: WelcomeEmptySearchCredentials(), defaults: defaults),
+      searchSettings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults),
       startPreferences: preferences, welcomeSetup: setup, appearance: EnigmaAppearancePreference(defaults: defaults))
       .transaction { $0.disablesAnimations = true })
     let controller = SpotlightPanelController(sizeStore: PanelSizeStore(defaults: defaults),
@@ -1244,17 +1203,17 @@ extension LocalModelSelectionTests {
 
   @MainActor
   func testWelcomeScreensRenderAtMinimumAndDefaultPanelSizes() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try welcomeDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let profile = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
     await advisor.detectHardware()
-    let chat = LocalChatViewModel(engine: SelectionTestEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let credentials = ScreenTestCredentialStore()
     let cloud = CloudSettingsModel(credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),
       preferences: CloudPreferencesStore(defaults: defaults), codexAvailable: { false })
-    let search = WebSearchSettings(credentials: WelcomeEmptySearchCredentials(), defaults: defaults)
+    let search = WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
     let setup = WelcomeSetup(defaults: defaults)
     setup.replay()
     for step in WelcomeSetup.Step.allCases {
@@ -1279,13 +1238,6 @@ extension LocalModelSelectionTests {
     try render(shell, size: NSSize(width: 640, height: 420), name: "welcome-window-rounded", roundedWindow: true)
   }
 }
-
-private struct WelcomeEmptySearchCredentials: WebSearchCredentialStore {
-  func apiKey() throws -> String? { nil }
-  func setAPIKey(_ value: String) throws {}
-  func removeAPIKey() throws {}
-}
-
 
 // Official publisher GGUF/LFS metadata and llama.cpp b10797 reviewed 2026-09-06.
 // See docs/Local-Model-Selection.md for evidence, memory policy and limitations.

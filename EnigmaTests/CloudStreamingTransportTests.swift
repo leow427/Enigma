@@ -220,12 +220,11 @@ final class CloudStreamingTransportTests: XCTestCase {
     for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
       let fixture = StreamingSessionFixture()
       defer { fixture.close() }
-      let root = FileManager.default.temporaryDirectory.appending(path: "CloudStreamingTests-\(UUID())")
-      defer { try? FileManager.default.removeItem(at: root) }
+      let root = scratchPath()
       let store = ChatSessionStore(applicationSupportDirectory: root)
       let viewModel = LocalChatViewModel(
         engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
-        cloudProviders: CloudProviderRegistry(credentialStore: StreamingTestCredentials(), transport: fixture.transport),
+        cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: fixture.transport),
         sessionStore: store
       )
       viewModel.submitCloud("Question", provider: provider, modelID: "fixture")
@@ -291,12 +290,6 @@ final class CloudStreamingTransportTests: XCTestCase {
     default: Data("data: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_stop\"}\n\n".utf8)
     }
   }
-}
-
-private struct StreamingTestCredentials: CloudCredentialStore {
-  func apiKey(for provider: CloudProviderID) throws -> String? { "fixture-key" }
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
-  func removeAPIKey(for provider: CloudProviderID) throws {}
 }
 
 /// API-key chats must leave nothing on disk: no cached prompt, reply or key, and no cookies.
@@ -381,7 +374,7 @@ private final class StreamingSessionFixture {
   }
 
   func client(_ provider: CloudProviderID) -> any ChatProvider {
-    CloudProviderRegistry(credentialStore: StreamingTestCredentials(), transport: transport).provider(for: provider)
+    CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport).provider(for: provider)
   }
 
   func close() {

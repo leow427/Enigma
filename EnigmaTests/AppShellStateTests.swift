@@ -626,7 +626,7 @@ final class ChatReturnTests: XCTestCase {
   }
 
   private func makeController(clock: TestClock, chat: TestChat? = nil) -> SpotlightPanelController {
-    let defaults = UserDefaults(suiteName: "ChatReturnTests-\(UUID().uuidString)")!
+    let defaults = scratchDefaults()
     let chat = chat ?? TestChat(used)
     let controller = SpotlightPanelController(sizeStore: PanelSizeStore(defaults: defaults), contentView: NSView(),
       reduceMotion: { true }, visibleFrame: { _ in NSRect(x: 0, y: 0, width: 1440, height: 900) },
