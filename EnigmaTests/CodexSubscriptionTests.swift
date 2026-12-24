@@ -741,7 +741,10 @@ final class CodexSubscriptionTests: XCTestCase {
       ("Unauthorized", .string("unauthorized")), (revoked, .null), (revoked, .string("other")),
       ("Request failed", status("httpConnectionFailed", 401)), ("Gave up", status("responseTooManyFailedAttempts", 401)),
     ]
+    // Enigma's two Codex processes renewed the shared sign-in at once: asking again finds the new one.
+    let renewed = "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."
     let others: [(String, CodexValue)] = [
+      (renewed, .string("unauthorized")), (renewed, .null),
       ("Usage limit reached", .string("usageLimitExceeded")), ("It broke", .null), ("Busy", .string("serverOverloaded")),
       ("Request failed", status("httpConnectionFailed", 503)), ("Request failed", .object(["httpConnectionFailed": .object([:])])),
     ]
@@ -750,7 +753,7 @@ final class CodexSubscriptionTests: XCTestCase {
       for notification in [completion("failed", message: message, kind: kind), failure(message, kind: kind)] {
         let told = Mutex(0)
         let client = CodexSubscriptionClient(transport: MockCodexTransport(turnNotifications: [notification]),
-                                             signInEnded: { told.withLock { $0 += 1 } })
+                                             signInEnded: { _ in told.withLock { $0 += 1 } })
         do {
           _ = try await collect(client.stream(request()))
           XCTFail("Expected failure")
@@ -759,13 +762,16 @@ final class CodexSubscriptionTests: XCTestCase {
       }
     }
     // The thread can be refused before the turn starts.
-    let told = Mutex(0)
-    let refused = CodexSubscriptionClient(transport: SearchCodexTransport(threadStartError: revoked), signInEnded: { told.withLock { $0 += 1 } })
-    do {
-      _ = try await collect(refused.stream(request()))
-      XCTFail("Expected failure")
-    } catch { XCTAssertEqual(error as? CodexError, .notSignedIn) }
-    XCTAssertEqual(told.withLock { $0 }, 1)
+    for (message, isEnded) in [(revoked, true), (renewed, false)] {
+      let told = Mutex(0)
+      let refused = CodexSubscriptionClient(transport: SearchCodexTransport(threadStartError: message),
+                                            signInEnded: { _ in told.withLock { $0 += 1 } })
+      do {
+        _ = try await collect(refused.stream(request()))
+        XCTFail("Expected failure")
+      } catch { XCTAssertEqual(error as? CodexError, isEnded ? .notSignedIn : .server(message)) }
+      XCTAssertEqual(told.withLock { $0 }, isEnded ? 1 : 0)
+    }
   }
 
   /// Codex goes on naming the account, so only signing in again brings it back.
@@ -782,7 +788,8 @@ final class CodexSubscriptionTests: XCTestCase {
     await settings.refreshChatGPTAccount()
     await settings.discoverModels()
     XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
-    center.post(name: .chatGPTSignInEnded, object: nil)
+    let refused = ContinuousClock.now
+    center.post(name: .chatGPTSignInEnded, object: refused)
     XCTAssertFalse(settings.hasCloudAccess(for: .chatGPT))
     XCTAssertTrue(settings.models.isEmpty)
     await settings.refreshChatGPTAccount()
@@ -795,6 +802,10 @@ final class CodexSubscriptionTests: XCTestCase {
     await settings.refreshChatGPTAccount()
     XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
     XCTAssertFalse(settings.models.isEmpty)
+    center.post(name: .chatGPTSignInEnded, object: refused)
+    XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT), "That request began with the sign-in before")
+    center.post(name: .chatGPTSignInEnded, object: ContinuousClock.now)
+    XCTAssertFalse(settings.hasCloudAccess(for: .chatGPT))
   }
 
   func testStopInterruptsEvenWhenTurnStartResponseIsStillPending() async {

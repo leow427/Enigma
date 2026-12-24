@@ -27,8 +27,8 @@ struct CodexSubscriptionClient: ChatProvider {
     thinkingCapacity: { CloudPreferencesStore().preferredCodexThinkingCapacity() },
     signInEnded: postSignInEnded
   )
-  private static let postSignInEnded: @Sendable () -> Void = {
-    NotificationCenter.default.post(name: .chatGPTSignInEnded, object: nil)
+  private static let postSignInEnded: @Sendable (ContinuousClock.Instant) -> Void = {
+    NotificationCenter.default.post(name: .chatGPTSignInEnded, object: $0)
   }
 
   let transport: any CodexRPCTransport
@@ -37,15 +37,15 @@ struct CodexSubscriptionClient: ChatProvider {
   let authenticationChanged: @Sendable () async -> Void
   /// Starts and checks the connection turns with tools use.
   let prepareTools: @Sendable () async -> Void
-  /// ChatGPT refused the saved sign-in during a turn.
-  let signInEnded: @Sendable () -> Void
+  /// ChatGPT refused the saved sign-in, in a request that began then.
+  let signInEnded: @Sendable (ContinuousClock.Instant) -> Void
 
   init(
     transport: any CodexRPCTransport,
     thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity? = { nil },
     authenticationChanged: @escaping @Sendable () async -> Void = {},
     prepareTools: @escaping @Sendable () async -> Void = {},
-    signInEnded: @escaping @Sendable () -> Void = {}
+    signInEnded: @escaping @Sendable (ContinuousClock.Instant) -> Void = { _ in }
   ) {
     self.transport = transport
     self.thinkingCapacity = thinkingCapacity
@@ -175,16 +175,15 @@ struct CodexSubscriptionClient: ChatProvider {
 
   /// Whether a failed turn's error means the saved sign-in no longer works. Without a kind, only the message says so.
   static func isSignInEnded(_ error: CodexValue) -> Bool {
+    let message = error["message"].string ?? ""
+    // Enigma's two Codex processes share one sign-in. When both renew it at once, one is told this, and
+    // asking again finds what the other saved.
+    if message.localizedCaseInsensitiveContains("refresh token was already used") { return false }
     let kind = error["codexErrorInfo"]
     if kind == .string("unauthorized") { return true }
-    if kind == .null || kind == .string("other") { return saysSignInEnded(error["message"].string ?? "") }
+    if kind == .null || kind == .string("other") { return message.localizedCaseInsensitiveContains("log out and sign in again") }
     return ["httpConnectionFailed", "responseStreamConnectionFailed", "responseTooManyFailedAttempts"]
       .contains { kind[$0]["httpStatusCode"].integer == 401 }
-  }
-
-  /// How Codex ends each message about a sign-in it can't renew.
-  private static func saysSignInEnded(_ message: String) -> Bool {
-    message.localizedCaseInsensitiveContains("log out and sign in again")
   }
 
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
@@ -194,6 +193,7 @@ struct CodexSubscriptionClient: ChatProvider {
   func stream(_ request: ChatRequest, fileTools: AgentFileTools?,
               toolbox: (any AgentToolbox)? = nil) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
+      let began = ContinuousClock.now
       let task = Task {
         var threadID: String?
         var turnID: String?
@@ -208,7 +208,7 @@ struct CodexSubscriptionClient: ChatProvider {
         var step = CloudToolLoop.StepText(afterEarlierText: false)
         var stepItemID: String?
         func signInRefused() -> CodexError {
-          signInEnded()
+          signInEnded(began)
           return .notSignedIn
         }
         // A turn that fails on web search before any text falls back like a refused thread.
@@ -371,7 +371,9 @@ struct CodexSubscriptionClient: ChatProvider {
           }
           // Codex can also refuse the thread, or the turn, before it starts.
           var error = error
-          if case CodexError.server(let message) = error, Self.saysSignInEnded(message) { error = signInRefused() }
+          if case CodexError.server(let message) = error, Self.isSignInEnded(.object(["message": .string(message)])) {
+            error = signInRefused()
+          }
           continuation.finish(throwing: toolStop.error ?? error)
         }
         // Cleanup runs outside the cancelled task so Stop also interrupts server-side generation.
@@ -485,6 +487,6 @@ struct CodexSubscriptionClient: ChatProvider {
 }
 
 extension Notification.Name {
-  /// Posted when ChatGPT refuses the sign-in Codex has saved.
+  /// Posted when ChatGPT refuses the sign-in Codex has saved, with when the refused request began.
   static let chatGPTSignInEnded = Notification.Name("CodexSubscriptionClient.signInEnded")
 }

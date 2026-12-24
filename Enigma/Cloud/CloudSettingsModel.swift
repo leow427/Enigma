@@ -129,6 +129,8 @@ final class CloudSettingsModel: ObservableObject {
   private var hasPreparedTools = false
   /// ChatGPT refused the saved sign-in. Codex goes on naming its account, so only signing in again counts.
   private var hasChatGPTSignInEnded = false
+  /// When the person last signed in here. A request from before that says nothing about this sign-in.
+  private var signedInToChatGPT: ContinuousClock.Instant?
   private var claudeCodeRefresh: Task<SignInCheck, Never>?
   private var discoveryID = UUID()
   /// Saved lists being dropped after a key changed; a load waits for it.
@@ -215,7 +217,10 @@ final class CloudSettingsModel: ObservableObject {
     }
     signInEndedObserver = notificationCenter.addObserver(
       forName: .chatGPTSignInEnded, object: nil, queue: .main
-    ) { [weak self] _ in MainActor.assumeIsolated { self?.endChatGPTSignIn() } }
+    ) { [weak self] note in
+      guard let began = note.object as? ContinuousClock.Instant else { return }
+      MainActor.assumeIsolated { self?.endChatGPTSignIn(refusedRequestBegan: began) }
+    }
     // Keychain Access may have changed a key meanwhile.
     activationObserver = notificationCenter.addObserver(
       forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -425,7 +430,8 @@ final class CloudSettingsModel: ObservableObject {
     Task { [codex] in await codex.prepareTools() }
   }
 
-  private func endChatGPTSignIn() {
+  private func endChatGPTSignIn(refusedRequestBegan began: ContinuousClock.Instant) {
+    if let signedInToChatGPT, began < signedInToChatGPT { return }
     hasChatGPTSignInEnded = true
     setChatGPTAccount(nil)
     chatGPTCheck = nil
@@ -665,6 +671,7 @@ final class CloudSettingsModel: ObservableObject {
         try Task.checkCancellation()
         let account = try await codex.signIn(openURL: openURL)
         hasChatGPTSignInEnded = false
+        signedInToChatGPT = .now
         setChatGPTAccount(account)
         try await catalog.clearCache(for: .chatGPT)
         preferredProvider = .chatGPT

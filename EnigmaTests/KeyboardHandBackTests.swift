@@ -78,7 +78,9 @@ final class KeyboardHandBackTests: XCTestCase {
       try await waitForUI("Finder to get the keyboard back, Settings first: \(closesSettingsFirst) (\(state))") { finderHasKeyboard }
       controller.show()
       try await waitForUI("the panel again (\(state))") { view.window?.isKeyWindow == true && view.window?.isVisible == true }
-      XCTAssertFalse(NSApp.isActive, "Showing the panel leaves Finder in front")
+      try await Task.sleep(for: .milliseconds(500))
+      XCTAssertFalse(NSApp.isActive, "Showing the panel leaves Finder in front (\(state))")
+      XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, finder.processIdentifier, state)
       controller.hide()
       try await waitForUI("Finder to get the keyboard back again (\(state))") { finderHasKeyboard }
     }

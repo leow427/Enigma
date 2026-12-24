@@ -187,7 +187,8 @@ until you sign in again or choose another provider.
 If ChatGPT ends the sign-in itself, for example because you signed out of all
 devices, the next message shows **Sign in to ChatGPT to use your plan** with
 **Open Settings**, and the ChatGPT row offers **Sign in** again. A lost
-connection or a usage limit doesn't sign you out.
+connection or a usage limit doesn't sign you out, and neither does a request
+that began before you last signed in.
 
 ## Privacy and data handling
 

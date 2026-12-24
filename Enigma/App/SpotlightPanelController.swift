@@ -648,6 +648,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// Shows the window in front, with the keyboard, and no longer counts it as hidden.
   private func bringForward() {
     hiddenAt = nil
+    // Showing a window of a hidden app would also make it the active app.
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
     panel.orderFrontRegardless()
     panel.makeKey()
   }
