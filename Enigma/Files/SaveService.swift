@@ -329,7 +329,7 @@ struct SaveRequest: Equatable, Sendable {
   var replacingSaved = false
 }
 
-extension LocalChatViewModel {
+extension ChatViewModel {
   /// A reply's Save menu.
   func saveReply(_ reply: UUID, as format: SaveReplyFormat) async {
     guard let session = session(holding: reply), let message = session.messages.first(where: { $0.id == reply }) else { return }

@@ -92,7 +92,7 @@ final class ScreenViewTests: XCTestCase {
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in mac })
-    let chat = LocalChatViewModel(engine: RepeatedPanelEngine(model: LocalModel(id: "text", displayName: "Text",
+    let chat = ChatViewModel(engine: RepeatedPanelEngine(model: LocalModel(id: "text", displayName: "Text",
       fileURL: root.appending(path: "text.gguf"))), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     for destination in SettingsView.SettingsDestination.allCases {
       let view = NSHostingView(rootView: SettingsView(settings: settings, initialDestination: destination,
@@ -454,7 +454,7 @@ final class ScreenViewTests: XCTestCase {
     let store = ChatSessionStore(applicationSupportDirectory: directory)
     let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")], lastActivityAt: used)
     try store.save([saved])
-    let chat = LocalChatViewModel(engine: RepeatedPanelEngine(model: LocalModel(id: "text", displayName: "Text", fileURL: directory.appending(path: "text.gguf"))), sessionStore: store)
+    let chat = ChatViewModel(engine: RepeatedPanelEngine(model: LocalModel(id: "text", displayName: "Text", fileURL: directory.appending(path: "text.gguf"))), sessionStore: store)
     let screen = ScreenComposerCoordinator(captureService: PreviewCapture(), ocrService: PreviewOCR())
     XCTAssertEqual(ChatReturnState(chat: chat, screen: screen), ChatReturnState(lastUsedAt: nil), "No chat open")
     chat.startTemporaryChat(context: ConversationContext(sourceName: "Editor", text: "Selected"))
@@ -498,7 +498,7 @@ final class ScreenViewTests: XCTestCase {
       }
       try store.save([ChatSession(messages: history)])
     }
-    let chat = LocalChatViewModel(engine: engine, webSearch: search,
+    let chat = ChatViewModel(engine: engine, webSearch: search,
                                  sessionStore: store)
     // Launch opens a new chat; continue the saved one.
     if let saved = store.load().first { chat.selectSession(id: saved.id) }
@@ -620,7 +620,7 @@ final class ScreenViewTests: XCTestCase {
     let model = LocalModel(id: "text", displayName: "Text", fileURL: directory.appendingPathComponent("text.gguf"))
     let engine = RepeatedPanelEngine(model: model)
     let store = ChatSessionStore(applicationSupportDirectory: directory)
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, sessionStore: store)
     await chat.refreshInstalledModel()
     // Launch opens no chat: the first request makes one, and the next stays in it.
     var session: UUID?
@@ -807,7 +807,7 @@ final class ScreenViewTests: XCTestCase {
     }
   }
 
-  private func verifyActivityExpansion(in view: NSView, chat: LocalChatViewModel) async throws {
+  private func verifyActivityExpansion(in view: NSView, chat: ChatViewModel) async throws {
     let originalSize = view.bounds.size
     view.window?.setContentSize(NSSize(width: 752, height: 760))
     await Task.yield()
@@ -1539,7 +1539,7 @@ final class ScreenViewTests: XCTestCase {
     let store = ChatSessionStore(applicationSupportDirectory: directory)
     if let savedChat { try store.save([savedChat]) }
     // Today's plain cloud request: `ComposerScreenProvider` records `stream` only, not a tool loop.
-    let chat = LocalChatViewModel(engine: engine,
+    let chat = ChatViewModel(engine: engine,
       cloudProviders: CloudProviderRegistry(openAI: cloudProvider, anthropic: cloudProvider, chatGPT: cloudProvider, gemini: cloudProvider),
       webSearch: webSearch, searchSettings: search, sessionStore: store,
       sessionWriter: sessionWriter, nativeToolsEnabled: false)
@@ -1743,7 +1743,7 @@ private struct ScreenshotComposerFixture {
   let view: NSView
   let screen: ScreenComposerCoordinator
   let capture: ComposerCapture
-  let chat: LocalChatViewModel
+  let chat: ChatViewModel
   let engine: RepeatedPanelEngine
   let cloud: CloudSettingsModel
   let cloudProvider: ComposerScreenProvider

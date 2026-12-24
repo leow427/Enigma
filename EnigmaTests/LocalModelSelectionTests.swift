@@ -750,7 +750,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let profile = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in profile })
     await advisor.detectHardware()
-    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = ChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     try render(LocalModelOnboardingView(advisor: advisor, chat: chat, useThisMac: {}).enigmaTheme(.paper),
                size: NSSize(width: 560, height: 650), name: "local-model-onboarding")
     try render(LocalModelManagerSection(advisor: advisor, chat: chat).padding(24)
@@ -768,7 +768,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let candidate = try XCTUnwrap(advisor.recommendations(installedModels: []).recommended)
     let started = expectation(description: "Benchmark started after installation")
     let engine = SelectionWorkflowEngine(started: { started.fulfill() })
-    let chat = LocalChatViewModel(engine: engine, modelAdvisor: advisor,
+    let chat = ChatViewModel(engine: engine, modelAdvisor: advisor,
       sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let finished = expectation(description: "Installation and benchmark finished")
     let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
@@ -798,7 +798,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let root = try scratchFolder()
     let current = LocalModel(id: "current", displayName: "Current", fileURL: URL(fileURLWithPath: "/tmp/current.gguf"))
     let engine = KeepsActiveModelEngine(active: current)
-    let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     XCTAssertEqual(chat.installedModel?.id, "current")
     let finished = expectation(description: "Download finished")
@@ -820,7 +820,7 @@ final class LocalModelSelectionTests: XCTestCase {
       await advisor.detectHardware()
       let started = expectation(description: "Benchmark started")
       let engine = SelectionWorkflowEngine(started: { started.fulfill() })
-      let chat = LocalChatViewModel(engine: engine, modelAdvisor: advisor,
+      let chat = ChatViewModel(engine: engine, modelAdvisor: advisor,
         sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       let finished = expectation(description: "Benchmark error acknowledged")
       let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
@@ -1151,7 +1151,7 @@ extension LocalModelSelectionTests {
     let defaults = scratchDefaults()
     let profile = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
-    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = ChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let screen = ScreenComposerCoordinator()
     addTeardownBlock { @MainActor in
       await chat.stopStreaming()?.value
@@ -1208,7 +1208,7 @@ extension LocalModelSelectionTests {
     let profile = hardware(memory: 32)
     let advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults, detect: { _ in profile })
     await advisor.detectHardware()
-    let chat = LocalChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = ChatViewModel(engine: EmptyEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let credentials = ScreenTestCredentialStore()
     let cloud = CloudSettingsModel(credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(), cacheDirectory: root),

@@ -10,7 +10,7 @@ struct WelcomeSetupView: View {
   /// never needs to redraw when the character changes.
   let character: EnigmaCharacterController
   @ObservedObject var advisor: LocalModelAdvisor
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @ObservedObject var cloud: CloudSettingsModel
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion

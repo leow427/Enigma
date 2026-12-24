@@ -144,24 +144,24 @@ enum LocalModelSettingsLogic {
   }
 
   /// The model sheet closes during a download; only work that holds the engines keeps it open.
-  static func canDismissModelSheet(chat: LocalChatViewModel) -> Bool { !chat.isBusy }
+  static func canDismissModelSheet(chat: ChatViewModel) -> Bool { !chat.isBusy }
 
   /// Whether Local models shows the runtime's progress and notices. A check's numbers are under the
   /// model's details, unless it ran slower than it should have and a faster one fits.
-  static func showsOperation(chat: LocalChatViewModel, advisor: LocalModelAdvisor) -> Bool {
+  static func showsOperation(chat: ChatViewModel, advisor: LocalModelAdvisor) -> Bool {
     chat.modelOperation != nil || chat.modelFailure != nil || chat.benchmarkNotice != nil
       || fasterModel(chat: chat, advisor: advisor) != nil || advisor.notice != nil
   }
 
   /// What to try instead of the chosen model, once it was measured slower than it should be.
-  static func fasterModel(chat: LocalChatViewModel, advisor: LocalModelAdvisor) -> LocalModelAssessment? {
+  static func fasterModel(chat: ChatViewModel, advisor: LocalModelAdvisor) -> LocalModelAssessment? {
     guard let benchmark = advisor.latestBenchmark(for: chat.installedModel), benchmark.underperformed else { return nil }
     return advisor.recommendations(installedModels: chat.installedModels).fasterAlternative(to: benchmark.modelID)
   }
 
   /// Loads what the model pages show: installed models, then the Mac and the catalog. The free
   /// space is read each time, since what fits depends on it.
-  static func prepare(advisor: LocalModelAdvisor, chat: LocalChatViewModel) async {
+  static func prepare(advisor: LocalModelAdvisor, chat: ChatViewModel) async {
     await chat.refreshInstalledModel()
     if await !advisor.start(installedModels: chat.installedModels, presentOnboarding: false) {
       await advisor.detectHardware()

@@ -454,7 +454,7 @@ selection may shape the query.
   `ComposerSender`'s submit paths), **⌘O** and the **Open in window** button all
   post `.selectionChatOpenInWindowRequested`. The controller posts
   `.selectionChatOpenedInWindow`, which switches the shell to the window layout
-  and calls `LocalChatViewModel.openTemporaryChatInWindow()`, then moves the
+  and calls `ChatViewModel.openTemporaryChatInWindow()`, then moves the
   panel to the window's normal frame with `SelectionPanelMotion` on
   `EnigmaMotion.panelToWindow`. `.selectionPanelSettled` restores the window
   layout's minimum height once it arrives; a drag or a live resize settles the
@@ -470,7 +470,7 @@ selection may shape the query.
   tracks whether the panel or the window layout is showing.
 - **Cards.** `SelectionRevisionCard` and
   `AccessibilityNeededCard` are in `Enigma/Chat/SelectionCards.swift`.
-- **Chat and requests.** `LocalChatViewModel` (`Enigma/LocalInference/LocalChatViewModel.swift`)
+- **Chat and requests.** `ChatViewModel` (`Enigma/Chat/ChatViewModel.swift`)
   owns the temporary chat (`startTemporaryChat`, `openTemporaryChatInWindow`),
   decides which turns carry the selection (`requestContexts`, `sentContextIDs`), and
   handles revisions and recovery. `SelectionResponseMode` chooses the per-request

@@ -8,7 +8,7 @@ import SwiftUI
 /// mode, the draft or a setting.
 @MainActor
 struct ComposerSender {
-  let localChat: LocalChatViewModel
+  let localChat: ChatViewModel
   let screen: ScreenComposerCoordinator
   let files: FileModeCoordinator
   let messages: MessagesCoordinator

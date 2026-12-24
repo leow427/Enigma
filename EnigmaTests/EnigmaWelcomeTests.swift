@@ -13,7 +13,7 @@ final class EnigmaWelcomeTests: XCTestCase {
   /// The last page while a model is still on its way.
   @MainActor
   func testTheLastPageSaysAModelIsDownloading() {
-    let downloading = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
+    let downloading = ChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2))
     XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: nil))
     XCTAssertNil(WelcomeSetup.modelLine(hasModel: true, operation: downloading))
     XCTAssertEqual(WelcomeSetup.modelLine(hasModel: false, operation: downloading)?.isBusy, true)
@@ -186,8 +186,8 @@ final class EnigmaWelcomeTests: XCTestCase {
   @MainActor
   func testDownloadingVerifyingAndCheckingCountAsInstalling() {
     let progress = ModelDownloadProgress(receivedByteCount: 5, expectedByteCount: 10)
-    let installing: [LocalChatViewModel.ModelOperation?] = [.downloading(progress), .waitingToInstall, .installing, .benchmarking]
-    let other: [LocalChatViewModel.ModelOperation?] = [nil, .deleting]
+    let installing: [ChatViewModel.ModelOperation?] = [.downloading(progress), .waitingToInstall, .installing, .benchmarking]
+    let other: [ChatViewModel.ModelOperation?] = [nil, .deleting]
     XCTAssertTrue(installing.allSatisfy(WelcomeSetup.isInstalling))
     XCTAssertFalse(other.contains(where: WelcomeSetup.isInstalling))
   }
@@ -546,7 +546,7 @@ final class EnigmaWelcomeTests: XCTestCase {
     let defaults: UserDefaults
     let setup: WelcomeSetup
     let advisor: LocalModelAdvisor
-    let chat: LocalChatViewModel
+    let chat: ChatViewModel
     let cloud: CloudSettingsModel
     let search: WebSearchSettings
     let screen = ScreenComposerCoordinator()
@@ -561,7 +561,7 @@ final class EnigmaWelcomeTests: XCTestCase {
       advisor = LocalModelAdvisor(directory: root, modelsDirectory: root, defaults: defaults,
                                   detect: { _ in profile }, measureBandwidth: measureBandwidth)
       await advisor.detectHardware()
-      let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+      let chat = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       self.chat = chat
       let credentials = ScreenTestCredentialStore()
       cloud = CloudSettingsModel(credentialStore: credentials,

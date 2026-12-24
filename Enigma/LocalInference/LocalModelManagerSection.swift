@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// opening into its details, then a model file of your own and this Mac's numbers.
 struct LocalModelManagerSection: View {
   @ObservedObject var advisor: LocalModelAdvisor
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @ObservedObject var cloud: CloudSettingsModel = .shared
   @State private var isImporterPresented = false
   @State private var pendingDeletion: LocalModel?
@@ -15,7 +15,7 @@ struct LocalModelManagerSection: View {
   @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var contextAccepted = ""
 
   /// What Settings' search can name.
-  static func listed(advisor: LocalModelAdvisor, chat: LocalChatViewModel) -> [(id: String, name: String)] {
+  static func listed(advisor: LocalModelAdvisor, chat: ChatViewModel) -> [(id: String, name: String)] {
     LocalModelSettingsLogic.listed(advisor.recommendations(installedModels: chat.installedModels), installed: chat.installedModels,
                                    activeID: chat.installedModel?.id).map { ($0.id, $0.name) }
   }
@@ -230,7 +230,7 @@ struct LocalModelManagerSection: View {
 /// the comfortable memory line asks first; one the model or memory rules out is disabled.
 struct LocalContextSizeRow: View {
   @ObservedObject var advisor: LocalModelAdvisor
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @AppStorage(LocalContextWindowPreference.key, store: EnigmaStorage.defaults) private var preference = LocalContextWindowPreference.automatic
   @AppStorage(LocalContextWindowPreference.acceptedKey, store: EnigmaStorage.defaults) private var accepted = ""
   @State private var pending: LocalContextWindowPreference?

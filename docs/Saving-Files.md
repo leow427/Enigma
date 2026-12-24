@@ -80,7 +80,7 @@ Files can be up to 2 MB.
 - `Enigma/Files/SaveService.swift`: `SaveService` plans a save (`SavePlan`: name, type, bytes), finds a
   free name and writes it through `WorkspaceService.save`, so it has File Mode's checks for links and
   moved folders, atomic writes and saved Undo. `SaveDestination` picks the folder, `SaveFolder` holds
-  Enigma's own, and an extension of `LocalChatViewModel` puts cards on replies.
+  Enigma's own, and an extension of `ChatViewModel` puts cards on replies.
 - `Enigma/Files/SaveFileType.swift`: `SaveFileType` decides each extension, and `SaveName` cleans and
   finds names.
 - `Enigma/Files/SaveDocumentRenderer.swift`: Word and PDF, from the same rich text as Copy reply.

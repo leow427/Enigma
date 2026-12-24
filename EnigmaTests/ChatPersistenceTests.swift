@@ -343,17 +343,17 @@ final class ChatTitleTests: XCTestCase {
     XCTAssertEqual(ChatSession.generatedTitle(from: "## Learning F#"), "Learning F#")
   }
 
-  private func chat(_ engine: TitleEngine, keepsPrivate: Bool = false) async -> LocalChatViewModel {
+  private func chat(_ engine: TitleEngine, keepsPrivate: Bool = false) async -> ChatViewModel {
     let settings = SelectionEditingSettings(defaults: scratchDefaults())
     settings.keepsChatsPrivate = keepsPrivate
-    let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: settings,
-                                  sessionStore: ChatSessionStore(applicationSupportDirectory: root),
-                                  sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, writesTitles: true)
+    let chat = ChatViewModel(engine: engine, selectionEditingSettings: settings,
+                             sessionStore: ChatSessionStore(applicationSupportDirectory: root),
+                             sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, writesTitles: true)
     await chat.refreshInstalledModel()
     return chat
   }
 
-  private func reply(_ chat: LocalChatViewModel, _ prompt: String) async throws {
+  private func reply(_ chat: ChatViewModel, _ prompt: String) async throws {
     let count = chat.messages.count
     chat.submit(prompt)
     try await waitUntil { !chat.isBusy && chat.messages.count == count + 2 }
@@ -420,7 +420,7 @@ final class ChatTitleTests: XCTestCase {
 
   /// Each of these needs the engine a title is using.
   func testChangingModelsStopsATitleFirst() async throws {
-    let actions: [(String, @MainActor (LocalChatViewModel) -> Void)] = [
+    let actions: [(String, @MainActor (ChatViewModel) -> Void)] = [
       ("switch", { $0.selectModel(id: "titles") }), ("check", { $0.runModelBenchmark() }), ("delete", { $0.deleteModel(id: "titles") }),
     ]
     for (name, act) in actions {

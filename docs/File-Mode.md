@@ -252,7 +252,7 @@ flowchart TD
   `LocalFileToolsViews.swift`: finding, installing and starting `llama-server`,
   and the Settings rows. `Enigma/LocalInference/LlamaServerVisionEngine.swift`
   sends the tool requests.
-- `Enigma/LocalInference/LocalChatViewModel.swift`: `submitFiles` picks the route
+- `Enigma/Chat/ChatViewModel.swift`: `submitFiles` picks the route
   and access, and starts the task.
 
 The local loop asks for one tool call at a time at temperature zero and runs only

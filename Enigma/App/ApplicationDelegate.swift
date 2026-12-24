@@ -117,7 +117,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     let panelController = SpotlightPanelController(welcomeSetup: .shared)
     let menuBarController = MenuBarController(panelController: panelController, updater: .shared,
-      waitingReply: WaitingReply(moments: LocalChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible }))
+      waitingReply: WaitingReply(moments: ChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible }))
     menuBarController.install()
     AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork().confirmsRestart() }
 
@@ -153,7 +153,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     // First, so nothing below can lose the last words of a reply.
     // Without a panel, launch stopped before any chat was opened.
-    if !TestHost.isActive, panelController != nil { LocalChatViewModel.shared.saveBeforeQuit() }
+    if !TestHost.isActive, panelController != nil { ChatViewModel.shared.saveBeforeQuit() }
     SelectionClipboardLoan.restoreNow()
     if !TestHost.isActive { ClaudeCodeRuntime.live.removePromptFiles() }
     NotificationCenter.default.removeObserver(self)
@@ -166,7 +166,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc func replayWelcomeSetup() {
-    guard LocalChatViewModel.shared.canChangeModels, panelController?.isCapturingScreen != true else { return }
+    guard ChatViewModel.shared.canChangeModels, panelController?.isCapturingScreen != true else { return }
     settingsWindowController?.window?.orderOut(nil)
     WelcomeSetup.shared.replay()
     panelController?.show()

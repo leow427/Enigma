@@ -306,7 +306,7 @@ struct ReportBugButton: View {
 /// Debug builds only; Settings offers both in release builds.
 struct DeveloperToolsView: View {
   @ObservedObject var advisor: LocalModelAdvisor
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   let replayWelcome: () -> Void
   @Environment(\.enigmaPalette) private var palette
 

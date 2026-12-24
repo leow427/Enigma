@@ -222,7 +222,7 @@ final class CloudStreamingTransportTests: XCTestCase {
       defer { fixture.close() }
       let root = scratchPath()
       let store = ChatSessionStore(applicationSupportDirectory: root)
-      let viewModel = LocalChatViewModel(
+      let viewModel = ChatViewModel(
         engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
         cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: fixture.transport),
         sessionStore: store

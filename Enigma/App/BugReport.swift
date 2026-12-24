@@ -48,13 +48,13 @@ struct BugReport: Equatable {
 
   /// The chats a report can include: saved ones with messages. Temporary chats are never saved, so never offered.
   @MainActor
-  static func chats(in chat: LocalChatViewModel) -> [ChatSession] {
+  static func chats(in chat: ChatViewModel) -> [ChatSession] {
     chat.historySessions.filter { !$0.messages.isEmpty }
   }
 
   /// The open chat, if it's one of `chats(in:)`.
   @MainActor
-  static func defaultChatID(in chat: LocalChatViewModel) -> UUID? {
+  static func defaultChatID(in chat: ChatViewModel) -> UUID? {
     chats(in: chat).contains { $0.id == chat.selectedSessionID } ? chat.selectedSessionID : nil
   }
 
@@ -165,7 +165,7 @@ enum BugReportMailer {
 extension BugReport.Diagnostics {
   /// This Mac and Enigma now. Read when the form opens.
   @MainActor
-  static func current(chat: LocalChatViewModel = .shared, cloud: CloudSettingsModel = .shared,
+  static func current(chat: ChatViewModel = .shared, cloud: CloudSettingsModel = .shared,
                       hardware: LocalHardwareProfile? = LocalModelAdvisor.shared.hardware) -> Self {
     let process = ProcessInfo.processInfo
     return Self(

@@ -27,22 +27,22 @@ final class EnigmaMainWindowTests: XCTestCase {
   // MARK: Route status
 
   func testLocalStatusSpeaksUpOnlyWhenThereIsSomethingToSay() {
-    func status(_ state: LocalChatViewModel.State, model: String? = "Qwen3 8B") -> ChatRouteStatus? {
+    func status(_ state: ChatViewModel.State, model: String? = "Qwen3 8B") -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, localModelName: model))
     }
-    for state in [LocalChatViewModel.State.idle, .preparing, .refiningSearch, .searching, .streaming] {
+    for state in [ChatViewModel.State.idle, .preparing, .refiningSearch, .searching, .streaming] {
       XCTAssertNil(status(state), "\(state): the composer and the reply already say it")
     }
     XCTAssertEqual(status(.idle, model: nil),
                    ChatRouteStatus(kind: .missing, text: "Choose a model to chat on this Mac.", action: .chooseModel))
     XCTAssertNil(status(.failed("The model stopped.")), "Its card says it")
-    func operation(_ operation: LocalChatViewModel.ModelOperation, state: LocalChatViewModel.State = .idle) -> ChatRouteStatus? {
+    func operation(_ operation: ChatViewModel.ModelOperation, state: ChatViewModel.State = .idle) -> ChatRouteStatus? {
       ChatRouteStatus.make(.init(mode: .local, state: state, modelOperation: operation, localModelName: "Qwen3 8B"))
     }
     XCTAssertEqual(operation(.benchmarking), ChatRouteStatus(kind: .modelWork, text: "Checking model performance…"))
     XCTAssertEqual(operation(.installing)?.text, "Installing local model…")
     XCTAssertEqual(operation(.deleting)?.text, "Deleting local model…")
-    let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
+    let download = ChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
     XCTAssertEqual(operation(download)?.text, "Downloading 42%")
     XCTAssertEqual(operation(.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100, phase: .waitingForNetwork)))?.text,
                    "Download waiting to try again…")
@@ -63,7 +63,7 @@ final class EnigmaMainWindowTests: XCTestCase {
       text: CloudModelCompatibility.unsupported.message, action: .openModelSettings))
     context.isCloudConfigured = true
     context.cloudCompatibility = .unverified
-    for state in [LocalChatViewModel.State.idle, .preparing, .streaming] {
+    for state in [ChatViewModel.State.idle, .preparing, .streaming] {
       context.state = state
       XCTAssertNil(ChatRouteStatus.make(context), "\(state)")
     }
@@ -103,7 +103,7 @@ final class EnigmaMainWindowTests: XCTestCase {
 
   @MainActor
   func testVoiceOverHearsWhatHappensAwayFromItsFocus() {
-    typealias State = LocalChatViewModel.State
+    typealias State = ChatViewModel.State
     func reply(_ old: State, _ new: State, _ phase: AssistantActivity.Phase? = .completed) -> String? {
       SpokenStatus.reply(from: old, to: new, phase: phase)
     }
@@ -188,7 +188,7 @@ final class EnigmaMainWindowTests: XCTestCase {
   /// The first model is usually still downloading when the first question is typed, in Auto.
   func testAutoShowsAModelOnItsWayAndWhyItFailed() {
     var context = ChatRouteStatus.Context(mode: .auto)
-    let download = LocalChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
+    let download = ChatViewModel.ModelOperation.downloading(ModelDownloadProgress(receivedByteCount: 42, expectedByteCount: 100))
     context.modelOperation = download
     XCTAssertEqual(ChatRouteStatus.make(context)?.text, "Downloading 42%")
     context.state = .failed("No model is ready.")
@@ -2652,7 +2652,7 @@ extension EnigmaMainWindowTests {
     let defaults: UserDefaults
     let root: URL
     let engine: MainWindowTestEngine
-    let chat: LocalChatViewModel
+    let chat: ChatViewModel
     let files: FileModeCoordinator
     let picker: MainWindowTestPicker
     let screen: ScreenComposerCoordinator
@@ -2718,7 +2718,7 @@ extension EnigmaMainWindowTests {
       selectionEditing = SelectionEditingSettings(defaults: defaults)
       let search = WebSearchSettings(credentials: FixedCredentials(key: searchKey), defaults: defaults)
       self.search = search
-      let chat = LocalChatViewModel(engine: engine, selectionEditingSettings: selectionEditing,
+      let chat = ChatViewModel(engine: engine, selectionEditingSettings: selectionEditing,
         replaceSelection: { [pastes] text, contextID, automatic in
           // The tour's selection takes the app's own path, into its pretend document.
           if contextID == TourScene.context.id {

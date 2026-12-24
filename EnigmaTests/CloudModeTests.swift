@@ -293,7 +293,7 @@ final class CloudModeTests: XCTestCase {
       credentialStore: ScreenTestCredentialStore(keys: [:]), transport: ScreenTestTransport(),
       free: FreeModelPool(gemini: gemini, apple: nil, models: { ["gemini-2.5-flash", "gemini-3.8-flash"] },
                           allowsGeminiInAuto: { false }, onSwitch: { _ in }))
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: registry, sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     viewModel.submitCloud("hello", provider: .free, modelID: "gemini-2.5-flash")
@@ -311,7 +311,7 @@ final class CloudModeTests: XCTestCase {
         XCTAssertTrue(request.route.isAuto)
         marked.fulfill()
       }))
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: registry, sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     viewModel.submitAuto("Write a Swift function that parses ISO dates",
@@ -357,7 +357,7 @@ final class CloudModeTests: XCTestCase {
         chatGPT: ContextCompletionProvider(onRequest: sent),
         claudeCode: ContextCompletionProvider(onRequest: sent)
       )
-      let viewModel = LocalChatViewModel(
+      let viewModel = ChatViewModel(
         engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
         cloudProviders: registry, sessionStore: store
       )

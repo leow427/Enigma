@@ -127,7 +127,7 @@ extension WelcomeSetup {
   }
 
   /// Downloading, verifying, installing, and the first performance check.
-  static func isInstalling(_ operation: LocalChatViewModel.ModelOperation?) -> Bool {
+  static func isInstalling(_ operation: ChatViewModel.ModelOperation?) -> Bool {
     switch operation {
     case .downloading, .waitingToInstall, .installing, .benchmarking: true
     case .deleting, nil: false
@@ -136,7 +136,7 @@ extension WelcomeSetup {
 
   /// A download runs beside chat, so the welcome moves on without waiting
   /// for it: the tour plays while the model arrives.
-  static func continuesDuringDownload(_ operation: LocalChatViewModel.ModelOperation?) -> Bool {
+  static func continuesDuringDownload(_ operation: ChatViewModel.ModelOperation?) -> Bool {
     switch operation {
     case .downloading, .waitingToInstall: true
     case .installing, .deleting, .benchmarking, nil: false
@@ -144,12 +144,12 @@ extension WelcomeSetup {
   }
 
   /// Back works during a download too, like Continue.
-  static func canGoBack(_ operation: LocalChatViewModel.ModelOperation?, canChangeModels: Bool) -> Bool {
+  static func canGoBack(_ operation: ChatViewModel.ModelOperation?, canChangeModels: Bool) -> Bool {
     canChangeModels || continuesDuringDownload(operation)
   }
 
   /// The last page's line when there's nothing to chat with yet.
-  static func modelLine(hasModel: Bool, operation: LocalChatViewModel.ModelOperation?) -> (text: String, isBusy: Bool)? {
+  static func modelLine(hasModel: Bool, operation: ChatViewModel.ModelOperation?) -> (text: String, isBusy: Bool)? {
     if hasModel { return nil }
     return isInstalling(operation)
       ? ("Your model is still downloading. You can chat as soon as it's ready.", true)
