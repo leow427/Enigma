@@ -47,6 +47,7 @@
         "FileModeUITests\/testAProtectedEditAsksAboutCodexAndRestoresItsRequest()",
         "FileModeUITests\/testInactiveFileButtonHasVisibleHitTarget()",
         "FileModeUITests\/testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping()",
+        "KeyboardHandBackTests",
         "LocalModelSelectionTests\/testChatBecomesEditableImmediatelyAfterEveryWelcomeExit()",
         "SaveButtonsAcceptanceTests",
         "ScreenCaptureTests\/testOverlappingCaptureIsRejectedAndCancellationBalancesPanelNotifications()",

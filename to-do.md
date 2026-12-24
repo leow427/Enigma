@@ -77,17 +77,18 @@ the signed app, its permissions or the owner's accounts.
 - [x] ChatGPT and Claude plans answer in everyday use (owner, 2026-12-24).
 - [x] Tab reaches a plain button and draws its focus ring, with macOS's Keyboard
   navigation on, in a real window on GitHub's Mac.
-- [x] Open and close Settings, hide Enigma, then type: it fails, see B23.
+- [x] Open and close Settings, hide Enigma, then type: it failed, and is fixed (B23).
 
-**Found:** after Settings, hiding Enigma doesn't give the keyboard back (B23). When
-ChatGPT ends the sign-in, the reply has no way to sign in again (B24).
+**Found and fixed:** after Settings, hiding Enigma didn't give the keyboard back
+(B23). When ChatGPT ended the sign-in, the reply had no way to sign in again (B24).
 
 **Left.** Each needs a signed copy with the owner's permissions, accounts or
 keyboard:
 
 - [ ] Every kind of shortcut for both global actions, and granting Accessibility
   while Enigma runs. The tests cover the shortcuts, with simulated keys.
-- [ ] End the ChatGPT session on OpenAI's site, once B24 is fixed.
+- [ ] End the ChatGPT session on OpenAI's site, then send a message: the card asks you
+  to sign in, and Settings offers **Sign in**.
 - [ ] **Stop** and a web search on a Claude plan reply, if everyday use hasn't
   covered them.
 - [ ] Save a reply for the first time: macOS's Documents question. Then open a Word
@@ -192,56 +193,28 @@ release link works.
 
 ## Bug fixes
 
-### B23. After you use Settings, hiding Enigma doesn't give the keyboard back
+### B23. ✅ Done: After you use Settings, hiding Enigma doesn't give the keyboard back
 
-Found 2026-12-24 while doing R3.
+> **Solved:** once Enigma is hidden or one of its windows or alerts goes away, and no
+> other window of its own is open, it hides itself as an app, which hands the keyboard to
+> the app behind it. It waits while a screenshot is being taken.
+> `KeyboardHandBackTests` checks it on GitHub with real windows and Finder.
 
-**Today:** Opening Settings makes Enigma the active app
-(`SettingsWindowController.showSettings` calls `NSApp.activate`). Nothing undoes
-that. With Settings closed and Enigma hidden, in either order, Enigma stays
-active with no window, so what you type goes nowhere until you click another
-app. A test with real windows and Finder showed it in 5 of 5 runs on GitHub's
-macOS 26. Hiding Enigma without having opened Settings works, also 5 of 5. Not
-yet seen by hand on macOS 27.
+**Problem:** Opening Settings makes Enigma the active app, and nothing undid that.
+With Settings closed and Enigma hidden, in either order, what you typed went
+nowhere until you clicked another app. Found 2026-12-24 while doing R3, in 5 of 5
+runs on GitHub's macOS 26.
 
-**Wanted:** once the last Enigma window is gone, the app you were using has the
-keyboard again. Not while a screenshot, a selection or a paste is under way,
-which hide the window for a moment, and not when another Enigma window is still
-open.
+### B24. ✅ Done: When ChatGPT ends the sign-in, the reply has no way to sign in again
 
-**Fix to try:** `NSApp.hide(nil)` when Enigma is active and has no visible window.
-In the same test that gave the keyboard back in 5 of 5 runs.
+> **Solved:** Codex's "unauthorized" error, a 401, or its "Please log out and sign in
+> again" message now counts as signed out. The card says "Sign in to ChatGPT to use
+> your plan." with **Open Settings**, and Settings offers **Sign in** until you do.
+> Tested with a stand-in for Codex, not with a real ended session.
 
-**Files:** `Enigma/App/SpotlightPanelController.swift` (`hide`),
-`Enigma/App/AI_SpotlightApp.swift` (Settings closing).
-
-**Tests:** `KeyboardHandBackTests` on the branch `claude/keyboard-check`, which
-fails today. It needs the screen, so it goes in the headless plan's
-`skippedTests` and runs on GitHub.
-
-### B24. When ChatGPT ends the sign-in, the reply has no way to sign in again
-
-Found 2026-12-24 while doing R3, by reading the code. It hasn't been seen with a
-real ended session.
-
-**Today:** Codex reports the failed turn with `codexErrorInfo: "unauthorized"`,
-or a message such as "Your access token could not be refreshed because your
-refresh token was revoked. Please log out and sign in again."
-`CodexSubscriptionClient` doesn't look at that kind, so it becomes
-`CodexError.server`, and `ReplyFailure` shows "ChatGPT couldn't answer." with
-Codex's message under it, and **On this Mac** and **Try again**. Trying again
-most likely fails the same way. Settings probably still shows the account as signed
-in, because `account/read` is asked with `refreshToken: false`; check that first.
-
-**Wanted:** the card says "Sign in to ChatGPT to use your plan." and offers
-**Open Settings**, as it does when nobody is signed in, and Settings offers
-**Sign in**. A failed connection or a usage limit must not sign anyone out.
-
-**Files:** `Enigma/Cloud/CodexSubscriptionClient.swift` (`turnError`),
-`Enigma/Cloud/CloudSettingsModel.swift`.
-
-**Tests:** a failed turn with the "unauthorized" kind, one with only the message,
-and a lost connection that keeps the sign-in.
+**Problem:** The card showed Codex's message with only **On this Mac** and **Try
+again**, and Settings still showed the account as signed in. Found 2026-12-24 while
+doing R3, by reading the code.
 
 ### B21. ✅ Done: A long chat moved to a smaller model drops turns instead of compacting
 

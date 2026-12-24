@@ -16,15 +16,20 @@ struct CodexSubscriptionClient: ChatProvider {
     prepareTools: {
       try? await CodexAppServer.fileMode.prepareFileMode()
       _ = try? await CodexSubscriptionClient.fileMode.account()
-    }
+    },
+    signInEnded: postSignInEnded
   )
 
   // Current models may require the isolated JS tool runner. File Mode uses its own
   // native connection; ordinary chat keeps the existing runner-disabled configuration.
   static let fileMode = CodexSubscriptionClient(
     transport: CodexAppServer.fileMode,
-    thinkingCapacity: { CloudPreferencesStore().preferredCodexThinkingCapacity() }
+    thinkingCapacity: { CloudPreferencesStore().preferredCodexThinkingCapacity() },
+    signInEnded: postSignInEnded
   )
+  private static let postSignInEnded: @Sendable (ContinuousClock.Instant) -> Void = {
+    NotificationCenter.default.post(name: .chatGPTSignInEnded, object: $0)
+  }
 
   let transport: any CodexRPCTransport
   /// The saved level; nil uses each model's own.
@@ -32,17 +37,21 @@ struct CodexSubscriptionClient: ChatProvider {
   let authenticationChanged: @Sendable () async -> Void
   /// Starts and checks the connection turns with tools use.
   let prepareTools: @Sendable () async -> Void
+  /// ChatGPT refused the saved sign-in, in a request that began then.
+  let signInEnded: @Sendable (ContinuousClock.Instant) -> Void
 
   init(
     transport: any CodexRPCTransport,
     thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity? = { nil },
     authenticationChanged: @escaping @Sendable () async -> Void = {},
-    prepareTools: @escaping @Sendable () async -> Void = {}
+    prepareTools: @escaping @Sendable () async -> Void = {},
+    signInEnded: @escaping @Sendable (ContinuousClock.Instant) -> Void = { _ in }
   ) {
     self.transport = transport
     self.thinkingCapacity = thinkingCapacity
     self.authenticationChanged = authenticationChanged
     self.prepareTools = prepareTools
+    self.signInEnded = signInEnded
   }
 
   func account() async throws -> CodexAccount? {
@@ -164,6 +173,17 @@ struct CodexSubscriptionClient: ChatProvider {
       .contains { [400, 403, 404].contains(kind[$0]["httpStatusCode"].integer) }
   }
 
+  /// Whether a failed turn's error means the saved sign-in no longer works. Without a kind, only the message says so.
+  static func isSignInEnded(_ error: CodexValue) -> Bool {
+    let kind = error["codexErrorInfo"]
+    if kind == .string("unauthorized") { return true }
+    if kind == .null || kind == .string("other") {
+      return error["message"].string?.localizedCaseInsensitiveContains("log out and sign in again") == true
+    }
+    return ["httpConnectionFailed", "responseStreamConnectionFailed", "responseTooManyFailedAttempts"]
+      .contains { kind[$0]["httpStatusCode"].integer == 401 }
+  }
+
   func stream(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
     stream(request, fileTools: nil)
   }
@@ -171,6 +191,7 @@ struct CodexSubscriptionClient: ChatProvider {
   func stream(_ request: ChatRequest, fileTools: AgentFileTools?,
               toolbox: (any AgentToolbox)? = nil) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
+      let began = ContinuousClock.now
       let task = Task {
         var threadID: String?
         var turnID: String?
@@ -184,8 +205,13 @@ struct CodexSubscriptionClient: ChatProvider {
         // Each message the model writes between its tool calls is a paragraph of its own.
         var step = CloudToolLoop.StepText(afterEarlierText: false)
         var stepItemID: String?
+        func signInRefused() -> CodexError {
+          signInEnded(began)
+          return .notSignedIn
+        }
         // A turn that fails on web search before any text falls back like a refused thread.
         func turnError(_ error: CodexValue, or fallback: String) -> Error {
+          if Self.isSignInEnded(error) { return signInRefused() }
           let message = error["message"].string ?? fallback
           if providerSearch != nil, !streamedText, Self.mentionsWebSearch(message) {
             return CloudProviderError.webSearchUnavailable(.chatGPT)
@@ -341,6 +367,11 @@ struct CodexSubscriptionClient: ChatProvider {
           if providerSearch != nil, sources.searched {
             continuation.yield(.activity(.sourcesSelected(sources.selection())))
           }
+          // Codex can also refuse the thread, or the turn, before it starts.
+          var error = error
+          if case CodexError.server(let message) = error, Self.isSignInEnded(.object(["message": .string(message)])) {
+            error = signInRefused()
+          }
           continuation.finish(throwing: toolStop.error ?? error)
         }
         // Cleanup runs outside the cancelled task so Stop also interrupts server-side generation.
@@ -451,4 +482,9 @@ struct CodexSubscriptionClient: ChatProvider {
     }
     return images + [.object(["type": .string("text"), "text": .string(text)])]
   }
+}
+
+extension Notification.Name {
+  /// Posted when ChatGPT refuses the sign-in Codex has saved, with when the refused request began.
+  static let chatGPTSignInEnded = Notification.Name("CodexSubscriptionClient.signInEnded")
 }
