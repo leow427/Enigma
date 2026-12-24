@@ -5,7 +5,6 @@ import XCTest
 /// Each test checks the answer and which cards were shown to get it. Whole turns are in NativeToolRequestTests.
 @MainActor
 final class ProviderSearchAccessTests: XCTestCase {
-  private var suiteName: String!
   private var defaults: UserDefaults!
   private var permissions: ToolPermissionCoordinator!
   private let chatA = UUID(), chatB = UUID()
@@ -17,13 +16,11 @@ final class ProviderSearchAccessTests: XCTestCase {
   private static let austinArea = "Austin, TX, United States"
 
   override func setUpWithError() throws {
-    suiteName = "ProviderSearchAccessTests-\(UUID())"
-    defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defaults = scratchDefaults()
     permissions = ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults))
   }
 
   override func tearDown() {
-    defaults.removePersistentDomain(forName: suiteName)
     permissions = nil
     defaults = nil
   }

@@ -180,9 +180,7 @@ final class ScreenRoutingTests: XCTestCase {
 
   @MainActor
   func testCloudScreenshotPermissionDefaultsOffAndPersistsExplicitAnswer() {
-    let suite = "ScreenPermissionTests.\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let settings = ScreenSettings(defaults: defaults)
     XCTAssertFalse(settings.allowCloudScreenshots)
     XCTAssertFalse(settings.hasExplainedCloudPermission)

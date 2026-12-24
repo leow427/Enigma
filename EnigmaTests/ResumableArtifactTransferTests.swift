@@ -240,7 +240,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
 
   func testSlowProgressConsumerSeesOnlyTheNewestUpdate() async throws {
     let fixture = try Fixture(in: self, bytes: 200_000, steps: [.chunks(of: 100)])
-    let gate = TransferGate()
+    let gate = Gate()
     let progress = TransferProgressRecorder()
     var policy = TransferSleepRecorder().policy(progressInterval: .zero)
     // The consumer stays stuck on its first update until every byte is on disk.
@@ -415,8 +415,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
   }
 
   func testCheckingAFileDoesntHoldItInMemory() throws {
-    let url = FileManager.default.temporaryDirectory.appending(path: "Sparse-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: url) }
+    let url = scratchPath()
     XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
     let handle = try FileHandle(forWritingTo: url)
     try handle.truncate(atOffset: 512 * 1_048_576)
@@ -489,20 +488,6 @@ private final class TransferSleepRecorder: @unchecked Sendable {
 private actor TransferProgressRecorder {
   var values: [ModelDownloadProgress] = []
   func record(_ value: ModelDownloadProgress) { values.append(value) }
-}
-
-private actor TransferGate {
-  private var isOpen = false
-  private var waiting: [CheckedContinuation<Void, Never>] = []
-  func wait() async {
-    guard !isOpen else { return }
-    await withCheckedContinuation { waiting.append($0) }
-  }
-  func open() {
-    isOpen = true
-    waiting.forEach { $0.resume() }
-    waiting.removeAll()
-  }
 }
 
 /// Records each write the transfer makes, so a scripted drop can wait until

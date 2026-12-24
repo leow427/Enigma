@@ -227,11 +227,11 @@ final class SharedControlsTests: XCTestCase {
   /// shows at once: this Mac, its speed, the models on it, the person's pick, and the check itself.
   func testTheWelcomesChoicesFollowEverythingTheyDependOn() async throws {
     let fixture = try await EnigmaMainWindowTests.Fixture(test: self, model: nil)
-    let mac = ControlsMac(Self.hardware(memory: 32))
+    let mac = LockedBox(Self.hardware(memory: 32))
     let engine = ControlsEngine()
     let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: fixture.root))
     let advisor = LocalModelAdvisor(directory: fixture.root, modelsDirectory: fixture.root, defaults: fixture.defaults,
-                                    detect: { _ in mac.profile }, measureBandwidth: { 150 })
+                                    detect: { _ in mac.value }, measureBandwidth: { 150 })
     await advisor.detectHardware()
     fixture.setup.replay()
     fixture.setup.step = .models
@@ -293,15 +293,15 @@ final class SharedControlsTests: XCTestCase {
     try await waitForUI("the measured speed", in: window.view) { shown() == expected(first.id) && shown() != large }
 
     // A smaller Mac, then one with no room at all.
-    mac.profile = Self.hardware(memory: 8)
+    mac.update { $0 = Self.hardware(memory: 8) }
     await advisor.detectHardware()
     try await waitForUI("the smaller Mac's choices", in: window.view) { shown() == expected(first.id) && shown() != large }
-    mac.profile = Self.hardware(memory: 32, disk: 1)
+    mac.update { $0 = Self.hardware(memory: 32, disk: 1) }
     await advisor.detectHardware()
     try await waitForUI("no choices", in: window.view) { shown().isEmpty && window.reads("No supported model fits") }
 
     // Replayed, it checks this Mac again before it offers anything.
-    mac.profile = Self.hardware(memory: 32)
+    mac.update { $0 = Self.hardware(memory: 32) }
     await advisor.detectHardware()
     try await waitForUI("the choices back", in: window.view) { !shown().isEmpty }
     fixture.setup.replay()
@@ -401,9 +401,7 @@ extension UnshownWindow {
   /// A key press as AppKit hands it to whatever has focus.
   fileprivate func key(_ code: UInt16, _ characters: String) throws {
     for type in [NSEvent.EventType.keyDown, .keyUp] {
-      window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-        characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+      window.sendEvent(try keyEvent(characters, code: code, type: type, in: window))
     }
   }
 
@@ -417,9 +415,7 @@ extension UnshownWindow {
 
   /// Return, as AppKit offers it to the window's default button. False when none takes it.
   fileprivate func pressReturn() throws -> Bool {
-    window.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+    window.performKeyEquivalent(with: try returnKey(in: window))
   }
 }
 
@@ -465,17 +461,6 @@ private struct MenuHarness: View {
   }
 }
 
-/// This Mac, which a test swaps for another.
-private final class ControlsMac: @unchecked Sendable {
-  private let lock = NSLock()
-  private var current: LocalHardwareProfile
-  init(_ profile: LocalHardwareProfile) { current = profile }
-  var profile: LocalHardwareProfile {
-    get { lock.withLock { current } }
-    set { lock.withLock { current = newValue } }
-  }
-}
-
 /// The models on this Mac, which a test changes.
 private actor ControlsEngine: ScriptedLocalEngine {
   private var models: [LocalModel] = []
@@ -485,15 +470,6 @@ private actor ControlsEngine: ScriptedLocalEngine {
     self.models = models
     self.selected = selected
   }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { selected }
   func installedModels() async -> [LocalModel] { models }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.invalidModelFile
-  }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
-  func unload() async {}
 }

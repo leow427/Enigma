@@ -20,8 +20,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testVisionPairPersistsAndDoesNotReplaceTextSelection() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let store = LocalModelInstallationStore(modelsDirectory: directory.appendingPathComponent("library"))
     let input = try fixture(in: directory)
     let text = try store.install(LocalModel(id: "text", displayName: "Text", fileURL: input.fileURL))
@@ -35,8 +34,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testProjectorFailureRollsBackBothFilesAndPreservesSelection() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let library = directory.appendingPathComponent("library")
     let store = LocalModelInstallationStore(modelsDirectory: library)
     let input = try fixture(in: directory)
@@ -53,8 +51,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testServerLaunchUsesModelAndProjectorOfflineOnLoopback() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try fixture(in: directory)
     let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
     XCTAssertEqual(Array(args.prefix(4)), ["-m", model.fileURL.path, "--mmproj", model.visionConfiguration!.projectorURL.path])
@@ -68,8 +65,7 @@ final class LocalVisionTests: XCTestCase {
   // MARK: F35 CP2: the window chosen for this Mac
 
   func testServerGetsChosenCtxSize() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     var model = try fixture(in: directory)
     func ctxSize() throws -> String {
       let args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
@@ -88,8 +84,7 @@ final class LocalVisionTests: XCTestCase {
     XCTAssertEqual(text.contextWindow, 8_192)
     text.runtimeContextWindow = 32_768
     XCTAssertEqual(text.contextWindow, 32_768, "No 16,384 clamp below 32K")
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     var vision = try fixture(in: directory)
     vision.runtimeContextWindow = 16_384
     XCTAssertEqual(vision.contextWindow, 16_384)
@@ -98,8 +93,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testBudgetsUseChosenWindow() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     var model = try fixture(in: directory)
     model.runtimeContextWindow = 32_768
     XCTAssertEqual(model.contextWindow, 32_768)
@@ -132,11 +126,9 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testChangingPreferenceReloadsRuntime() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let suite = "LocalVisionTests-\(UUID())"
+    let directory = try scratchFolder()
+    let suite = scratchSuite()
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
     let hardware = LocalHardwareProfile(physicalMemory: 64 * LocalHardwareProfile.gib, isAppleSilicon: true,
       hasMetal: true, hasUnifiedMemory: true, chip: "Fixture", device: "Fixture", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
@@ -161,8 +153,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testGemmaLaunchKeepsWholeScreenshotsInOneBatch() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     var model = try fixture(in: directory)
     model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
     var args = try LlamaServerVisionEngine.arguments(model: model, port: 55432, alias: "test")
@@ -176,8 +167,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testInstallsOnAnOlderRuntimeKeepTheirImageArguments() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     var model = try fixture(in: directory)
     // Gemma 4 12B installed by 0.10.x with llama.cpp b10797, which has no image-batch cap.
     let current = try XCTUnwrap(WiderCatalogue.models.first { $0.id == "gemma-4-12b-q5_k_m" })
@@ -194,8 +184,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testLaunchUsesOnlyArgumentsTheRuntimeKnows() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let known: Set<String> = ["-m", "--mmproj", "--host", "--port", "--alias", "--ctx-size", "--parallel",
       "--offline", "--no-webui", "--jinja", "--no-context-shift", "--cache-ram", "--reasoning-budget", "--fit",
       "--image-max-tokens", "--ubatch-size", "--ctx-checkpoints", "--cache-type-k", "--cache-type-v", "--spec-type"]
@@ -214,8 +203,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// The smaller cache and drafting from the chat's own text: only on what was measured with them.
   func testOnlyBonsaiPackagesUseTheSmallerCacheAndDrafting() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let lean = ["--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--spec-type", "ngram-simple"]
     var model = try fixture(in: directory)
     for package in LocalModelManifest.bundled.models {
@@ -234,8 +222,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// An imported model's file tools go on working after an update of Enigma that wants newer ones.
   func testOlderFileToolsWorkUntilReplaced() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let imported = LocalModel(id: "import:m", displayName: "Mine", fileURL: directory.appending(path: "m.gguf"))
     let tools = directory.appending(path: "File Tools"), server = tools.appending(path: "llama-b11734/llama-server")
     XCTAssertNil(LocalFileRuntime.executable(for: imported, environment: [:], tools: tools))
@@ -251,15 +238,13 @@ final class LocalVisionTests: XCTestCase {
 
   /// Text models reach the server by another list of arguments.
   func testATextModelKeepsTheSameTwoCheckpoints() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let args = try LocalFileRuntime.textArguments(model: try fixture(in: directory), port: 1, alias: "a")
     XCTAssertEqual(args.drop { $0 != "--ctx-checkpoints" }.dropFirst().first, "2")
   }
 
   func testInvalidOrMissingProjectorCannotBecomeAVisionProfile() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try fixture(in: directory)
     try Data("not GGUF".utf8).write(to: model.visionConfiguration!.projectorURL)
     XCTAssertThrowsError(try LocalVisionModelValidation.validate(model))
@@ -305,8 +290,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testLegacyPackageExplainsMigrationWithoutChangingItsFiles() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let source = try fixture(in: directory)
     let legacy = LocalModel(id: "smolvlm-2b-q4:vision", displayName: "SmolVLM 2.2B", fileURL: source.fileURL,
       visionConfiguration: source.visionConfiguration)
@@ -328,8 +312,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testPackageReplacementPreservesSelectedVisionAndRollsBackOnFailure() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let library = directory.appending(path: "library")
     let store = LocalModelInstallationStore(modelsDirectory: library)
     let source = try fixture(in: directory)
@@ -382,8 +365,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testGuidedDownloadInstallsAllPartsAndPreservesTextModel() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let original = try store.install(LocalModel(id: "text", displayName: "Text", fileURL: package.source.fileURL))
@@ -416,8 +398,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testNormalInstallationSelectsCompletePackageAndUpgradeFailureKeepsItUsable() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let text = try store.install(LocalModel(id: "old-text", displayName: "Old text", fileURL: package.source.fileURL))
@@ -456,8 +437,7 @@ final class LocalVisionTests: XCTestCase {
 
   func testArtifactReportsProgressBeforeCompletionAndCanCancelMidTransfer() async throws {
     for cancel in [false, true] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let bytes = Data(repeating: 42, count: 512 * 1024)
       let url = URL(string: "https://example.test/\(UUID()).gguf")!
       let gate = VisionDownloadGate()
@@ -497,8 +477,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testOversizedArtifactStopsBeforeTheServerFinishesSending() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let url = URL(string: "https://example.test/\(UUID()).gguf")!
     let gate = VisionDownloadGate()
     StreamingArtifactProtocol.set(url, data: Data(repeating: 42, count: 512 * 1024), gate: gate)
@@ -528,8 +507,7 @@ final class LocalVisionTests: XCTestCase {
 
   func testEachDownloadFailureRollsBackAndKeepsExistingSelection() async throws {
     for scenario in ["model checksum", "projector checksum", "runtime checksum", "truncated", "http", "runtime launch", "metadata", "disk"] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let package = try downloadFixture(in: directory, runnable: scenario != "runtime launch")
       let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
       let original = try store.install(LocalModel(id: "text", displayName: "Text", fileURL: package.source.fileURL))
@@ -568,8 +546,7 @@ final class LocalVisionTests: XCTestCase {
   /// Problems that aren't the file's own never cost what an earlier attempt downloaded.
   func testAPartialSurvivesFailuresThatArentItsOwn() async throws {
     for scenario in ["runtime launch", "disk", "commit"] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let package = try downloadFixture(in: directory, runnable: scenario != "runtime launch")
       let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
       try FileManager.default.createDirectory(at: store.modelsDirectoryURL, withIntermediateDirectories: true)
@@ -596,8 +573,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// Two installs of one package: the second must not write into the first one's file.
   func testTwoInstallsNeverShareAPartial() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let artifact = try downloadFixture(in: directory).descriptor.model
     let staging = directory.appending(path: "staging")
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -621,8 +597,7 @@ final class LocalVisionTests: XCTestCase {
   /// While a package installs, another launch's clean-up leaves its staging folder alone, and
   /// nothing stands outside that folder until the commit.
   func testAnInstallInProgressIsSafeAndShowsItsPhases() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let session = downloadSession()
@@ -643,8 +618,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// A package that fitted when its download began must be able to go on after it stopped.
   func testWhatWasDownloadedCountsTowardTheRoomItNeeds() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     try FileManager.default.createDirectory(at: store.modelsDirectoryURL, withIntermediateDirectories: true)
@@ -666,8 +640,7 @@ final class LocalVisionTests: XCTestCase {
   /// Only the runtime changed, so only the runtime is downloaded, unless the installed copy is damaged.
   func testAnUpdateDownloadsOnlyWhatChanged() async throws {
     for damaged in [false, true] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let package = try downloadFixture(in: directory)
       let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
       let descriptor = try catalogDescriptor(package.descriptor)
@@ -698,8 +671,7 @@ final class LocalVisionTests: XCTestCase {
   /// File tools are unpacked away from the folder in use, so a failed install leaves the old build.
   func testFileToolsArePutInPlaceOnlyWhenWhole() async throws {
     for runnable in [false, true] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let package = try downloadFixture(in: directory, runnable: runnable)
       let session = downloadSession()
       defer { session.invalidateAndCancel() }
@@ -718,8 +690,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testNothingIsDownloadedIntoAnUnreadableLibrary() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let store = LocalModelInstallationStore(modelsDirectory: directory)
     try Data("{".utf8).write(to: directory.appending(path: "installed-model.json"))
     let engine = LocalModelLibrary(installationStore: store)
@@ -745,8 +716,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testARuntimeThatIgnoresBeingStoppedIsKilled() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let script = directory.appending(path: "stubborn")
     try Data("#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n".utf8).write(to: script)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
@@ -757,8 +727,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// The setup tool's limit is 30 seconds; cancelling must not wait for it.
   func testCancellingTheInstallKillsAToolThatIgnoresBeingStopped() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let script = directory.appending(path: "stubborn")
     let ready = directory.appending(path: "ready")
     try Data("#!/bin/sh\ntrap '' TERM\necho $$ > '\(ready.path)'\nwhile :; do :; done\n".utf8).write(to: script)
@@ -776,8 +745,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// One message for a tool that failed and for one that ran out of time.
   func testASetupToolsOutputEnvironmentAndFailures() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let shell = URL(fileURLWithPath: "/bin/sh")
     let output = try await LocalVisionRuntime.run(shell, ["-c", "echo \"$PATH $LC_ALL ${HOME-none}\"; echo problem >&2; /bin/cat"], in: directory)
     XCTAssertEqual(output, "/usr/bin:/bin en_US.UTF-8 none\nproblem\n")
@@ -813,8 +781,7 @@ final class LocalVisionTests: XCTestCase {
 
   func testAProblemWithTheRuntimeShowsBeforeTheModelIsDownloaded() async throws {
     for launches in [true, false] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let package = try downloadFixture(in: directory, runnable: launches)
       VisionDownloadProtocol.fail(package.descriptor.model.url, with: nil)
       VisionDownloadProtocol.fail(package.runtime.archive.url, with: launches ? .cannotFindHost : nil)
@@ -835,8 +802,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// A kept file that was damaged is downloaded again rather than failing the install.
   func testADamagedPartialDownloadStartsOver() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     try FileManager.default.createDirectory(at: store.modelsDirectoryURL, withIntermediateDirectories: true)
@@ -856,8 +822,7 @@ final class LocalVisionTests: XCTestCase {
 
   func testPersistentConnectionDropReportsTheNetworkErrorAndEndsTheActivity() async throws {
     for artifactIndex in 0..<3 {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let package = try downloadFixture(in: directory)
       let artifact = [package.descriptor.model, package.descriptor.projector, package.runtime.archive][artifactIndex]
       VisionDownloadProtocol.fail(artifact.url, with: .networkConnectionLost)
@@ -897,8 +862,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testCancellingGuidedDownloadRemovesPartialPackage() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let session = downloadSession()
@@ -923,8 +887,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testCancellingWhileTheCommitWaitsRemovesTheStagedPackageAndKeepsTheSelection() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let package = try downloadFixture(in: directory)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let original = try store.install(LocalModel(id: "text", displayName: "Text", fileURL: package.source.fileURL))
@@ -950,11 +913,8 @@ final class LocalVisionTests: XCTestCase {
 
   @MainActor
   func testObsoleteVisionPreferenceIsRetiredWithoutSelectingOrDeletingModels() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let suite = "VisionChoice-\(UUID())"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let directory = try scratchFolder()
+    let defaults = scratchDefaults()
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     let source = try fixture(in: directory)
     let text = try store.install(LocalModel(id: "text", displayName: "Text", fileURL: source.fileURL))
@@ -973,8 +933,7 @@ final class LocalVisionTests: XCTestCase {
 
   @MainActor
   func testDownloadActionSerializesCancellationAndActivatesOnlyCompletedModel() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let engine = VisionDownloadEngineFixture(model: try fixture(in: directory))
     let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
     for cancelled in [true, false] {
@@ -1004,8 +963,7 @@ final class LocalVisionTests: XCTestCase {
 
   @MainActor
   func testGuidedDownloadViewShowsChoicesWithoutFilePickers() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let chat = LocalChatViewModel(engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: directory)))
     // The ranked list excludes unsuitable models; use the same Mac profile
     // on CI and locally so these assertions verify layout, not host resources.
@@ -1058,8 +1016,7 @@ final class LocalVisionTests: XCTestCase {
 
   @MainActor
   func testLegacyPackageViewOffersAnUpdateInsteadOfReady() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let source = try fixture(in: directory)
     // The legacy files sit under the ID of the package this Mac is offered,
     // so its row must offer an update.
@@ -1121,8 +1078,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testServerPreparationUsesRealTokenCountsAndReusesPreparedContextForGeneration() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     var model = try controlledRuntimeModel(in: directory)
     model.visionConfiguration?.contextWindow = 16_384
     let runtime = LlamaServerVisionEngine()
@@ -1167,8 +1123,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testAnImportedTextModelAnswersOnTheServerWithoutAnImageFile() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try importedRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine()
     let messages = [ChatMessage(role: .user, content: "Hello")]
@@ -1191,8 +1146,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// A model trained on less than Enigma asks for gets only that from the server.
   func testAnImportedModelsChatFitsTheWindowTheServerGaveIt() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try importedRuntimeModel(in: directory)
     let long = [ChatMessage(role: .user, content: String(repeating: "word ", count: 3_600))]
     for (window, expected) in [("2048", 2_048), ("32768", 8_192), ("", 8_192)] {
@@ -1210,8 +1164,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// Auto and tool turns plan a request before the server runs, so they know a small model's window too.
   func testARequestForASmallImportedModelIsPlannedForItsOwnWindow() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "Models"))
     func install(_ name: String, _ sizes: Data) throws -> LocalModel {
       let file = directory.appending(path: "\(name).gguf")
@@ -1244,8 +1197,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// Some imported models think whatever they're told, so half of every reply is kept for the answer.
   func testAnImportedModelCannotSpendItsWholeReplyThinking() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try importedRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine()
     let question = ChatMessage(role: .user, content: "Hello")
@@ -1262,8 +1214,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testACatalogueModelWithoutItsEngineIsReinstalled() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     try? FileManager.default.removeItem(at: LocalFileRuntimeSetup.directory)
     var model = try controlledRuntimeModel(in: directory)
     model.catalogDescriptor = try XCTUnwrap(BundledLocalModels.models.first)
@@ -1275,8 +1226,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testAModelWithoutAChatTemplateNeverStarts() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try importedRuntimeModel(in: directory, file: GGUFFixture.header + Data(repeating: 0, count: 24))
     let runtime = LlamaServerVisionEngine()
     do {
@@ -1287,8 +1237,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testAnImportedModelWithoutTheEngineSaysWhereToGetIt() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try importedRuntimeModel(in: directory)
     try FileManager.default.removeItem(at: LocalFileRuntimeSetup.directory)
     do {
@@ -1306,8 +1255,7 @@ final class LocalVisionTests: XCTestCase {
                  ("error", "The local model returned an error. Try again, or choose another model in Settings → Models."),
                  ("refuse", "The local model returned an error. Try again, or choose another model in Settings → Models.")]
     for (mode, expected) in cases {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let model = try controlledRuntimeModel(in: directory, mode: mode)
       let runtime = LlamaServerVisionEngine()
       do {
@@ -1323,8 +1271,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testASilentServerSaysItTookTooLong() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory, mode: "hold")
     let runtime = LlamaServerVisionEngine(silenceLimit: 1)
     do {
@@ -1344,8 +1291,7 @@ final class LocalVisionTests: XCTestCase {
     let cases: [(mode: String, launches: Int, error: String?)] = [
       ("exit-once", 2, nil), ("exit", 2, "could not load"), ("killed", 1, "memory ran out")]
     for (mode, launches, expected) in cases {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let model = try controlledRuntimeModel(in: directory, mode: mode)
       let runtime = LlamaServerVisionEngine()
       var message: String?
@@ -1360,8 +1306,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testTheServersKeyIsNotInItsArguments() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine()
     _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
@@ -1376,8 +1321,7 @@ final class LocalVisionTests: XCTestCase {
 
   func testAReplyAtItsLengthLimitSaysSo() async throws {
     for mode in ["length", ""] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let model = try controlledRuntimeModel(in: directory, mode: mode)
       let runtime = LlamaServerVisionEngine()
       let cutOffs = Mutex(0)
@@ -1390,8 +1334,7 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testAPerformanceCheckThatTakesTooLongSaysSo() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory, mode: "hold")
     let runtime = LlamaServerVisionEngine(benchmarkLimit: .seconds(2))
     do {
@@ -1404,8 +1347,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// One failed count is estimated, and the next is exact again.
   func testAPassingTokenizerFailureDoesNotEndExactCounts() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory, tokenizer: "busy")
     let runtime = LlamaServerVisionEngine()
     let messages = [ChatMessage(role: .user, content: String(repeating: "Unicode evidence 🌍 ", count: 60))]
@@ -1420,8 +1362,7 @@ final class LocalVisionTests: XCTestCase {
 
   /// A model whose images are capped reserves only that much for one.
   func testAnImageReservesWhatItsModelIsCappedAt() throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     for (id, tokens) in [("gemma-4-12b-q5_k_m", 1_024), ("qwen3.5-4b-q5_k_m", 4_096)] {
       var model = try fixture(in: directory)
       model.catalogDescriptor = try XCTUnwrap(WiderCatalogue.models.first { $0.id == id })
@@ -1439,8 +1380,7 @@ final class LocalVisionTests: XCTestCase {
 
   func testUnavailableOrMalformedTokenizerFallsBackWithoutRepeatedEndpointRequests() async throws {
     for mode in ["unavailable", "malformed"] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let model = try controlledRuntimeModel(in: directory, tokenizer: mode)
       let runtime = LlamaServerVisionEngine()
       let messages = [ChatMessage(role: .user, content: "Small question")]
@@ -1461,21 +1401,19 @@ final class LocalVisionTests: XCTestCase {
   }
 
   func testCancellingTokenizerPreparationClosesRuntimeInsteadOfFallingBack() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine()
     let task = Task { try await runtime.prepare(messages: [ChatMessage(role: .user, content: "hold-tokenizer")], image: nil, model: model) }
-    try await waitForRuntimeCondition { FileManager.default.fileExists(atPath: directory.appending(path: "tokenizer-started").path) }
+    try await waitFor { FileManager.default.fileExists(atPath: directory.appending(path: "tokenizer-started").path) }
     task.cancel()
     do { _ = try await task.value; XCTFail("Expected cancellation") }
     catch { XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled) }
-    try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
+    try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
   }
 
   func testResidentRuntimeReusesModelForTextImagesAndPlanningThenSwitchesAndUnloads() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine()
     let image = PreparedScreenImage(data: Data([0xff, 0xd8, 0xff, 0xd9]), mimeType: "image/jpeg", pixelWidth: 10, pixelHeight: 10)
@@ -1499,13 +1437,12 @@ final class LocalVisionTests: XCTestCase {
     let unloaded = await runtime.runtimeProcessIdentifier()
     XCTAssertNil(unloaded)
     for pid in [firstPID, nextPID].compactMap({ $0 }) {
-      try await waitForRuntimeCondition { Darwin.kill(pid, 0) != 0 }
+      try await waitFor { Darwin.kill(pid, 0) != 0 }
     }
   }
 
   func testResidentRuntimeCancellationAndIdleCleanupReleaseTheChild() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine(idleDelay: .milliseconds(30))
     let task = Task {
@@ -1513,23 +1450,22 @@ final class LocalVisionTests: XCTestCase {
         image: nil, model: model), maximumBytes: 100)
     }
     let marker = directory.appending(path: "request-started")
-    try await waitForRuntimeCondition { FileManager.default.fileExists(atPath: marker.path) }
+    try await waitFor { FileManager.default.fileExists(atPath: marker.path) }
     let pid = await runtime.runtimeProcessIdentifier()
     XCTAssertNotNil(pid)
     task.cancel()
     do { _ = try await task.value; XCTFail("Expected cancellation") } catch { }
     // The server stays for the next turn, until it has been idle.
-    try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
-    if let pid { try await waitForRuntimeCondition { Darwin.kill(pid, 0) != 0 } }
+    try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
+    if let pid { try await waitFor { Darwin.kill(pid, 0) != 0 } }
     _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Retry")],
       image: nil, model: model), maximumBytes: 100)
-    try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
+    try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
   }
 
   func testResidentRuntimeDefaultIdleDeadlineReleasesPreparedAndGeneratedModels() async throws {
     for prepareOnly in [true, false] {
-      let directory = try temporaryDirectory()
-      defer { try? FileManager.default.removeItem(at: directory) }
+      let directory = try scratchFolder()
       let model = try controlledRuntimeModel(in: directory)
       let deadline = ControlledLocalIdleSleep()
       let runtime = LlamaServerVisionEngine(idleSleep: { try await deadline.sleep($0) })
@@ -1547,14 +1483,13 @@ final class LocalVisionTests: XCTestCase {
       XCTAssertEqual(delays, [.seconds(60)])
 
       await deadline.expire(0)
-      try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
-      try await waitForRuntimeCondition { Darwin.kill(pid, 0) != 0 }
+      try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
+      try await waitFor { Darwin.kill(pid, 0) != 0 }
     }
   }
 
   func testResidentRuntimeOldIdleDeadlineCannotInterruptFollowup() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory)
     let deadline = ControlledLocalIdleSleep(expectedSleeps: 3)
     let runtime = LlamaServerVisionEngine(idleSleep: { try await deadline.sleep($0) })
@@ -1569,7 +1504,7 @@ final class LocalVisionTests: XCTestCase {
         image: nil, model: model), maximumBytes: 100)
     }
     defer { followup.cancel() }
-    try await waitForRuntimeCondition { FileManager.default.fileExists(atPath: directory.appending(path: "request-started").path) }
+    try await waitFor { FileManager.default.fileExists(atPath: directory.appending(path: "request-started").path) }
     await deadline.expire(0)
     let activePID = await runtime.runtimeProcessIdentifier()
     XCTAssertEqual(activePID, originalPID)
@@ -1584,13 +1519,12 @@ final class LocalVisionTests: XCTestCase {
     let retryPID = await runtime.runtimeProcessIdentifier()
     XCTAssertEqual(retryPID, originalPID, "A stop keeps the server, and its own deadline doesn't end the next turn's")
     await deadline.expire(2)
-    try await waitForRuntimeCondition { await runtime.runtimeProcessIdentifier() == nil }
-    if let retryPID { try await waitForRuntimeCondition { Darwin.kill(retryPID, 0) != 0 } }
+    try await waitFor { await runtime.runtimeProcessIdentifier() == nil }
+    if let retryPID { try await waitFor { Darwin.kill(retryPID, 0) != 0 } }
   }
 
   func testApplicationTerminationDoesNotLeaveTheModelProcessRunning() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let model = try controlledRuntimeModel(in: directory)
     let runtime = LlamaServerVisionEngine()
     _ = try await ScreenSearchContext.collect(runtime.stream(messages: [ChatMessage(role: .user, content: "Hello")],
@@ -1598,16 +1532,8 @@ final class LocalVisionTests: XCTestCase {
     let identifier = await runtime.runtimeProcessIdentifier()
     let pid = try XCTUnwrap(identifier)
     NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
-    try await waitForRuntimeCondition { Darwin.kill(pid, 0) != 0 }
+    try await waitFor { Darwin.kill(pid, 0) != 0 }
     await runtime.unload()
-  }
-
-  private func waitForRuntimeCondition(_ condition: () async -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !(await condition()) {
-      guard ContinuousClock.now < deadline else { XCTFail("Runtime condition did not complete"); return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
   }
 
   private func controlledRuntimeModel(in directory: URL, tokenizer: String = "available", mode: String = "") throws -> LocalModel {
@@ -1729,12 +1655,6 @@ final class LocalVisionTests: XCTestCase {
     return LocalModel(id: "visual", displayName: "Vision", fileURL: model,
       visionConfiguration: LocalVisionConfiguration(projectorURL: projector, serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))
   }
-
-  private func temporaryDirectory() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("LocalVisionTests-\(UUID())")
-    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    return url
-  }
 }
 
 private actor VisionProgressProbe {
@@ -1797,12 +1717,8 @@ private actor VisionDownloadEngineFixture: ScriptedLocalEngine {
     installed = [model]
     return model
   }
-  func install(_ model: LocalModel) async throws { }
   func installedModel() async -> LocalModel? { nil }
   func installedModels() async -> [LocalModel] { installed }
-  func selectModel(id: String) async throws { }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
-  func unload() async { }
 }
 
 /// A paused response proves that progress, cancellation, and byte limits work

@@ -374,14 +374,7 @@ private actor PausingEngine: ScriptedLocalEngine {
   private let model = LocalModel(id: "pausing", displayName: "Pausing", fileURL: URL(fileURLWithPath: "/tmp/pausing.gguf"))
   private var isFinished = false
   func finish() { isFinished = true }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor,
-                progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw LocalInferenceError.noModelInstalled
-  }
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
@@ -392,5 +385,4 @@ private actor PausingEngine: ScriptedLocalEngine {
       continuation.onTermination = { _ in task.cancel() }
     }
   }
-  func unload() async {}
 }

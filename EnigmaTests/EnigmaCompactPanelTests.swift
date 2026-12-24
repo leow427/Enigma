@@ -1133,9 +1133,7 @@ final class EnigmaCompactPanelTests: XCTestCase {
   /// A local model with a projector, as every bundled one has, whose files
   /// pass the vision check: its questions take the screen route.
   private func visionModel() throws -> LocalModel {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "EnigmaVisionFixture-\(UUID())")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let header = Data([0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0])
     let weights = folder.appending(path: "model.gguf")
     let projector = folder.appending(path: "mmproj.gguf")
@@ -1734,9 +1732,7 @@ final class CompactPanelHost {
   func press(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) throws {
     window.makeKey()
     XCTAssertTrue(window.isKeyWindow, "Shortcuts reach the panel only while it's key; the test host must be frontmost")
-    let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
-      timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
-      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+    let event = try keyEvent(characters, code: keyCode, modifiers: modifiers, at: 0, in: window)
     XCTAssertTrue(window.performKeyEquivalent(with: event))
   }
 
@@ -1786,9 +1782,7 @@ final class CompactPanelHost {
   }
 
   func escape() throws -> NSEvent {
-    try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-      characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+    try keyEvent("\u{1b}", code: 53, in: window)
   }
 
   func waitForComposer(file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -1802,9 +1796,7 @@ final class CompactPanelHost {
 
   func pressReturn() throws {
     let editor = try XCTUnwrap(composerEditor(in: view))
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(in: window))
   }
 
   /// Types `text` into the real field and presses Return, then waits for the

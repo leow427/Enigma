@@ -218,10 +218,8 @@ final class FileModeUITests: XCTestCase {
     sessionWriters.append(chat.sessionWriter)
     let screen = ScreenComposerCoordinator()
     screen.draft = "Keep my draft"
-    let suite = "FileModePanel-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let defaults = scratchDefaults()
     defaults.set(true, forKey: WelcomeSetup.completedKey)
-    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     // A test advisor: the shared one runs the real Metal test and writes the real hardware report.
     let mac = LocalHardwareProfile(physicalMemory: 32 * LocalHardwareProfile.gib, isAppleSilicon: true, hasMetal: true,
       hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
@@ -584,10 +582,8 @@ final class FileModeUITests: XCTestCase {
       fileCloudAvailability: { .available(modelID: "configured-codex") }, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     await chat.refreshInstalledModel()
-    let suite = "FileModeCodexCard-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let defaults = scratchDefaults()
     defaults.set(true, forKey: WelcomeSetup.completedKey)
-    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     let mac = LocalHardwareProfile(physicalMemory: 32 * LocalHardwareProfile.gib, isAppleSilicon: true, hasMetal: true,
       hasUnifiedMemory: true, chip: "Fixture chip", device: "Fixture Mac", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
@@ -738,7 +734,7 @@ final class FileModeUITests: XCTestCase {
   func testWithoutALocalModelAutoSaysWhyItSendsNothing() async throws {
     let provider = FileTestCloud()
     let chat = try await chat(with: session(usedLocalFiles: true, attachments: Self.attachment), provider: provider,
-                              engine: FileTestNoModelEngine())
+                              engine: EmptyEngine())
     var accepted = false
     chat.submitAuto("Thanks", cloud: Self.cloud) { accepted = true }
     XCTAssertNil(chat.autoRouteDecision?.route)
@@ -752,11 +748,7 @@ final class FileModeUITests: XCTestCase {
   }
 
   private func waitUntilIdle(_ chat: LocalChatViewModel) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while chat.isBusy || chat.activeRequest != nil {
-      guard ContinuousClock.now < deadline else { return XCTFail("The reply didn't finish") }
-      try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil("the reply to finish") { !chat.isBusy && chat.activeRequest == nil }
   }
 
   func testProtectedLocalFallbackIsVisibleAndUndoableWhenCloudIsUnavailable() async throws {
@@ -890,15 +882,11 @@ private actor FileTestEngine: ScriptedLocalEngine {
                                        catalogDescriptor: WiderCatalogue.models.first { $0.familyID == "Gemma 4 12B" })
   let model: LocalModel
   init(model: LocalModel = FileTestEngine.defaultModel) { self.model = model }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel { self.model }
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield("Normal chat"); $0.finish() }
   }
-  func unload() async {}
 }
 
 /// Counts unloads around a scripted file task.
@@ -909,18 +897,6 @@ private actor UnloadCountingInference: LocalToolInference {
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
     try await inner.completeTools(messages: messages, tools: tools, model: model)
   }
-}
-
-private actor FileTestNoModelEngine: ScriptedLocalEngine {
-  func install(_ model: LocalModel) async throws {}
-  func installedModel() async -> LocalModel? { nil }
-  func installedModels() async -> [LocalModel] { [] }
-  func selectModel(id: String) async throws {}
-  func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel {
-    throw CancellationError()
-  }
-  nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
-  func unload() async {}
 }
 
 private final class FileTestCloud: ChatProvider, @unchecked Sendable {

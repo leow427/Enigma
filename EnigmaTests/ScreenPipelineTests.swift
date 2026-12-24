@@ -903,9 +903,7 @@ final class ScreenPipelineTests: XCTestCase {
 
   private func makeFixture(cloud: PipelineCloud = PipelineCloud(), vision: PipelineVision = PipelineVision(), withVision: Bool = false,
                            selectVision: Bool = true, search: PipelineSearch = PipelineSearch(), automaticSearch: Bool = false) throws -> PipelineFixture {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ScreenPipeline-\(UUID())")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let directory = try scratchFolder()
     let modelURL = directory.appendingPathComponent("text.gguf")
     let projector = directory.appendingPathComponent("mmproj.gguf")
     let header = Data([0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0])
@@ -916,10 +914,8 @@ final class ScreenPipelineTests: XCTestCase {
       visionConfiguration: LocalVisionConfiguration(projectorURL: projector, serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true")))
     let engine = PipelineEngine(model: withVision && selectVision ? visual : text, models: withVision ? [text, visual] : [text])
     let store = ChatSessionStore(applicationSupportDirectory: directory)
-    let defaultsName = "PipelineSearch-\(UUID())"
-    let defaults = UserDefaults(suiteName: defaultsName)!
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: defaultsName) }
-    let settings = WebSearchSettings(credentials: PipelineSearchCredentials(), defaults: defaults)
+    let defaults = scratchDefaults()
+    let settings = WebSearchSettings(credentials: FixedCredentials(), defaults: defaults)
     settings.automaticallySearch = automaticSearch
     let chat = LocalChatViewModel(engine: engine, visionEngine: vision,
       cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud, gemini: cloud),
@@ -948,8 +944,6 @@ private actor PipelineEngine: ScriptedLocalEngine {
   init(model: LocalModel, models: [LocalModel]) { self.model = model; self.models = models }
   func installedModel() -> LocalModel? { model }
   func installedModels() -> [LocalModel] { models }
-  func install(_ model: LocalModel) throws {}
-  func selectModel(id: String) throws {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) throws -> LocalModel { self.model }
   func prepare(_ request: LocalModelRequest) throws -> PreparedConversation {
     requests.append(request)
@@ -958,7 +952,6 @@ private actor PipelineEngine: ScriptedLocalEngine {
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield(PipelinePlanning.response(to: request.prompt) ?? "local answer"); $0.finish() }
   }
-  func unload() {}
 }
 
 private final class PipelineCloud: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
@@ -1096,10 +1089,4 @@ private struct PipelineCapture: ScreenCapturing {
       NSColor.white.setFill(); rect.fill(); return true
     }
   }
-}
-
-private struct PipelineSearchCredentials: WebSearchCredentialStore {
-  func apiKey() -> String? { "fixture" }
-  func setAPIKey(_ value: String) {}
-  func removeAPIKey() {}
 }

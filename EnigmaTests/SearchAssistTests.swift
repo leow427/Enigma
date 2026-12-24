@@ -534,8 +534,8 @@ final class SearchAssistTests: XCTestCase {
   /// True when the task ends within 3 s. Polls, so a task that never ends fails the test instead
   /// of hanging it.
   private func endsPromptly(_ task: Task<[WebSearchResult], any Error>) async -> Bool {
-    let ended = LockedFlag()
-    Task { _ = try? await task.value; ended.set() }
+    let ended = LockedBox(false)
+    Task { _ = try? await task.value; ended.update { $0 = true } }
     for _ in 0..<3_000 where !ended.value {
       try? await Task.sleep(for: .milliseconds(1))
     }
@@ -658,11 +658,4 @@ final class HangingAssistant: SearchModelAssistant, @unchecked Sendable {
     try await Task.sleep(for: .seconds(3_600))
     throw CancellationError()
   }
-}
-
-final class LockedFlag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var flag = false
-  func set() { lock.withLock { flag = true } }
-  var value: Bool { lock.withLock { flag } }
 }

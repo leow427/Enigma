@@ -36,109 +36,109 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     // Launch run fails, the retry an hour later succeeds, then a day passes.
     let clock = FakeClock(now: start, sleepLimit: 1 + 6 + 144 + 1)
-    let outcomes = EventLog()
+    let outcomes = LockedStrings()
     await schedule(clock).run {
       clock.recordRun()
       let succeeded = clock.runs.count > 1
-      outcomes.record("\(succeeded)")
+      outcomes.append("\(succeeded)")
       return succeeded
     }
     XCTAssertEqual(clock.runs, [start.addingTimeInterval(120), start.addingTimeInterval(120 + 3_600),
                                 start.addingTimeInterval(120 + 3_600 + 86_400)])
-    XCTAssertEqual(outcomes.events, ["false", "true", "true"])
+    XCTAssertEqual(outcomes.values, ["false", "true", "true"])
   }
 
   // MARK: What a run does
 
   func testUnusedRoutesRunNothingAndUsedOnesRefresh() async {
-    let log = EventLog()
+    let log = LockedStrings()
     _ = await refresh(log, codexInstalled: false, claudeInstalled: false).run()
-    XCTAssertEqual(log.events, [], "No CLI, no process and no network")
+    XCTAssertEqual(log.values, [], "No CLI, no process and no network")
 
     _ = await refresh(log, codexInstalled: true, signedIn: false, claudeInstalled: true).run()
-    XCTAssertEqual(log.events, ["local", "account", "maintain(false)", "refresh(claude-code)"],
+    XCTAssertEqual(log.values, ["local", "account", "maintain(false)", "refresh(claude-code)"],
                    "A signed-out ChatGPT gets no list refresh; Claude Code checks its own sign-in")
 
-    log.clear()
+    log.update { $0 = [] }
     _ = await refresh(log, codexInstalled: true, signedIn: true, claudeInstalled: false).run()
-    XCTAssertEqual(log.events, ["local", "account", "maintain(true)", "refresh(chatgpt-codex)"])
+    XCTAssertEqual(log.values, ["local", "account", "maintain(true)", "refresh(chatgpt-codex)"])
   }
 
   /// Before the lists are read, so a version refused yesterday is moved to again today.
   func testEveryRunFirstForgetsWhichNewModelsWereRefused() async {
-    let log = EventLog()
+    let log = LockedStrings()
     var run = refresh(log, codexInstalled: false, claudeInstalled: true)
-    run.forgetRefusedModels = { log.record("forget") }
+    run.forgetRefusedModels = { log.append("forget") }
     _ = await run.run()
-    XCTAssertEqual(log.events, ["forget", "refresh(claude-code)"])
+    XCTAssertEqual(log.values, ["forget", "refresh(claude-code)"])
   }
 
   func testProvidersWithAKeyRefreshAndThenFreeModelsAreChecked() async {
-    let log = EventLog()
+    let log = LockedStrings()
     var run = refresh(log, codexInstalled: false, claudeInstalled: false)
     run.providersWithKeys = { [.openAI, .gemini] }
-    run.checkFreeModels = { log.record("free") }
+    run.checkFreeModels = { log.append("free") }
     _ = await run.run()
-    XCTAssertEqual(log.events, ["refresh(openai)", "refresh(gemini)", "free"], "Anthropic has no key, so it isn't contacted")
+    XCTAssertEqual(log.values, ["refresh(openai)", "refresh(gemini)", "free"], "Anthropic has no key, so it isn't contacted")
 
-    let offline = EventLog()
+    let offline = LockedStrings()
     run = refresh(offline, codexInstalled: false, refreshSucceeds: false, claudeInstalled: false)
     run.providersWithKeys = { [.gemini] }
-    run.checkFreeModels = { offline.record("free") }
+    run.checkFreeModels = { offline.append("free") }
     let succeeded = await run.run()
     XCTAssertFalse(succeeded)
-    XCTAssertEqual(offline.events, ["refresh(gemini)"], "The check waits for a list, so the retry still has it")
+    XCTAssertEqual(offline.values, ["refresh(gemini)"], "The check waits for a list, so the retry still has it")
   }
 
   func testCodexIsNotStartedWithoutALocalSignOfChatGPT() async {
-    let log = EventLog()
+    let log = LockedStrings()
     let succeeded = await refresh(log, codexInstalled: true, mayUseChatGPT: false, signedIn: true, claudeInstalled: false).run()
     XCTAssertTrue(succeeded)
-    XCTAssertEqual(log.events, ["local"], "No account/read, so no resident app server")
+    XCTAssertEqual(log.values, ["local"], "No account/read, so no resident app server")
   }
 
   func testAFailedSignInCheckIsTriedAgain() async {
-    let log = EventLog()
+    let log = LockedStrings()
     let succeeded = await refresh(log, codexInstalled: true, signedIn: nil, claudeInstalled: false).run()
     XCTAssertFalse(succeeded)
-    XCTAssertEqual(log.events, ["local", "account", "maintain(false)"])
+    XCTAssertEqual(log.values, ["local", "account", "maintain(false)"])
   }
 
   func testAFailedRefreshMakesTheRunFail() async {
-    let log = EventLog()
+    let log = LockedStrings()
     let failed = await refresh(log, codexInstalled: true, signedIn: true, refreshSucceeds: false, claudeInstalled: true).run()
     XCTAssertFalse(failed)
-    XCTAssertEqual(log.events.last, "refresh(claude-code)", "Claude Code is still refreshed")
+    XCTAssertEqual(log.values.last, "refresh(claude-code)", "Claude Code is still refreshed")
   }
 
   func testAnOldCodexStillStreamingIsNotAskedForTheListAndTheRunRetries() async {
-    let log = EventLog()
+    let log = LockedStrings()
     let succeeded = await refresh(log, codexInstalled: true, signedIn: true, installs: true, codexIsCurrent: false,
                                   claudeInstalled: false).run()
     XCTAssertFalse(succeeded, "Retried in an hour, once the new Codex runs")
-    XCTAssertEqual(log.events, ["local", "account", "maintain(true)", "restart"], "No list from the old binary")
+    XCTAssertEqual(log.values, ["local", "account", "maintain(true)", "restart"], "No list from the old binary")
   }
 
   func testClaudeCodeIsNotRunWithoutALocalSignOfUse() async {
-    let log = EventLog()
+    let log = LockedStrings()
     let succeeded = await refresh(log, codexInstalled: false, claudeInstalled: true, mayUseClaudeCode: false).run()
     XCTAssertTrue(succeeded)
-    XCTAssertEqual(log.events, [], "No auth status for someone who doesn't use Claude Code")
+    XCTAssertEqual(log.values, [], "No auth status for someone who doesn't use Claude Code")
   }
 
   func testANewCodexRestartsTheAppServersBeforeTheListIsRefreshed() async {
-    let log = EventLog()
+    let log = LockedStrings()
     _ = await refresh(log, codexInstalled: true, signedIn: true, installs: true, claudeInstalled: false).run()
-    XCTAssertEqual(log.events, ["local", "account", "maintain(true)", "restart", "refresh(chatgpt-codex)"])
+    XCTAssertEqual(log.values, ["local", "account", "maintain(true)", "restart", "refresh(chatgpt-codex)"])
   }
 
   @MainActor
   func testLocalSignsOfChatGPT() async throws {
-    let root = try temporaryDirectory()
-    let defaults = try temporaryDefaults()
+    let root = try scratchFolder()
+    let defaults = scratchDefaults()
     let transport = ListingCodexTransport()
     let client = CodexSubscriptionClient(transport: transport)
-    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: NoNetwork(), cacheDirectory: root,
+    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: noAPITransport, cacheDirectory: root,
                                     codex: client, codexListedModels: CodexListedModels())
     let settings = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
       preferences: CloudPreferencesStore(defaults: defaults), codex: client, codexAvailable: { true })
@@ -150,7 +150,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     isPossible = await settings.mayUse(.chatGPT)
     XCTAssertTrue(isPossible, "Choosing ChatGPT is")
 
-    let other = try temporaryDefaults()
+    let other = scratchDefaults()
     other.set("gpt-6-sol", forKey: "aiSpotlight.cloud.preferredModel.chatgpt-codex")
     other.set("openai", forKey: "aiSpotlight.cloud.preferredProvider")
     let chosen = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
@@ -158,7 +158,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     isPossible = await chosen.mayUse(.chatGPT)
     XCTAssertTrue(isPossible, "So is a chosen ChatGPT model")
 
-    let cachedOnly = try temporaryDefaults()
+    let cachedOnly = scratchDefaults()
     cachedOnly.set("openai", forKey: "aiSpotlight.cloud.preferredProvider")
     let cached = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
       preferences: CloudPreferencesStore(defaults: cachedOnly), codex: client, codexAvailable: { true })
@@ -171,15 +171,15 @@ final class SubscriptionModelRefreshTests: XCTestCase {
 
   @MainActor
   func testQuietRefreshUpdatesTheListAndKeepsTheCacheWhenItFails() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let transport = ListingCodexTransport()
     let client = CodexSubscriptionClient(transport: transport)
     let listed = CodexListedModels()
     let settings = CloudSettingsModel(
       credentialStore: NoCredentials(),
-      catalog: CloudModelCatalog(credentialStore: NoCredentials(), transport: NoNetwork(), cacheDirectory: root,
+      catalog: CloudModelCatalog(credentialStore: NoCredentials(), transport: noAPITransport, cacheDirectory: root,
                                  codex: client, codexListedModels: listed),
-      preferences: CloudPreferencesStore(defaults: try temporaryDefaults()), codex: client, codexAvailable: { true })
+      preferences: CloudPreferencesStore(defaults: scratchDefaults()), codex: client, codexAvailable: { true })
     settings.preferredProvider = .chatGPT
 
     var succeeded = await settings.refreshModelsQuietly(for: .chatGPT)
@@ -205,7 +205,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
 
   @MainActor
   func testClaudeCodeRefreshNeverReplacesTheShownChatGPTList() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let claude = try claudeCode(in: root, status: #"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}"#)
     let settings = try settingsModel(root: root, claudeCode: claude)
     _ = await settings.refreshModelsQuietly(for: .chatGPT)
@@ -223,7 +223,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
 
   @MainActor
   func testClaudeCodeSignsOfUseAndAnUnexpectedStatusIsNotRetriedHourly() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let claude = try claudeCode(in: root, status: "Usage: claude [options]", exitStatus: 1)
     let settings = try settingsModel(root: root, claudeCode: claude)
     var isPossible = await settings.mayUse(.claudeCode)
@@ -238,53 +238,53 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   // MARK: Codex runtime
 
   func testOlderSystemCodexIsReplacedOnlyForPeopleWhoUseChatGPT() async throws {
-    let installs = try temporaryDirectory().appending(path: "Codex Runtime")
+    let installs = try scratchFolder().appending(path: "Codex Runtime")
     let homebrew = URL(fileURLWithPath: "/opt/homebrew/bin/codex")
-    let asked = EventLog(), installed = EventLog()
+    let asked = LockedStrings(), installed = LockedStrings()
 
     func maintain(usesChatGPT: Bool, version: [Int]?, signed: Bool = true, defaults: UserDefaults, now: Date = Date())
       async -> (step: CodexRuntime.DailyStep, installed: Bool) {
       await CodexRuntime.maintainDaily(
         in: installs, defaults: defaults, now: now, usesChatGPT: usesChatGPT, systemExecutable: homebrew,
-        systemVersion: { asked.record($0.path); return version },
-        systemSignedByOpenAI: { asked.record("signature \($0.path)"); return signed },
-        upgrade: { installed.record($0.path) })
+        systemVersion: { asked.append($0.path); return version },
+        systemSignedByOpenAI: { asked.append("signature \($0.path)"); return signed },
+        upgrade: { installed.append($0.path) })
     }
 
-    let older = await maintain(usesChatGPT: true, version: [0, 153, 4], defaults: try temporaryDefaults())
+    let older = await maintain(usesChatGPT: true, version: [0, 153, 4], defaults: scratchDefaults())
     XCTAssertEqual(older.step, .replaceOlderSystemCodex)
     XCTAssertTrue(older.installed)
-    XCTAssertEqual(asked.events, [homebrew.path, "signature \(homebrew.path)"],
+    XCTAssertEqual(asked.values, [homebrew.path, "signature \(homebrew.path)"],
                    "The version and signature come from the Codex Enigma would use")
-    XCTAssertEqual(installed.events, [installs.path])
+    XCTAssertEqual(installed.values, [installs.path])
 
-    installed.clear()
-    let unsigned = await maintain(usesChatGPT: true, version: [0, 153, 4], signed: false, defaults: try temporaryDefaults())
+    installed.update { $0 = [] }
+    let unsigned = await maintain(usesChatGPT: true, version: [0, 153, 4], signed: false, defaults: scratchDefaults())
     XCTAssertEqual(unsigned.step, .nothing, "Without OpenAI's signature the Keychain sign-in might prompt")
-    asked.clear()
+    asked.update { $0 = [] }
     for version in [[0, 164, 0], [0, 165, 0], [1, 0]] {
-      let result = await maintain(usesChatGPT: true, version: version, defaults: try temporaryDefaults())
+      let result = await maintain(usesChatGPT: true, version: version, defaults: scratchDefaults())
       XCTAssertEqual(result.step, .nothing, "\(version) is not older than the pin")
     }
-    XCTAssertFalse(asked.events.contains { $0.hasPrefix("signature") }, "The signature is checked only for an older Codex")
-    let unknown = await maintain(usesChatGPT: true, version: nil, defaults: try temporaryDefaults())
+    XCTAssertFalse(asked.values.contains { $0.hasPrefix("signature") }, "The signature is checked only for an older Codex")
+    let unknown = await maintain(usesChatGPT: true, version: nil, defaults: scratchDefaults())
     XCTAssertEqual(unknown.step, .nothing, "An unreadable version is left alone")
-    XCTAssertEqual(installed.events, [])
+    XCTAssertEqual(installed.values, [])
 
-    asked.clear()
-    let notUsed = await maintain(usesChatGPT: false, version: [0, 1, 0], defaults: try temporaryDefaults())
+    asked.update { $0 = [] }
+    let notUsed = await maintain(usesChatGPT: false, version: [0, 1, 0], defaults: scratchDefaults())
     XCTAssertEqual(notUsed.step, .nothing)
-    XCTAssertEqual(asked.events, [], "Nobody else's Codex is even asked")
-    XCTAssertEqual(installed.events, [])
+    XCTAssertEqual(asked.values, [], "Nobody else's Codex is even asked")
+    XCTAssertEqual(installed.values, [])
   }
 
   func testAFailedInstallOverTheSystemCodexWaitsADay() async throws {
-    let installs = try temporaryDirectory().appending(path: "Codex Runtime")
-    let defaults = try temporaryDefaults()
-    let attempts = EventLog()
+    let installs = try scratchFolder().appending(path: "Codex Runtime")
+    let defaults = scratchDefaults()
+    let attempts = LockedStrings()
     let now = Date()
     let failing: @Sendable (URL) async throws -> Void = { _ in
-      attempts.record("install")
+      attempts.append("install")
       throw CodexRuntimeError.invalidArchive
     }
     let first = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, now: now, usesChatGPT: true,
@@ -293,16 +293,16 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertFalse(first.installed)
     _ = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, now: now.addingTimeInterval(3_600), usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/usr/local/bin/codex"), systemVersion: { _ in [0, 153, 4] }, systemSignedByOpenAI: { _ in true }, upgrade: failing)
-    XCTAssertEqual(attempts.events.count, 1, "Not again within a day")
+    XCTAssertEqual(attempts.values.count, 1, "Not again within a day")
     XCTAssertEqual(defaults.string(forKey: "aiSpotlight.codexRuntime.lastFailedUpgradeVersion"), CodexRuntime.version)
     _ = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, now: now.addingTimeInterval(25 * 3_600), usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/usr/local/bin/codex"), systemVersion: { _ in [0, 153, 4] }, systemSignedByOpenAI: { _ in true }, upgrade: failing)
-    XCTAssertEqual(attempts.events.count, 2)
+    XCTAssertEqual(attempts.values.count, 2)
   }
 
   func testADailyInstallWaitsForAQuietInstallAlreadyRunning() async throws {
-    let installs = try temporaryDirectory().appending(path: "Codex Runtime")
-    let defaults = try temporaryDefaults()
+    let installs = try scratchFolder().appending(path: "Codex Runtime")
+    let defaults = scratchDefaults()
     let wasRunning = CodexRuntime.quietInstall.withLock { isRunning in
       defer { isRunning = true }
       return isRunning
@@ -318,18 +318,18 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testBuiltInCodexStepsTakePrecedenceOverTheSystemCodex() async throws {
-    let installs = try temporaryDirectory().appending(path: "Codex Runtime")
+    let installs = try scratchFolder().appending(path: "Codex Runtime")
     _ = try executable(at: installs.appending(path: "codex-0.100.0/bin/codex"))
-    let upgrade = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: false,
+    let upgrade = await CodexRuntime.maintainDaily(in: installs, defaults: scratchDefaults(), usesChatGPT: false,
       systemExecutable: nil, systemVersion: { _ in XCTFail("Not asked"); return nil }, upgrade: { _ in })
     XCTAssertEqual(upgrade.step, .upgrade, "The launch upgrade is retried daily")
 
     _ = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex"))
-    let damaged = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: false,
+    let damaged = await CodexRuntime.maintainDaily(in: installs, defaults: scratchDefaults(), usesChatGPT: false,
       systemExecutable: nil, systemVersion: { _ in XCTFail("Not asked"); return nil }, upgrade: { _ in })
     XCTAssertEqual(damaged.step, .upgrade, "Without its helper the pinned copy is installed again")
     _ = try executable(at: installs.appending(path: "codex-\(CodexRuntime.version)/bin/codex-code-mode-host"))
-    let current = await CodexRuntime.maintainDaily(in: installs, defaults: try temporaryDefaults(), usesChatGPT: true,
+    let current = await CodexRuntime.maintainDaily(in: installs, defaults: scratchDefaults(), usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/opt/homebrew/bin/codex"), systemVersion: { _ in [0, 1, 0] },
       upgrade: { _ in XCTFail("Already installed") })
     XCTAssertEqual(current.step, .nothing)
@@ -349,7 +349,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testNpmCodexIsJudgedByTheNativeBinaryItRuns() throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let package = root.appending(path: "lib/node_modules/@openai/codex")
     let script = try executable(at: package.appending(path: "bin/codex.js"), script: "#!/usr/bin/env node\n")
     #if arch(arm64)
@@ -384,7 +384,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(CodexRuntime.versionNumbers(fromVersionOutput: "WARNING: proxy 1.2.3 unset\ncodex-cli 0.153.4\n"),
                    [0, 153, 4])
     // Standard error is merged with the output; a stray number there must not win.
-    let fake = try executable(at: try temporaryDirectory().appending(path: "codex"), script: """
+    let fake = try executable(at: try scratchFolder().appending(path: "codex"), script: """
       #!/bin/sh
       [ "$1" = --version ] || exit 1
       echo 'codex-cli 0.153.4'
@@ -395,7 +395,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testAppServerSwitchesToANewCodexOnlyWhenIdle() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let launches = root.appending(path: "launches")
     let fake = try executable(at: root.appending(path: "codex"), script: """
       #!/bin/sh
@@ -431,7 +431,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testAppServerWaitsForUnansweredRequestsAndFileHandlersBeforeSwitching() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let launches = root.appending(path: "launches")
     let received = root.appending(path: "received")
     let fake = try executable(at: root.appending(path: "codex"), script: """
@@ -479,18 +479,18 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testAppServerSwitchesWhenTheLookupFindsANewCodex() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let launches = root.appending(path: "launches")
     let old = try fakeCodex(at: root.appending(path: "old/codex"), name: "old", log: launches)
     let new = try fakeCodex(at: root.appending(path: "new/codex"), name: "new", log: launches)
-    let found = Locked(old)
+    let found = LockedBox(old)
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
                                 executable: { found.value }, requestTimeout: .seconds(10))
     addTeardownBlock { await server.disconnect() }
 
     _ = try await server.request("account/read", params: .object([:]))
     let streaming = try await server.notifications()
-    found.value = new  // For example, the launch upgrade finished installing the pinned Codex.
+    found.update { $0 = new }  // For example, the launch upgrade finished installing the pinned Codex.
     _ = try await server.request("account/read", params: .object([:]))
     XCTAssertEqual(try lines(launches), ["old"], "A reply is streaming on the old Codex")
     var isCurrent = await server.usesCurrentExecutable()
@@ -503,7 +503,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testARestartRequestedDuringStartupWaitsAndBothRequestsSucceed() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let launches = root.appending(path: "launches")
     let fake = try fakeCodex(at: root.appending(path: "codex"), name: "codex", log: launches, initializeDelay: "0.5")
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
@@ -524,7 +524,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testAppServerSurvivesACodexThatExitsWhileARequestIsWritten() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let fake = try executable(at: root.appending(path: "codex"), script: """
       #!/bin/sh
       IFS= read -r line
@@ -547,7 +547,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testACodexThatStopsReadingCannotBlockTimeoutsOrDisconnect() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let fake = try executable(at: root.appending(path: "codex"), script: """
       #!/bin/sh
       IFS= read -r line
@@ -570,7 +570,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testACodexThatClosesItsInputDisconnectsInsteadOfTimingOut() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let fake = try executable(at: root.appending(path: "codex"), script: """
       #!/bin/sh
       reply() {
@@ -599,7 +599,7 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testFileModeChecksANewCodexAgain() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let probes = root.appending(path: "probes")
     func schemaCodex(_ name: String) throws -> URL {
       try executable(at: root.appending(path: "\(name)/codex"), script: """
@@ -611,26 +611,26 @@ final class SubscriptionModelRefreshTests: XCTestCase {
         """)
     }
     let old = try schemaCodex("old"), new = try schemaCodex("new")
-    let found = Locked(old)
+    let found = LockedBox(old)
     let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")), executable: { found.value })
     try await server.prepareFileMode()
     try await server.prepareFileMode()
     XCTAssertEqual(try lines(probes), ["old"], "Checked once per binary")
-    found.value = new
+    found.update { $0 = new }
     try await server.prepareFileMode()
     XCTAssertEqual(try lines(probes), ["old", "new"], "A different Codex is checked again")
   }
 
   @MainActor
   func testASignOutDuringARefreshIsNotUndone() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let transport = GatedCodexTransport(lists: [["gpt-6-sol"]], holdFirst: true)
     let listed = CodexListedModels()
     let client = CodexSubscriptionClient(transport: transport)
-    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: NoNetwork(), cacheDirectory: root,
+    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: noAPITransport, cacheDirectory: root,
                                     codex: client, codexListedModels: listed)
     let settings = CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
-      preferences: CloudPreferencesStore(defaults: try temporaryDefaults()), codex: client, codexAvailable: { true })
+      preferences: CloudPreferencesStore(defaults: scratchDefaults()), codex: client, codexAvailable: { true })
     let refresh = Task { await settings.refreshModelsQuietly(for: .chatGPT) }
     try await Self.waitForListCalls(1, on: transport)
     await settings.signOutOfChatGPT()
@@ -643,9 +643,9 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   }
 
   func testAnOlderRefreshFinishingLastDoesNotReplaceANewerList() async throws {
-    let root = try temporaryDirectory()
+    let root = try scratchFolder()
     let transport = GatedCodexTransport(lists: [["old-model"], ["new-model"]], holdFirst: true)
-    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: NoNetwork(), cacheDirectory: root,
+    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: noAPITransport, cacheDirectory: root,
                                     codex: CodexSubscriptionClient(transport: transport), codexListedModels: CodexListedModels())
     let older = Task { try await catalog.models(for: .chatGPT, forceRefresh: true) }
     try await Self.waitForListCalls(1, on: transport)
@@ -664,19 +664,19 @@ final class SubscriptionModelRefreshTests: XCTestCase {
                   now: { clock.now }, sleep: { try clock.sleep($0) })
   }
 
-  private func refresh(_ log: EventLog, codexInstalled: Bool, mayUseChatGPT: Bool = true, signedIn: Bool? = false,
+  private func refresh(_ log: LockedStrings, codexInstalled: Bool, mayUseChatGPT: Bool = true, signedIn: Bool? = false,
                        installs: Bool = false, codexIsCurrent: Bool = true, refreshSucceeds: Bool = true,
                        claudeInstalled: Bool, mayUseClaudeCode: Bool = true) -> SubscriptionModelRefresh {
     SubscriptionModelRefresh(
       codexIsInstalled: { codexInstalled },
-      mayUseChatGPT: { log.record("local"); return mayUseChatGPT },
-      codexIsSignedIn: { log.record("account"); return signedIn },
-      maintainCodex: { log.record("maintain(\($0))"); return installs },
-      restartCodexWhenIdle: { log.record("restart") },
+      mayUseChatGPT: { log.append("local"); return mayUseChatGPT },
+      codexIsSignedIn: { log.append("account"); return signedIn },
+      maintainCodex: { log.append("maintain(\($0))"); return installs },
+      restartCodexWhenIdle: { log.append("restart") },
       codexIsCurrent: { codexIsCurrent },
       claudeCodeIsInstalled: { claudeInstalled },
       mayUseClaudeCode: { mayUseClaudeCode },
-      refreshModels: { log.record("refresh(\($0.rawValue))"); return refreshSucceeds },
+      refreshModels: { log.append("refresh(\($0.rawValue))"); return refreshSucceeds },
       providersWithKeys: { [] },
       checkFreeModels: {},
       forgetRefusedModels: {})
@@ -685,10 +685,10 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   @MainActor
   private func settingsModel(root: URL, claudeCode: ClaudeCodeSubscriptionClient) throws -> CloudSettingsModel {
     let client = CodexSubscriptionClient(transport: ListingCodexTransport())
-    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: NoNetwork(), cacheDirectory: root,
+    let catalog = CloudModelCatalog(credentialStore: NoCredentials(), transport: noAPITransport, cacheDirectory: root,
                                     codex: client, claudeCode: claudeCode, codexListedModels: CodexListedModels())
     return CloudSettingsModel(credentialStore: NoCredentials(), catalog: catalog,
-      preferences: CloudPreferencesStore(defaults: try temporaryDefaults()), codex: client, codexAvailable: { true },
+      preferences: CloudPreferencesStore(defaults: scratchDefaults()), codex: client, codexAvailable: { true },
       claudeCode: claudeCode)
   }
 
@@ -728,20 +728,6 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
   }
 
-  private func temporaryDirectory() throws -> URL {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "SubscriptionRefresh-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return directory
-  }
-
-  private func temporaryDefaults() throws -> UserDefaults {
-    let suite = "SubscriptionRefresh-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-    return defaults
-  }
-
   private func executable(at url: URL, script: String = "#!/bin/sh\nexit 0\n") throws -> URL {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(script.utf8).write(to: url)
@@ -779,24 +765,6 @@ private final class FakeClock: @unchecked Sendable {
   }
 
   func recordRun() { lock.withLock { recordedRuns.append(current) } }
-}
-
-private final class Locked<Value: Sendable>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var stored: Value
-  init(_ value: Value) { stored = value }
-  var value: Value {
-    get { lock.withLock { stored } }
-    set { lock.withLock { stored = newValue } }
-  }
-}
-
-private final class EventLog: @unchecked Sendable {
-  private let lock = NSLock()
-  private var recorded: [String] = []
-  var events: [String] { lock.withLock { recorded } }
-  func record(_ event: String) { lock.withLock { recorded.append(event) } }
-  func clear() { lock.withLock { recorded.removeAll() } }
 }
 
 private actor ListingCodexTransport: CodexRPCTransport {
@@ -870,6 +838,8 @@ private actor GatedCodexTransport: CodexRPCTransport {
   func notifications() async throws -> CodexNotificationSubscription { throw CodexError.invalidResponse }
 }
 
+private let noAPITransport = NoNetworkTransport(failure: "Subscription lists never use the API transport")
+
 private struct NoCredentials: CloudCredentialStore {
   func apiKey(for provider: CloudProviderID) throws -> String? {
     XCTFail("The subscription refresh never reads the Keychain")
@@ -878,15 +848,4 @@ private struct NoCredentials: CloudCredentialStore {
   func containsAPIKey(for provider: CloudProviderID) throws -> Bool { false }
   func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
   func removeAPIKey(for provider: CloudProviderID) throws {}
-}
-
-private struct NoNetwork: CloudNetworkTransport {
-  func data(for request: URLRequest) async throws -> CloudDataResponse {
-    XCTFail("Subscription lists never use the API transport")
-    throw CodexError.invalidResponse
-  }
-  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
-    XCTFail("Subscription lists never use the API transport")
-    return AsyncThrowingStream { $0.finish(throwing: CodexError.invalidResponse) }
-  }
 }

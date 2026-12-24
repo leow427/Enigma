@@ -422,9 +422,7 @@ final class ComposerIntentChipsTests: XCTestCase {
     try await waitForUI("the think chip", in: view) { Host.marker("Recognized think", in: view) != nil }
     let editor = try XCTUnwrap(composerEditor(in: view))
     try await waitForUI("the draft in the editor", in: view) { editor.string == fixture.screen.draft }
-    editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
-      windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-      isARepeat: false, keyCode: 36)))
+    editor.keyDown(with: try returnKey(at: 1, in: window))
     try await waitForUI("the question sent", in: view) { fixture.engine.requestCount == 1 }
     XCTAssertTrue(ThinkCommand.enabled(in: try XCTUnwrap(fixture.engine.lastRequest).messages), "Send runs what the chip showed")
   }
@@ -455,8 +453,6 @@ final class ComposerIntentChipsTests: XCTestCase {
     return (host, window)
   }
 }
-
-
 
 // F32 CP4: flagged routes run no recognizers and show no chips; typed commands still parse.
 extension ComposerIntentResolveTests {

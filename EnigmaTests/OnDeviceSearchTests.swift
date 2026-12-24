@@ -92,7 +92,7 @@ final class OnDeviceSearchTests: XCTestCase {
     var quality = SourceQualityFixture.quality()
     var resolver = FakeHostResolver()
     let health = EngineHealth()
-    let activity = LockedEvents()
+    let activity = LockedBox<[AssistantActivityEvent]>()
     var places = FakePlaces(error: URLError(.notConnectedToInternet))
     var weather = FakeWeather(error: URLError(.notConnectedToInternet))
     var geocoder = FakeGeocoder(error: URLError(.notConnectedToInternet))
@@ -812,11 +812,4 @@ final class RecordingEngine: SearchEngine, @unchecked Sendable {
     lock.withLock { recorded.append(query) }
     return query.recency == nil ? undated ?? outcome : outcome
   }
-}
-
-final class LockedEvents: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [AssistantActivityEvent] = []
-  func append(_ event: AssistantActivityEvent) { lock.withLock { storage.append(event) } }
-  var values: [AssistantActivityEvent] { lock.withLock { storage } }
 }

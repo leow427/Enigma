@@ -961,14 +961,6 @@ final class LocalToolStreamingTests: XCTestCase {
     try await collectToolEvents(stream)
   }
 
-  private func waitFor(_ condition: () async -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !(await condition()) {
-      guard ContinuousClock.now < deadline else { return XCTFail("Condition did not hold in time") }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
   private func requestLog() throws -> [CodexValue] {
     try String(contentsOf: directory.appending(path: "requests.jsonl"), encoding: .utf8)
       .split(separator: "\n").map { try JSONDecoder().decode(CodexValue.self, from: Data($0.utf8)) }

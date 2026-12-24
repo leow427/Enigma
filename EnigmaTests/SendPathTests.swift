@@ -10,13 +10,11 @@ import XCTest
 @MainActor
 final class SendPathTests: XCTestCase {
   private var root: URL!
-  private var suiteName: String!
   private var sends: [Send] = []
 
   override func setUp() async throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent("SendPathTests-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    suiteName = "SendPathTests-\(UUID())"
   }
 
   override func tearDown() async throws {
@@ -28,7 +26,6 @@ final class SendPathTests: XCTestCase {
       await send.files.loadChanges()
     }
     sends = []
-    UserDefaults().removePersistentDomain(forName: suiteName)
     try FileManager.default.removeItem(at: root)
   }
 
@@ -513,7 +510,7 @@ final class SendPathTests: XCTestCase {
     try store.save([asked, other])
 
     let files = FileModeCoordinator(picker: SendPathPicker(urls: [project]), journalDirectory: folder.appendingPathComponent("Recovery"))
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: root.appending(path: "Settings").path))
     let chat = LocalChatViewModel(
       engine: models,
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),

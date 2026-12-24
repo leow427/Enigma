@@ -79,13 +79,6 @@ final class ArticleExtractorTests: XCTestCase {
 
   private func fixture(_ name: String) -> String { SearchFixture.string("articles/\(name)") }
 
-  private func waitUntil(_ condition: () -> Bool, seconds: Double = 3) async {
-    let deadline = Date().addingTimeInterval(seconds)
-    while !condition(), Date() < deadline {
-      try? await Task.sleep(for: .milliseconds(5))
-    }
-  }
-
   func testExtractsNewsArticle() async throws {
     let extractor = Self.patient()
     let article = try await extractor.extract(html: fixture("article-news.html"), url: pageURL)
@@ -167,7 +160,7 @@ final class ArticleExtractorTests: XCTestCase {
     defer { control.stop() }
     let loader = UnsealedLoader()
     loader.load(fixture("subresources.html").replacingOccurrences(of: "{{ORIGIN}}", with: control.origin))
-    await waitUntil({ control.connectionCount > 0 }, seconds: 5)
+    try await waitUntil("the control load to reach the listener") { control.connectionCount > 0 }
     XCTAssertGreaterThan(control.connectionCount, 0, "the listener sees an unsealed view's loads")
 
     let listener = try LoopbackListener()
@@ -230,9 +223,7 @@ final class ArticleExtractorTests: XCTestCase {
   func testRuleListIsVersionedAndKeptAcrossLaunches() async throws {
     XCTAssertEqual(ArticleExtractor.ruleListIdentifier, "EnigmaBlockAll-v1")
     // A store of its own, so the installed app's store is never touched.
-    let folder = FileManager.default.temporaryDirectory.appending(path: "EnigmaRuleListTest-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
+    let folder = try scratchFolder()
     let store = try XCTUnwrap(WKContentRuleListStore(url: folder))
     // An upgrade from the unversioned entry: v1 is missing, the old one is there.
     _ = try await store.compileContentRuleList(forIdentifier: "EnigmaBlockAll",
@@ -266,7 +257,7 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertFalse(SealedNavigation.allows(expectingLoad: false, isMainFrame: false))
   }
 
-  func testExtractionTimesOut() async {
+  func testExtractionTimesOut() async throws {
     let extractor = ArticleExtractor(timeout: .milliseconds(1))
     do {
       _ = try await extractor.extract(html: fixture("article-news.html"), url: pageURL)
@@ -275,7 +266,7 @@ final class ArticleExtractorTests: XCTestCase {
       XCTAssertEqual(error as? ArticleExtractorError, .timedOut)
     }
     // The timed-out view is discarded (D63), and a fresh one warms up for the next page (D78).
-    await waitUntil { !extractor.isWarming }
+    try await waitUntil { !extractor.isWarming }
     XCTAssertEqual(extractor.viewsCreated, 2)
     XCTAssertEqual(extractor.warmLoads, 1)
     XCTAssertTrue(extractor.hasWebView)
@@ -284,7 +275,7 @@ final class ArticleExtractorTests: XCTestCase {
   func testNoStopFollowsACompletedWarmUp() async throws {
     let extractor = Self.patient()
     extractor.warmUp()
-    await waitUntil { !extractor.isWarming }
+    try await waitUntil { !extractor.isWarming }
     XCTAssertEqual(extractor.warmLoads, 1)
     // A stray stop here could cancel the next real page's load (reviewer round 2, D79).
     try await Task.sleep(for: .milliseconds(200))
@@ -301,10 +292,10 @@ final class ArticleExtractorTests: XCTestCase {
     extractor.warmUp()
     extractor.warmUp()
     XCTAssertTrue(extractor.hasWebView)
-    await waitUntil { !extractor.isWarming }
+    try await waitUntil { !extractor.isWarming }
     XCTAssertEqual(extractor.warmLoads, 1, "One blank load for two calls")
     extractor.warmUp()
-    await waitUntil { !extractor.isWarming }
+    try await waitUntil { !extractor.isWarming }
     XCTAssertEqual(extractor.warmLoads, 1, "A view that has loaded isn't warmed again")
     // The warmed view still serves sealed extractions: the meta refresh never navigates.
     let listener = try LoopbackListener()
@@ -329,15 +320,15 @@ final class ArticleExtractorTests: XCTestCase {
     await Task.yield()
     XCTAssertTrue(extractor.hasWebView)
     clock.advance(by: .seconds(1))
-    await waitUntil { !extractor.hasWebView }
+    try await waitUntil { !extractor.hasWebView }
     XCTAssertFalse(extractor.hasWebView)
     extractor.warmUp()
     XCTAssertTrue(extractor.hasWebView)
     // A warmed-up view that's never used is released too, once its blank load is done.
-    await waitUntil { !extractor.isWarming }
+    try await waitUntil { !extractor.isWarming }
     await clock.waitForSleepers(1)
     clock.advance(by: .seconds(60))
-    await waitUntil { !extractor.hasWebView }
+    try await waitUntil { !extractor.hasWebView }
     XCTAssertFalse(extractor.hasWebView)
   }
 

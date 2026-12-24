@@ -469,8 +469,7 @@ final class MessagesSenderTests: XCTestCase {
 
   /// The real runner: a send stopped while osascript works may have gone out.
   func testAProcessStoppedMidwayIsUncertain() async throws {
-    let started = FileManager.default.temporaryDirectory.appending(path: "MessagesSender-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: started) }
+    let started = scratchPath()
     let sender = MessagesSender { _, _, _ in
       try await MessagesSender.runProcess(URL(fileURLWithPath: "/bin/sh"), ["-c", "touch '\(started.path)'; exec sleep 30"], "")
     }
@@ -485,8 +484,7 @@ final class MessagesSenderTests: XCTestCase {
   }
 
   func testAProcessCancelledBeforehandNeverStarts() async throws {
-    let file = FileManager.default.temporaryDirectory.appending(path: "MessagesSender-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: file) }
+    let file = scratchPath()
     let task = Task {
       while !Task.isCancelled { await Task.yield() }
       return try await MessagesSender.runProcess(URL(fileURLWithPath: "/usr/bin/touch"), [file.path], "")
@@ -1277,11 +1275,11 @@ final class MessagesToolsTests: XCTestCase {
 
   func testChecksAgainAfterEachPauseUntilMessagesRecordsTheSend() async throws {
     let url = database.url
-    let pauses = PauseCounter()
+    let pauses = LockedBox(0)
     var newHandle = tools()
     newHandle.sendConfirmationTimeout = .seconds(60)
     newHandle.sendConfirmationPause = {
-      let pause = pauses.next()
+      let pause = pauses.update { $0 += 1; return $0 }
       if pause == 1 { MessagesFixture.execute(Self.newChat("+15559990000", id: 10, text: "Hello there"), at: url) }
       // A broken check fails here instead of spinning until the timeout.
       if pause > 3 { throw CancellationError() }
@@ -1289,36 +1287,36 @@ final class MessagesToolsTests: XCTestCase {
     let created = try json(await newHandle.execute(name: "send_message",
       arguments: .object(["recipient": .string("+15559990000"), "text": .string("Hello there")])))
     XCTAssertEqual(created["status"].string, "sent", "The conversation is looked up again after the pause")
-    XCTAssertEqual(pauses.count, 1)
+    XCTAssertEqual(pauses.value, 1)
 
-    let existingPauses = PauseCounter()
+    let existingPauses = LockedBox(0)
     var existing = tools()
     existing.sendConfirmationTimeout = .seconds(60)
     existing.sendConfirmationPause = {
-      let pause = existingPauses.next()
+      let pause = existingPauses.update { $0 += 1; return $0 }
       if pause == 1 { MessagesFixture.execute(Self.outgoing("On my way", id: 20), at: url) }
       if pause > 3 { throw CancellationError() }
     }
     let recorded = try json(await existing.execute(name: "send_message",
       arguments: .object(["recipient": .string("Alice Smith"), "text": .string("On my way")])))
     XCTAssertEqual(recorded["status"].string, "sent")
-    XCTAssertEqual(existingPauses.count, 1)
+    XCTAssertEqual(existingPauses.value, 1)
   }
 
   func testStoppingDuringThePauseEndsTheCheck() async throws {
     let url = database.url
-    let pauses = PauseCounter()
+    let pauses = LockedBox(0)
     var tools = tools()
     tools.sendConfirmationTimeout = .seconds(60)
     tools.sendConfirmationPause = {
       // Were the check to go on, it would find this and report the send as confirmed.
-      if pauses.next() == 2 { MessagesFixture.execute(Self.outgoing("On my way", id: 20), at: url) }
+      if pauses.update { $0 += 1; return $0 } == 2 { MessagesFixture.execute(Self.outgoing("On my way", id: 20), at: url) }
       throw CancellationError()
     }
     let output = try json(await tools.execute(name: "send_message",
       arguments: .object(["recipient": .string("Alice Smith"), "text": .string("On my way")])))
     XCTAssertEqual(output["status"].string, "handed_to_messages")
-    XCTAssertEqual(pauses.count, 1, "No check after the pause was stopped")
+    XCTAssertEqual(pauses.value, 1, "No check after the pause was stopped")
   }
 
   /// A sender that, like Messages, records the send in the fixture database before returning.
@@ -1355,14 +1353,6 @@ final class MessagesToolsTests: XCTestCase {
   }
 }
 
-/// Counts calls from a `@Sendable` closure.
-private final class PauseCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var calls = 0
-  var count: Int { lock.withLock { calls } }
-  func next() -> Int { lock.withLock { calls += 1; return calls } }
-}
-
 /// Holds approvals until enough of them wait, then approves them all.
 private actor ApprovalGate {
   private var waiting: [CheckedContinuation<Bool, Never>] = []
@@ -1388,7 +1378,7 @@ final class MessagesCoordinatorTests: XCTestCase {
 
   /// V1-14: a cancellation that lands late must not decline the next request's card.
   func testALateCancellationLeavesTheNextCardOpen() async {
-    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
     let first = Task { await coordinator.confirm(approval()) }
     while coordinator.pendingSend == nil { await Task.yield() }
     // Queued before the cancellation's own answer, so its card opens first.
@@ -1405,7 +1395,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testAClickMeantForAnotherSendCardNeverSends() async {
-    let defaults = UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!
+    let defaults = scratchDefaults()
     let coordinator = MessagesCoordinator(defaults: defaults)
     let pending = Task { await coordinator.confirm(approval()) }
     while coordinator.pendingSend == nil { await Task.yield() }
@@ -1432,7 +1422,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testAPickCountsOnlyForItsOwnCardAndNotAtOnce() async {
-    let defaults = UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!
+    let defaults = scratchDefaults()
     let coordinator = MessagesCoordinator(defaults: defaults)
     let pending = Task { await coordinator.choose(choice()) }
     while coordinator.pendingChoice == nil { await Task.yield() }
@@ -1454,7 +1444,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testStopAndNewChatsCloseTheChoice() async {
-    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
     let stopped = Task { await coordinator.choose(choice()) }
     while coordinator.pendingChoice == nil { await Task.yield() }
     // The next request's card opens before the cancellation lands.
@@ -1472,7 +1462,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testApprovalResolvesOnlyFromTheUsersAnswer() async {
-    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
     let pending = Task { await coordinator.confirm(approval()) }
     while coordinator.pendingSend == nil { await Task.yield() }
     XCTAssertEqual(coordinator.pendingSend?.text, "Hi")
@@ -1483,7 +1473,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testCancellingTheRequestDeclines() async {
-    let coordinator = MessagesCoordinator(defaults: UserDefaults(suiteName: "MessagesCoordinatorTests-\(UUID())")!)
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
     let pending = Task { await coordinator.confirm(approval()) }
     while coordinator.pendingSend == nil { await Task.yield() }
     pending.cancel()
@@ -1493,9 +1483,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testCloudDisclosureIsRememberedPerProviderOnlyWhenAllowed() throws {
-    let suite = "MessagesCoordinatorTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let coordinator = MessagesCoordinator(defaults: defaults)
     coordinator.requestDisclosure(for: .anthropic, prompt: "summarize")
     XCTAssertNil(coordinator.answerDisclosure(allow: false, to: .anthropic))
@@ -1507,9 +1495,7 @@ final class MessagesCoordinatorTests: XCTestCase {
   }
 
   func testAClickMeantForOneProvidersCardNeverAllowsTheNext() throws {
-    let suite = "MessagesCoordinatorTests-\(UUID())"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let defaults = scratchDefaults()
     let coordinator = MessagesCoordinator(defaults: defaults, grantDelay: .seconds(60))
     coordinator.requestDisclosure(for: .anthropic, prompt: "summarize")
     XCTAssertNil(coordinator.answerDisclosure(allow: true, to: .gemini), "Not the open card")

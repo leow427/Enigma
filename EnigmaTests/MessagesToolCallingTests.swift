@@ -83,12 +83,6 @@ final class StoppingToolbox: AgentToolbox, @unchecked Sendable {
   }
 }
 
-private struct ToolTestCredentials: CloudCredentialStore {
-  func apiKey(for provider: CloudProviderID) throws -> String? { "test-key" }
-  func setAPIKey(_ apiKey: String, for provider: CloudProviderID) throws {}
-  func removeAPIKey(for provider: CloudProviderID) throws {}
-}
-
 /// Returns queued responses and records request bodies. A whole JSON response is served as one
 /// non-streamed reply, or, to a streaming request, as that provider's server-sent events built from
 /// it; a recorded stream (`init(streams:)`) is served as is.
@@ -204,7 +198,7 @@ final class CloudToolLoopTests: XCTestCase {
       ["content": [["type": "text", "text": "It is 42."]], "stop_reason": "end_turn"],
     ])
     let toolbox = RecordingToolbox()
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     let events = try await collect(client.stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: toolbox))
     XCTAssertEqual(events.compactMap { if case .token(let text) = $0 { text } else { nil } }, ["Checking.", "\n\nIt is 42."])
     XCTAssertEqual(events.last, .completed)
@@ -231,7 +225,7 @@ final class CloudToolLoopTests: XCTestCase {
         "content": [["type": "output_text", "text": "42."]]]]],
     ])
     let toolbox = RecordingToolbox()
-    let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
     let events = try await collect(client.stream(request(.openAI, model: "gpt-5.5"), toolbox: toolbox))
     XCTAssertEqual(events.compactMap { if case .token(let text) = $0 { text } else { nil } }, ["42."])
     XCTAssertEqual(toolbox.calls.count, 1)
@@ -252,7 +246,7 @@ final class CloudToolLoopTests: XCTestCase {
       ["candidates": [["content": ["role": "model", "parts": [["text": "42"]]], "finishReason": "STOP"]]],
     ])
     let toolbox = RecordingToolbox()
-    let client = GeminiContentClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = GeminiContentClient(credentialStore: FixedCredentials(), transport: transport)
     let events = try await collect(client.stream(request(.gemini, model: "gemini-3-flash"), toolbox: toolbox))
     XCTAssertEqual(events.compactMap { if case .token(let text) = $0 { text } else { nil } }, ["42"])
     XCTAssertTrue(transport.urls[0].absoluteString.hasSuffix("gemini-3-flash:streamGenerateContent?alt=sse"))
@@ -278,9 +272,9 @@ final class CloudToolLoopTests: XCTestCase {
       let request = ChatRequest(sessionID: UUID(), messages: longChat(),
         route: Route(mode: .cloud, providerID: provider.rawValue, modelID: model, usesNetwork: true))
       let client: any ToolCallingChatProvider = switch provider {
-      case .openAI: OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
-      case .anthropic: AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
-      default: GeminiContentClient(credentialStore: ToolTestCredentials(), transport: transport)
+      case .openAI: OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
+      case .anthropic: AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
+      default: GeminiContentClient(credentialStore: FixedCredentials(), transport: transport)
       }
       _ = try await collect(client.stream(request, toolbox: SampleToolbox()))
       let sent = try XCTUnwrap(transport.bodies.first?[key] as? [[String: Any]], "\(provider)")
@@ -293,7 +287,7 @@ final class CloudToolLoopTests: XCTestCase {
   func testLoopStopsAtTheStepLimit() async throws {
     let looping: [String: Any] = ["content": [["type": "tool_use", "id": "t", "name": "lookup", "input": ["query": "x"]]]]
     let transport = QueuedTransport(Array(repeating: looping, count: CloudToolLoop.maximumSteps))
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     do {
       _ = try await collect(client.stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: RecordingToolbox()))
       XCTFail("Expected the step limit")
@@ -323,7 +317,7 @@ final class CloudToolLoopTests: XCTestCase {
     let answering: [String: Any] = ["content": [["type": "text", "text": "I couldn't do that."]]]
     let transport = QueuedTransport([calling, answering])
     let toolbox = StoppingToolbox(.fullDiskAccessRequired)
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     do {
       _ = try await collect(client.stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: toolbox))
       XCTFail("Expected the request to stop")
@@ -393,7 +387,7 @@ final class CloudToolLoopTests: XCTestCase {
   /// Two calls sent at once run in turn: only one card can be open at a time.
   func testCodexCallsRunOneAtATimeInOrder() async throws {
     let calls = CodexToolMode.Calls()
-    let log = LockedText()
+    let log = LockedBox("")
     let first = AsyncStream<Void>.makeStream(), started = AsyncStream<Void>.makeStream()
     let one = Task {
       await calls.run {
@@ -667,15 +661,11 @@ private actor MessagesTestEngine: ScriptedLocalEngine {
   init(model: LocalModel = LocalModel(id: "test", displayName: "Test local model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"))) {
     self.model = model
   }
-  func install(_ model: LocalModel) async throws {}
   func installedModel() async -> LocalModel? { model }
-  func installedModels() async -> [LocalModel] { [model] }
-  func selectModel(id: String) async throws {}
   func download(_ model: LocalModelDescriptor, progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> LocalModel { self.model }
   nonisolated func stream(_ request: LocalModelRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield("Normal chat"); $0.finish() }
   }
-  func unload() async {}
 }
 
 @MainActor
@@ -695,7 +685,7 @@ final class MessagesRequestTests: XCTestCase {
     let runner = RecordingRunner()
     let tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender(run: runner.run),
       confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false })
-    let collected = LockedText()
+    let collected = LockedBox("")
     try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Who texted last?")],
       model: LocalModel(id: "m", displayName: "M", fileURL: root.appendingPathComponent("m.gguf")), toolbox: tools,
       onActivity: { _ in }) { collected.append($0) }
@@ -976,7 +966,7 @@ final class MessagesRequestTests: XCTestCase {
     let toolbox = StoppingToolbox(.automationDenied)
     let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true },
-      cloudProviders: CloudProviderRegistry(credentialStore: ToolTestCredentials(), transport: transport),
+      cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport),
       sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Text Alice hi", mode: .cloud, cloudProvider: .anthropic, cloudModelID: "claude-sonnet-4-6")
@@ -1132,13 +1122,6 @@ final class MessagesRequestTests: XCTestCase {
   }
 }
 
-final class LockedText: @unchecked Sendable {
-  private let lock = NSLock()
-  private var text = ""
-  var value: String { lock.withLock { text } }
-  func append(_ fragment: String) { lock.withLock { text += fragment } }
-}
-
 /// Requires one tool on the first step, as `/search` will.
 private struct RequiringToolbox: AgentToolbox {
   let base = RecordingToolbox()
@@ -1215,7 +1198,7 @@ extension CloudToolLoopTests {
   func testOpenAIToolLoopStreams() async throws {
     let transport = QueuedTransport(streams: [try F32Fixture.text("openai", "text-then-call"), try F32Fixture.text("openai", "text")])
     let toolbox = RecordingToolbox()
-    let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
     let events = try await collect(client.stream(request(.openAI, model: "gpt-5.5"), toolbox: toolbox))
     XCTAssertEqual(tokens(events), ["Let me", " check the", " weather in Paris.", "\n\nHello", " there", ", nice", " to meet", " you!"])
     XCTAssertEqual(events.last, .completed)
@@ -1235,7 +1218,7 @@ extension CloudToolLoopTests {
   func testAnthropicToolLoopStreams() async throws {
     let transport = QueuedTransport(streams: [try F32Fixture.text("anthropic", "thinking-call"), try F32Fixture.text("anthropic", "text")])
     let toolbox = RecordingToolbox()
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     let events = try await collect(client.stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: toolbox))
     XCTAssertEqual(tokens(events), ["Hello there", ", fri", "end", ",", " n", "ice day!"])
     XCTAssertEqual(toolbox.calls.map(\.0), ["get_weather"])
@@ -1253,7 +1236,7 @@ extension CloudToolLoopTests {
   func testGeminiToolLoopStreams() async throws {
     let transport = QueuedTransport(streams: [try F32Fixture.text("gemini", "text-then-call"), try F32Fixture.text("gemini", "text")])
     let toolbox = RecordingToolbox()
-    let client = GeminiContentClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = GeminiContentClient(credentialStore: FixedCredentials(), transport: transport)
     let events = try await collect(client.stream(request(.gemini, model: "gemini-2.5-flash"), toolbox: toolbox))
     XCTAssertEqual(tokens(events), ["Let me check the weather in Paris.", "\n\nHello there,", " nice to meet you!"])
     XCTAssertEqual(toolbox.calls.map(\.0), ["get_weather"])
@@ -1270,9 +1253,9 @@ extension CloudToolLoopTests {
 
   func testStreamCutMidCallRunsNothingOnEveryProvider() async throws {
     let routes: [(CloudProviderID, String, String, (QueuedTransport) -> any ToolCallingChatProvider)] = [
-      (.openAI, "gpt-5.5", "openai", { OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: $0) }),
-      (.anthropic, "claude-sonnet-4-6", "anthropic", { AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: $0) }),
-      (.gemini, "gemini-2.5-flash", "gemini", { GeminiContentClient(credentialStore: ToolTestCredentials(), transport: $0) }),
+      (.openAI, "gpt-5.5", "openai", { OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: $0) }),
+      (.anthropic, "claude-sonnet-4-6", "anthropic", { AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: $0) }),
+      (.gemini, "gemini-2.5-flash", "gemini", { GeminiContentClient(credentialStore: FixedCredentials(), transport: $0) }),
     ]
     for (provider, model, folder, client) in routes {
       let transport = QueuedTransport(streams: [try F32Fixture.text(folder, "cut-mid-call")])
@@ -1290,7 +1273,7 @@ extension CloudToolLoopTests {
       ["status": "completed", "output": [["type": "function_call", "call_id": "c", "name": "lookup", "arguments": "{}"]]],
       ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "42."]]]]],
     ])
-    let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
     _ = try await collect(client.stream(request(.openAI, model: "gpt-5.5"), toolbox: RequiringToolbox()))
     XCTAssertEqual(transport.bodies[0]["tool_choice"] as? [String: String], ["type": "function", "name": "lookup"])
     XCTAssertNil(transport.bodies[1]["tool_choice"])
@@ -1299,7 +1282,7 @@ extension CloudToolLoopTests {
   func testClaudeCachesAChatFromItsSecondQuestion() async throws {
     let answer: [String: Any] = ["content": [["type": "text", "text": "42."]], "stop_reason": "end_turn"]
     let transport = QueuedTransport([answer, answer])
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     let route = Route(mode: .cloud, providerID: CloudProviderID.anthropic.rawValue, modelID: "claude-sonnet-4-6", usesNetwork: true)
     let question = ChatMessage(role: .user, content: "What is the answer?")
     _ = try await collect(client.stream(ChatRequest(sessionID: UUID(), messages: [question], route: route)))
@@ -1313,7 +1296,7 @@ extension CloudToolLoopTests {
     let answer: [String: Any] = ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "42."]]]]]
     for (model, include) in [("gpt-5.6-luna", ["reasoning.encrypted_content"]), ("gpt-4.1-mini", nil), ("gpt-unknown", nil)] {
       let transport = QueuedTransport([answer])
-      let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
+      let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
       _ = try await collect(client.stream(request(.openAI, model: model), toolbox: RecordingToolbox()))
       XCTAssertEqual(transport.bodies[0]["include"] as? [String], include, model)
     }
@@ -1324,7 +1307,7 @@ extension CloudToolLoopTests {
       ["content": [["type": "tool_use", "id": "t", "name": "lookup", "input": ["query": "x"]]], "stop_reason": "tool_use"],
       ["content": [["type": "text", "text": "42."]]],
     ])
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     _ = try await collect(client.stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: RequiringToolbox()))
     XCTAssertEqual(transport.bodies[0]["tool_choice"] as? [String: String], ["type": "tool", "name": "lookup"])
     XCTAssertNil(transport.bodies[1]["tool_choice"])
@@ -1334,7 +1317,7 @@ extension CloudToolLoopTests {
 
   func testRequiredToolIsNotForcedWithAnthropicExtendedThinking() async throws {
     let transport = QueuedTransport([["content": [["type": "text", "text": "42."]]]])
-    let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
     let thinking = ChatRequest(sessionID: UUID(), messages: [ThinkCommand.message("/think What is the answer?")],
       route: Route(mode: .cloud, providerID: CloudProviderID.anthropic.rawValue, modelID: "claude-sonnet-4-6", usesNetwork: true))
     _ = try await collect(client.stream(thinking, toolbox: RequiringToolbox()))
@@ -1346,7 +1329,7 @@ extension CloudToolLoopTests {
     for model in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5-20261001",
                   "claude-sonnet-5-6", "claude-fable-5-2", "claude-mythos-5-3"] {
       let transport = QueuedTransport([["content": [["type": "text", "text": "42."]]]])
-      let client = AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
+      let client = AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
       _ = try await collect(client.stream(request(.anthropic, model: model), toolbox: RequiringToolbox()))
       XCTAssertNil(transport.bodies[0]["tool_choice"], "\(model) returns a 400 for forced tool choice")
     }
@@ -1367,7 +1350,7 @@ extension CloudToolLoopTests {
       ["candidates": [["content": ["role": "model", "parts": [["functionCall": ["name": "lookup", "args": [:]]]]], "finishReason": "STOP"]]],
       ["candidates": [["content": ["role": "model", "parts": [["text": "42"]]], "finishReason": "STOP"]]],
     ])
-    let client = GeminiContentClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = GeminiContentClient(credentialStore: FixedCredentials(), transport: transport)
     _ = try await collect(client.stream(request(.gemini, model: "gemini-3-flash"), toolbox: RequiringToolbox()))
     let config = try XCTUnwrap((transport.bodies[0]["toolConfig"] as? [String: Any])?["functionCallingConfig"] as? [String: Any])
     XCTAssertEqual(config["mode"] as? String, "ANY")
@@ -1378,22 +1361,22 @@ extension CloudToolLoopTests {
   func testARequiredToolTheToolboxDoesNotOfferIsNeverForced() async throws {
     XCTAssertNil(UnofferedRequirementToolbox().offeredRequiredTool)
     let openAI = QueuedTransport([["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "42."]]]]]])
-    _ = try await collect(OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: openAI)
+    _ = try await collect(OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: openAI)
       .stream(request(.openAI, model: "gpt-5.5"), toolbox: UnofferedRequirementToolbox()))
     XCTAssertNil(openAI.bodies[0]["tool_choice"])
     let anthropic = QueuedTransport([["content": [["type": "text", "text": "42."]]]])
-    _ = try await collect(AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: anthropic)
+    _ = try await collect(AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: anthropic)
       .stream(request(.anthropic, model: "claude-sonnet-4-6"), toolbox: UnofferedRequirementToolbox()))
     XCTAssertNil(anthropic.bodies[0]["tool_choice"])
     let gemini = QueuedTransport([["candidates": [["content": ["role": "model", "parts": [["text": "42"]]], "finishReason": "STOP"]]]])
-    _ = try await collect(GeminiContentClient(credentialStore: ToolTestCredentials(), transport: gemini)
+    _ = try await collect(GeminiContentClient(credentialStore: FixedCredentials(), transport: gemini)
       .stream(request(.gemini, model: "gemini-3-flash"), toolbox: UnofferedRequirementToolbox()))
     XCTAssertNil(gemini.bodies[0]["toolConfig"])
   }
 
   func testNoToolIsForcedByDefault() async throws {
     let transport = QueuedTransport([["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "42."]]]]]])
-    let client = OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
+    let client = OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
     _ = try await collect(client.stream(request(.openAI, model: "gpt-5.5"), toolbox: RecordingToolbox()))
     XCTAssertNil(transport.bodies[0]["tool_choice"])
   }
@@ -1462,7 +1445,7 @@ extension MessagesRequestTests {
   func testRunStreamingEmitsTextAsItArrives() async throws {
     let inference = StreamingStepsInference([.init(deltas: ["Hello", " world"],
       message: AgentInferenceMessage(role: "assistant", content: "Hello world"))], holdAfterFirstDelta: true)
-    let shown = LockedText()
+    let shown = LockedBox("")
     let toolbox = RecordingToolbox()
     // The second delta is released only once the first reached the chat, so a loop that
     // waited for the step to end would never finish.
@@ -1484,7 +1467,7 @@ extension MessagesRequestTests {
     for (text, notices) in [("Half an ans", ["This reply reached its length limit."]), ("", [])] {
       let inference = StreamingStepsInference([.init(deltas: text.isEmpty ? [] : [text], isCutOff: true,
         message: AgentInferenceMessage(role: "assistant", content: text))])
-      let shown = LockedText()
+      let shown = LockedBox("")
       try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Hi")],
         model: streamingModel, toolbox: RecordingToolbox(),
         onActivity: { if case .cutOff(let notice) = $0 { shown.append(notice) } }) { _ in }
@@ -1497,7 +1480,7 @@ extension MessagesRequestTests {
     let runner = RecordingRunner()
     let tools = MessagesTools(database: MessagesDatabase(url: try MessagesFixture(directory: root).url), contacts: FixtureContacts(), sender: MessagesSender(run: runner.run),
       confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false })
-    let collected = LockedText()
+    let collected = LockedBox("")
     try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Who texted last?")],
       model: streamingModel, toolbox: tools, onActivity: { _ in }) { collected.append($0) }
     XCTAssertTrue(collected.value.hasSuffix("Your latest chat is Weekend Trip."))
@@ -1590,27 +1573,12 @@ extension MessagesRequestTests {
     let answer = AgentInferenceMessage(role: "assistant", content: "\n\nIt is 42.")
     let inference = StreamingStepsInference([.init(deltas: ["Checking.", "\n\n"], message: call),
                                               .init(deltas: ["\n\n", "It is ", "42."], message: answer)])
-    let shown = LockedText()
+    let shown = LockedBox("")
     let phases = LockedPhases()
     try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Look it up")],
       model: streamingModel, toolbox: RecordingToolbox(), onActivity: { phases.append($0) }) { shown.append($0) }
     XCTAssertEqual(shown.value, "Checking.\n\nIt is 42.")
     XCTAssertEqual(phases.value, [.generating, .readingMessages, .thinking, .generating])
-  }
-}
-
-/// Opens once; waiters before and after it carry on.
-private actor Gate {
-  private var open = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
-  func wait() async {
-    if open { return }
-    await withCheckedContinuation { waiters.append($0) }
-  }
-  func release() {
-    open = true
-    waiters.forEach { $0.resume() }
-    waiters.removeAll()
   }
 }
 
@@ -1620,7 +1588,7 @@ extension MessagesRequestTests {
       AgentToolCall(id: "a", function: .init(name: "lookup", arguments: #"{"query":"x"}"#))])
     let inference = StreamingStepsInference([.init(deltas: ["Check", "ing"], message: call)], holdAfterFirstDelta: true)
     let toolbox = RecordingToolbox()
-    let shown = LockedText()
+    let shown = LockedBox("")
     let run = Task { [streamingModel] in
       try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Look it up")],
         model: streamingModel, toolbox: toolbox, onActivity: { _ in }) { shown.append($0) }
@@ -1642,7 +1610,7 @@ extension MessagesRequestTests {
     let inference = StreamingStepsInference([.init(deltas: ["Checking"], message: call)])
     let toolbox = RecordingToolbox()
     let gate = Gate()
-    let shown = LockedText()
+    let shown = LockedBox("")
     let run = Task { [streamingModel] in
       try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Look it up")],
         model: streamingModel, toolbox: toolbox, onActivity: { _ in }) { text in
@@ -1652,7 +1620,7 @@ extension MessagesRequestTests {
     }
     while shown.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
     run.cancel()
-    await gate.release()
+    await gate.open()
     do { try await run.value; XCTFail("Expected cancellation") }
     catch { XCTAssertTrue(error is CancellationError, "\(error)") }
     XCTAssertTrue(toolbox.calls.isEmpty)
@@ -1672,20 +1640,13 @@ private final class LockedPhases: @unchecked Sendable {
 // MARK: - F35 CP1: the per-step budget
 
 /// Search results of about `bytes` of excerpt text in all, over two sources.
-private func bulkySearchTool(bytes: Int = 2_000, sizes: LockedSizes? = nil, stepBudget: ToolStepBudget? = nil) -> WebSearchTool {
+private func bulkySearchTool(bytes: Int = 2_000, sizes: LockedBox<[Int]>? = nil, stepBudget: ToolStepBudget? = nil) -> WebSearchTool {
   let results = (1...2).map { index in
     WebSearchResult(source: WebSearchSource(title: "Result \(index)", url: URL(string: "https://example.com/\(index)")!),
                     snippets: [String(repeating: "word ", count: bytes / 10)])
   }
   return WebSearchTool(search: { _, _, maximumTokens in sizes?.append(maximumTokens); return results },
                        evidenceCap: 2_048, stepBudget: stepBudget, mayQuery: { _ in true }, onSources: { _ in })
-}
-
-final class LockedSizes: @unchecked Sendable {
-  private let lock = NSLock()
-  private var sizes: [Int] = []
-  var values: [Int] { lock.withLock { sizes } }
-  func append(_ size: Int) { lock.withLock { sizes.append(size) } }
 }
 
 /// Calls `web_search` whenever it is offered, and answers once tools are withdrawn.
@@ -1752,7 +1713,7 @@ extension MessagesRequestTests {
     let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 3_000)], requiredTool: "web_search", extraInstructions: [])
     var question = ChatMessage(role: .user, content: "What's new? " + String(repeating: "context ", count: Self.contextWords))
     question.extendedThinking = thinks
-    let shown = LockedText()
+    let shown = LockedBox("")
     try await LocalToolAgent(inference: inference).runStreaming(messages: [question], model: smallModel, toolbox: toolbox,
       onActivity: { _ in }) { shown.append($0) }
     return (inference, shown.value)
@@ -1791,7 +1752,7 @@ extension MessagesRequestTests {
     let inference = SearchingInference()
     // One result bigger than the whole window, from a search that ignores its size.
     let toolbox = AssistantToolbox(parts: [OversizedSearch()], requiredTool: nil, extraInstructions: [])
-    let shown = LockedText()
+    let shown = LockedBox("")
     let question = [ChatMessage(role: .user, content: "What's new?")]
     try await LocalToolAgent(inference: inference).runStreaming(messages: question, model: smallModel, toolbox: toolbox,
       onActivity: { _ in }) { shown.append($0) }
@@ -1824,7 +1785,7 @@ extension MessagesRequestTests {
 
   func testACallOnAWithdrawnStepEndsTheTurnUnrunLocal() async throws {
     let inference = SearchingInference(ignoresWithdrawal: true)
-    let sizes = LockedSizes()
+    let sizes = LockedBox<[Int]>()
     let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 3_000, sizes: sizes)], requiredTool: nil, extraInstructions: [])
     let question = [ChatMessage(role: .user, content: "What's new? " + String(repeating: "context ", count: Self.contextWords))]
     do {
@@ -1840,7 +1801,7 @@ extension MessagesRequestTests {
   func testTheLastStepAnswersWithRoomLeft() async throws {
     let inference = SearchingInference()
     let toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 20)], requiredTool: nil, extraInstructions: [])
-    let shown = LockedText()
+    let shown = LockedBox("")
     try await LocalToolAgent(inference: inference, maximumSteps: 3).runStreaming(messages: [ChatMessage(role: .user, content: "Hi")],
       model: smallModel, toolbox: toolbox, onActivity: { _ in }) { shown.append($0) }
     XCTAssertEqual(shown.value, "Here is what I found.", "What the searches found isn't lost to the limit")
@@ -1851,7 +1812,7 @@ extension MessagesRequestTests {
   }
 
   func testWebSearchUsesRoomLeft() async throws {
-    let sizes = LockedSizes()
+    let sizes = LockedBox<[Int]>()
     let steps = ToolStepBudget()
     var toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 9_000, sizes: sizes, stepBudget: steps)], requiredTool: nil, extraInstructions: [])
     toolbox.stepBudget = steps
@@ -1863,7 +1824,7 @@ extension MessagesRequestTests {
   }
 
   private func searchTurn(inference: SearchingInference, toolbox: AssistantToolbox) async throws -> String {
-    let shown = LockedText()
+    let shown = LockedBox("")
     try await LocalToolAgent(inference: inference).runStreaming(
       messages: Self.sizingQuestion, model: smallModel, toolbox: toolbox, onActivity: { _ in }) { shown.append($0) }
     return shown.value
@@ -1894,9 +1855,9 @@ extension CloudToolLoopTests {
     let transport = SearchingTransport(call: call ?? Self.searchCall[provider]!, answer: Self.searchAnswer[provider]!, limit: limit,
                                        ignoresWithdrawal: ignoresWithdrawal)
     let client: any ToolCallingChatProvider = switch provider {
-    case .openAI: OpenAIResponsesClient(credentialStore: ToolTestCredentials(), transport: transport)
-    case .anthropic: AnthropicMessagesClient(credentialStore: ToolTestCredentials(), transport: transport)
-    default: GeminiContentClient(credentialStore: ToolTestCredentials(), transport: transport)
+    case .openAI: OpenAIResponsesClient(credentialStore: FixedCredentials(), transport: transport)
+    case .anthropic: AnthropicMessagesClient(credentialStore: FixedCredentials(), transport: transport)
+    default: GeminiContentClient(credentialStore: FixedCredentials(), transport: transport)
     }
     // Padded so the room left is what an 8,192-token window left: every cloud model now has at
     // least 256K, so the 65,536 input cap applies (61,952 estimated tokens of padding).
@@ -2015,7 +1976,7 @@ extension CloudToolLoopTests {
 
   func testACallOnAWithdrawnStepEndsTheTurnUnrun() async throws {
     for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
-      let sizes = LockedSizes()
+      let sizes = LockedBox<[Int]>()
       let toolbox = { AssistantToolbox(parts: [bulkySearchTool(bytes: 2_000, sizes: sizes)], requiredTool: "web_search",
                                        extraInstructions: []) }
       let (bodies, _) = try await searchBodies(provider, toolbox: toolbox())
@@ -2031,7 +1992,7 @@ extension CloudToolLoopTests {
 
   func testAPILoopsShareTheTurnsBudgetWithTheirTools() async throws {
     for provider in [CloudProviderID.openAI, .anthropic, .gemini] {
-      let sizes = LockedSizes()
+      let sizes = LockedBox<[Int]>()
       let steps = ToolStepBudget()
       var toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 2_000, sizes: sizes, stepBudget: steps)],
                                      requiredTool: nil, extraInstructions: [])
@@ -2043,7 +2004,7 @@ extension CloudToolLoopTests {
   }
 
   func testParallelCallsAreSizedOneAfterAnother() async throws {
-    let sizes = LockedSizes()
+    let sizes = LockedBox<[Int]>()
     let steps = ToolStepBudget()
     var toolbox = AssistantToolbox(parts: [bulkySearchTool(bytes: 9_000, sizes: sizes, stepBudget: steps)],
                                    requiredTool: nil, extraInstructions: [])
