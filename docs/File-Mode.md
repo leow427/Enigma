@@ -31,7 +31,7 @@ or **read only**, and an **×** to remove it. Removing the last one returns to
 ordinary chat. Then type what you want and send, for example "Fix the typos in
 notes.md" or "Summarize what this project does".
 
-![The attachment card and the changed-files line, under the screen cards](design/ui-revamp/screenshots/phase-7/cards-screen-and-files-paper.png)
+![The attachment card and the changed-files line](images/file-cards-paper.png)
 
 - Sending takes the attachments with the message. The sent message lists them by
   name, and the next draft starts without them; attach again to continue with the
@@ -41,8 +41,8 @@ notes.md" or "Summarize what this project does".
   only: that chat isn't saved or listed in Recents, and leaving it (a new chat,
   another chat, or cycling) removes it with its attachments. Its first message
   saves it with them. Returning to a chat doesn't open its files until you send.
-- File Mode can't be combined with **/screen**, **/snapshot**, **/search** or
-  **/messages**. Attaching files removes **/search** from the draft and any
+- File Mode can't be combined with **/screen**, **/snapshot**, **/search**,
+  **/maps** or **/messages**. Attaching files removes **/search** from the draft and any
   attached screenshot. **/think** works as usual, and **/translate** makes the
   request read-only. See [Slash commands](Slash-Commands.md).
 - File Mode never searches the web. In a chat that used your files on this Mac, the
@@ -133,7 +133,7 @@ changed, with three unchanged lines around them; a new or deleted one shows its
 text. **Save Original…** saves the file as it was before the task, wherever you
 choose.
 
-![Reviewing a task's file changes](design/ui-revamp/screenshots/phase-7/file-review-paper.png)
+![Reviewing a task's file changes](images/file-review-paper.png)
 
 Undo restores edited and deleted files, removes created ones, and puts moved files
 back, including permissions, ACLs and extended attributes such as Finder tags. If
@@ -170,8 +170,8 @@ confirmation. Edits made before Stop remain and can be undone.
   security-scoped bookmark.
 - **Local stays local.** Local and Auto run the model on this Mac, bound to
   `127.0.0.1` with a random access key and offline. The model stays
-  loaded for a minute after the task, as after any reply. An imported model
-  unloads as soon as the task ends, and any model does when you stop one.
+  loaded for a minute after the task, as after any reply. Stopping a task while
+  the model is working unloads it at once.
   The rest of that chat stays here in Auto too, since the replies can quote your
   files; see [How Auto decides](Cloud-Model-Selection.md#how-auto-decides). Choosing **Cloud**
   sends the chat, those replies included.
@@ -224,8 +224,9 @@ flowchart TD
 - `Enigma/Files/AgentFileTools.swift`: the ten tools (`list_files`, `read_file`,
   `search_files`, `get_file_metadata`, `apply_patch`, `write_file`,
   `append_file`, `create_file`, `move_file`, `delete_file`) and their
-  instructions. Read-only access offers only the first four, and the service
-  rejects writes regardless. `LocalFileAgent` is the local tool loop.
+  instructions. `LocalFileAgent` is the local tool loop. With read-only access
+  it offers only the first four. Codex is always offered all ten, and the service
+  rejects its writes.
 - `Enigma/Files/WorkspaceService.swift`: `WorkspaceService` applies changes as a
   transaction. It saves the journal before writing, writes atomically, rolls back
   if a later step fails, detects outside changes, and undoes saved change sets.

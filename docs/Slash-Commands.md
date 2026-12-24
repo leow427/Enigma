@@ -49,22 +49,21 @@ leaves out still works when typed.
 Completion replaces only the command at the caret, adds a space after it when
 needed, and can be undone with **⌘Z**.
 
-![The command list under the composer on the main page](design/ui-revamp/screenshots/phase-6/composer-commands-paper.png)
+![The command list under the composer on the main page](images/composer-commands-paper.png)
 
 In the main window the list opens below the composer while it sits in the middle
 of an empty chat, and above it once the composer is docked at the bottom. In the
 compact selection panel it opens below the input, or above it when the panel is
 too close to the bottom of the screen.
 
-![The command list in the compact selection panel](design/ui-revamp/screenshots/phase-8/panel-commands-paper.png)
+![The command list in the compact selection panel](images/panel-commands-paper.png)
 
 An empty chat also shows up to three example lines under the composer, such as
 `/translate "Bạn khỏe không?" → "How are you?"`. Clicking one puts the command
-into the message field. The welcome tour lists the available commands, and
-**Help** lists the screen, search and thinking commands.
+into the message field. **Help** lists the screen, search, maps and thinking commands.
 
-`/search` and `/maps` are always offered in the list, the examples, Help and the
-welcome tour: search needs no setup.
+`/search` and `/maps` are always offered in the list and in Help: search needs no
+setup.
 
 ## How commands are recognized
 
@@ -91,16 +90,16 @@ Commands combine in any order, for example `/screen /search what changed in this
 release?` or `/think /edit make it shorter`. Some combinations are blocked
 before anything is sent:
 
-- With files attached (File Mode), `/screen`, `/snapshot`, `/search` and
+- With files attached (File Mode), `/screen`, `/snapshot`, `/search`, `/maps` and
   `/messages` can't be used. Enigma shows: "Turn off Screen, Web Search, and
   Messages to work with your attached files." Attaching files also removes
   `/search` from the draft and any attached screenshot.
-- `/messages` can't be combined with `/screen`, `/snapshot`, `/search` or an
+- `/messages` can't be combined with `/screen`, `/snapshot`, `/search`, `/maps` or an
   attached screenshot, so message contents never become a web search query.
 
 Commands with nothing after them, such as `/search` or `/messages` alone, send
 nothing: Enigma shows "Type your question after the command." and keeps the
-draft. (`/screen`, `/snapshot`, `/edit`, `/translate` and `/compact` work on
+draft. `/maps` alone says "There's nothing to look for." (`/screen`, `/snapshot`, `/edit`, `/translate` and `/compact` work on
 their own.)
 
 ## Models that choose their own tools
@@ -305,8 +304,8 @@ in a tool result can't answer a card. `/search` sends a query to the search site
   on its own is recognized, while "has Meta responded to the fine" isn't.
 - A Messages follow-up needs a cue such as "send", "reply" or "what about …" in
   the new message. A chat reopened from history starts without the follow-up.
-- Help doesn't list `/edit`, `/translate` or `/messages` as rows; it describes
-  `/edit` and `/translate` in its selection notes.
+- Help doesn't list `/translate`, `/messages` or `/compact`, and names `/edit` only
+  in the shortcut that replaces the selection with its reply.
 
 ## Tests
 
@@ -321,7 +320,7 @@ in a tool result can't answer a card. `/search` sends a query to the search site
   asks for `/search` when it needs a web lookup.
 - `EnigmaTests/EnigmaMainWindowTests.swift`: example lines follow the available
   commands; the **/** button types a command.
-- `EnigmaTests/WebSearchTests.swift`: `/search` suggestions follow the saved key;
+- `EnigmaTests/WebSearchTests.swift`: `/search` is suggested without a saved key;
   removing `/search` returns to the automatic setting.
 - `EnigmaTests/MessagesTests.swift` and `EnigmaTests/FileModeUITests.swift`:
   `/messages` parsing and `/translate` staying read-only in File Mode.

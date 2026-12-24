@@ -74,13 +74,13 @@ a release with one script, `scripts/release.sh`. The design is in
 
 ![Update available in the top bar, with the sidebar shown (top) and hidden beside What's new?](images/top-bar-update-available-paper.png)
 
-![The What's new sheet with the 0.11.0 notes](images/whats-new-paper.png)
+![The What's new sheet with the 0.13.4 notes](images/whats-new-paper.png)
 
 Updates keep the bundle identifier and the signing identity, so Screen
 Recording, Accessibility, Full Disk Access, Automation and Keychain approvals
 carry over. Chats, models and credentials are not touched. The one exception
-is the first Developer ID release, which changes the signing identity once;
-see [Developer ID and notarization](#developer-id-and-notarization).
+was 0.13.1, the first Developer ID release in the feed, which changed the
+signing identity once; see [Developer ID and notarization](#developer-id-and-notarization).
 
 Builds from Xcode (Debug) refuse background checks, so a development build
 never replaces itself. **Check for Updates…** still works in Debug for
@@ -402,7 +402,7 @@ version each last passed on when you run it.
 | Does 0.10.0 keep v0.9.1's designated requirement? | Yes, compared against the app in the v0.9.1 DMG. |
 | Exact Sparkle 2.10.0 Swift spellings | `updater(_:mayPerform:) throws`, `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)`, `updater(_:didFinishUpdateCycleFor:error:)`, `standardUserDriverShouldHandleShowingScheduledUpdate(_:andInImmediateFocus:)`, `standardUserDriverWillHandleShowingUpdate(_:forUpdate:state:)`, `standardUserDriverDidReceiveUserAttention(forUpdate:)`, `standardUserDriverWillFinishUpdateSession()`. |
 | Does a local `http://127.0.0.1` test feed work? | Yes; Sparkle fetched the feed and update over it (see the manual check below). |
-| Does renewing the free certificate change the designated requirement? | Unknown until the first renewal; `release.sh` stops if it does. |
+| Does renewing the certificate change the designated requirement? | Not with Developer ID, whose requirement names the team and not one certificate (two rows down). `release.sh` stops if it ever changes. |
 | Does the paid membership change the team ID? | No. Team `5JXMXR2W9L` became the paid team (2026-10-29); the Apple Development certificate and `install-app.sh` copies are unchanged. |
 | What is a Developer ID release's designated requirement? | `identifier "com.leow427.AISpotlight" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "5JXMXR2W9L"`: the team, not one certificate (0.13.0 dry run, 2026-10-30). |
 | Does the archive embed a provisioning profile? | No; the entitlements need none, so Developer ID needs no profile. |
@@ -410,8 +410,9 @@ version each last passed on when you run it.
 
 ## Manual end-to-end check
 
-Before friends get 0.10.0, the owner runs this once with a real signed
-install, because it needs macOS permission prompts:
+The owner ran this once before 0.10.0 went to friends. It needs a real signed
+install, because of the macOS permission prompts. Run it again after changing
+Sparkle, with the versions of that release:
 
 1. Build a signed 0.10.0 with `ENIGMA_UPDATE_FEED_URL` pointing at a local
    test feed served from the Mac, and install it to `/Applications`. Grant
@@ -466,18 +467,19 @@ reported that it worked. The steps:
 ## Developer ID and notarization
 
 Releases up to 0.12.0 were signed "Apple Development" by the free Personal
-Team, so a downloaded copy needed **Open Anyway**. From 0.13.1 on,
+Team, so a downloaded copy needed **Open Anyway**. Since 0.13.1 (0.13.0 was
+signed the same way, but was pulled from the feed within the hour),
 `release.sh` signs with the team's Developer ID Application certificate,
 notarizes and staples (steps 3 and 4 above), so Gatekeeper opens a download
 after its usual confirmation. Debug runs and `scripts/install-app.sh` copies
 keep the Apple Development signature; they aren't downloaded, so Gatekeeper
 doesn't check them.
 
-**The first Developer ID release changes the signing identity, once.** Its
-designated requirement no longer names the Apple Development certificate. Run
-it as `scripts/release.sh --accept-new-identity <version>`, after a dry run
-with the same flag. Sparkle installs it because the EdDSA key is unchanged.
-macOS ties some approvals to the signature, so after updating, users:
+**The first Developer ID release changed the signing identity, once.** Its
+designated requirement no longer names the Apple Development certificate, so
+it was released with `scripts/release.sh --accept-new-identity <version>`.
+Sparkle installs it because the EdDSA key is unchanged. macOS ties some
+approvals to the signature, so anyone who updates from 0.12.0 or older has to:
 
 - grant Screen Recording, Accessibility and Full Disk Access again in System
   Settings → Privacy & Security (Automation for Messages, Contacts and
@@ -486,9 +488,10 @@ macOS ties some approvals to the signature, so after updating, users:
   Enigma reads it (the items live in the login keychain,
   `KeychainCredentialStore`); **Always Allow** keeps it.
 
-That release's notes must say so. After it, the requirement names the team ID
-rather than one certificate, so a renewed Developer ID certificate keeps
-everyone's approvals, and later releases run without the flag.
+The notes for 0.13.1 say so. The requirement now names the team ID rather than
+one certificate, so a renewed Developer ID certificate keeps everyone's
+approvals, and later releases run without the flag. If the identity ever has to
+change again, do a dry run with the flag first, and say it in the notes.
 
 The two signatures have different designated requirements. Swapping
 `/Applications/Enigma.app` between a copy from `scripts/install-app.sh`

@@ -40,6 +40,9 @@ works in the code, its limitations, and which tests cover it.
   every screen.
 - [design/ui-revamp/](design/ui-revamp/README.md) is the design record for the
   Light and Dark interface, with mockups and screenshots.
+  [design/settings-redesign/](design/settings-redesign/README.md) and
+  [design/f36-weather-card/](design/f36-weather-card/README.md) are the same for
+  the Settings window and the weather card.
 - [history/](history/README.md) keeps earlier reports. They describe the app as
   it was then, not as it is now.
 - [superpowers/](superpowers/) keeps the design specs and implementation plans

@@ -117,9 +117,9 @@ Mac), how each request ended, most requests refused before they started, how
 long a local model took to load or how its server ended instead, model install,
 delete or switch failures, each connection of a model, runtime or Codex download
 (the part, how much came and how fast, the HTTP status and protocol, and the
-error's domain and code) and each check of its checksum, that Enigma quit, and
-the errors that used to go to `NSLog` (shortcut registration, moving into Applications, the memory bandwidth
-test). Never chat text, model output, prompts, queries, URLs, file paths or an
+error's domain and code) and each check of its checksum, chats and saved file
+changes that couldn't be read or kept, whether a bug report was sent, that Enigma quit, and
+failed shortcut registration, moves into Applications and memory bandwidth tests. Never chat text, model output, prompts, queries, URLs, file paths or an
 error's description. A model you imported is "imported model", because its name
 is its file's.
 

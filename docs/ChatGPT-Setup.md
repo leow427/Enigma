@@ -26,10 +26,11 @@ alternative; neither route falls back to the other.
    (below), so a Codex it knows about is used instead.
 3. Your browser opens OpenAI's sign-in page; finish there. While you do, the
    row reads **signing in** and offers **Cancel**.
-4. When the row reads **connected** with your account email, ChatGPT becomes
-   the preferred cloud provider and its model list loads; the row then reads
-   **connected · selected for cloud**. If you later choose another provider,
-   **Use ChatGPT** switches back.
+4. Once you're signed in, ChatGPT becomes the preferred cloud provider and its
+   model list loads. The row in Settings then reads **✓ in use**, and opening it
+   shows your account email; in setup it reads **connected · selected for
+   cloud**. If you later choose another provider, **Use** (**Use ChatGPT** in
+   setup) switches back.
 5. Choose **Cloud** in the mode and model menu (**⌘K**). Auto can also send
    requests to the preferred cloud provider; see
    [Cloud-Model-Selection.md](Cloud-Model-Selection.md).
@@ -55,8 +56,8 @@ Enigma looks for `codex` in this order and uses the first executable it finds:
    sign-in, in the background with a 5-second limit,
    and accepts only a path to an executable named `codex`. A definite answer,
    including "not found" (exit status 1, or 127 in fish), is kept for the
-   session; a timeout or failure is asked again, and **Check sign-in status**
-   asks again after a "not found". A timeout ends the shell and anything its
+   session; a timeout or failure is asked again, and **Check** (**Check sign-in
+   status** in setup) asks again after a "not found". A timeout ends the shell and anything its
    profile started. Test hosts never ask.
 5. The app's `PATH`.
 
@@ -97,9 +98,11 @@ startup, Enigma removes day-old staging folders, and then:
   Old folders are never removed right after an install, because a running app
   server or its code-mode host may still use one; new Codex processes always
   use the pinned folder.
-- If only another built-in version is installed, it downloads the pinned one
+- If only an older built-in version is installed, or the pinned one is missing
+  its helper program, it downloads the pinned one
   quietly, as a background activity: no UI and no new browser sign-in. The
-  other copy keeps working meanwhile. If the upgrade fails, the same version
+  other copy keeps working meanwhile. A newer built-in version from another
+  Enigma build is used as it is, with no download. If the upgrade fails, the same version
   isn't tried again for 24 hours, unless it failed because the Mac was offline.
 
 The same quiet upgrade is also checked about two minutes after launch and then
@@ -141,7 +144,7 @@ Codex when the daily check would refresh the model list, it skips the refresh
 and tries again in an hour, so the old Codex's list isn't cached. See
 [Cloud-Model-Selection.md](Cloud-Model-Selection.md#daily-refresh).
 
-![The ChatGPT and Claude rows on a Mac with neither tool installed](images/cloud-connections-not-installed-paper.png)
+![The ChatGPT row opened on a Mac that isn't signed in](images/chatgpt-not-connected-paper.png)
 
 ### Model and thinking capacity
 
@@ -203,7 +206,7 @@ until you sign in again or choose another provider.
   the response ends, and **Stop** interrupts generation on the server.
 - Web search is the one exception: when a model that chooses its own tools may
   search (automatic search on, or `/search` typed), and, once the chat holds
-  message text or you've typed `/messages`, you've allowed it on the card **Let ChatGPT search the web in
+  message text or you've typed `/messages`, you've allowed it on the card **Can ChatGPT search the web in
   this chat?**, its thread turns on Codex's own web search in `live` mode,
   beside Enigma's tools. OpenAI runs the searches on its servers; they count
   toward your ChatGPT plan. If your workspace

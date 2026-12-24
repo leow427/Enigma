@@ -33,14 +33,15 @@ route falls back to the other.
    Code not found on this Mac with the folders Enigma looked in (choose
    **Install Claude Code** or **Choose Claude Code…**), or the error with a
    hint to retry.
-3. If Claude Code is already signed in with a Claude subscription, the row reads
-   **connected** with your email and plan. Otherwise choose **Sign in**: Enigma
+3. If Claude Code is already signed in with a Claude subscription, the row
+   shows your email and plan (in Settings, once opened). Otherwise choose **Sign in**: Enigma
    opens Terminal, which runs `claude auth login --claudeai`, and you finish in
    the browser. Enigma checks the sign-in every two seconds for up to five
    minutes; **Cancel** stops waiting. Once signed in, Claude becomes the
    preferred cloud provider and its models load.
-4. If another provider is selected, choose **Use Claude**. The row then reads
-   **connected · selected for cloud**.
+4. If another provider is selected, choose **Use** (**Use Claude** in setup).
+   The row then reads **✓ in use** in Settings, or **connected · selected for
+   cloud** in setup.
 5. Choose **Cloud** in the mode and model menu (**⌘K**). Auto can also send
    requests to the preferred cloud provider; see
    [Cloud-Model-Selection.md](Cloud-Model-Selection.md).
@@ -62,7 +63,7 @@ app's `PATH`. A chosen file that doesn't answer `auth status` as Claude Code
 does is refused, and the choice before it stays. Enigma doesn't
 look in `~/Applications`, because Claude Code has no app-bundle layout there.
 
-![The ChatGPT and Claude rows on a Mac with neither tool installed](images/cloud-connections-not-installed-paper.png)
+![The Claude row opened on a Mac without Claude Code](images/claude-not-installed-paper.png)
 
 ### Model and effort
 
