@@ -653,8 +653,10 @@ their own paths.
   Markdown parse as native blocks. `ChatResponseNormalizer`
   (`Enigma/Chat/ChatMarkdown.swift`) repairs clearly escaped formatting and odd
   whitespace for display only, leaving code, paths and URLs alone; stored text is
-  unchanged. `ChatResponseStyle` (`Enigma/Chat/ChatContext.swift`) asks every
-  provider for concise, standard Markdown. While a reply streams,
+  unchanged. `EnigmaPrompt` (`Enigma/Chat/ChatContext.swift`) is the system
+  prompt every route starts with, whichever model answers: who Enigma is, its tone, how
+  long to be, what it can't know, and standard Markdown. Tools, File Mode, Codex and
+  Claude Code add their own rules after it, and so does `/think`. While a reply streams,
   `ChatMarkdownStream` keeps the reply parsed up to the last point where a new
   top-level block must start (an empty line outside code, before an unindented
   line that can't continue a list) and parses only the rest on each update, so

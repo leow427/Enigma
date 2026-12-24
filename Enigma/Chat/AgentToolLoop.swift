@@ -87,11 +87,11 @@ struct LocalToolAgent: Sendable {
   /// The first step's messages: the system prompt with the toolbox's instructions, then the chat.
   static func history(_ messages: [ChatMessage], toolbox: any AgentToolbox) -> [AgentInferenceMessage] {
     var history = [AgentInferenceMessage(role: "system", content:
-      ChatResponseStyle.instructions + "\n" + toolbox.instructions + "\n" + localInstructions)]
+      EnigmaPrompt.base + "\n" + toolbox.instructions + "\n" + localInstructions)]
       + messages.map { AgentInferenceMessage(role: $0.role.rawValue, content: $0.content) }
     if ThinkCommand.enabled(in: messages) {
       history[0].extendedThinking = true
-      history[0].content = ThinkCommand.guidance + "\n\n" + (history[0].content ?? "")
+      history[0].content = (history[0].content ?? "") + "\n" + ThinkCommand.guidance
     }
     return history
   }
@@ -116,7 +116,7 @@ extension LocalToolAgent {
 
   /// The budget `prepare` trims to, which the loops' steps are measured against too.
   static func budget(_ messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox) -> ContextBudget {
-    let system = ChatResponseStyle.instructions + toolbox.instructions + localInstructions
+    let system = EnigmaPrompt.base + toolbox.instructions + localInstructions
       + (ThinkCommand.enabled(in: messages) ? ThinkCommand.guidance : "")
     return budget(messages, model: model, system: system, tools: toolbox.definitions)
   }

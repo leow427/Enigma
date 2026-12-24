@@ -1098,7 +1098,7 @@ final class LocalVisionTests: XCTestCase {
     let completion = try XCTUnwrap(log.first { $0["path"].string == "/v1/chat/completions" })
     XCTAssertEqual(template["body"]["messages"], completion["body"]["messages"])
     XCTAssertEqual(template["body"]["chat_template_kwargs"], completion["body"]["chat_template_kwargs"])
-    XCTAssertEqual(template["body"]["messages"].array?.first?["content"].string, ChatResponseStyle.instructions)
+    XCTAssertEqual(template["body"]["messages"].array?.first?["content"].string, EnigmaPrompt.base)
     let tokenize = try XCTUnwrap(log.first { $0["path"].string == "/tokenize" })
     XCTAssertEqual(tokenize["body"]["add_special"], .bool(true))
     XCTAssertEqual(tokenize["body"]["parse_special"], .bool(true))

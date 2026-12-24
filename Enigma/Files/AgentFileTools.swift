@@ -297,7 +297,7 @@ struct LocalFileAgent: Sendable {
   static let unchangedNotice = "No files were changed.\n\n"
 
   private static func systemPrompt(_ workspace: WorkspaceService) -> String {
-    ChatResponseStyle.instructions + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions
+    EnigmaPrompt.base + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions
       + "\nAccess: \(workspace.accessLevel.rawValue)\n" + workspace.selection.context
   }
 

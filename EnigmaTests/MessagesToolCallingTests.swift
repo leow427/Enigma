@@ -1505,7 +1505,8 @@ extension MessagesRequestTests {
       toolbox: RecordingToolbox(), onActivity: { _ in }) { _ in }
     let first = await inference.requests.first?.first
     XCTAssertEqual(first?.extendedThinking, true)
-    XCTAssertEqual(first?.content?.hasPrefix(ThinkCommand.guidance), true)
+    XCTAssertEqual(first?.content?.hasPrefix(EnigmaPrompt.base), true, "Who it is comes first, on every turn")
+    XCTAssertEqual(first?.content?.hasSuffix("\n" + ThinkCommand.guidance), true)
   }
 
   /// Chat templates parse the arguments a request repeats, and llama-server refuses all of it when they can't.

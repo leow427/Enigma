@@ -89,7 +89,7 @@ struct OpenAIResponsesClient: ChatProvider {
       let prepared = try CloudContext.prepare(request)
       var body: [String: Any] = [
         "model": request.route.modelID,
-        "instructions": ChatResponseStyle.instructions,
+        "instructions": EnigmaPrompt.base,
         "input": try MultimodalSerialization.messages(prepared.messages, image: request.image, format: .openAIResponses),
         "stream": true, "store": false, "max_output_tokens": ModelContextPolicy.replyLimit(provider: .openAI, modelID: request.route.modelID),
       ]
@@ -132,7 +132,7 @@ struct AnthropicMessagesClient: ChatProvider {
       var body: [String: Any] = [
         "model": request.route.modelID,
         "max_tokens": ModelContextPolicy.replyLimit(provider: .anthropic, modelID: request.route.modelID),
-        "system": ChatResponseStyle.instructions,
+        "system": EnigmaPrompt.base,
         "messages": try MultimodalSerialization.messages(prepared.messages, image: request.image, format: .anthropic),
         "stream": true,
       ]

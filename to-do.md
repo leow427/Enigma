@@ -2075,7 +2075,18 @@ folders with nothing extra. Built in three checkpoints (spec, Delivery).
 saving anywhere other than Enigma's folder or an attached folder; a save
 panel per save; a chip for small models; dragging out of the chat.
 
-### F5. One shared system prompt: Enigma, a friendly personal assistant
+### F5. ✅ Done: One shared system prompt: Enigma, a friendly personal assistant
+
+> **Solved:** every route starts with `EnigmaPrompt.base` (`ChatContext.swift`),
+> whichever model answers, and tools, File Mode, Codex, Claude Code and `/think`
+> add their rules after it. The four hard-coded identities are gone. Rewritten
+> on 2026-12-24 for the app as it is now, so it differs from the plan below:
+> the prompt says the model can be local or cloud and that the app shows which
+> under each reply, never promises that a chat is private, and drops two old
+> rules that contradicted newer tools (ask for a city, write edits in the
+> reply). Helper requests and the performance check send it too, as they sent
+> the old text. Replies are usually a short paragraph or two (owner). See
+> `docs/Chat.md` → Presentation.
 
 **Today:** `ChatResponseStyle.instructions` (`ChatContext.swift`) is a
 `static let` with three paragraphs (length, location and weather, Markdown)
