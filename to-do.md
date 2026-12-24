@@ -9,7 +9,8 @@
 > cross-references to it. Open features come first, in the order to build them;
 > finished ones follow. Don't reuse an ID: F18, F19 and F20 were dropped on
 > 2026-12-24, because the catalogue is down to three models with one version
-> each.
+> each. R2 (asking Anthropic and OpenAI about the sign-ins) and R4 (trying their
+> API keys) were dropped the same day (owner).
 >
 > Features next in line are written out in full: **Today** (current
 > behaviour, with the files and symbols involved), **Wanted** (behaviour as
@@ -50,56 +51,52 @@ for ordinary work, and what they reported is in the lists below.
 
 ### Before a public beta
 
-#### R2. Settle the Claude and ChatGPT sign-ins
+#### R3. Do the checks that need the running app
 
-Both providers limit how other apps may use a person's plan (pages read
-2026-12-24), and neither says clearly where a free, closed-source Mac app stands.
+An agent does these instead of the owner (owner, 2026-12-24). It ran what it could
+that day against `main`, in the app's test host and on GitHub's Macs. It didn't use
+the signed app, its permissions or the owner's accounts.
 
-- **Claude:** Anthropic
-  [doesn't let other apps offer Claude.ai login](https://code.claude.com/docs/en/legal-and-compliance).
-  An app may run the unmodified Claude Code, on conditions that include keeping
-  all its sign-in methods. Check Enigma's **Sign in** against them; it runs
-  `claude auth login --claudeai` in Terminal.
-- **ChatGPT:** OpenAI says
-  [app-server sign-in](https://learn.chatgpt.com/docs/app-server), which Enigma
-  uses through Codex, isn't for commercial or hosted services, and points apps to
-  Sign in with ChatGPT.
-- The owner asks both. Until there's an answer, don't promote these sign-ins.
+**Checked:**
 
-**Done when:** each provider has answered in writing, or Enigma uses a route its
-published rules clearly allow. Local models, API keys and free Gemini don't
-depend on this.
+- [x] Settings in Light and Dark: every page and every opened row looked at, with
+  accounts and without. Nothing cut off, overlapping or hard to read.
+- [x] Attach files, cancel, and change the save folder: the tests for these pass,
+  with a stand-in for macOS's file picker.
+- [x] A long chat on a real local model: Bonsai 2 9B summarized a chat of 43,000
+  characters and still knew three facts from its start. That it starts in the
+  background by itself is tested only with a stand-in model (F35).
+- [x] The system prompt (F5) on Bonsai 2 9B and 2.5 27B, seven plain questions
+  each, sent to the model without the app's tools: replies were 3 to 161 words,
+  both said they are Enigma and not ChatGPT, and neither promised privacy or made
+  up the weather. Two weak spots: the 9B recites its own instructions when asked
+  who it is, and both got "screenshot one window" wrong by leaving out the Space
+  bar.
+- [x] A Word file made by the app keeps its headings, lists, bold and table text
+  in macOS's own reader and preview.
+- [x] ChatGPT and Claude plans answer in everyday use (owner, 2026-12-24).
+- [x] Tab reaches a plain button and draws its focus ring, with macOS's Keyboard
+  navigation on, in a real window on GitHub's Mac.
+- [x] Open and close Settings, hide Enigma, then type: it fails, see B23.
 
-#### R3. Do the checks only a person can do
+**Found:** after Settings, hiding Enigma doesn't give the keyboard back (B23). When
+ChatGPT ends the sign-in, the reply has no way to sign in again (B24).
 
-On a signed copy. Tick each one, or add what it found to **Bug fixes**.
+**Left.** Each needs a signed copy with the owner's permissions, accounts or
+keyboard:
 
-- [ ] Every page of the new Settings, in Light and Dark.
-- [ ] Tab through the plain buttons: the focus ring shows.
 - [ ] Every kind of shortcut for both global actions, and granting Accessibility
-  while Enigma runs.
-- [ ] Open and close Settings, hide Enigma, then type: the text lands in the app
-  you were using.
-- [ ] A Claude plan reply with and without a web search, and **Stop**.
-- [ ] End the ChatGPT session on OpenAI's site: Enigma says to sign in again.
-- [ ] Attach files, cancel, and change the save folder.
-- [ ] Save a reply: macOS's Documents question, the Word file in Pages and in
-  Word, and one save asked of a cloud model.
+  while Enigma runs. The tests cover the shortcuts, with simulated keys.
+- [ ] End the ChatGPT session on OpenAI's site, once B24 is fixed.
+- [ ] **Stop** and a web search on a Claude plan reply, if everyday use hasn't
+  covered them.
+- [ ] Save a reply for the first time: macOS's Documents question. Then open a Word
+  file in Pages and in Word, and ask a cloud model for one save.
 - [ ] On macOS 27, send a message, then ask Enigma for the latest one.
-- [ ] A long local chat, until it summarizes itself in the background (F35).
-- [ ] The new system prompt (F5) on each local model and one cloud model: reply
-  length, and what it says when asked who it is.
-- [ ] Reach a free Gemini limit: Enigma moves to the next model and says so.
-
-#### R4. Try OpenAI and Anthropic API keys for real
-
-Both routes were built from the providers' documentation, and nobody has sent a
-message through them with a real key. Borrow a tester's Mac and key, or buy a
-small amount of credit. Never put a key in the repository, a chat or a test.
-
-**Done when:** each has answered a question, read an image, used a tool, been
-stopped halfway, and shown a clear error for a wrong key. Otherwise mark them
-**untested** in Settings.
+- [ ] The system prompt on one cloud model, and on the 4B, which isn't installed on
+  the owner's Mac.
+- [ ] Reach a free Gemini limit: Enigma moves to the next model and says so. The
+  tests cover it with a stand-in for Google.
 
 #### R5. Find out when Enigma crashes
 
@@ -130,8 +127,8 @@ Enigma can read messages, files and the screen, and act on them. The December
 review read the code and fixed what it found; the running app hasn't been tested
 the way an attacker would.
 
-- Work through the owner's private test plan, starting with instructions hidden
-  in web pages, messages and files.
+- An agent works through the owner's private test plan, starting with instructions
+  hidden in web pages, messages and files, and reports what it can't run itself.
 - Keep an unfixed finding out of this repository, which is public. Fix it, release
   the fix, then write it up.
 
@@ -185,7 +182,7 @@ other features can wait until after 1.0.
 
 Release 1.0 when all of these are true:
 
-- R1 to R12 are done.
+- Every item above is done.
 - Two releases in a row brought no lost chat, no message to the wrong person, no
   damaged file and no privacy bug.
 - Someone new can go from the web page to a first answer without help.
@@ -194,6 +191,57 @@ Then drop `--prerelease` from `scripts/release-steps.sh`, so GitHub's latest
 release link works.
 
 ## Bug fixes
+
+### B23. After you use Settings, hiding Enigma doesn't give the keyboard back
+
+Found 2026-12-24 while doing R3.
+
+**Today:** Opening Settings makes Enigma the active app
+(`SettingsWindowController.showSettings` calls `NSApp.activate`). Nothing undoes
+that. With Settings closed and Enigma hidden, in either order, Enigma stays
+active with no window, so what you type goes nowhere until you click another
+app. A test with real windows and Finder showed it in 5 of 5 runs on GitHub's
+macOS 26. Hiding Enigma without having opened Settings works, also 5 of 5. Not
+yet seen by hand on macOS 27.
+
+**Wanted:** once the last Enigma window is gone, the app you were using has the
+keyboard again. Not while a screenshot, a selection or a paste is under way,
+which hide the window for a moment, and not when another Enigma window is still
+open.
+
+**Fix to try:** `NSApp.hide(nil)` when Enigma is active and has no visible window.
+In the same test that gave the keyboard back in 5 of 5 runs.
+
+**Files:** `Enigma/App/SpotlightPanelController.swift` (`hide`),
+`Enigma/App/AI_SpotlightApp.swift` (Settings closing).
+
+**Tests:** `KeyboardHandBackTests` on the branch `claude/keyboard-check`, which
+fails today. It needs the screen, so it goes in the headless plan's
+`skippedTests` and runs on GitHub.
+
+### B24. When ChatGPT ends the sign-in, the reply has no way to sign in again
+
+Found 2026-12-24 while doing R3, by reading the code. It hasn't been seen with a
+real ended session.
+
+**Today:** Codex reports the failed turn with `codexErrorInfo: "unauthorized"`,
+or a message such as "Your access token could not be refreshed because your
+refresh token was revoked. Please log out and sign in again."
+`CodexSubscriptionClient` doesn't look at that kind, so it becomes
+`CodexError.server`, and `ReplyFailure` shows "ChatGPT couldn't answer." with
+Codex's message under it, and **On this Mac** and **Try again**. Trying again
+most likely fails the same way. Settings probably still shows the account as signed
+in, because `account/read` is asked with `refreshToken: false`; check that first.
+
+**Wanted:** the card says "Sign in to ChatGPT to use your plan." and offers
+**Open Settings**, as it does when nobody is signed in, and Settings offers
+**Sign in**. A failed connection or a usage limit must not sign anyone out.
+
+**Files:** `Enigma/Cloud/CodexSubscriptionClient.swift` (`turnError`),
+`Enigma/Cloud/CloudSettingsModel.swift`.
+
+**Tests:** a failed turn with the "unauthorized" kind, one with only the message,
+and a lost connection that keeps the sign-in.
 
 ### B21. ✅ Done: A long chat moved to a smaller model drops turns instead of compacting
 
