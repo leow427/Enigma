@@ -13,15 +13,12 @@ final class KeyboardHandBackTests: XCTestCase {
   override func setUp() async throws {
     policy = NSApp.activationPolicy()
     NSApp.setActivationPolicy(.accessory) // As the app does at launch.
-    let options = NSWorkspace.OpenConfiguration()
-    options.activates = true
-    let url = try XCTUnwrap(NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit"))
-    other = try await NSWorkspace.shared.openApplication(at: url, configuration: options)
+    // Finder is always running, so nothing has to launch or quit between tests.
+    other = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first)
     try await bringOtherForward()
   }
 
   override func tearDown() async throws {
-    other?.terminate()
     NSApp.setActivationPolicy(policy)
   }
 
@@ -38,7 +35,7 @@ final class KeyboardHandBackTests: XCTestCase {
   private func bringOtherForward() async throws {
     NSApp.yieldActivation(to: other)
     other.activate()
-    try await waitForUI("TextEdit to come forward (\(state))") { otherHasKeyboard }
+    try await waitForUI("Finder to come forward (\(state))") { otherHasKeyboard }
   }
 
   private func panel() -> SpotlightPanelController {
@@ -60,7 +57,7 @@ final class KeyboardHandBackTests: XCTestCase {
     panel.show()
     try await waitForUI("the panel (\(state))") { NSApp.keyWindow != nil }
     panel.hide()
-    try await waitForUI("TextEdit to get the keyboard back (\(state))") { otherHasKeyboard }
+    try await waitForUI("Finder to get the keyboard back (\(state))") { otherHasKeyboard }
   }
 
   func testClosingSettingsThenHidingGivesTheKeyboardBack() async throws {
@@ -73,7 +70,20 @@ final class KeyboardHandBackTests: XCTestCase {
       settings.window?.isVisible != true
     }
     panel.hide()
-    try await waitForUI("TextEdit to get the keyboard back (\(state))") { otherHasKeyboard }
+    try await waitForUI("Finder to get the keyboard back (\(state))") { otherHasKeyboard }
+  }
+
+  /// The likely fix: hide the app itself once it has no window left.
+  func testHidingTheAppAfterSettingsGivesTheKeyboardBack() async throws {
+    let panel = panel()
+    let settings = SettingsWindowController(contentView: NSView(), heightKey: nil)
+    panel.show()
+    try await bringForward(settings)
+    settings.window?.close()
+    panel.hide()
+    NSApp.hide(nil)
+    defer { NSApp.unhideWithoutActivation() }
+    try await waitForUI("Finder to get the keyboard back (\(state))") { otherHasKeyboard }
   }
 
   func testHidingThenClosingSettingsGivesTheKeyboardBack() async throws {
@@ -83,7 +93,7 @@ final class KeyboardHandBackTests: XCTestCase {
     try await bringForward(settings)
     panel.hide()
     settings.window?.close()
-    try await waitForUI("TextEdit to get the keyboard back (\(state))") { otherHasKeyboard }
+    try await waitForUI("Finder to get the keyboard back (\(state))") { otherHasKeyboard }
   }
 
   /// Tab, with macOS's Keyboard navigation on, reaches a plain text button and draws its ring.
