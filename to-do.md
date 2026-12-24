@@ -195,8 +195,8 @@ release link works.
 
 ### B23. ✅ Done: After you use Settings, hiding Enigma doesn't give the keyboard back
 
-> **Solved:** once Enigma is hidden or one of its windows closes, and no other
-> window of its own is open, it hides itself as an app, which hands the keyboard to
+> **Solved:** once Enigma is hidden or one of its windows or alerts goes away, and no
+> other window of its own is open, it hides itself as an app, which hands the keyboard to
 > the app behind it. It waits while a screenshot is being taken.
 > `KeyboardHandBackTests` checks it on GitHub with real windows and Finder.
 
