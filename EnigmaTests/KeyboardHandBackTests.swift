@@ -63,12 +63,14 @@ final class KeyboardHandBackTests: XCTestCase {
 
   func testFacts() async throws {
     let (controller, view) = makePanel()
+    var facts: [String] = []
     func note(_ what: String) async throws {
       try await Task.sleep(for: .milliseconds(700))
       let number = view.window?.windowNumber ?? 0
       let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
       let isOnScreen = list.contains { $0[kCGWindowNumber as String] as? Int == number }
-      XCTFail("\(what): \(state), hidden: \(NSApp.isHidden), on screen: \(isOnScreen)")
+      facts.append("\(what) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") active=\(NSApp.isActive) "
+        + "key=\(NSApp.keyWindow != nil) hidden=\(NSApp.isHidden) screen=\(isOnScreen)")
     }
     controller.show()
     try await note("1 first open")
@@ -85,5 +87,6 @@ final class KeyboardHandBackTests: XCTestCase {
       try await note("5 open after that, \(name)")
     }
     controller.hide()
+    XCTFail(facts.joined(separator: " | "))
   }
 }
