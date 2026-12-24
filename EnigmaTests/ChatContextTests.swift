@@ -291,7 +291,7 @@ final class ChatContextTests: XCTestCase {
     let messages = [ChatMessage(role: .user, content: "Hello")]
     for provider in CloudProviderID.allCases {
       let plain = try CloudContext.prepare(request(messages, provider: provider, model: "manual"))
-      XCTAssertGreaterThanOrEqual(plain.budget.promptTokens, ContextEstimate.tokens(ChatResponseStyle.instructions), "\(provider)")
+      XCTAssertGreaterThanOrEqual(plain.budget.promptTokens, ContextEstimate.tokens(EnigmaPrompt.base), "\(provider)")
       XCTAssertEqual(plain.usage.usedTokens, plain.inputTokenCount + plain.budget.promptTokens)
       let tools = try CloudContext.prepare(request(messages, provider: provider, model: "manual"), toolbox: SampleToolbox())
       let definitions = ContextEstimate.tokens(SampleToolbox.longDescription)
@@ -326,7 +326,7 @@ final class ChatContextTests: XCTestCase {
 
     for provider in [CloudProviderID.openAI, .anthropic, .gemini, .free] {
       XCTAssertGreaterThanOrEqual(CloudContext.promptTokens(provider: provider, toolbox: nil),
-                                  ContextEstimate.tokens(ChatResponseStyle.instructions))
+                                  ContextEstimate.tokens(EnigmaPrompt.base))
       XCTAssertGreaterThanOrEqual(CloudContext.promptTokens(provider: provider, toolbox: toolbox),
                                   ContextEstimate.tokens(CloudToolLoop.systemPrompt(toolbox)) + ContextEstimate.tokens(codexTools))
     }
@@ -345,10 +345,34 @@ final class ChatContextTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(CloudContext.promptTokens(provider: .chatGPT, toolbox: nil),
       ContextEstimate.tokens((thread["baseInstructions"].string ?? "") + (thread["developerInstructions"].string ?? "")))
     // `CodexToolMode.threadParameters` writes its workspace folder, so its text is rebuilt here from the same parts.
-    let toolBase = "You are Enigma, a helpful general-purpose assistant.\n" + ChatResponseStyle.instructions
+    let toolBase = EnigmaPrompt.base
     let toolDeveloper = toolbox.instructions + "\nUse only the supplied tools and web search. You cannot run commands or read files."
     XCTAssertGreaterThanOrEqual(CloudContext.promptTokens(provider: .chatGPT, toolbox: toolbox),
       ContextEstimate.tokens(toolBase + toolDeveloper) + ContextEstimate.tokens(codexTools))
+  }
+
+  /// One prompt whichever model answers: each route starts with it and adds only its own rules.
+  func testEveryRouteStartsWithTheSamePrompt() throws {
+    let toolbox = SampleToolbox()
+    let selection = WorkspaceSelection(attachments: [try .select(try scratchFolder())])
+    let prompts: [String: String?] = [
+      "Claude Code": ClaudeCodeRuntime.systemPrompt,
+      "Claude Code with tools": ClaudeCodeToolMode.systemPrompt(toolbox),
+      "Cloud API with tools": CloudToolLoop.systemPrompt(toolbox),
+      "Codex": CodexSubscriptionClient.threadParameters(model: "m")["baseInstructions"].string,
+      "Codex File Mode": CodexFileMode.threadParameters(model: "m", selection: selection)["baseInstructions"].string,
+      "Local with tools": LocalToolAgent.history([ChatMessage(role: .user, content: "Hi")], toolbox: toolbox).first?.content,
+    ]
+    for (route, prompt) in prompts {
+      XCTAssertEqual(prompt?.hasPrefix(EnigmaPrompt.base), true, route)
+      XCTAssertEqual(prompt?.components(separatedBy: "You are Enigma").count, 2, "\(route) says who it is once")
+    }
+  }
+
+  /// A small model copies the reply line's words into its answers, where they could be false.
+  func testPromptNeverQuotesWhereAReplyRan() {
+    let local = ReplyMetaLine.place(ReplyOrigin(mode: .local, providerID: "llama.cpp", modelName: "Model"))
+    XCTAssertFalse(EnigmaPrompt.base.localizedCaseInsensitiveContains(local))
   }
 
   func testCodexTurnIsBoundedWithItsToolbox() throws {

@@ -29,7 +29,7 @@ struct GeminiContentClient: ChatProvider {
         headers: ["x-goog-api-key": key], body: [
           "contents": MultimodalSerialization.messages(prepared.messages, image: request.image, format: .gemini),
           "generationConfig": generationConfig,
-          "systemInstruction": ["parts": [["text": ChatResponseStyle.instructions]]],
+          "systemInstruction": ["parts": [["text": EnigmaPrompt.base]]],
         ], provider: .gemini, transport: transport, retryDelays: retryDelays)) { continuation.yield($0) }
     }
   }

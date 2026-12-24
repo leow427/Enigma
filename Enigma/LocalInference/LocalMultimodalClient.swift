@@ -10,7 +10,7 @@ struct LocalMultimodalClient: Sendable {
     guard ["127.0.0.1", "::1", "[::1]"].contains(endpoint.host ?? ""), endpoint.scheme == "http",
           endpoint.user == nil, endpoint.password == nil, model.isLocal else { throw ScreenRequestError.invalidLocalEndpoint }
     if image != nil && !model.canUseVision { throw ScreenRequestError.textOnlyModel }
-    var body: [String: Any] = ["model": model.id, "messages": [["role": "system", "content": ChatResponseStyle.instructions]] + (try MultimodalSerialization.messages(messages, image: image, format: .openAIChat)), "stream": true]
+    var body: [String: Any] = ["model": model.id, "messages": [["role": "system", "content": EnigmaPrompt.base]] + (try MultimodalSerialization.messages(messages, image: image, format: .openAIChat)), "stream": true]
     body["max_tokens"] = maximumTokens
     body["temperature"] = temperature
     body["cache_prompt"] = cachePrompt
