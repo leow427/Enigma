@@ -113,6 +113,11 @@ extension SparkleUpdaterBackend: @preconcurrency SPUStandardUserDriverDelegate {
     updater?.backendSessionEnded()
   }
 
+  /// Such as "You're up to date".
+  func standardUserDriverDidShowModalAlert() {
+    NotificationCenter.default.post(name: .windowOrderedOut, object: nil)
+  }
+
   func standardUserDriverWillFinishUpdateSession() {
     updater?.backendSessionEnded()
   }

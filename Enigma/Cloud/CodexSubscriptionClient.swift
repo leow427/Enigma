@@ -175,13 +175,11 @@ struct CodexSubscriptionClient: ChatProvider {
 
   /// Whether a failed turn's error means the saved sign-in no longer works. Without a kind, only the message says so.
   static func isSignInEnded(_ error: CodexValue) -> Bool {
-    let message = error["message"].string ?? ""
-    // Enigma's two Codex processes share one sign-in. When both renew it at once, one is told this, and
-    // asking again finds what the other saved.
-    if message.localizedCaseInsensitiveContains("refresh token was already used") { return false }
     let kind = error["codexErrorInfo"]
     if kind == .string("unauthorized") { return true }
-    if kind == .null || kind == .string("other") { return message.localizedCaseInsensitiveContains("log out and sign in again") }
+    if kind == .null || kind == .string("other") {
+      return error["message"].string?.localizedCaseInsensitiveContains("log out and sign in again") == true
+    }
     return ["httpConnectionFailed", "responseStreamConnectionFailed", "responseTooManyFailedAttempts"]
       .contains { kind[$0]["httpStatusCode"].integer == 401 }
   }

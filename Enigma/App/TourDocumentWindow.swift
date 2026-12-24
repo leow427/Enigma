@@ -51,6 +51,7 @@ final class TourDocumentWindow {
         guard fade == self.fades else { return }
         window.orderOut(nil)
         window.alphaValue = 1
+        NotificationCenter.default.post(name: .windowOrderedOut, object: nil)
       }
     }
   }

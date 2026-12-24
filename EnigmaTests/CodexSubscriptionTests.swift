@@ -737,14 +737,12 @@ final class CodexSubscriptionTests: XCTestCase {
   func testATurnRefusedForItsSignInAsksToSignInAgain() async {
     let revoked = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
     func status(_ kind: String, _ code: Double) -> CodexValue { .object([kind: .object(["httpStatusCode": .number(code)])]) }
+    let used = "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."
     let ended: [(String, CodexValue)] = [
-      ("Unauthorized", .string("unauthorized")), (revoked, .null), (revoked, .string("other")),
+      (used, .string("unauthorized")), ("Unauthorized", .string("unauthorized")), (revoked, .null), (revoked, .string("other")),
       ("Request failed", status("httpConnectionFailed", 401)), ("Gave up", status("responseTooManyFailedAttempts", 401)),
     ]
-    // Enigma's two Codex processes renewed the shared sign-in at once: asking again finds the new one.
-    let renewed = "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."
     let others: [(String, CodexValue)] = [
-      (renewed, .string("unauthorized")), (renewed, .null),
       ("Usage limit reached", .string("usageLimitExceeded")), ("It broke", .null), ("Busy", .string("serverOverloaded")),
       ("Request failed", status("httpConnectionFailed", 503)), ("Request failed", .object(["httpConnectionFailed": .object([:])])),
     ]
@@ -762,7 +760,7 @@ final class CodexSubscriptionTests: XCTestCase {
       }
     }
     // The thread can be refused before the turn starts.
-    for (message, isEnded) in [(revoked, true), (renewed, false)] {
+    for (message, isEnded) in [(revoked, true), (used, true), ("Model not found", false)] {
       let told = Mutex(0)
       let refused = CodexSubscriptionClient(transport: SearchCodexTransport(threadStartError: message),
                                             signInEnded: { _ in told.withLock { $0 += 1 } })

@@ -35,6 +35,8 @@ extension Notification.Name {
   static let newChatRequested = Notification.Name("aiSpotlight.newChatRequested")
   static let modePaletteRequested = Notification.Name("aiSpotlight.modePaletteRequested")
   static let panelHidden = Notification.Name("aiSpotlight.panelHidden")
+  /// A window went away without closing, as an alert and the tour's document do.
+  static let windowOrderedOut = Notification.Name("enigma.windowOrderedOut")
   static let panelPresented = Notification.Name("aiSpotlight.panelPresented")
   static let stopStreamingRequested = Notification.Name("aiSpotlight.stopStreamingRequested")
   static let copyReplyRequested = Notification.Name("enigma.copyReplyRequested")

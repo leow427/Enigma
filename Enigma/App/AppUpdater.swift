@@ -55,7 +55,9 @@ struct UnfinishedWork: Equatable {
     alert.informativeText = warning
     alert.addButton(withTitle: forUpdate ? "Restart" : "Reopen")
     alert.addButton(withTitle: "Later").keyEquivalent = "\u{1b}"
-    return alert.runModal() == .alertFirstButtonReturn
+    let restarts = alert.runModal() == .alertFirstButtonReturn
+    if !restarts { NotificationCenter.default.post(name: .windowOrderedOut, object: nil) }
+    return restarts
   }
 }
 
