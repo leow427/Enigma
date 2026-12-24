@@ -37,7 +37,7 @@ struct EnigmaMessageList<Revision: View>: View {
   /// The reply copied from the keyboard last.
   var copied: CopiedReply? = nil
   /// An edit whose reply never started, which reopens that message's editor, and how to take it.
-  var returnedEdit: LocalChatViewModel.ReturnedEdit? = nil
+  var returnedEdit: ChatViewModel.ReturnedEdit? = nil
   var takeReturnedEdit: (UUID) -> Void = { _ in }
   /// Why the last request failed, for the card in its reply, where the character stands on it, and
   /// whether it can be answered now.

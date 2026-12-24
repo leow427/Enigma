@@ -4,7 +4,7 @@ import OSLog
 /// Native tool calling (F32): capable models get Enigma's tools on every turn and
 /// decide themselves when to use them; other models keep today's chips and rules.
 enum NativeTools {
-  /// On since F32 CP5. Tests pass `nativeToolsEnabled: false` to `LocalChatViewModel` for today's path.
+  /// On since F32 CP5. Tests pass `nativeToolsEnabled: false` to `ChatViewModel` for today's path.
   static let isEnabled = true
 
   /// Routes, tool parts and tool names only: never message text, queries, arguments or results.

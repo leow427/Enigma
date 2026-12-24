@@ -104,7 +104,7 @@ struct SettingsView: View {
   private let settings: CloudSettingsModel
   private let appearance: EnigmaAppearancePreference
   private let advisor: LocalModelAdvisor
-  private let chat: LocalChatViewModel
+  private let chat: ChatViewModel
   private let search: WebSearchSettings
   private let screen: ScreenSettings
   private let startPreferences: StartPreferences
@@ -133,7 +133,7 @@ struct SettingsView: View {
   /// `size` is the area below the window's title bar, if it has one.
   init(settings: CloudSettingsModel, appearance: EnigmaAppearancePreference = .shared,
        initialDestination: SettingsDestination = .general,
-       advisor: LocalModelAdvisor, chat: LocalChatViewModel,
+       advisor: LocalModelAdvisor, chat: ChatViewModel,
        search: WebSearchSettings, screen: ScreenSettings = .shared,
        startPreferences: StartPreferences = .shared, selectionEditing: SelectionEditingSettings = .shared,
        location: LocationService = .shared, updater: AppUpdater = .shared,
@@ -407,7 +407,7 @@ private struct GeneralLine: View {
 }
 
 private struct ModelsLine: View {
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @ObservedObject var settings: CloudSettingsModel
   @ObservedObject var start: StartPreferences
 
@@ -448,7 +448,7 @@ private struct AboutLine: View {
 }
 
 extension SettingsAnswers {
-  @MainActor init(mode: ChatMode, chat: LocalChatViewModel, settings: CloudSettingsModel) {
+  @MainActor init(mode: ChatMode, chat: ChatViewModel, settings: CloudSettingsModel) {
     let provider = settings.preferredProvider
     let isConnected = settings.hasCloudAccess(for: provider)
     self.init(mode: mode, localModel: chat.installedModel?.displayName, cloud: isConnected ? provider.shortName : nil,

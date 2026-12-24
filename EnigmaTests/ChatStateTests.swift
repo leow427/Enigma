@@ -16,12 +16,12 @@ final class ChatStateTests: XCTestCase {
   override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
   /// Two saved chats of a question and a reply, and no model.
-  private func makeChat() throws -> LocalChatViewModel {
+  private func makeChat() throws -> ChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save(["One", "Two"].map {
       ChatSession(title: $0, messages: [ChatMessage(role: .user, content: $0), ChatMessage(role: .assistant, content: "Reply \($0)")])
     })
-    return LocalChatViewModel(
+    return ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appendingPathComponent("models"))),
       sessionStore: store)
   }
@@ -31,7 +31,7 @@ final class ChatStateTests: XCTestCase {
   }
 
   /// How often `sessions` changes and what is announced while `body` runs.
-  private func watch(_ chat: LocalChatViewModel, _ body: () -> Void) -> (updates: Int, spoken: [String]) {
+  private func watch(_ chat: ChatViewModel, _ body: () -> Void) -> (updates: Int, spoken: [String]) {
     var updates = 0
     var spoken: [String] = []
     let observation = chat.$sessions.dropFirst().sink { _ in updates += 1 }
@@ -107,7 +107,7 @@ final class ChatStateTests: XCTestCase {
     chat.resend(fromUserMessage: chat.messages[0].id, text: "Edited", send: { _, _ in })
     check("an edit that started nothing")
     chat.sessionWriter.flushSynchronously()
-    let reopened = LocalChatViewModel(
+    let reopened = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appendingPathComponent("models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     XCTAssertEqual(reopened.sessions.count, 3)
@@ -117,7 +117,7 @@ final class ChatStateTests: XCTestCase {
 
   /// Every way out of a chat, so a new thing a chat shows is dropped by all of them.
   func testLeavingAChatForgetsWhatItShowed() throws {
-    let ways: [(name: String, leave: @MainActor (LocalChatViewModel) -> Void)] = [
+    let ways: [(name: String, leave: @MainActor (ChatViewModel) -> Void)] = [
       ("new chat", { $0.newChat() }), ("temporary chat", { $0.startTemporaryChat(context: nil) }), ("ghost chat", { $0.startGhostChat() }),
       ("another chat", { $0.selectSession(id: $0.sessions[1].id) }), ("the next chat", { $0.cycleRecentChat() })]
     for way in ways {

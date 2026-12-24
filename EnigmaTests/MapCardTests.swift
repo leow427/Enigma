@@ -42,15 +42,15 @@ final class MapCardTests: XCTestCase {
   /// A small model's chat (the plain `submit` route) answering `reply`.
   private func makeSmallChat(results: [WebSearchResult], engine: MapCardEngine = MapCardEngine(),
                              store: ChatSessionStore? = nil,
-                             cloud: MapCardCloud = MapCardCloud()) -> LocalChatViewModel {
+                             cloud: MapCardCloud = MapCardCloud()) -> ChatViewModel {
     makeSmallModelChat(search: NativeSearchProvider(results: results), engine: engine, cloud: cloud,
                        store: store ?? ChatSessionStore(applicationSupportDirectory: root), defaults: defaults)
   }
 
   /// A capable local model's chat whose tool loop plays `steps`.
-  private func makeCapableChat(steps: [NativeScriptedInference.Step]) -> LocalChatViewModel {
+  private func makeCapableChat(steps: [NativeScriptedInference.Step]) -> ChatViewModel {
     let settings = WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
-    return LocalChatViewModel(
+    return ChatViewModel(
       engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
       toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
@@ -62,13 +62,13 @@ final class MapCardTests: XCTestCase {
       nativeToolsEnabled: true)
   }
 
-  private func waitUntilIdle(_ chat: LocalChatViewModel, file: StaticString = #filePath, line: UInt = #line) async throws {
+  private func waitUntilIdle(_ chat: ChatViewModel, file: StaticString = #filePath, line: UInt = #line) async throws {
     try await waitUntil("the request to end (state \(chat.state))", file: file, line: line) {
       chat.activeRequest == nil && !chat.isBusy && chat.messages.last?.role == .assistant
     }
   }
 
-  private func reply(of chat: LocalChatViewModel, file: StaticString = #filePath, line: UInt = #line) throws -> ChatMessage {
+  private func reply(of chat: ChatViewModel, file: StaticString = #filePath, line: UInt = #line) throws -> ChatMessage {
     let message = try XCTUnwrap(chat.messages.last, file: file, line: line)
     XCTAssertEqual(message.role, .assistant, file: file, line: line)
     return message
@@ -458,14 +458,14 @@ final class MapCardTests: XCTestCase {
 /// A small model's chat, whose app-run searches return what `search` has.
 @MainActor
 func makeSmallModelChat(search: NativeSearchProvider, engine: MapCardEngine, cloud: MapCardCloud,
-                        store: ChatSessionStore, defaults: UserDefaults) -> LocalChatViewModel {
-  LocalChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
-                     toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
-                     visionEngine: engine,
-                     cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
-                     webSearch: search,
-                     searchSettings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults),
-                     sessionStore: store, nativeToolsEnabled: false)
+                        store: ChatSessionStore, defaults: UserDefaults) -> ChatViewModel {
+  ChatViewModel(engine: engine, selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
+                toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
+                visionEngine: engine,
+                cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
+                webSearch: search,
+                searchSettings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults),
+                sessionStore: store, nativeToolsEnabled: false)
 }
 
 /// A small local model that answers `reply`, holding the stream open after it while `holds`.

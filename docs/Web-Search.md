@@ -588,7 +588,7 @@ The files:
 - `Enigma/App/ComposerIntent.swift`: `ComposerIntent.resolve` runs the policy on
   the typed draft for the `search` chip, and drops it for dismissals, attached
   files and Messages requests.
-- `Enigma/LocalInference/LocalChatViewModel.swift`: `shouldSearch` combines
+- `Enigma/Chat/ChatViewModel.swift`: `shouldSearch` combines
   the composer's decision and a typed `/maps`. The Local, Cloud, Auto and Screen paths call
   `search`, which removes slash commands, refines the query when text is
   attached, builds a `WebSearchRequest`, and picks Brave for web routes while a

@@ -601,7 +601,7 @@ final class ComposerSenderTests: XCTestCase {
     let empty = try await Setup(self)
     try await empty.send("/compact ")
     XCTAssertEqual(empty.fixture.screen.draft, "")
-    try await waitForUI("nothing to summarize", in: empty.shell.view) { empty.fixture.chat.contextNotice == LocalChatViewModel.nothingToSummarize }
+    try await waitForUI("nothing to summarize", in: empty.shell.view) { empty.fixture.chat.contextNotice == ChatViewModel.nothingToSummarize }
     try await empty.expectNothingSent(draft: "", "an empty chat")
 
     for mode in [ChatMode.local, .cloud] {

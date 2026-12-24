@@ -4,7 +4,7 @@ import SwiftUI
 /// email. If sending fails it can become an email in the user's mail app instead. Opened from the
 /// ladybug, Help, Settings → About, and the menu-bar menu.
 struct BugReportView: View {
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   let diagnostics: BugReport.Diagnostics
   let recipient: String?
   let endpoint: URL?
@@ -47,7 +47,7 @@ struct BugReportView: View {
   static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead."
 
   /// `draft` starts the form filled in, as after closing it by mistake.
-  init(chat: LocalChatViewModel, diagnostics: BugReport.Diagnostics, recipient: String?, endpoint: URL?,
+  init(chat: ChatViewModel, diagnostics: BugReport.Diagnostics, recipient: String?, endpoint: URL?,
        transport: CloudNetworkTransport = BugReportSender.transport, draft: BugReport = BugReport(),
        close: @escaping () -> Void, composed: @escaping () -> Void = {},
        keepDraft: @escaping (BugReport?) -> Void = { _ in }) {

@@ -1099,7 +1099,7 @@ extension View {
   }
 }
 
-extension LocalChatViewModel {
+extension ChatViewModel {
   /// Plays a scripted exchange in a temporary chat that's never
   /// saved. A text it asks to send waits on `confirm`, the real approval card.
   func playTourExchange(_ demo: TourDemo, confirm: (@MainActor (MessagesSendApproval) async -> Bool)? = nil,

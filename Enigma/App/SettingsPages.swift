@@ -9,7 +9,7 @@ struct GeneralSettingsPage: View {
   @ObservedObject var appearance: EnigmaAppearancePreference
   @ObservedObject var startPreferences: StartPreferences
   /// Only Replay reads it, through `ReplayWelcomeButton`.
-  let chat: LocalChatViewModel
+  let chat: ChatViewModel
   @ShortcutKeys(.summon) private var summonKeys
 
   var body: some View {
@@ -62,7 +62,7 @@ struct GeneralSettingsPage: View {
 
 /// Replay, which waits while the local model or a model install is busy.
 private struct ReplayWelcomeButton: View {
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
 
   var body: some View {
     Button("Replay") {

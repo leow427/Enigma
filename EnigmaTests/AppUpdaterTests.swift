@@ -67,7 +67,7 @@ final class AppUpdaterTests: XCTestCase {
       "The reply being written will stop. The message you haven't sent will be cleared. The update also installs when you quit Enigma.")
     XCTAssertEqual(UnfinishedWork(isReplying: true).losses, "The reply being written will stop.", "No update to speak of")
     XCTAssertTrue(UnfinishedWork().confirmsRestart(forUpdate: false))
-    let chat = LocalChatViewModel(engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
+    let chat = ChatViewModel(engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
       sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
     let screen = ScreenComposerCoordinator()
     XCTAssertEqual(ChatReturnState.unfinishedWork(chat: chat, screen: screen), UnfinishedWork())
@@ -82,7 +82,7 @@ final class AppUpdaterTests: XCTestCase {
 
   func testAReplyATemporaryChatAndAQueuedMessageAreAskedAbout() async throws {
     let engine = PausingEngine()
-    let chat = LocalChatViewModel(engine: engine,
+    let chat = ChatViewModel(engine: engine,
       sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
     await chat.refreshInstalledModel()
     func work() -> UnfinishedWork { ChatReturnState.unfinishedWork(chat: chat, screen: nil) }
@@ -101,7 +101,7 @@ final class AppUpdaterTests: XCTestCase {
 
   /// Restarting loses a download or an install, and not a performance check.
   func testAModelBeingInstalledIsAskedAboutAndACheckIsNot() async throws {
-    let chat = LocalChatViewModel(engine: PausingEngine(),
+    let chat = ChatViewModel(engine: PausingEngine(),
       sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appending(path: "Work-\(UUID())")))
     await chat.refreshInstalledModel()
     func work() -> UnfinishedWork { ChatReturnState.unfinishedWork(chat: chat, screen: nil) }

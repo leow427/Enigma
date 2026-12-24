@@ -229,7 +229,7 @@ final class SharedControlsTests: XCTestCase {
     let fixture = try await EnigmaMainWindowTests.Fixture(test: self, model: nil)
     let mac = LockedBox(Self.hardware(memory: 32))
     let engine = ControlsEngine()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: fixture.root))
+    let chat = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: fixture.root))
     let advisor = LocalModelAdvisor(directory: fixture.root, modelsDirectory: fixture.root, defaults: fixture.defaults,
                                     detect: { _ in mac.value }, measureBandwidth: { 150 })
     await advisor.detectHardware()
@@ -352,7 +352,7 @@ final class SharedControlsTests: XCTestCase {
     return window
   }
 
-  private func welcome(_ fixture: EnigmaMainWindowTests.Fixture, advisor: LocalModelAdvisor, chat: LocalChatViewModel) -> UnshownWindow {
+  private func welcome(_ fixture: EnigmaMainWindowTests.Fixture, advisor: LocalModelAdvisor, chat: ChatViewModel) -> UnshownWindow {
     let character = EnigmaCharacterController(seed: 4)
     return host(WelcomeSetupView(setup: fixture.setup, character: character, advisor: advisor, chat: chat, cloud: fixture.cloud)
       .enigmaCharacterStage(character), size: CGSize(width: 1000, height: 1000))

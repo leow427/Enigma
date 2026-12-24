@@ -471,7 +471,7 @@ settings. See [Messages](Messages.md#permission-cards).
 
 ### Request lifecycle
 
-`LocalChatViewModel` (`Enigma/LocalInference/LocalChatViewModel.swift`) owns the
+`ChatViewModel` (`Enigma/Chat/ChatViewModel.swift`) owns the
 sessions, the selected chat, and the running request for every route. Despite its
 name it also drives cloud, Auto, Screen, File Mode and Messages requests.
 
@@ -489,7 +489,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   one sent (`sentDraft`, keyed by the pending message's id); a keystroke
   replaces it, and `draftAfterAcceptance` keeps it. Send and Return read that
   visible draft, so a second Return never queues the message already sent.
-- `LocalChatViewModel.messageQueue` holds the open chat's queued messages, a
+- `ChatViewModel.messageQueue` holds the open chat's queued messages, a
   `MessageQueue` (`Enigma/Chat/MessageQueue.swift`): order, the cap of 5, and
   whether it's held. AppShellView installs `queuedMessageSender`, whose `ComposerSender` plans
   a queued message like a typed draft with no screenshot or files on the
@@ -756,7 +756,7 @@ title call follows the chat's Messages-text rule (`messageTextMayGo`) and is
 skipped during the tour. In the test host it's off unless a test passes
 `writesTitles: true`.
 
-`LocalChatViewModel` starts with no selected chat; `ensureSelectedSession()`
+`ChatViewModel` starts with no selected chat; `ensureSelectedSession()`
 creates one, at the top, when sending or a file attachment needs it, without
 writing it. `isUnsaved` covers every chat with no messages as well as the
 temporary chat, so such a chat stays out of the saved file and of retention, and
@@ -885,7 +885,7 @@ When a chat doesn't fit, `ChatCompactor` (`Enigma/Chat/ChatCompaction.swift`)
 compacts the request copy the way Codex and Claude Code do (owner, 2026-11-03:
 as small as stays useful, so a long local chat keeps working). Every send path
 (local, local with tools, local files, cloud, cloud with tools, Screen and search
-grounding) runs it through one preparation in `LocalChatViewModel`, with the
+grounding) runs it through one preparation in `ChatViewModel`, with the
 route's own count, so compaction and the request always agree. Only files with
 Codex drop the oldest turns instead, with the omitted-messages notice.
 
@@ -941,7 +941,7 @@ the latest messages are too long for this Mac." Local mode always stays local.
 The chat shows a quiet "Earlier messages summarized" line after the last message
 the summary covers. Summarized turns don't count as omitted: the notice appears
 only when the last-resort drop also left turns out. `/compact` summarizes on
-request (see [Slash-Commands.md](Slash-Commands.md)). `LocalChatViewModel.contextUsage`
+request (see [Slash-Commands.md](Slash-Commands.md)). `ChatViewModel.contextUsage`
 holds the selected chat's `ContextUsage` after each preparation, for the context
 ring.
 

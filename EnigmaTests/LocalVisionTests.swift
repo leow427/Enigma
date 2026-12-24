@@ -694,7 +694,7 @@ final class LocalVisionTests: XCTestCase {
     let store = LocalModelInstallationStore(modelsDirectory: directory)
     try Data("{".utf8).write(to: directory.appending(path: "installed-model.json"))
     let engine = LocalModelLibrary(installationStore: store)
-    let chat = await LocalChatViewModel(engine: engine,
+    let chat = await ChatViewModel(engine: engine,
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory.appending(path: "sessions")))
     await chat.refreshInstalledModel()
     let shown = await chat.modelFailure
@@ -935,7 +935,7 @@ final class LocalVisionTests: XCTestCase {
   func testDownloadActionSerializesCancellationAndActivatesOnlyCompletedModel() async throws {
     let directory = try scratchFolder()
     let engine = VisionDownloadEngineFixture(model: try fixture(in: directory))
-    let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
+    let chat = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
     for cancelled in [true, false] {
       let started = expectation(description: "Download producer started")
       await engine.setStarted(started)
@@ -964,7 +964,7 @@ final class LocalVisionTests: XCTestCase {
   @MainActor
   func testGuidedDownloadViewShowsChoicesWithoutFilePickers() async throws {
     let directory = try scratchFolder()
-    let chat = LocalChatViewModel(engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: directory)))
+    let chat = ChatViewModel(engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: directory)))
     // The ranked list excludes unsuitable models; use the same Mac profile
     // on CI and locally so these assertions verify layout, not host resources.
     let profile = LocalHardwareProfile(physicalMemory: 24 * LocalHardwareProfile.gib,
@@ -1029,7 +1029,7 @@ final class LocalVisionTests: XCTestCase {
     let store = LocalModelInstallationStore(modelsDirectory: directory.appending(path: "library"))
     _ = try store.install(LocalModel(id: descriptor.id, displayName: "SmolVLM 2.2B", fileURL: source.fileURL,
       visionConfiguration: source.visionConfiguration))
-    let chat = LocalChatViewModel(engine: LocalModelLibrary(installationStore: store),
+    let chat = ChatViewModel(engine: LocalModelLibrary(installationStore: store),
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory))
     await chat.refreshInstalledModel()
     let advisor = LocalModelAdvisor(directory: directory, modelsDirectory: directory, detect: { _ in profile })
@@ -1066,7 +1066,7 @@ final class LocalVisionTests: XCTestCase {
   /// Settings' Local models page, as the Settings window shows it, with
   /// offline cloud settings.
   @MainActor
-  private func localModelsPage(advisor: LocalModelAdvisor, chat: LocalChatViewModel, height: CGFloat) -> some View {
+  private func localModelsPage(advisor: LocalModelAdvisor, chat: ChatViewModel, height: CGFloat) -> some View {
     let credentials = ScreenTestCredentialStore()
     let cloud = CloudSettingsModel(credentialStore: credentials,
       catalog: CloudModelCatalog(credentialStore: credentials, transport: ScreenTestTransport(),

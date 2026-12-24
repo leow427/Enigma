@@ -437,18 +437,18 @@ model quotes real line breaks rather than copying JSON's `\n` escape.
 `MessagesIntentPolicy` (`Enigma/Messages/MessagesIntentPolicy.swift`)
 recognizes Messages requests and follow-up cues in the typed draft, and
 `ComposerIntent` (`Enigma/App/ComposerIntent.swift`) combines them with typed
-commands. `LocalChatViewModel.previousTurnUsedMessages` is the in-memory
+commands. `ChatViewModel.previousTurnUsedMessages` is the in-memory
 follow-up note, set when a Messages request is accepted and cleared by any other
 accepted request, a new chat, or switching chats.
 `ComposerSubmission.plan` (`Enigma/App/ComposerSubmission.swift`) turns a
 resolved draft into a Messages request and rejects conflicting typed commands. `ComposerSender` asks for cloud
-consent, then `LocalChatViewModel.submitMessages`
-(`Enigma/LocalInference/LocalChatViewModel.swift`) checks Full Disk Access and
+consent, then `ChatViewModel.submitMessages`
+(`Enigma/Chat/ChatViewModel.swift`) checks Full Disk Access and
 the selected route before starting:
 
 - **Local and Auto** run `LocalToolAgent` over `llama-server`, the same runtime
   as local File Mode.
-- **Flagged routes** go to `LocalChatViewModel.submitNative` instead (see
+- **Flagged routes** go to `ChatViewModel.submitNative` instead (see
   [Chat](Chat.md#native-tool-turns)), with `MessagesTools` gated by
   `CoordinatorMessagesGate`, alongside web search and the selection tools.
 - **Cloud** runs the provider's native tool calling

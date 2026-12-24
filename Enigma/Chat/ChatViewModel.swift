@@ -4,11 +4,11 @@ import Foundation
 import Synchronization
 
 @MainActor
-final class LocalChatViewModel: ObservableObject {
-  static let shared = LocalChatViewModel(engine: LocalModelLibrary(), modelAdvisor: .shared,
-                                         webSearch: OnDeviceSearchProvider.live(), braveSearch: BraveSearchClient(),
-                                         searchSettings: .shared,
-                                         locationProvider: LocationService.shared, nativeToolsEnabled: NativeTools.isEnabled)
+final class ChatViewModel: ObservableObject {
+  static let shared = ChatViewModel(engine: LocalModelLibrary(), modelAdvisor: .shared,
+                                    webSearch: OnDeviceSearchProvider.live(), braveSearch: BraveSearchClient(),
+                                    searchSettings: .shared,
+                                    locationProvider: LocationService.shared, nativeToolsEnabled: NativeTools.isEnabled)
 
   /// The chat's request lifecycle. Model installs report through `modelOperation`.
   enum State: Equatable {
@@ -844,7 +844,7 @@ final class LocalChatViewModel: ObservableObject {
     pendingModelID = nil
     clearModelFailure()
     failureToRestore = if keepsFailure, case .failed = state { (state, failure) } else { nil }
-    let settle = { (chat: LocalChatViewModel) in
+    let settle = { (chat: ChatViewModel) in
       let kept = chat.failureToRestore
       chat.failureToRestore = nil
       chat.isRestoringFailure = true
@@ -3673,7 +3673,7 @@ final class LocalChatViewModel: ObservableObject {
 
 // MARK: Scripted tour replies
 
-extension LocalChatViewModel {
+extension ChatViewModel {
   /// Appends the person's message and a reply that plays `script`: its
   /// activity steps, then words streamed in, then the map card. The open chat
   /// is temporary, so none of it is saved.

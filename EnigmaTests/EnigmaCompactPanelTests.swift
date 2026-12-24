@@ -1233,7 +1233,7 @@ final class EnigmaCompactPanelTests: XCTestCase {
     try await waitForUI("the ghost sheet only while private (\(label))", in: host.view) {
       fixture.character.costume == (keepsPrivate ? .ghost : nil)
     }
-    XCTAssertEqual(fixture.chat.openedSelectionChat, LocalChatViewModel.OpenedSelectionChat(id: id, isPrivate: keepsPrivate),
+    XCTAssertEqual(fixture.chat.openedSelectionChat, ChatViewModel.OpenedSelectionChat(id: id, isPrivate: keepsPrivate),
                    label)
     if !sends {
       try await host.send("Explain this passage", fixture, fromPanel: false)
