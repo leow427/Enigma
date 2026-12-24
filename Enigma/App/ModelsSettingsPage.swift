@@ -4,7 +4,7 @@ import SwiftUI
 struct ModelsSettingsPage: View {
   let startPreferences: StartPreferences
   let advisor: LocalModelAdvisor
-  let chat: LocalChatViewModel
+  let chat: ChatViewModel
   let settings: CloudSettingsModel
 
   var body: some View {
@@ -21,7 +21,7 @@ struct ModelsSettingsPage: View {
 /// in the reply's type, and three answers.
 struct WhoAnswersCard: View {
   @ObservedObject var startPreferences: StartPreferences
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @ObservedObject var settings: CloudSettingsModel
   @State private var character = EnigmaCharacterController(state: .asking)
   @Environment(\.enigmaPalette) private var palette

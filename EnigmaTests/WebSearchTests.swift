@@ -1978,7 +1978,7 @@ final class WebSearchTests: XCTestCase {
   func testProviderActivityPassesThroughCloudAndScreenAdapter() async throws {
     let source = fixtureResults[0].source
     let provider = ActivityCloudProvider(source: source)
-    let model = LocalChatViewModel(engine: SearchLocalEngine(),
+    let model = ChatViewModel(engine: SearchLocalEngine(),
       cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider),
       sessionStore: makeStore())
     model.submitCloud("Question", provider: .openAI, modelID: "model")
@@ -2319,10 +2319,10 @@ final class WebSearchTests: XCTestCase {
     cloud: SearchCloudProvider = SearchCloudProvider(), store: ChatSessionStore? = nil,
     automatic: Bool = false, settings: WebSearchSettings? = nil, location: (any LocationProviding)? = nil,
     brave: (any WebSearchProvider)? = nil, messagesAccess: (@Sendable () throws -> Void)? = nil
-  ) -> LocalChatViewModel {
+  ) -> ChatViewModel {
     let searchSettings = settings ?? WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: scratchDefaults())
     if settings == nil { searchSettings.automaticallySearch = automatic }
-    return LocalChatViewModel(
+    return ChatViewModel(
       engine: engine, appleMessages: MessagesCoordinator(defaults: scratchDefaults()), messagesAccess: messagesAccess,
       cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud),
       webSearch: search, braveSearch: brave, searchSettings: searchSettings, locationProvider: location, sessionStore: store ?? makeStore()
@@ -2330,7 +2330,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   /// Whether the composer would search for `draft` in this chat, from what `AppShellView` tells `ComposerIntent`.
-  private func searches(_ draft: String, in model: LocalChatViewModel, automatically: Bool = true,
+  private func searches(_ draft: String, in model: ChatViewModel, automatically: Bool = true,
                         dismissed: Set<SlashCommand> = []) -> Bool {
     ComposerIntent.resolve(.init(
       draft: draft, hasSelection: model.attachedContexts.contains { $0.kind == .selectedText },
@@ -2339,7 +2339,7 @@ final class WebSearchTests: XCTestCase {
   }
 
   /// The window's sender for this chat, on `mode`, with a cloud model when there is one.
-  private func makeSender(_ model: LocalChatViewModel, settings: WebSearchSettings, mode: ChatMode = .local,
+  private func makeSender(_ model: ChatViewModel, settings: WebSearchSettings, mode: ChatMode = .local,
                           cloudModel: (provider: CloudProviderID, id: String)? = nil) throws -> ComposerSender {
     let defaults = scratchDefaults()
     let cloud = CloudSettingsModel.offline(defaults: defaults)
@@ -2354,7 +2354,7 @@ final class WebSearchTests: XCTestCase {
       dismissedInferences: .constant([]), screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
   }
 
-  private func finish(_ model: LocalChatViewModel) async {
+  private func finish(_ model: ChatViewModel) async {
     let finished = expectation(description: "Request finished")
     let observation = model.$state.sink {
       if $0 == .idle { finished.fulfill() }
@@ -2369,7 +2369,7 @@ final class WebSearchTests: XCTestCase {
 private struct SearchComposerFixture {
   let window: NSWindow
   let view: NSView
-  let model: LocalChatViewModel
+  let model: ChatViewModel
   let screen: ScreenComposerCoordinator
   let search: SearchSpy
   let settings: WebSearchSettings

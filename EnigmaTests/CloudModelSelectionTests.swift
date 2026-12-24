@@ -374,7 +374,7 @@ final class CloudModelSelectionTests: XCTestCase {
     ])])
     let baseline = store.load()
     let transport = SelectionTransport(ids: [])
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport),
       sessionStore: store

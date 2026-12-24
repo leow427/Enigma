@@ -1406,7 +1406,7 @@ final class EnigmaSettingsTests: XCTestCase {
   fileprivate final class Fixture {
     let defaults: UserDefaults
     let advisor: LocalModelAdvisor
-    let chat: LocalChatViewModel
+    let chat: ChatViewModel
     let cloud: CloudSettingsModel
     let search: WebSearchSettings
     let screen: ScreenSettings
@@ -1435,7 +1435,7 @@ final class EnigmaSettingsTests: XCTestCase {
                                   detect: { _ in probe.countCheck(); return profile },
                                   measureBandwidth: { probe.measure() })
       await advisor.detectHardware()
-      let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+      let chat = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       self.chat = chat
       cloud = CloudSettingsModel(credentialStore: cloudCredentials,
         catalog: CloudModelCatalog(credentialStore: cloudCredentials, transport: transport, cacheDirectory: root),

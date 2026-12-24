@@ -747,22 +747,22 @@ final class LocalToolStreamingTests: XCTestCase {
   /// lost between the two shows here, and not in a fake that never sees it.
   @MainActor
   private func chat(with model: LocalModel, runtime: LlamaServerVisionEngine, history: [ChatMessage] = [],
-                    writesTitles: Bool = false) async throws -> LocalChatViewModel {
+                    writesTitles: Bool = false) async throws -> ChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: directory.appending(path: UUID().uuidString))
     if !history.isEmpty {
       var session = ChatSession(title: "Saved")
       history.forEach { session.append($0) }
       try store.save([session])
     }
-    let chat = LocalChatViewModel(engine: NativeTestEngine(model: model), visionEngine: runtime, webSearch: AskingSearch(),
-                                  sessionStore: store, nativeToolsEnabled: false, writesTitles: writesTitles)
+    let chat = ChatViewModel(engine: NativeTestEngine(model: model), visionEngine: runtime, webSearch: AskingSearch(),
+                             sessionStore: store, nativeToolsEnabled: false, writesTitles: writesTitles)
     if let saved = store.load().first { chat.selectSession(id: saved.id) }
     await chat.refreshInstalledModel()
     return chat
   }
 
   @MainActor
-  private func finish(_ chat: LocalChatViewModel) async throws {
+  private func finish(_ chat: ChatViewModel) async throws {
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.state, .idle)
   }

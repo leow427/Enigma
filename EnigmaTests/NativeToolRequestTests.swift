@@ -40,7 +40,7 @@ final class NativeToolRequestTests: XCTestCase {
                         locationProvider: (any LocationProviding)? = nil, sendRunner: RecordingRunner? = nil,
                         writesTitles: Bool = false, log: EnigmaLog = .shared,
                         vision: (any LocalVisionServing)? = nil,
-                        replace: (@MainActor (String) -> Void)? = nil) -> LocalChatViewModel {
+                        replace: (@MainActor (String) -> Void)? = nil) -> ChatViewModel {
     let provider = cloud ?? NativeToolProvider(steps: [])
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider,
                                          gemini: provider, claudeCode: provider)
@@ -48,7 +48,7 @@ final class NativeToolRequestTests: XCTestCase {
                                      defaults: defaults)
     settings.automaticallySearch = automaticSearch
     let database = messagesDatabase
-    return LocalChatViewModel(
+    return ChatViewModel(
       engine: NativeTestEngine(model: model, others: otherModels),
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
       replaceSelection: { text, _, _ in replace?(text); return true },
@@ -56,8 +56,8 @@ final class NativeToolRequestTests: XCTestCase {
       toolPermissions: ToolPermissionCoordinator(store: store ?? ToolGrantStore(defaults: defaults)),
       messagesToolbox: { confirm in
         var tools = MessagesTools(database: database ?? MessagesDatabase(url: URL(fileURLWithPath: "/nonexistent")),
-                                  contacts: FixtureContacts(), sender: sendRunner.map { MessagesSender(run: $0.run) } ?? MessagesSender(),
-                                  confirmSend: confirm)
+                             contacts: FixtureContacts(), sender: sendRunner.map { MessagesSender(run: $0.run) } ?? MessagesSender(),
+                             confirmSend: confirm)
         if sendRunner != nil { tools.sendConfirmationTimeout = .zero }
         return tools
       },
@@ -78,12 +78,12 @@ final class NativeToolRequestTests: XCTestCase {
       log: log)
   }
 
-  private func plan(_ draft: String, chat: LocalChatViewModel) -> NativeToolPlan {
+  private func plan(_ draft: String, chat: ChatViewModel) -> NativeToolPlan {
     chat.nativeToolPlan(for: ComposerCommands(draft))
   }
 
   /// Sends and waits for the request to end, answering each permission card with `answers` in order.
-  private func send(_ prompt: String, to chat: LocalChatViewModel, route: Route = localRoute,
+  private func send(_ prompt: String, to chat: ChatViewModel, route: Route = localRoute,
                     answers: [ToolPermissionAnswer] = [], cards: inout [ToolPermissionRequest]) async throws {
     var remaining = answers
     var seen: [ToolPermissionRequest] = []
@@ -98,7 +98,7 @@ final class NativeToolRequestTests: XCTestCase {
     cards += seen
   }
 
-  private func send(_ prompt: String, to chat: LocalChatViewModel, route: Route = localRoute,
+  private func send(_ prompt: String, to chat: ChatViewModel, route: Route = localRoute,
                     answers: [ToolPermissionAnswer] = []) async throws {
     var cards: [ToolPermissionRequest] = []
     try await send(prompt, to: chat, route: route, answers: answers, cards: &cards)
@@ -207,7 +207,7 @@ final class NativeToolRequestTests: XCTestCase {
   }
 
   /// Types `draft` a character at a time, as the composer reports each change.
-  private func type(_ draft: String, into chat: LocalChatViewModel, mode: ChatMode = .local) async throws {
+  private func type(_ draft: String, into chat: ChatViewModel, mode: ChatMode = .local) async throws {
     var typed = ""
     for character in draft {
       typed.append(character)
@@ -1304,7 +1304,7 @@ final class NativeToolRequestTests: XCTestCase {
 
   /// Reads Alice on this Mac, so the chat's history may not go to any company without asking.
   private func chatHoldingTextKeptOnThisMac(cloud: NativeToolProvider,
-                                            files: FileModeCoordinator? = nil) async throws -> LocalChatViewModel {
+                                            files: FileModeCoordinator? = nil) async throws -> ChatViewModel {
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
     let chat = makeChat(inference: NativeScriptedInference(steps: [
       .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)"}"#), .text("Read."),
@@ -1564,7 +1564,7 @@ final class NativeToolRequestTests: XCTestCase {
   /// Anthropic API or ChatGPT. Always is saved and listed; a granted provider asks nothing.
   func testProviderSearchAfterMessagesGrantIsPerProvider() async throws {
     let store = ToolGrantStore(defaults: defaults)
-    func chatHoldingMessageText(_ provider: ScriptedSearchProvider) throws -> LocalChatViewModel {
+    func chatHoldingMessageText(_ provider: ScriptedSearchProvider) throws -> ChatViewModel {
       let sessionStore = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent(UUID().uuidString))
       var saved = ChatSession(title: "Alice")
       saved.append(ChatMessage(role: .user, content: "What did Alice say?"))
@@ -1641,7 +1641,7 @@ final class NativeToolRequestTests: XCTestCase {
 
   /// Answers every card For this conversation, and presses Stop on the provider-search card. Awaiting
   /// `stop` waits for the turn to unwind.
-  private func stopOnProviderSearchCard(_ chat: LocalChatViewModel)
+  private func stopOnProviderSearchCard(_ chat: ChatViewModel)
     -> () -> (cards: [ToolPermissionRequest], stop: Task<Void, Never>?) {
     var seen: [ToolPermissionRequest] = []
     var stop: Task<Void, Never>?
@@ -1773,7 +1773,7 @@ final class NativeToolRequestTests: XCTestCase {
   private func restartChat(second: [ScriptedSearchProvider.Event], later: [[ScriptedSearchProvider.Event]] = [],
                            hasSearchKey: Bool = true, store: ToolGrantStore? = nil,
                            sessionStore: ChatSessionStore? = nil) throws
-    -> (LocalChatViewModel, ScriptedSearchProvider) {
+    -> (ChatViewModel, ScriptedSearchProvider) {
     let folder = root.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let database = MessagesDatabase(url: try MessagesFixture(directory: folder).url)
@@ -2269,7 +2269,7 @@ final class NativeToolRequestTests: XCTestCase {
   static let toolsClause = "use find_places or get_weather, which know the user's approximate location"
 
   /// Sends `prompt` and returns the cards shown, with how many requests reached the provider when each showed.
-  private func sendNearby(_ prompt: String = nearby, to chat: LocalChatViewModel, route: Route,
+  private func sendNearby(_ prompt: String = nearby, to chat: ChatViewModel, route: Route,
                           provider: ScriptedSearchProvider, answers: [ToolPermissionAnswer])
     async throws -> [(request: ToolPermissionRequest, runsBefore: Int)] {
     var shown: [(ToolPermissionRequest, Int)] = []
@@ -2625,7 +2625,7 @@ final class NativeToolRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     try await send("Hi", to: chat)
     let old = chat.messages
-    let empty = LocalChatViewModel.State.failed(ReplyEndingError.empty.localizedDescription)
+    let empty = ChatViewModel.State.failed(ReplyEndingError.empty.localizedDescription)
     for route in [Self.localRoute, Self.cloudRoute] {
       chat.resend(fromUserMessage: try XCTUnwrap(chat.messages.first?.id), send: { prompt, _ in
         chat.submitNative(prompt, route: route, plan: self.plan(prompt, chat: chat))
@@ -2803,7 +2803,7 @@ final class NativeToolRequestTests: XCTestCase {
                                      ("get_weather", #"{"place":"Paris"}"#)]
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
     for backend in [SearchBackend.enigma, .provider] {
-      let chat: LocalChatViewModel
+      let chat: ChatViewModel
       var cards: [ToolPermissionRequest] = []
       let places = FakePlaces([Self.placeResult()]), weather = FakeWeather()
       let geocoder = FakeGeocoder((PlacesAndWeatherFixtures.paris, "Paris, France"))

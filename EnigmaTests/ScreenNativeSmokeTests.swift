@@ -130,7 +130,7 @@ final class ScreenSearchNativeSmokeTests: XCTestCase {
       screenshot.ocrConfidence = ocr.confidence
       let search = NativeSmokeSearch(result: WebSearchResult(source: WebSearchSource(title: intent, url: URL(string: url)!), snippets: [excerpt]), live: config.liveSearch == true)
       log.clear()
-      let chat = LocalChatViewModel(engine: engine, visionEngine: mainRuntime, webSearch: search,
+      let chat = ChatViewModel(engine: engine, visionEngine: mainRuntime, webSearch: search,
         sessionStore: ChatSessionStore(applicationSupportDirectory: directory.appending(path: UUID().uuidString)))
       await chat.refreshInstalledModel()
       var phases: [String] = []

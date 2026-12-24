@@ -173,7 +173,7 @@ enum NativeSearchTurn {
     let brave: (any WebSearchProvider)? = braveKey.map {
       BraveSearchClient(credentials: FixedCredentials(key: $0))
     }
-    let chat = LocalChatViewModel(
+    let chat = ChatViewModel(
       engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
       toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),

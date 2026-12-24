@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class SaveTestChat {
   let folders: SaveTestFolders
-  let model: LocalChatViewModel
+  let model: ChatViewModel
   let inference: NativeScriptedInference
   private struct TimedOut: LocalizedError { let errorDescription: String? }
 
@@ -16,7 +16,7 @@ final class SaveTestChat {
     let provider = cloud ?? NativeToolProvider(steps: [])
     let settings = WebSearchSettings.offline(defaults: folders.defaults)
     settings.automaticallySearch = false
-    model = LocalChatViewModel(
+    model = ChatViewModel(
       engine: NativeTestEngine(model: small ? NativeToolRequestTests.unflaggedModel : NativeToolRequestTests.flaggedModel),
       selectionEditingSettings: SelectionEditingSettings(defaults: folders.defaults),
       replaceSelection: { _, _, _ in true },

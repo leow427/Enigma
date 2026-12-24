@@ -141,7 +141,7 @@ struct ChatReturnState: Equatable {
 
 extension ChatReturnState {
   /// What restarting for an update would lose.
-  @MainActor static func unfinishedWork(chat: LocalChatViewModel, screen: ScreenComposerCoordinator?) -> UnfinishedWork {
+  @MainActor static func unfinishedWork(chat: ChatViewModel, screen: ScreenComposerCoordinator?) -> UnfinishedWork {
     UnfinishedWork(isReplying: chat.isWritingReply, isInstallingModel: chat.isInstallingModel,
                    isTemporaryChat: chat.isTemporaryChat && !chat.messages.isEmpty,
                    hasUnsentMessage: hasDraft(screen) || screen?.heldDraft != nil || !chat.messageQueue.isEmpty)
@@ -151,7 +151,7 @@ extension ChatReturnState {
     screen.map { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.attachment != nil } ?? false
   }
 
-  @MainActor init(chat: LocalChatViewModel, screen: ScreenComposerCoordinator?) {
+  @MainActor init(chat: ChatViewModel, screen: ScreenComposerCoordinator?) {
     if let session = chat.selectedSession, !session.messages.isEmpty {
       lastUsedAt = max(session.lastActivityAt, chat.lastRequestActivityAt ?? .distantPast)
     }
@@ -245,7 +245,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     opensPanel: (@MainActor () -> Bool)? = nil,
     // Summoned with the open chat's text still selected, Enigma comes back to that chat.
     captureSelection: @escaping @MainActor (_ returnsToChat: Bool) async -> SelectionCapture = { returnsToChat in
-      let open = returnsToChat ? LocalChatViewModel.shared.attachedContexts.map(\.id) : []
+      let open = returnsToChat ? ChatViewModel.shared.attachedContexts.map(\.id) : []
       return await SelectionContextService.shared.capture(openContextIDs: Set(open))
     },
     activeVisibleFrame: @escaping @MainActor () -> NSRect? = {

@@ -682,7 +682,7 @@ Key files are in `Enigma/LocalInference/`.
 | Runtime | `LlamaServerVisionEngine`, `LocalVisionRuntime`, `LocalFileRuntimeSetup` | `LlamaServerVisionEngine.swift`, `LocalFileRuntimeSetup.swift` |
 | Settings UI and the model sheet | `LocalModelManagerSection`, `LocalModelSettingsLogic`, `LocalModelOnboardingView` | `LocalModelManagerSection.swift`, `LocalModelSettingsLogic.swift`, `LocalModelViews.swift` |
 
-Download orchestration and idle unloading live in `LocalChatViewModel.swift`.
+Download orchestration and idle unloading live in `ChatViewModel.swift`.
 A server stops when Enigma quits normally. One left behind by a crash or
 force quit (launchd adopts it) is stopped on the next launch by
 `OrphanedServers` in `LlamaServerVisionEngine.swift`: only a `llama-server`

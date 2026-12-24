@@ -57,8 +57,8 @@ struct ChatRouteStatus: Equatable {
   /// The route's state, from the chat, the cloud settings, and Auto's decision.
   struct Context: Equatable {
     var mode: ChatMode
-    var state: LocalChatViewModel.State = .idle
-    var modelOperation: LocalChatViewModel.ModelOperation?
+    var state: ChatViewModel.State = .idle
+    var modelOperation: ChatViewModel.ModelOperation?
     var modelFailure: String?
     var hasActiveRequest = false
     /// What `/compact` is doing: it has no reply whose own line could say so.
@@ -84,7 +84,7 @@ struct ChatRouteStatus: Equatable {
     }
   }
 
-  private static func modelOperation(_ operation: LocalChatViewModel.ModelOperation) -> ChatRouteStatus {
+  private static func modelOperation(_ operation: ChatViewModel.ModelOperation) -> ChatRouteStatus {
     let text = switch operation {
     case .benchmarking: "Checking model performance…"
     case .installing: "Installing local model…"
@@ -620,7 +620,7 @@ enum SpokenStatus {
   /// Nil when nothing worth interrupting for happened, such as a reply starting.
   /// `phase` is the open chat's last reply's: leaving a chat mid-reply says nothing.
   /// `failure` is what a failed request's card says.
-  static func reply(from old: LocalChatViewModel.State, to new: LocalChatViewModel.State,
+  static func reply(from old: ChatViewModel.State, to new: ChatViewModel.State,
                     phase: AssistantActivity.Phase?, failure: ReplyFailure? = nil) -> String? {
     switch (new, phase) {
     case (.failed(let message), _): old == new ? nil : failure?.spoken ?? message

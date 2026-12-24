@@ -74,7 +74,7 @@ final class RequestTraceTests: XCTestCase {
     let stream = AsyncThrowingStream<String, Error>.makeStream()
     let engine = OneReplyEngine(model: LocalModel(id: "secret plan", displayName: "Secret Plan",
       fileURL: URL(fileURLWithPath: "/tmp/Secret Plan.gguf")), reply: stream.stream)
-    let chat = LocalChatViewModel(engine: engine,
+    let chat = ChatViewModel(engine: engine,
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory), log: log)
     await chat.refreshInstalledModel()
     chat.submit("PROMPT-MARKER")
@@ -121,13 +121,13 @@ final class RequestTraceTests: XCTestCase {
     let chat = await makeChat(reply: AsyncThrowingStream { $0.finish(throwing: LocalInferenceError.bridgeFailure("MARKER")) })
     chat.selectSession(id: session.id)
     await chat.compactNow(route: Route(mode: .local, providerID: "local", modelID: "model", usesNetwork: false))
-    XCTAssertEqual(chat.contextNotice, LocalChatViewModel.summaryFailed)
+    XCTAssertEqual(chat.contextNotice, ChatViewModel.summaryFailed)
     XCTAssertEqual(finished.count, 1, log.text())
     XCTAssertEqual(finished.first?.contains("Request finished: kind=compact route=local end=failed "), true, log.text())
   }
 
   func testARefusalIsNotARequest() async {
-    let chat = LocalChatViewModel(engine: OneReplyEngine(model: nil, reply: AsyncThrowingStream { $0.finish() }),
+    let chat = ChatViewModel(engine: OneReplyEngine(model: nil, reply: AsyncThrowingStream { $0.finish() }),
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory), log: log)
     chat.submitNative("Hello", route: Route(mode: .local, providerID: "local", modelID: "missing", usesNetwork: false),
                       plan: chat.nativeToolPlan(for: ComposerCommands("Hello")))
@@ -136,9 +136,9 @@ final class RequestTraceTests: XCTestCase {
     XCTAssertEqual(finished, [])
   }
 
-  private func makeChat(reply: AsyncThrowingStream<String, Error>) async -> LocalChatViewModel {
+  private func makeChat(reply: AsyncThrowingStream<String, Error>) async -> ChatViewModel {
     let model = LocalModel(id: "model", displayName: "Model", fileURL: URL(fileURLWithPath: "/tmp/model.gguf"))
-    let chat = LocalChatViewModel(engine: OneReplyEngine(model: model, reply: reply),
+    let chat = ChatViewModel(engine: OneReplyEngine(model: model, reply: reply),
       sessionStore: ChatSessionStore(applicationSupportDirectory: directory), log: log)
     await chat.refreshInstalledModel()
     return chat

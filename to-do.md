@@ -81,7 +81,7 @@ about it.
 **Today:**
 
 - Removing a selection removes it from every later request, by design:
-  `requestMessages` in `LocalChatViewModel` keeps an earlier message's
+  `requestMessages` in `ChatViewModel` keeps an earlier message's
   `contexts` only while they are still in `attachedContexts`, and
   `ConversationContextPrompt.expand` (`ConversationContext.swift`) adds them
   to the request copy. Once removed, the model sees the earlier turns'
@@ -331,7 +331,7 @@ handles.
 
 ### B11. ✅ Done: Web search can send more than the user saw or meant
 
-> **Solved:** The private `search` in `LocalChatViewModel`, which every route
+> **Solved:** The private `search` in `ChatViewModel`, which every route
 > goes through, passed the text on as it was, used its own refining prompt
 > without the privacy rule, and the request after a typed capture still had
 > automatic search on. `search` now removes every slash command
@@ -361,11 +361,11 @@ reproduced with a failing test.
    Auto → local and local vision routes ("/think What happened in the news
    today?"), and `/edit` and `/translate` on every route, since they stay in
    the message text. When nothing is attached, the private `search` in
-   `LocalChatViewModel` passes the text as it is, and
+   `ChatViewModel` passes the text as it is, and
    `BraveSearchClient.query(from:)` only shortens it. `docs/Web-Search.md` says
    queries are sent without slash commands.
 2. **Refining from attached text has no privacy rule.** With selected text or
-   a draft attached, the query-writing prompt in `LocalChatViewModel.search`
+   a draft attached, the query-writing prompt in `ChatViewModel.search`
    never says to leave out personal details and credentials. The screenshot
    prompt (`ScreenSearchContext.queryPrompt`) does, and `Web-Search.md`
    promises it for both.
@@ -379,7 +379,7 @@ reproduced with a failing test.
 
 **Wanted:**
 
-- Strip every slash-command token in `LocalChatViewModel.search` before
+- Strip every slash-command token in `ChatViewModel.search` before
   refining or sending, so all routes are covered.
 - One query-writing prompt for screenshots and attached text, with the "omit
   unrelated content, credentials and personal details" line.
@@ -690,7 +690,7 @@ the user lands in an old conversation instead of a fresh page.
 
 **Where to look:**
 
-- `LocalChatViewModel.init` selects `sessions.first?.id` after loading saved
+- `ChatViewModel.init` selects `sessions.first?.id` after loading saved
   chats (and restores that chat's file workspace), so launch always opens the
   most recent one. Leaving `selectedSessionID` nil is enough:
   `ensureSelectedSession()` creates a chat when one is needed, so nothing is
@@ -852,7 +852,7 @@ and an email whom you haven't messaged from this Mac yet.
 performance check → recommendation. If you then install the suggested model,
 it runs another performance check straight away, which can suggest yet
 another model. Every download runs a check afterwards
-(`LocalChatViewModel.downloadModel`), and the check can reorder the
+(`ChatViewModel.downloadModel`), and the check can reorder the
 recommendations (`WelcomeSetup.choices`).
 
 **Wanted:** One performance check per setup. The first one calibrates this
@@ -1468,7 +1468,7 @@ suggestions and Attach (`isAttachDisabled`) turn off with it. `isBusy` covers
 a running request, File Mode runs, the file picker (`files.isPicking`),
 applying a selection revision and blocking model operations (installing,
 deleting, the performance check, but not downloads; `blocksChat` in
-`LocalChatViewModel.swift`). While a reply runs:
+`ChatViewModel.swift`). While a reply runs:
 
 - The Send button is Stop (`EnigmaComposer.sendButton`, `isResponding`); ⌘.
   also stops (`.stopStreamingRequested`).
@@ -1540,7 +1540,7 @@ deleting, the performance check, but not downloads; `blocksChat` in
   off at the cap.
 - Change `Enigma/App/SlashCommandComposer.swift`: completion and Return while
   a reply runs.
-- Change `Enigma/LocalInference/LocalChatViewModel.swift`: owns the selected
+- Change `Enigma/Chat/ChatViewModel.swift`: owns the selected
   chat's queue; drains it after `finishGeneration`, holds it on failure or
   Stop, clears it in `newChat`, `startTemporaryChat`, `selectSession` and
   `cycleRecentChat`.
@@ -1766,7 +1766,7 @@ limit, Enigma compacts it so the chat carries on instead of ending abruptly.
   token). `runStreaming` then appends every tool result to `history` with no
   re-check, for up to its step limit. Each native `web_search` call returns up
   to 2,048 tokens of excerpts on local routes and 8,192 on cloud
-  (`evidenceTokens` in `LocalChatViewModel`, `WebSearchLimits.evidenceTokens`).
+  (`evidenceTokens` in `ChatViewModel`, `WebSearchLimits.evidenceTokens`).
   On an 8,192-token local model, two or three searches overflow the window,
   llama-server rejects the request, and the turn ends in an error: this is the
   "filled up immediately" case. The cloud loops in `CloudToolCalling.swift`
@@ -1859,7 +1859,7 @@ limit, Enigma compacts it so the chat carries on instead of ending abruptly.
 
 - Change: `Enigma/Chat/ChatContext.swift` (estimates, budgets, compaction
   tiers), `Enigma/Chat/AgentToolLoop.swift` and
-  `Enigma/Cloud/CloudToolCalling.swift` (per-step budget), `LocalChatViewModel`
+  `Enigma/Cloud/CloudToolCalling.swift` (per-step budget), `ChatViewModel`
   (evidence sizing, background compaction, the summary per session),
   `Enigma/Cloud/CloudModelCapabilities.swift`, the local context plumbing
   (`LocalModelEngine.swift`, `LlamaCPPModelEngine.swift`,
@@ -1936,7 +1936,7 @@ weather at a glance, with the model's description right under it.
   the place.
 - The pattern to follow: the map card. `find_places` results reach the reply
   as `ChatMessage.mapPlaces` (`ChatDomain.swift`), session-only and never
-  saved (`attachReplyPlaces` in `LocalChatViewModel`). `EnigmaReplyView`
+  saved (`attachReplyPlaces` in `ChatViewModel`). `EnigmaReplyView`
   (`EnigmaMessageList.swift`) draws `MapCardView` under the reply text once
   the reply finishes (`ConversationTranscript.Reply.mapPins`).
 
@@ -2002,7 +2002,7 @@ weather at a glance, with the model's description right under it.
   `WeatherForecast`), `PlacesAndWeatherTools.swift` (the date range, and
   handing the forecast to the card), `OnDeviceSearch.swift` (the wording
   route's card), `ChatDomain.swift` (a session-only field for the cards),
-  `LocalChatViewModel` (attach cards as soon as they arrive),
+  `ChatViewModel` (attach cards as soon as they arrive),
   `EnigmaMessageList.swift` and `EnigmaConversationLogic.swift` (card above
   the reply text), and the character renderer for the costumes.
 - Leave alone: the saved chat format, the map card, and the ask-first
@@ -2134,7 +2134,7 @@ What users see, with a screenshot.
 **Today:** A chat's title is the first 48 characters of its first message
 (`ChatSession.title(for:)` in `Enigma/Chat/ChatDomain.swift`, set in
 `ChatSession.append` while the title is still "New Chat", and again in
-`LocalChatViewModel.openTemporaryChatInWindow` for panel chats moved to the
+`ChatViewModel.openTemporaryChatInWindow` for panel chats moved to the
 window). Recents (`ChatHistoryList`, `EnigmaSidebar`) shows it as is, so long
 or rambling first prompts make cut-off, unhelpful titles. Documented in
 `docs/Chat.md` → Chat history.
@@ -2158,7 +2158,7 @@ or rambling first prompts make cut-off, unhelpful titles. Documented in
   private") are never titled this way, since they're never saved.
 - Reuse the one-shot completion pattern already used for search helpers
   (`LocalModelSearchAssistant.complete(_:maximumTokens:)` in
-  `LocalChatViewModel.swift`; `SearchModelAssistant`), with a small token cap
+  `ChatViewModel.swift`; `SearchModelAssistant`), with a small token cap
   and temperature 0, rather than a new pipeline. Cloud routes need the same
   one-shot call through their existing transport.
 - Owner to confirm: whether cloud chats spend an extra (tiny) request on the
@@ -2168,7 +2168,7 @@ or rambling first prompts make cut-off, unhelpful titles. Documented in
   characters).
 
 **Tests:** `ChatSession` tests for the placeholder and that a generated title
-replaces only the auto title once. `LocalChatViewModel` tests with a stub
+replaces only the auto title once. `ChatViewModel` tests with a stub
 model: title set after the first reply, fallback on failure or empty output,
 cancelled by a new send, never requested for private selection chats, and the
 clean-up (quotes, punctuation, length) of model output. Update
@@ -2231,7 +2231,7 @@ stripped. Whether a turn searched shows only in its reply's `searchSources`.
 - No keyboard shortcut, and nothing in the compact panel (its chats are
   selection turns).
 - One truncate-and-resend path for F3 and F9:
-  `LocalChatViewModel.resend(fromUserMessage:text:)`. It marks a pending
+  `ChatViewModel.resend(fromUserMessage:text:)`. It marks a pending
   truncation at that user message and hides the later messages in
   `presentationMessages` (like `pendingUserMessage`), builds the history from
   the messages before it, and runs the normal route. At the first token it
@@ -2244,7 +2244,7 @@ stripped. Whether a turn searched shows only in its reply's `searchSources`.
 
 **Files:**
 
-- Change `Enigma/LocalInference/LocalChatViewModel.swift`: `resend`, the
+- Change `Enigma/Chat/ChatViewModel.swift`: `resend`, the
   pending-truncation state, and a history parameter for `submit`,
   `submitCloud`, `submitCloudWithSearch`, `submitAuto` and `submitScreen`;
   each first-token point commits the truncation.
@@ -2446,7 +2446,7 @@ changes to `WorkspaceService.swift` (`saveData` mutation, new-file
 classification), `WorkspaceWritePolicy.swift`, `WorkspaceDocument.swift`,
 `AgentFileTools.swift`, `AssistantToolbox.swift`, `AssistantActivity.swift`,
 `ChatDomain.swift` (`saveFolders`), `ChatMarkdownView.swift`,
-`EnigmaMessageList.swift`, `SettingsPages.swift`, `LocalChatViewModel.swift`
+`EnigmaMessageList.swift`, `SettingsPages.swift`, `ChatViewModel.swift`
 and `Info.plist`. The spec lists what each change does.
 
 **Tests:** new `SaveFileTypeTests`, `SaveNamingTests`, `SaveServiceTests`,
@@ -2603,7 +2603,7 @@ people tend to approve what they're shown.
   ignores the model and returns `.readWrite` (`.production`); its comment says
   the grant "is independent of model size or catalog metadata". Callers:
   `AppShellView.fileAccess` (the card; Cloud is `.readWrite` only when the
-  preferred provider is ChatGPT) and `submitFiles` in `LocalChatViewModel`
+  preferred provider is ChatGPT) and `submitFiles` in `ChatViewModel`
   (`/translate` forces `.readOnly`). `AgentFileTools.definitions(access:)`
   already drops write tools for `.readOnly` and refuses their calls.
 - Read-only copy in `FileCards.swift` blames a missing local model ("Choose a
@@ -2703,7 +2703,7 @@ people tend to approve what they're shown.
   the comment.
 - Change `Enigma/Messages/MessagesTools.swift`: an `allowsSending` flag that
   shapes `definitions`, `instructions` and `execute`.
-- Change `Enigma/LocalInference/LocalChatViewModel.swift`: `submitFiles` and
+- Change `Enigma/Chat/ChatViewModel.swift`: `submitFiles` and
   `makeMessagesToolbox` pass the model's allowance.
 - Change `Enigma/Files/FileCards.swift`: the read-only reason and Switch to
   Cloud.
@@ -2836,7 +2836,7 @@ Builds on F1's code block header.
 **Today:** sent messages are static (`EnigmaUserMessage` in
 `EnigmaMessageList.swift`); there's no way to change one. F3's Regenerate
 already has the truncate-and-resend path:
-`LocalChatViewModel.resend(fromUserMessage:text:send:removed:)` drops a user
+`ChatViewModel.resend(fromUserMessage:text:send:removed:)` drops a user
 turn and everything after it once the new reply's first token arrives
 (`commitResend`, in memory and on disk, clearing an F35 summary that covered a
 dropped message), and takes an optional `text`. `regenerateReply(from:)` in
@@ -2875,7 +2875,7 @@ dropped message), and takes an optional `text`. `regenerateReply(from:)` in
 - The private-chat machinery already exists: temporary chats are never
   written to disk, stay out of Recents, and are discarded when you leave them
   (`temporarySessionID`, `isTemporaryChat`, `historySessions`,
-  `discardTemporaryChat` in `LocalChatViewModel`), and the Claude Code and
+  `discardTemporaryChat` in `ChatViewModel`), and the Claude Code and
   Codex routes don't keep sessions either. Build on it instead of a second one.
 - `startTemporaryChat(context:)` is selection-only: it also sets
   `selectionSessionID`, which turns on selection behaviour such as the

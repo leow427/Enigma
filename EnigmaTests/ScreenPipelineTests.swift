@@ -250,7 +250,7 @@ final class ScreenPipelineTests: XCTestCase {
     let decision = ScreenRoutingPolicy.decide(ScreenRoutingPolicy.Request(prompt: prompt,
       ocr: .empty, mode: .local, localText: fixture.visual.screenModel))
     XCTAssertEqual(decision, .vision(fixture.visual.screenModel))
-    var stages: [LocalChatViewModel.State] = []
+    var stages: [ChatViewModel.State] = []
     let phaseToken = fixture.chat.$state.sink { stages.append($0) }
     let done = finished(fixture.chat)
     fixture.chat.submitScreen(prompt, attachment: screenshot, decision: decision, selectedMode: .local,
@@ -639,7 +639,7 @@ final class ScreenPipelineTests: XCTestCase {
   }
 
   func testLeavingTheChatForgetsItsScreenshotsRoute() async throws {
-    let ways: [@MainActor (LocalChatViewModel, UUID) -> Void] = [
+    let ways: [@MainActor (ChatViewModel, UUID) -> Void] = [
       { chat, _ in chat.newChat() }, { chat, _ in chat.startTemporaryChat(context: nil) }, { chat, other in chat.selectSession(id: other) }]
     for leave in ways {
       let fixture = try makeFixture()
@@ -878,7 +878,7 @@ final class ScreenPipelineTests: XCTestCase {
     XCTAssertFalse(fixture.chat.isBusy)
   }
 
-  private func finished(_ chat: LocalChatViewModel) -> (expectation: XCTestExpectation, token: AnyCancellable) {
+  private func finished(_ chat: ChatViewModel) -> (expectation: XCTestExpectation, token: AnyCancellable) {
     let expectation = expectation(description: "Generation finished")
     let token = chat.$state.dropFirst().filter { state in
       if case .failed = state { return true }; return state == .idle
@@ -917,7 +917,7 @@ final class ScreenPipelineTests: XCTestCase {
     let defaults = scratchDefaults()
     let settings = WebSearchSettings(credentials: FixedCredentials(), defaults: defaults)
     settings.automaticallySearch = automaticSearch
-    let chat = LocalChatViewModel(engine: engine, visionEngine: vision,
+    let chat = ChatViewModel(engine: engine, visionEngine: vision,
       cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud, gemini: cloud),
       webSearch: search, searchSettings: settings, sessionStore: store)
     return PipelineFixture(chat: chat, engine: engine, vision: vision, cloud: cloud, search: search,
@@ -927,7 +927,7 @@ final class ScreenPipelineTests: XCTestCase {
 
 @MainActor
 private struct PipelineFixture {
-  let chat: LocalChatViewModel
+  let chat: ChatViewModel
   let engine: PipelineEngine
   let vision: PipelineVision
   let cloud: PipelineCloud

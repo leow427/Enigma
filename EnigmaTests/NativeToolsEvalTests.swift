@@ -561,7 +561,7 @@ enum NativeToolsEval {
     return AssistantToolbox(parts: parts, requiredTool: nil, extraInstructions: [])
   }
 
-  /// `LocalChatViewModel`'s gate on a provider-search request: message text ends the request
+  /// `ChatViewModel`'s gate on a provider-search request: message text ends the request
   /// before it's delivered.
   struct RestartingGate: MessagesAccessGate {
     let gate: CoordinatorMessagesGate

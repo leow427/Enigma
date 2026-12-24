@@ -329,7 +329,7 @@ final class ChatCompactionSendTests: XCTestCase {
     for asks in [false, true] {
       try store.save([longSession()])
       let engine = SummaryEngine()
-      let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+      let chat = ChatViewModel(engine: engine, sessionStore: store)
       chat.selectSession(id: store.load()[0].id)
       await chat.refreshInstalledModel()
       if asks { await chat.compactNow(route: engine.model.screenModel.route) } else { chat.submit("Now?") }
@@ -347,7 +347,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([longSession()])
     let engine = SummaryEngine()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, sessionStore: store)
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     chat.submit("Now?")
@@ -379,7 +379,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider,
                                          claudeCode: provider)
     let engine = SummaryEngine()
-    let chat = LocalChatViewModel(engine: engine, cloudProviders: registry, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, cloudProviders: registry, sessionStore: store)
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     chat.submitCloud("First?", provider: .anthropic, modelID: "claude-sonnet-4-6")
@@ -414,7 +414,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let provider = SummaryProvider()
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider,
                                          claudeCode: provider)
-    let chat = LocalChatViewModel(engine: SummaryEngine(), cloudProviders: registry, sessionStore: store)
+    let chat = ChatViewModel(engine: SummaryEngine(), cloudProviders: registry, sessionStore: store)
     chat.selectSession(id: session.id)
     chat.submitCloud("Now?", provider: .anthropic, modelID: "claude-sonnet-4-6")
     try await waitUntil { !chat.isBusy && chat.messages.count == 14 }
@@ -443,7 +443,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider,
                                          claudeCode: provider)
     let engine = SummaryEngine()
-    let chat = LocalChatViewModel(engine: engine, cloudProviders: registry, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, cloudProviders: registry, sessionStore: store)
     chat.selectSession(id: session.id)
     await chat.refreshInstalledModel()
     // A ChatGPT model that can't call tools, so the plain cloud send answers.
@@ -451,7 +451,7 @@ final class ChatCompactionSendTests: XCTestCase {
     try await waitUntil { !chat.isBusy && chat.messages.count == 4 }
     XCTAssertEqual(chat.autoRouteDecision?.reason, .exceedsLocalContext)
     XCTAssertTrue(engine.requests.isEmpty)
-    XCTAssertEqual(chat.messages.last?.activity?.notice, LocalChatViewModel.longContextNotice)
+    XCTAssertEqual(chat.messages.last?.activity?.notice, ChatViewModel.longContextNotice)
     // Anthropic can't take this tool turn, so it fails before starting; its notice mustn't label a later reply.
     chat.submitAuto("Again? " + String(repeating: "q", count: 12_000),
                     cloud: AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6"))
@@ -462,7 +462,7 @@ final class ChatCompactionSendTests: XCTestCase {
   func testTemporaryChatSummaryIsNeverSaved() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let engine = SummaryEngine()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, sessionStore: store)
     await chat.refreshInstalledModel()
     chat.startTemporaryChat(context: nil)
     for turn in 0..<7 {
@@ -478,7 +478,7 @@ final class ChatCompactionSendTests: XCTestCase {
   /// B22: the selection is part of the chat, so removing it keeps the summary's copy.
   func testRemovingASelectionKeepsTheSummarysCopy() async throws {
     let engine = SummaryEngine()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let chat = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     let context = ConversationContext(sourceName: "Notes", text: String(repeating: "n", count: 600))
     chat.startTemporaryChat(context: context)
@@ -497,7 +497,7 @@ final class ChatCompactionSendTests: XCTestCase {
   func testSavedChatSummaryPersists() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([longSession()])
-    let chat = LocalChatViewModel(engine: SummaryEngine(), sessionStore: store)
+    let chat = ChatViewModel(engine: SummaryEngine(), sessionStore: store)
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     chat.submit("Now?")
@@ -508,7 +508,7 @@ final class ChatCompactionSendTests: XCTestCase {
 
     // After a relaunch the saved summary goes with the next request, with no new summary.
     let engine = SummaryEngine()
-    let relaunched = LocalChatViewModel(engine: engine, sessionStore: store)
+    let relaunched = ChatViewModel(engine: engine, sessionStore: store)
     relaunched.selectSession(id: store.load()[0].id)
     await relaunched.refreshInstalledModel()
     relaunched.submit("And?")
@@ -522,7 +522,7 @@ final class ChatCompactionSendTests: XCTestCase {
     try store.save([longSession()])
     let engine = SummaryEngine()
     let search = CompactionSearch()
-    let chat = LocalChatViewModel(engine: engine, webSearch: search, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, webSearch: search, sessionStore: store)
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     let model = try XCTUnwrap(chat.installedModel)
@@ -535,7 +535,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let searched = ChatSessionStore(applicationSupportDirectory: root.appending(path: "searched"))
     try searched.save([longSession()])
     let searchEngine = SummaryEngine()
-    let searching = LocalChatViewModel(engine: searchEngine, webSearch: search, sessionStore: searched)
+    let searching = ChatViewModel(engine: searchEngine, webSearch: search, sessionStore: searched)
     searching.selectSession(id: searched.load()[0].id)
     await searching.refreshInstalledModel()
     searching.submit("Now?", searchEnabled: true)
@@ -552,7 +552,7 @@ final class ChatCompactionSendTests: XCTestCase {
     session.summary = ChatSummary(text: "Older notes.", throughMessageID: session.messages[1].id, createdAt: .now)
     try store.save([session])
     let engine = SummaryEngine()
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store)
+    let chat = ChatViewModel(engine: engine, sessionStore: store)
     chat.selectSession(id: session.id)
     await chat.refreshInstalledModel()
     chat.submit("Now?")
@@ -575,7 +575,7 @@ final class ChatCompactionSendTests: XCTestCase {
     let provider = SummaryProvider()
     let registry = CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider,
                                          claudeCode: provider)
-    let chat = LocalChatViewModel(engine: SummaryEngine(), cloudProviders: registry, sessionStore: store)
+    let chat = ChatViewModel(engine: SummaryEngine(), cloudProviders: registry, sessionStore: store)
     chat.selectSession(id: session.id)
     chat.submitCloud("Now?", provider: .anthropic, modelID: "claude-sonnet-4-6")
     try await waitUntil { !chat.isBusy && chat.messages.count == 8 }
@@ -588,7 +588,7 @@ final class ChatCompactionSendTests: XCTestCase {
   func testCompactShowsTheNextSendsUsage() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([longSession()])
-    let chat = LocalChatViewModel(engine: SummaryEngine(), sessionStore: store)
+    let chat = ChatViewModel(engine: SummaryEngine(), sessionStore: store)
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     let model = try XCTUnwrap(chat.installedModel)
@@ -603,7 +603,7 @@ final class ChatCompactionSendTests: XCTestCase {
 
   func testContextUsageUpdatesAfterSend() async throws {
     let store = ChatSessionStore(applicationSupportDirectory: root)
-    let chat = LocalChatViewModel(engine: SummaryEngine(), sessionStore: store)
+    let chat = ChatViewModel(engine: SummaryEngine(), sessionStore: store)
     await chat.refreshInstalledModel()
     XCTAssertNil(chat.contextUsage)
     chat.submit("Hi")
@@ -699,11 +699,11 @@ final class BackgroundCompactionTests: XCTestCase {
     return session
   }
 
-  private func chat(_ engine: GatedEngine, bytes: Int = 470, timeout: Gate = Gate()) async throws -> LocalChatViewModel {
+  private func chat(_ engine: GatedEngine, bytes: Int = 470, timeout: Gate = Gate()) async throws -> ChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([session(bytes: bytes)])
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store, sleep: { duration in
-      if duration == LocalChatViewModel.compactionWait { await timeout.wait() } else { try await Task.sleep(for: .seconds(3_600)) }
+    let chat = ChatViewModel(engine: engine, sessionStore: store, sleep: { duration in
+      if duration == ChatViewModel.compactionWait { await timeout.wait() } else { try await Task.sleep(for: .seconds(3_600)) }
     })
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
@@ -711,7 +711,7 @@ final class BackgroundCompactionTests: XCTestCase {
   }
 
   /// Sends "Now?" and waits for the reply; background compaction (gated) starts if usage is full.
-  private func reply(_ chat: LocalChatViewModel, _ prompt: String = "Now?") async throws {
+  private func reply(_ chat: ChatViewModel, _ prompt: String = "Now?") async throws {
     let count = chat.messages.count
     chat.submit(prompt)
     try await waitUntil { !chat.isBusy && chat.messages.count == count + 2 }
@@ -813,7 +813,7 @@ final class BackgroundCompactionTests: XCTestCase {
     let chat = try await chat(engine)
     await engine.summaryGate.open()
     await chat.compactNow(route: Self.route)
-    XCTAssertEqual(chat.contextNotice, LocalChatViewModel.summaryFailed)
+    XCTAssertEqual(chat.contextNotice, ChatViewModel.summaryFailed)
     XCTAssertEqual(chat.contextUsage?.level, .full, "Still full, which would start one")
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(engine.summaryRequests, 1)
@@ -834,7 +834,7 @@ final class BackgroundCompactionTests: XCTestCase {
   func testEveryOtherModelChangeStopsTheRunFirstToo() async throws {
     let file = root.appending(path: "imported.gguf")
     let descriptor = try XCTUnwrap(LocalModelManifest.bundled.models.first)
-    let changes: [(String, (LocalChatViewModel) -> Void)] = [
+    let changes: [(String, (ChatViewModel) -> Void)] = [
       ("import", { $0.installModel(from: file) }),
       ("download", { $0.downloadModel(descriptor, checkPerformance: false) }),
       ("check", { $0.runModelBenchmark() }),
@@ -891,10 +891,10 @@ final class BackgroundCompactionTests: XCTestCase {
   }
 
   /// A reply that reaches 90% on `SerialEngine`, its run holding the engine.
-  private func serialChat(_ engine: SerialEngine, others: [ChatSession] = []) async throws -> LocalChatViewModel {
+  private func serialChat(_ engine: SerialEngine, others: [ChatSession] = []) async throws -> ChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([session(bytes: 470)] + others)
-    let chat = LocalChatViewModel(engine: engine, sessionStore: store, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) })
+    let chat = ChatViewModel(engine: engine, sessionStore: store, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) })
     chat.selectSession(id: store.load()[0].id)
     await chat.refreshInstalledModel()
     try await reply(chat)
@@ -919,7 +919,7 @@ final class BackgroundCompactionTests: XCTestCase {
 
   /// The model picked during a reply loads after it fails, and gives the failure back only to its own chat.
   func testAFailureKeptOverAModelPickStaysWithItsChat() async throws {
-    let ways: [((LocalChatViewModel) -> Void)?] = [nil, { $0.newChat() }, { $0.startGhostChat() }, { $0.startTemporaryChat(context: nil) }]
+    let ways: [((ChatViewModel) -> Void)?] = [nil, { $0.newChat() }, { $0.startGhostChat() }, { $0.startTemporaryChat(context: nil) }]
     for leave in ways {
       let engine = GatedEngine(replyFails: true, replyWaits: true, selectWaits: true)
       let chat = try await chat(engine)

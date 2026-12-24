@@ -17,7 +17,7 @@ struct AppShellView: View {
   @ObservedObject private var shortcuts = ShortcutStore.shared
   @ObservedObject private var selectionContext: SelectionContextService
   @ObservedObject private var cloudSettings: CloudSettingsModel
-  @StateObject private var localChat: LocalChatViewModel
+  @StateObject private var localChat: ChatViewModel
   @ObservedObject private var modelAdvisor: LocalModelAdvisor
   @ObservedObject private var files: FileModeCoordinator
   @ObservedObject private var messages: MessagesCoordinator
@@ -76,7 +76,7 @@ struct AppShellView: View {
   /// by leaving one out.
   init(
     cloudSettings: CloudSettingsModel,
-    localChat: LocalChatViewModel? = nil,
+    localChat: ChatViewModel? = nil,
     screen: ScreenComposerCoordinator = ScreenComposerCoordinator(),
     screenSettings: ScreenSettings = .shared,
     modelAdvisor: LocalModelAdvisor,

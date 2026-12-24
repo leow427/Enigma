@@ -19,7 +19,7 @@ final class BugReportTests: XCTestCase {
     XCTAssertEqual(BugReport.recipient(info: ["EnigmaBugReportEmail": "bugs@example.com"]), "bugs@example.com")
     XCTAssertNil(BugReport.recipient(info: [:]))
     XCTAssertNil(BugReport.recipient(info: ["EnigmaBugReportEmail": "  "]))
-    XCTAssertEqual(BugReport.recipient(info: Bundle(for: LocalChatViewModel.self).infoDictionary ?? [:]),
+    XCTAssertEqual(BugReport.recipient(info: Bundle(for: ChatViewModel.self).infoDictionary ?? [:]),
                    "enigmabugreporting@gmail.com")
   }
 
@@ -28,7 +28,7 @@ final class BugReportTests: XCTestCase {
                    URL(string: "https://example.com/f/abc"))
     XCTAssertNil(BugReport.endpoint(info: [:]))
     XCTAssertNil(BugReport.endpoint(info: ["EnigmaBugReportURL": "http://example.com/f/abc"]))
-    XCTAssertEqual(BugReport.endpoint(info: Bundle(for: LocalChatViewModel.self).infoDictionary ?? [:]),
+    XCTAssertEqual(BugReport.endpoint(info: Bundle(for: ChatViewModel.self).infoDictionary ?? [:]),
                    URL(string: "https://formspree.io/f/mjyyanzn"))
   }
 
@@ -136,7 +136,7 @@ final class BugReportTests: XCTestCase {
   @MainActor
   func testFailedSendOffersEmailAndASentReportCantBeSentTwice() async throws {
     let root = scratchPath()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     var draft = BugReport()
@@ -278,7 +278,7 @@ final class BugReportTests: XCTestCase {
     let saved = chat()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([saved])
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: store, nativeToolsEnabled: false)
     viewModel.selectSession(id: saved.id)
@@ -296,7 +296,7 @@ final class BugReportTests: XCTestCase {
     let root = scratchPath()
     let log = EnigmaLog(directory: root.appending(path: "logs"), writesFile: true)
     let cloud = FailingCloud()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       cloudProviders: CloudProviderRegistry(openAI: cloud, anthropic: cloud, chatGPT: cloud, gemini: cloud),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false, log: log)
@@ -317,7 +317,7 @@ final class BugReportTests: XCTestCase {
     let root = scratchPath()
     let store = ChatSessionStore(applicationSupportDirectory: root)
     try store.save([chat()])
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: store, nativeToolsEnabled: false)
     try EnigmaSnapshot.save("bug-report", size: BugReportView.size) {
@@ -413,7 +413,7 @@ private struct FailingCloud: ChatProvider {
   }
 }
 
-private extension LocalChatViewModel.State {
+private extension ChatViewModel.State {
   var isFailure: Bool { if case .failed = self { true } else { false } }
 }
 

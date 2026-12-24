@@ -15,7 +15,7 @@ final class RequestLifecycleTests: XCTestCase {
       let first = ControlledStream<String>()
       let second = ControlledStream<String>()
       let engine = LifecycleLocalEngine(streams: [first, second])
-      let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeStore())
+      let viewModel = ChatViewModel(engine: engine, sessionStore: makeStore())
       await viewModel.refreshInstalledModel()
       viewModel.submit("A")
       XCTAssertEqual(viewModel.presentationMessages.first?.content, "A")
@@ -63,7 +63,7 @@ final class RequestLifecycleTests: XCTestCase {
       let first = ControlledStream<ChatEvent>()
       let second = ControlledStream<ChatEvent>()
       let provider = LifecycleCloudProvider(streams: [first, second])
-      let viewModel = LocalChatViewModel(
+      let viewModel = ChatViewModel(
         engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider), sessionStore: makeStore()
       )
       viewModel.submitCloud("A", provider: .chatGPT, modelID: "first-model")
@@ -106,7 +106,7 @@ final class RequestLifecycleTests: XCTestCase {
         return try LifecycleLocalEngine.prepareContext(request)
       })
       let cloud = ControlledStream<ChatEvent>()
-      let viewModel = LocalChatViewModel(
+      let viewModel = ChatViewModel(
         engine: first, cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [cloud])),
         sessionStore: makeStore()
       )
@@ -134,7 +134,7 @@ final class RequestLifecycleTests: XCTestCase {
 
   func testStopBeforeCloudTaskStartsDoesNotLaunchProducer() async throws {
     let provider = LifecycleCloudProvider()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider), sessionStore: makeStore()
     )
     viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
@@ -149,7 +149,7 @@ final class RequestLifecycleTests: XCTestCase {
   func testAcceptanceCallbackCanReplaceCloudRequestWithoutLosingNewHandle() async throws {
     let stream = ControlledStream<ChatEvent>()
     let provider = LifecycleCloudProvider(streams: [stream])
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider), sessionStore: makeStore()
     )
     var oldTask: Task<Void, Never>?
@@ -171,7 +171,7 @@ final class RequestLifecycleTests: XCTestCase {
     let stream = ControlledStream<String>()
     let engine = LifecycleLocalEngine(streams: [stream])
     let provider = LifecycleCloudProvider()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: engine, cloudProviders: registry(chatGPT: provider), sessionStore: makeStore()
     )
     await viewModel.refreshInstalledModel()
@@ -189,7 +189,7 @@ final class RequestLifecycleTests: XCTestCase {
   func testAutoRejectionsPreserveOriginalDraftWithoutStartingAnyProducer() async {
     let engine = LifecycleLocalEngine()
     let provider = LifecycleCloudProvider()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: engine, cloudProviders: registry(chatGPT: provider), sessionStore: makeStore()
     )
     await viewModel.refreshInstalledModel()
@@ -214,7 +214,7 @@ final class RequestLifecycleTests: XCTestCase {
   func testLocalAcceptanceCallbackCanStopBeforeStartingProducer() async {
     let engine = LifecycleLocalEngine()
     let cloud = ControlledStream<ChatEvent>()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: engine, cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [cloud])), sessionStore: makeStore()
     )
     var oldTask: Task<Void, Never>?
@@ -237,7 +237,7 @@ final class RequestLifecycleTests: XCTestCase {
       let first = ControlledStream<CloudNetworkEvent>()
       let second = ControlledStream<CloudNetworkEvent>()
       let transport = LifecycleNetworkTransport(streams: [first, second])
-      let viewModel = LocalChatViewModel(
+      let viewModel = ChatViewModel(
         engine: LifecycleLocalEngine(),
         cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport),
         sessionStore: makeStore()
@@ -267,7 +267,7 @@ final class RequestLifecycleTests: XCTestCase {
   func testCurrentCompletionReleasesActiveRouteAndAllowsNextRequest() async {
     let first = ControlledStream<ChatEvent>()
     let second = ControlledStream<ChatEvent>()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [first, second])),
       sessionStore: makeStore()
     )
@@ -302,7 +302,7 @@ final class RequestLifecycleTests: XCTestCase {
     )
     settings.preferredProvider = .chatGPT
     settings.preferredModelID = "captured-model"
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider), sessionStore: makeStore()
     )
     viewModel.submitCloud("A", provider: settings.preferredProvider, modelID: settings.preferredModelID)
@@ -326,7 +326,7 @@ final class RequestLifecycleTests: XCTestCase {
 
   func testCurrentCloudFailureKeepsPartialOutputAndReleasesOwnership() async {
     let stream = ControlledStream<ChatEvent>()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])),
       sessionStore: makeStore()
     )
@@ -346,7 +346,7 @@ final class RequestLifecycleTests: XCTestCase {
 
   func testCodexReplacementRemainsCancellableAfterOldServerCleanup() async throws {
     let transport = LifecycleCodexTransport()
-    let viewModel = LocalChatViewModel(
+    let viewModel = ChatViewModel(
       engine: LifecycleLocalEngine(),
       cloudProviders: registry(chatGPT: CodexSubscriptionClient(transport: transport)), sessionStore: makeStore()
     )
@@ -382,7 +382,7 @@ final class RequestLifecycleTests: XCTestCase {
   func testModelSelectionBlocksSubmissionUntilEngineAndFeedbackAgree() async {
     let gate = PreparationGate()
     let engine = LifecycleLocalEngine(select: { await gate.wait() })
-    let viewModel = LocalChatViewModel(engine: engine, sessionStore: makeStore())
+    let viewModel = ChatViewModel(engine: engine, sessionStore: makeStore())
     await viewModel.refreshInstalledModel()
     viewModel.selectModel(id: "fixture")
     XCTAssertTrue(viewModel.isBusy)
@@ -407,7 +407,7 @@ final class RequestLifecycleTests: XCTestCase {
     try Data("Not a directory".utf8).write(to: root)
     let stream = ControlledStream<String>()
     let engine = LifecycleLocalEngine(streams: [stream])
-    let viewModel = LocalChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
+    let viewModel = ChatViewModel(engine: engine, sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     viewModel.submit("A")
     await fulfillment(of: [stream.started], timeout: 2)
     XCTAssertEqual(viewModel.activeRequest?.route.modelID, "fixture", "Capture the engine's model even before library refresh")
@@ -431,7 +431,7 @@ final class RequestLifecycleTests: XCTestCase {
     let delay = ControlledChatSaveDelay()
     let writer = ChatSessionWriter(sleep: { await delay.wait($0) }, write: probe.write)
     let stream = ControlledStream<String>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [stream]),
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(streams: [stream]),
       sessionStore: probe.store, sessionWriter: writer)
     viewModel.submit("Fast stream")
     await fulfillment(of: [stream.started, probe.started], timeout: 2)
@@ -481,7 +481,7 @@ final class RequestLifecycleTests: XCTestCase {
     for end in End.allCases {
       let store = makeStore()
       let stream = ControlledStream<ChatEvent>()
-      let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+      let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
         cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])), sessionStore: store)
       viewModel.textInterval = .seconds(3_600)
       viewModel.submitCloud("Question", provider: .chatGPT, modelID: "model")
@@ -516,7 +516,7 @@ final class RequestLifecycleTests: XCTestCase {
     }
   }
 
-  private func waitUntilShown(_ text: String, in viewModel: LocalChatViewModel, _ message: String) async throws {
+  private func waitUntilShown(_ text: String, in viewModel: ChatViewModel, _ message: String) async throws {
     let deadline = ContinuousClock.now + .seconds(2)
     while viewModel.messages.last?.content != text, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
     XCTAssertEqual(viewModel.messages.last?.content, text, message)
@@ -529,7 +529,7 @@ final class RequestLifecycleTests: XCTestCase {
       let delay = ControlledChatSaveDelay()
       let writer = ChatSessionWriter(sleep: { await delay.wait($0) }, write: probe.write)
       let stream = ControlledStream<ChatEvent>()
-      let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+      let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
         cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])),
         sessionStore: probe.store, sessionWriter: writer)
       viewModel.submitCloud("Question", provider: .chatGPT, modelID: "model")
@@ -564,7 +564,7 @@ final class RequestLifecycleTests: XCTestCase {
       ChatSession(messages: [ChatMessage(role: .user, content: "Earlier")], lastActivityAt: tomorrow.addingTimeInterval(Double(index)))
     })
     let stream = ControlledStream<String>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [stream]), sessionStore: store)
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(streams: [stream]), sessionStore: store)
     viewModel.submit("New question")
     await fulfillment(of: [stream.started], timeout: 2)
     await receive("New answer", from: stream, in: viewModel, expecting: "New answer")
@@ -588,7 +588,7 @@ final class RequestLifecycleTests: XCTestCase {
     let writer = ChatSessionWriter(write: probe.write)
     let kept = ControlledStream<String>()
     let stream = ControlledStream<String>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [kept, stream]),
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(streams: [kept, stream]),
       sessionStore: probe.store, sessionWriter: writer)
     viewModel.submit("Kept question")
     await fulfillment(of: [kept.started], timeout: 2)
@@ -621,8 +621,8 @@ final class RequestLifecycleTests: XCTestCase {
   // MARK: Message queue (F2)
 
   /// A chat whose queued messages send as local questions, as AppShellView sends them in Local mode.
-  private func queueingChat(_ engine: LifecycleLocalEngine, store: ChatSessionStore? = nil) async -> LocalChatViewModel {
-    let viewModel = LocalChatViewModel(engine: engine, sessionStore: store ?? makeStore())
+  private func queueingChat(_ engine: LifecycleLocalEngine, store: ChatSessionStore? = nil) async -> ChatViewModel {
+    let viewModel = ChatViewModel(engine: engine, sessionStore: store ?? makeStore())
     await viewModel.refreshInstalledModel()
     viewModel.queuedMessageSender = { [unowned viewModel] message, accepted in
       viewModel.submit(message.text, onAccepted: accepted)
@@ -916,8 +916,8 @@ final class RequestLifecycleTests: XCTestCase {
     let streams = (0..<4).map { _ in ControlledStream<ChatEvent>() }
     let provider = LifecycleCloudProvider(streams: streams)
     let writes = LockedBox<[[ChatSession]]>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider),
-                                       sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider),
+                                  sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
     var prompts: [String] = []
     let send = { (prompt: String, searches: Bool) in
       prompts.append(prompt)
@@ -978,9 +978,9 @@ final class RequestLifecycleTests: XCTestCase {
 
   func testRegenerateSearchesOnlyWhenTheOldReplyDidAndDropsItsRevision() async throws {
     let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
-                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
-                                       sessionStore: makeStore())
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                  sessionStore: makeStore())
     viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
     await fulfillment(of: [streams[0].started], timeout: 2)
     await receive(.token("First"), from: streams[0], in: viewModel, expecting: "First")
@@ -1044,9 +1044,9 @@ final class RequestLifecycleTests: XCTestCase {
     saved.append(ChatMessage(role: .assistant, content: "Reply"))
     saved.title = "Trip plans"
     try store.save([saved])
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
-                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])),
-                                       sessionStore: store)
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])),
+                                  sessionStore: store)
     viewModel.selectSession(id: saved.id)
     viewModel.resend(fromUserMessage: saved.messages[0].id, text: "A edited", send: {
       viewModel.submitCloud($0, provider: .chatGPT, modelID: "model", searchEnabled: $1)
@@ -1062,9 +1062,9 @@ final class RequestLifecycleTests: XCTestCase {
   /// What a failure's card is about, and what it may say, when the message isn't a plain draft.
   func testAFailureKnowsItsMessageAndWhetherItMayHaveLeft() async throws {
     let streams = (0..<8).map { _ in ControlledStream<ChatEvent>() }
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
-                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
-                                       sessionStore: makeStore())
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                  sessionStore: makeStore())
     let send = { (prompt: String, searches: Bool) in
       viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
@@ -1128,9 +1128,9 @@ final class RequestLifecycleTests: XCTestCase {
   func testAQuestionThatMayHaveLeftIsNeverSaidToHaveStayed() async throws {
     let streams = (0..<8).map { _ in ControlledStream<ChatEvent>() }
     let answer = ControlledStream<String>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(streams: [answer]),
-                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
-                                       sessionStore: makeStore())
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(streams: [answer]),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                  sessionStore: makeStore())
     let cloud = { (prompt: String, searches: Bool) in
       viewModel.submitCloud(prompt, provider: .chatGPT, modelID: "model", searchEnabled: searches)
     }
@@ -1192,7 +1192,7 @@ final class RequestLifecycleTests: XCTestCase {
       if runsOut.withLock({ $0 }) { throw LocalInferenceError.bridgeFailure("Out of memory.") }
       return try LifecycleLocalEngine.prepareContext($0)
     })
-    let viewModel = LocalChatViewModel(engine: engine, webSearch: BrokenSearch(), sessionStore: makeStore())
+    let viewModel = ChatViewModel(engine: engine, webSearch: BrokenSearch(), sessionStore: makeStore())
     viewModel.submit("A", searchEnabled: true)
     try await waitUntil("the search to fail") { !viewModel.isBusy }
     XCTAssertEqual(viewModel.failure?.isDraft, true)
@@ -1213,9 +1213,9 @@ final class RequestLifecycleTests: XCTestCase {
 
   func testAQueuedMessagesFailureIsNotAboutTheDraft() async throws {
     let streams = [ControlledStream<ChatEvent>()]
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
-                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
-                                       sessionStore: makeStore())
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                  sessionStore: makeStore())
     viewModel.queuedMessageSender = { [unowned viewModel] message, accepted in
       viewModel.submitCloud(message.text, provider: .chatGPT, modelID: "model", onAccepted: accepted)
     }
@@ -1235,9 +1235,9 @@ final class RequestLifecycleTests: XCTestCase {
   func testRegeneratingInATemporaryChatWritesNothing() async throws {
     let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
     let writes = LockedBox<[[ChatSession]]>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
-                                       cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
-                                       sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                  sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
     viewModel.startTemporaryChat(context: nil)
     viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
     await fulfillment(of: [streams[0].started], timeout: 2)
@@ -1271,8 +1271,8 @@ final class RequestLifecycleTests: XCTestCase {
     let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
     let provider = LifecycleCloudProvider(streams: streams)
     let writes = LockedBox<[[ChatSession]]>()
-    let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider),
-                                       sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(), cloudProviders: registry(chatGPT: provider),
+                                  sessionStore: makeStore(), sessionWriter: ChatSessionWriter { writes.append($0) })
     viewModel.submitCloud("/think A", provider: .chatGPT, modelID: "model")
     await fulfillment(of: [streams[0].started], timeout: 2)
     await receive(.token("Reply 0"), from: streams[0], in: viewModel, expecting: "Reply 0")
@@ -1354,7 +1354,7 @@ final class RequestLifecycleTests: XCTestCase {
     for (count, token, content) in cases {
       let stream = ControlledStream<ChatEvent>()
       let store = makeStore()
-      let viewModel = LocalChatViewModel(engine: LifecycleLocalEngine(),
+      let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
         cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])), sessionStore: store)
       viewModel.submitCloud("Save it", provider: .chatGPT, modelID: "model")
       await fulfillment(of: [stream.started], timeout: 2)
@@ -1373,7 +1373,7 @@ final class RequestLifecycleTests: XCTestCase {
   }
 
   private func receive<Element>(_ token: Element, from stream: ControlledStream<Element>,
-                                in viewModel: LocalChatViewModel, expecting content: String) async {
+                                in viewModel: ChatViewModel, expecting content: String) async {
     let received = expectation(description: "Presented token: \(content)")
     let sessionID = viewModel.selectedSessionID
     // Activity and route updates also publish sessions. Only the expected text

@@ -106,7 +106,7 @@ struct LocalModelMetricsView: View {
 /// What the local model runtime is doing: download progress, verification,
 /// the performance check, failures, and the last measured speed.
 struct LocalModelOperationView: View {
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @ObservedObject var advisor: LocalModelAdvisor
   /// Closes the sheet once its download is ready.
   var use: (() -> Void)?
@@ -189,7 +189,7 @@ struct LocalModelOperationView: View {
   }
 
   /// The model that just finished installing, while it is the one in use.
-  static func readyModel(in chat: LocalChatViewModel) -> String? {
+  static func readyModel(in chat: ChatViewModel) -> String? {
     guard chat.modelFailure == nil else { return nil }
     return chat.downloadedModelName.flatMap { $0 == chat.installedModel?.displayName ? $0 : nil }
   }
@@ -254,7 +254,7 @@ struct ModelDownloadLine: View {
 /// The model sheet: the recommended choices for this Mac and their actions.
 struct LocalModelOnboardingView: View {
   @ObservedObject var advisor: LocalModelAdvisor
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   /// Makes questions go to the model chosen here.
   let useThisMac: () -> Void
   @State private var selectedID: String?

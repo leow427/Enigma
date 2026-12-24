@@ -241,7 +241,7 @@ The capture flow runs from the composer to the request:
    keywords; `hasConfidentTextForLookup` allows short lookups (1–40 characters,
    confidence 0.85 or higher). `CloudModelCapabilities.takesImages`
    says which cloud models take images.
-7. `LocalChatViewModel.submitScreen` (`Enigma/LocalInference/LocalChatViewModel.swift`)
+7. `ChatViewModel.submitScreen` (`Enigma/Chat/ChatViewModel.swift`)
    wraps the question with `ScreenPromptContext`, resizes the image with
    `ScreenImagePreprocessor` (longest edge 1,568 px, JPEG quality 0.85), plans the
    search query with `ScreenSearchContext`, and streams from the local vision

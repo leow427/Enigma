@@ -214,7 +214,7 @@ final class FileModeUITests: XCTestCase {
   func testShiftCommandAInvokesSamePickerThroughNativePanelWhileTyping() async throws {
     let picker = FileTestPicker([project])
     let files = coordinator(picker)
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: .init(applicationSupportDirectory: root))
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     let screen = ScreenComposerCoordinator()
     screen.draft = "Keep my draft"
@@ -257,7 +257,7 @@ final class FileModeUITests: XCTestCase {
     // A chat with messages: one with none goes, files and all, with a new chat.
     let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier"), ChatMessage(role: .assistant, content: "Reply")])
     try store.save([saved])
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: store)
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, sessionStore: store)
     sessionWriters.append(chat.sessionWriter)
     chat.selectSession(id: saved.id)
     await files.activate(from: .menu)
@@ -357,11 +357,11 @@ final class FileModeUITests: XCTestCase {
     XCTAssertNotNil(stored.first?.workspace)
   }
 
-  private func makeChat(saved: [ChatSession] = []) -> (LocalChatViewModel, FileModeCoordinator, ChatSessionStore) {
+  private func makeChat(saved: [ChatSession] = []) -> (ChatViewModel, FileModeCoordinator, ChatSessionStore) {
     let files = coordinator(FileTestPicker([project]))
     let store = ChatSessionStore(applicationSupportDirectory: root)
     if !saved.isEmpty { try? store.save(saved) }
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, sessionStore: store)
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, sessionStore: store)
     sessionWriters.append(chat.sessionWriter)
     return (chat, files, store)
   }
@@ -379,7 +379,7 @@ final class FileModeUITests: XCTestCase {
     let files = coordinator(picker)
     let inference = FileUITestInference()
     let engine = FileTestEngine()
-    let chat = LocalChatViewModel(engine: engine, files: files, fileInference: inference,
+    let chat = ChatViewModel(engine: engine, files: files, fileInference: inference,
       fileCloudAvailability: { XCTFail("Safe writes must not check cloud availability"); return .available(modelID: "unused") },
       sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
@@ -420,10 +420,10 @@ final class FileModeUITests: XCTestCase {
     func saved() throws -> Int { try FileManager.default.contentsOfDirectory(atPath: recovery.path).filter { $0 != ".lock" }.count }
     for (name, end, expected) in [("leaving", { $0.newChat() }, 0), ("quitting", { $0.saveBeforeQuit() }, 0),
                                   ("keeping", { $0.openTemporaryChatInWindow(); $0.newChat(); $0.saveBeforeQuit() }, 1)]
-      as [(String, (LocalChatViewModel) -> Void, Int)] {
+      as [(String, (ChatViewModel) -> Void, Int)] {
       try Data("Hello".utf8).write(to: project.appendingPathComponent("hello.txt"))
       let files = coordinator(FileTestPicker([project]), journal: recovery)
-      let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(),
+      let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(),
         sessionStore: .init(applicationSupportDirectory: root))
       sessionWriters.append(chat.sessionWriter)
       await chat.refreshInstalledModel()
@@ -455,7 +455,7 @@ final class FileModeUITests: XCTestCase {
         session.append(ChatMessage(role: .assistant, content: "A\(turn) " + String(repeating: "a", count: 900)))
       }
       try store.save([session])
-      let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference, sessionStore: store)
+      let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference, sessionStore: store)
       sessionWriters.append(chat.sessionWriter)
       chat.selectSession(id: session.id)
       await chat.refreshInstalledModel()
@@ -481,7 +481,7 @@ final class FileModeUITests: XCTestCase {
 
   func testTranslateKeepsFileAccessReadOnlyEvenWithEditCommand() async throws {
     let files = coordinator(FileTestPicker([project]))
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileTranslationInference(),
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileTranslationInference(),
       sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     await chat.refreshInstalledModel()
@@ -500,7 +500,7 @@ final class FileModeUITests: XCTestCase {
 
   func testLocalModeEditsThroughProductionGrantAndSupportsUndo() async throws {
     let files = coordinator(FileTestPicker([project]))
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(),
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(),
       sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     await chat.refreshInstalledModel()
@@ -527,7 +527,7 @@ final class FileModeUITests: XCTestCase {
       try Data("Hello".utf8).write(to: project.appendingPathComponent("hello.txt"))
       let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
       let inference = UnloadCountingInference()
-      let chat = LocalChatViewModel(engine: FileTestEngine(model: model), files: files, fileInference: inference,
+      let chat = ChatViewModel(engine: FileTestEngine(model: model), files: files, fileInference: inference,
         sessionStore: .init(applicationSupportDirectory: root))
       sessionWriters.append(chat.sessionWriter)
       await chat.refreshInstalledModel()
@@ -547,7 +547,7 @@ final class FileModeUITests: XCTestCase {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
     let files = coordinator(FileTestPicker([project]))
     let inference = FileUITestInference(path: "code.swift")
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference,
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: inference,
       fileCloudAvailability: { .available(modelID: "configured-codex") }, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     await chat.refreshInstalledModel()
@@ -578,7 +578,7 @@ final class FileModeUITests: XCTestCase {
   func testAProtectedEditAsksAboutCodexAndRestoresItsRequest() async throws {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
     let files = FileModeCoordinator(picker: FileTestPicker([project]), journalDirectory: root.appendingPathComponent("Recovery"))
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
       fileCloudAvailability: { .available(modelID: "configured-codex") }, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     await chat.refreshInstalledModel()
@@ -702,10 +702,10 @@ final class FileModeUITests: XCTestCase {
     return saved
   }
 
-  private func chat(with saved: ChatSession, provider: any ChatProvider, engine: any LocalModelEngine = FileTestEngine()) async throws -> LocalChatViewModel {
+  private func chat(with saved: ChatSession, provider: any ChatProvider, engine: any LocalModelEngine = FileTestEngine()) async throws -> ChatViewModel {
     let store = ChatSessionStore(applicationSupportDirectory: root.appendingPathComponent(UUID().uuidString))
     try store.save([saved])
-    let chat = LocalChatViewModel(engine: engine,
+    let chat = ChatViewModel(engine: engine,
       cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
       sessionStore: store, nativeToolsEnabled: false)
     sessionWriters.append(chat.sessionWriter)
@@ -722,7 +722,7 @@ final class FileModeUITests: XCTestCase {
     let files = coordinator(FileTestPicker([project]))
     let provider = FileTestCloud()
     let store = ChatSessionStore(applicationSupportDirectory: root)
-    let chat = LocalChatViewModel(engine: FileTestEngine(),
+    let chat = ChatViewModel(engine: FileTestEngine(),
       files: files, fileInference: FileUITestInference(),
       cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
       sessionStore: store, nativeToolsEnabled: false)
@@ -783,14 +783,14 @@ final class FileModeUITests: XCTestCase {
     XCTAssertTrue(provider.requests.isEmpty)
   }
 
-  private func waitUntilIdle(_ chat: LocalChatViewModel) async throws {
+  private func waitUntilIdle(_ chat: ChatViewModel) async throws {
     try await waitUntil("the reply to finish") { !chat.isBusy && chat.activeRequest == nil }
   }
 
   func testProtectedLocalFallbackIsVisibleAndUndoableWhenCloudIsUnavailable() async throws {
     try Data("source before".utf8).write(to: project.appendingPathComponent("code.swift"))
     let files = coordinator(FileTestPicker([project]))
-    let chat = LocalChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: FileUITestInference(path: "code.swift"),
       fileCloudAvailability: { .unavailable(reason: "No compatible cloud model.") }, sessionStore: .init(applicationSupportDirectory: root))
     sessionWriters.append(chat.sessionWriter)
     await chat.refreshInstalledModel()

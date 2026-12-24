@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings → Privacy: a drawing of what leaves this Mac, the macOS permissions, and what never asks.
 struct PrivacySettingsPage: View {
   @ObservedObject var startPreferences: StartPreferences
-  @ObservedObject var chat: LocalChatViewModel
+  @ObservedObject var chat: ChatViewModel
   @ObservedObject var settings: CloudSettingsModel
   @ObservedObject var screen: ScreenSettings
   @ObservedObject var search: WebSearchSettings

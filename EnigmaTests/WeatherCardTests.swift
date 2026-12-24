@@ -326,7 +326,7 @@ final class WeatherCardTests: XCTestCase {
   }
 
   private func makeSmallChat(results: [WebSearchResult], engine: MapCardEngine,
-                             store: ChatSessionStore? = nil) -> (LocalChatViewModel, NativeSearchProvider) {
+                             store: ChatSessionStore? = nil) -> (ChatViewModel, NativeSearchProvider) {
     let search = NativeSearchProvider(results: results)
     let chat = makeSmallModelChat(search: search, engine: engine, cloud: MapCardCloud(),
                                   store: store ?? ChatSessionStore(applicationSupportDirectory: root), defaults: defaults)
@@ -356,7 +356,7 @@ final class WeatherCardTests: XCTestCase {
   func testToolLookupPutsItsCardOnTheReply() async throws {
     for fails in [false, true] {
       let settings = WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: defaults)
-      let chat = LocalChatViewModel(
+      let chat = ChatViewModel(
         engine: NativeTestEngine(model: NativeToolRequestTests.flaggedModel),
         selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
         toolPermissions: ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults)),
@@ -476,7 +476,7 @@ final class WeatherCardTests: XCTestCase {
   @MainActor
   func testTheToursWeatherReplyShowsACard() async throws {
     let root = scratchPath()
-    let chat = LocalChatViewModel(
+    let chat = ChatViewModel(
       engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
       sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
     var script = TourScript.weather

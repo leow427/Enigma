@@ -375,7 +375,7 @@ final class SendPathTests: XCTestCase {
     reply.end()
   }
 
-  private func waitingChat() async throws -> (chat: () -> LocalChatViewModel?, reply: Script) {
+  private func waitingChat() async throws -> (chat: () -> ChatViewModel?, reply: Script) {
     let send = try await make(.plainCloud)
     sends.removeAll()
     send.submit()
@@ -511,7 +511,7 @@ final class SendPathTests: XCTestCase {
 
     let files = FileModeCoordinator(picker: SendPathPicker(urls: [project]), journalDirectory: folder.appendingPathComponent("Recovery"))
     let defaults = try XCTUnwrap(UserDefaults(suiteName: root.appending(path: "Settings").path))
-    let chat = LocalChatViewModel(
+    let chat = ChatViewModel(
       engine: models,
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),
       files: files,
@@ -589,7 +589,7 @@ private final class Send {
   static let otherHistory = ["Other question", "Other answer"]
 
   let path: Path
-  let chat: LocalChatViewModel
+  let chat: ChatViewModel
   let files: FileModeCoordinator
   let models: ScriptedModels
   /// Answers a question asked in the other chat.
@@ -604,7 +604,7 @@ private final class Send {
   private(set) var accepted = 0
   var whenAccepted: () -> Void = {}
 
-  init(path: Path, chat: LocalChatViewModel, files: FileModeCoordinator, models: ScriptedModels, elsewhere: ScriptedModels,
+  init(path: Path, chat: ChatViewModel, files: FileModeCoordinator, models: ScriptedModels, elsewhere: ScriptedModels,
        asked: ChatSession, other: UUID, screenshot: ScreenAttachment?, isRefused: Bool) {
     (self.path, self.chat, self.files, self.models, self.elsewhere) = (path, chat, files, models, elsewhere)
     (self.asked, self.other, history) = (asked.id, other, asked.messages.map(\.content))

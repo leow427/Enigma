@@ -700,7 +700,7 @@ final class MessagesRequestTests: XCTestCase {
   }
 
   func testPreflightReportsFullDiskAccessWithoutStartingARequest() async throws {
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesAccess: { throw MessagesError.fullDiskAccessRequired },
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesAccess: { throw MessagesError.fullDiskAccessRequired },
       localToolRuntime: { _ in true }, sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Who texted me?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
@@ -711,7 +711,7 @@ final class MessagesRequestTests: XCTestCase {
   }
 
   func testAutoKeepsMessagesLocalAndExplainsMissingRuntime() async throws {
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesAccess: {}, localToolRuntime: { _ in false },
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesAccess: {}, localToolRuntime: { _ in false },
       sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Who texted me?", mode: .auto, cloudProvider: .anthropic, cloudModelID: "claude-sonnet-4-6")
@@ -723,7 +723,7 @@ final class MessagesRequestTests: XCTestCase {
   func testLocalRequestAnswersWithMessagesTools() async throws {
     let inference = ScriptedToolInference()
     let toolbox = RecordingToolbox()
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     let finished = expectation(description: "Messages request finished")
@@ -746,7 +746,7 @@ final class MessagesRequestTests: XCTestCase {
     MessagesFixture.fillAliceChat(60, bytes: 1_800, at: database.url)
     let inference = NativeScriptedInference(steps: [
       .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)","limit":60}"#), .text("Done.")])
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { confirm in
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { confirm in
         MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: confirm) }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
@@ -768,7 +768,7 @@ final class MessagesRequestTests: XCTestCase {
     for stops in [false, true] {
       let inference = NativeScriptedInference(steps: [
         .call("send_message", #"{"recipient":"Alice Smith","text":"On my way"}"#), .text("Done.")])
-      let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
+      let chat = ChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
           var tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender { _, _, _ in
             guard stops else { return ProcessOutput(status: 0, output: "sent\n", error: "") }
             do { try await Task.sleep(for: .seconds(60)) } catch { throw MessagesError.sendUncertain }
@@ -805,7 +805,7 @@ final class MessagesRequestTests: XCTestCase {
                            catalogDescriptor: reviewed)
     let inference = NativeScriptedInference(steps: [
       .call("send_message", #"{"recipient":"Alice Smith","text":"On my way"}"#), .text("Done.")])
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
+    let chat = ChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
         var tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender { _, _, _ in
           do { try await Task.sleep(for: .seconds(60)) } catch { throw MessagesError.sendUncertain }
           return ProcessOutput(status: 0, output: "sent\n", error: "")
@@ -838,8 +838,8 @@ final class MessagesRequestTests: XCTestCase {
   /// F27: a model not reviewed to act reads Messages, is never offered send_message, and says why.
   func testSmallLocalModelReadsMessagesButCannotSend() async throws {
     let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
-    func chat(_ model: LocalModel, _ inference: ScriptedToolInference) async -> LocalChatViewModel {
-      let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
+    func chat(_ model: LocalModel, _ inference: ScriptedToolInference) async -> ChatViewModel {
+      let chat = ChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { confirm in
           MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: confirm) }, messagesAccess: {},
         localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
       await chat.refreshInstalledModel()
@@ -879,7 +879,7 @@ final class MessagesRequestTests: XCTestCase {
     }
     try sessionStore.save([saved])
     let inference = ScriptedToolInference()
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in RecordingToolbox() }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in RecordingToolbox() }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: inference, sessionStore: sessionStore)
     chat.selectSession(id: saved.id)
     await chat.refreshInstalledModel()
@@ -901,7 +901,7 @@ final class MessagesRequestTests: XCTestCase {
                                                              serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
     for model in [catalogue, imported] {
       let inference = ScriptedToolInference()
-      let chat = LocalChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { _ in RecordingToolbox() },
+      let chat = ChatViewModel(engine: MessagesTestEngine(model: model), messagesToolbox: { _ in RecordingToolbox() },
         messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: inference,
         sessionStore: .init(applicationSupportDirectory: root))
       await chat.refreshInstalledModel()
@@ -936,7 +936,7 @@ final class MessagesRequestTests: XCTestCase {
   func testAutomationDenialDuringARequestShowsTheSettingsCard() async throws {
     let toolbox = StoppingToolbox(.automationDenied)
     let inference = RepeatingToolInference()
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
@@ -952,7 +952,7 @@ final class MessagesRequestTests: XCTestCase {
     await chat.sessionWriter.waitForPendingWrites()
   }
 
-  private func waitForTheRequestToFinish(_ chat: LocalChatViewModel) async {
+  private func waitForTheRequestToFinish(_ chat: ChatViewModel) async {
     let finished = expectation(description: "Messages request finished")
     let token = chat.$state.dropFirst().filter { _ in chat.activeRequest == nil }.prefix(1).sink { _ in finished.fulfill() }
     await fulfillment(of: [finished], timeout: 3)
@@ -964,7 +964,7 @@ final class MessagesRequestTests: XCTestCase {
     let answering: [String: Any] = ["content": [["type": "text", "text": "I couldn't send that."]]]
     let transport = QueuedTransport([calling, answering])
     let toolbox = StoppingToolbox(.automationDenied)
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true },
       cloudProviders: CloudProviderRegistry(credentialStore: FixedCredentials(), transport: transport),
       sessionStore: .init(applicationSupportDirectory: root))
@@ -980,7 +980,7 @@ final class MessagesRequestTests: XCTestCase {
 
   func testFullDiskAccessLostOnTheCodexRouteShowsTheSettingsCard() async throws {
     let toolbox = StoppingToolbox(.fullDiskAccessRequired)
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileCodex: CodexSubscriptionClient(transport: ToolCallingCodexTransport()),
       sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
@@ -994,7 +994,7 @@ final class MessagesRequestTests: XCTestCase {
 
   func testStopDuringADeniedSendShowsNoCard() async throws {
     let toolbox = GatedStoppingToolbox()
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: RepeatingToolInference(),
       sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
@@ -1012,7 +1012,7 @@ final class MessagesRequestTests: XCTestCase {
   /// V1-14: the cleanup of a request that was replaced must not decline the next one's approval.
   func testAStoppedRequestsCleanupLeavesTheNextSendCardOpen() async throws {
     let toolbox = GatedStoppingToolbox(ignoresStop: true)
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: RepeatingToolInference(), sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
@@ -1034,7 +1034,7 @@ final class MessagesRequestTests: XCTestCase {
 
   func testNewChatBeforeADenialArrivesShowsNoCard() async throws {
     let toolbox = GatedStoppingToolbox(ignoresStop: true)
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in toolbox }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: RepeatingToolInference(), sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     chat.submitMessages("Text Alice hi", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
@@ -1053,7 +1053,7 @@ final class MessagesRequestTests: XCTestCase {
     let store = ChatSessionStore(applicationSupportDirectory: root)
     let other = ChatSession(messages: [ChatMessage(role: .user, content: "Another chat")])
     try store.save([other])
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in StoppingToolbox() },
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in StoppingToolbox() },
       messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: RepeatingToolInference(),
       sessionStore: store)
     await chat.refreshInstalledModel()
@@ -1091,7 +1091,7 @@ final class MessagesRequestTests: XCTestCase {
   }
 
   func testFollowUpFlagStaysWithTheChatThatUsedMessages() async throws {
-    let chat = LocalChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in RecordingToolbox() },
+    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { _ in RecordingToolbox() },
       messagesAccess: {}, localToolRuntime: { _ in true }, fileInference: ScriptedToolInference(),
       sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
