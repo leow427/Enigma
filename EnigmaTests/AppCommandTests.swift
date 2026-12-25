@@ -436,6 +436,20 @@ final class AppCommandTests: XCTestCase {
                   "It opens on the Space you're in, over a full-screen app too")
   }
 
+  /// macOS can answer a request about a window after that window has closed, and show it again.
+  @MainActor
+  func testSettingsClosedRightAfterOpeningStaysClosed() async throws {
+    let controller = try isolatedSettingsWindowController()
+    let window = try XCTUnwrap(controller.window)
+    defer { window.close() }
+    for _ in 1...3 {
+      controller.showSettings()
+      window.close()
+      try await Task.sleep(for: .milliseconds(500))
+      XCTAssertFalse(window.isVisible)
+    }
+  }
+
   /// Opening Enigma again from Finder or Spotlight brings its window back, whatever the menu bar hides.
   @MainActor
   func testOpeningTheAppAgainShowsTheWindow() throws {
