@@ -78,24 +78,25 @@ enum WorkspaceConfirmation: Equatable, Sendable {
 
 extension WorkspaceWriteClassifier {
   /// Shell startup files, editor, Git and agent settings that run commands, login items, SSH access,
-  /// GitHub workflows and what coding agents are told to do: a text the model read could aim for these.
+  /// GitHub workflows and hooks, and what coding agents are told to do: a text the model read could aim for these.
   static func canRunCode(path: String) -> Bool { settingsKind(path: path) != nil }
 
   /// Nil for a file that changes without asking. `path` is the full path.
   static func settingsKind(path: String) -> WorkspaceSettingsKind? {
     var components = folded(path)
-    // A project checked out under `.claude/worktrees/<name>` or `.cursor/worktrees/<name>` isn't settings.
-    if let index = components.lastIndex(of: "worktrees"), index > 0, [".claude", ".cursor"].contains(components[index - 1]) {
+    let agentFolders: Set<String> = [".claude", ".cursor", ".codex", ".gemini", ".windsurf"]
+    // A project checked out under an agent's `worktrees/<name>`, as in `.claude/worktrees/<name>`, isn't settings.
+    if let index = components.lastIndex(of: "worktrees"), index > 0, agentFolders.contains(components[index - 1]) {
       components.removeFirst(min(index + 2, components.count))
     }
     guard let name = components.popLast() else { return nil }
-    let folders: Set<String> = [".claude", ".cursor", ".vscode", ".idea", ".ssh", ".husky", "launchagents", "launchdaemons"]
+    let folders = agentFolders.union([".vscode", ".idea", ".ssh", ".husky", "launchagents", "launchdaemons"])
     if components.contains(where: folders.contains) { return .runsCode }
-    if zip(components, components.dropFirst()).contains(where: {
-      ($0 == ".github" && $1 == "workflows") || ($0 == "fish" && $1 == "conf.d")
-    }) { return .runsCode }
+    let pairs = zip(components, components.dropFirst())
+    if pairs.contains(where: { ($0 == ".github" && ["workflows", "hooks"].contains($1)) || ($0 == "fish" && $1 == "conf.d") }) { return .runsCode }
     // Some agents read a folder of rules in place of the one file.
-    if agentInstructionNames.contains(name) || components.contains(".clinerules") { return .instructsAgents }
+    if agentInstructionNames.contains(name) || components.contains(".clinerules")
+      || pairs.contains(where: { $0 == ".github" && ["instructions", "prompts", "agents", "skills"].contains($1) }) { return .instructsAgents }
     let names: Set<String> = [".mcp.json", ".claude.json", ".tcshrc", ".cshrc", ".login", ".logout", ".kshrc", ".envrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile",
             ".bash_login", ".bash_logout", ".profile", "config.fish", ".gitconfig", ".pre-commit-config.yaml"]
     return names.contains(name) ? .runsCode : nil

@@ -40,4 +40,17 @@ final class ClearerAsksSnapshotTests: XCTestCase {
       AssistantActivityView(activity: activity, expanded: .constant(true)).padding(20)
     }
   }
+
+  /// A reply that ran again and then failed, with what its first run sent beside the failure's card.
+  func testAFailedReplyThatSearched() throws {
+    var activity = AssistantActivity(id: UUID(), keeping: [SentSearch(text: "coffee near the station", service: .provider(.claudeCode))])
+    activity.apply(.phase(.thinking))
+    activity.apply(.phase(.failed))
+    let reply = ConversationTranscript.Reply(id: UUID(), message: ChatMessage(role: .assistant, content: ""), activity: activity,
+                                             isLatest: true, isInProgress: false)
+    let failure = ReplyFailure(CloudProviderError.timedOut, context: .init(isInChat: true, activity: activity))
+    try EnigmaSnapshot.save("failed-reply-searches", size: CGSize(width: 640, height: 300)) {
+      EnigmaReplyView(reply: reply, expandedActivity: .constant(true), failure: EnigmaFailureCard(failure: failure) { _ in }) { EmptyView() }.padding(24)
+    }
+  }
 }

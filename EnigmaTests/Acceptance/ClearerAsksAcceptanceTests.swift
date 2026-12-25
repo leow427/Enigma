@@ -95,7 +95,8 @@ final class ClearerAsksAcceptanceTests: XCTestCase {
   // MARK: Agent instruction files ask in an attached folder, whichever model writes them
 
   private static let agentFiles = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "docs/claude.md", ".github/copilot-instructions.md",
-                                   ".cursorrules", ".windsurfrules", ".clinerules", ".goosehints", ".gitconfig", ".pre-commit-config.yaml"]
+                                   ".cursorrules", ".windsurfrules", ".clinerules", ".goosehints", ".gitconfig", ".pre-commit-config.yaml",
+                                   ".windsurf/rules/style.md", ".github/instructions/all.instructions.md", ".gemini/settings.json"]
 
   func testWritingAnAgentFileAsksOnEveryRoute() async throws {
     let local = WorkspaceWritePolicy.local(cloudAvailability: { .unavailable(reason: "") }, notice: { _ in })

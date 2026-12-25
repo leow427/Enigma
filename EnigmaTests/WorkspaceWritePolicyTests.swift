@@ -273,12 +273,16 @@ final class WorkspaceWritePolicyTests: XCTestCase {
                  "/Users/x/.zſhrc", "/Users/x/.claude.json", "/Users/x/.tcshrc", "/Users/x/.config/fish/conf.d/a.fish",
                  "/p/AGENTS.md", "/p/agents.OVERRIDE.md", "/p/docs/CLAUDE.md", "/p/Claude.local.md", "/p/GEMINI.md", "/p/.github/copilot-instructions.md",
                  "/p/.cursorrules", "/p/.windsurfrules", "/p/.clinerules", "/p/.clinerules/style.md", "/p/.goosehints", "/Users/x/.gitconfig",
-                 "/p/.pre-commit-config.yaml", "/p/.claude/worktrees/fix/CLAUDE.md"] {
+                 "/p/.pre-commit-config.yaml", "/p/.claude/worktrees/fix/CLAUDE.md",
+                 "/p/.windsurf/rules/style.md", "/p/.gemini/settings.json", "/Users/x/.codex/config.toml", "/p/.github/hooks/start.json",
+                 "/p/.github/instructions/all.instructions.md", "/p/.GitHub/Prompts/a.prompt.md", "/p/.github/agents/a.agent.md",
+                 "/p/.github/skills/deploy/SKILL.md", "/Users/x/.codex/worktrees/1a2b/app/AGENTS.md"] {
       XCTAssertTrue(WorkspaceWriteClassifier.canRunCode(path: path), path)
     }
     for path in ["/p/main.swift", "/p/.github/README.md", "/p/workflows/ci.yml", "/p/.gitignore", "/p/.claude/worktrees/fix/Sources/main.swift",
                  "/p/.cursor/worktrees/fix/main.swift", "/p/conf.d/a.fish", "/p/Makefile", "/p/package.json", "/p/setup.py",
-                 "/p/agents.txt", "/p/README.md"] {
+                 "/p/agents.txt", "/p/README.md", "/p/.windsurf/worktrees/fix/main.swift", "/p/.gemini/worktrees/fix/main.swift",
+                 "/Users/x/.codex/worktrees/1a2b/app/main.swift", "/p/.github/ISSUE_TEMPLATE/bug.md", "/p/instructions/setup.md"] {
       XCTAssertFalse(WorkspaceWriteClassifier.canRunCode(path: path), path)
     }
     XCTAssertTrue(WorkspaceWriteClassifier.canRunCode(path: "/p/.claude/worktrees/fix/.vscode/tasks.json"))

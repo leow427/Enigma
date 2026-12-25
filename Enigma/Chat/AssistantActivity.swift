@@ -102,7 +102,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
 
   /// A search, a look-up, a summary or a lost connection, apart from the model writing its reply.
   var ranMoreThanTheModel: Bool {
-    !sources.isEmpty || phases.contains { ![.analyzing, .thinking, .generating].contains($0) && !$0.isTerminal }
+    !sources.isEmpty || !searches.isEmpty || phases.contains { ![.analyzing, .thinking, .generating].contains($0) && !$0.isTerminal }
   }
 
   /// A finished request that only wrote its reply has nothing left to say.

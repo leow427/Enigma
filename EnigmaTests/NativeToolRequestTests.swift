@@ -1937,6 +1937,23 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.last?.activity?.searches, [first, second], "What a provider reports was sent, whatever the network says now")
   }
 
+  /// A failed reply's line stays only for what it opens, and those searches are something to open.
+  func testARestartedReplyThatFailsStillListsWhatItSent() async throws {
+    let database = MessagesDatabase(url: try MessagesFixture(directory: root).url)
+    let sent = SentSearch(text: "coffee", service: .provider(.claudeCode))
+    let provider = ScriptedSearchProvider(runs: [
+      [.activity(.phase(.searching)), .activity(.sent(sent)), .call("get_messages", Self.aliceRead), .token("Never shown.")],
+      [.fail(.timedOut)],
+    ])
+    let chat = makeChat(cloud: provider, messagesDatabase: database, nativeWebSearchProviders: [.anthropic])
+    try await send("What did Alice say?", to: chat, route: Self.cloudRoute, answers: [.conversation, .conversation])
+    XCTAssertEqual(provider.runs.count, 2)
+    let activity = try XCTUnwrap(chat.messages.last?.activity)
+    XCTAssertEqual(activity.phase, .failed)
+    XCTAssertEqual(activity.searches, [sent])
+    XCTAssertTrue(activity.ranMoreThanTheModel, "The reply shows its line beside the failure's card")
+  }
+
   /// CP9: a restarted reply drops the first run's places, so its map card shows only what the
   /// reply it ends with found.
   func testRestartDropsTheFirstRunsPlaces() async throws {
