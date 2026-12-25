@@ -553,6 +553,7 @@ final class ChatViewModel: ObservableObject {
   /// so a test can't reach Brave's network.
   private let braveSearch: (any WebSearchProvider)?
   private let cloudProviders: CloudProviderRegistry
+  private let sessionStore: ChatSessionStore
   let sessionWriter: ChatSessionWriter
   private let sleep: Sleep
   private var generationTask: Task<Void, Never>?
@@ -628,6 +629,7 @@ final class ChatViewModel: ObservableObject {
     providerSearchAccess = ProviderSearchAccess(enabledProviders: nativeWebSearchProviders,
                                                 toolPermissions: self.toolPermissions, locationProvider: locationProvider)
     self.cloudProviders = cloudProviders
+    self.sessionStore = sessionStore
     self.sessionWriter = sessionWriter ?? ChatSessionWriter { try sessionStore.save($0) }
     self.sleep = sleep
     // Launch opens a new chat: saved chats stay in Recents, and the new one
@@ -2544,6 +2546,7 @@ final class ChatViewModel: ObservableObject {
     if id == selectedSessionID { newChat() }
     sessions.removeAll { $0.id == id }
     endToolSessions([id])
+    sessionStore.forget(id)
     persistSessions(changed: id)
   }
 

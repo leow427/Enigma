@@ -89,7 +89,7 @@ private struct SelectionSettingsRows: View {
   @ShortcutKeys(.panel(.openInWindow)) private var openInWindowKeys
 
   var body: some View {
-    EnigmaRow("Put edits straight back", subtitle: "Skips the Replace text step after /edit. Questions and /translate never change your text.") {
+    EnigmaRow("Put edits straight back", subtitle: "After /edit, the new text replaces yours before you’ve read it. Questions and /translate never change your text.") {
       EnigmaSwitch("Put edits straight back", isOn: $selection.automaticallyReplace)
     }
     EnigmaRow(SelectionEditingSettings.privateChatsTitle,

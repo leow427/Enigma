@@ -203,6 +203,8 @@ that began before you last signed in.
   the Codex executable's own folder first, plus `codex-path` for the built-in
   package, `TMPDIR`, `LANG`, and `CODEX_HOME`) and inherits no API keys. ChatGPT sign-in
   is forced, so an API-key login is rejected rather than billed.
+- macOS treats Codex as a program of its own, so it doesn't get the privacy
+  permissions you gave Enigma, such as Full Disk Access.
 - Each response runs in a new ephemeral thread with a read-only sandbox, an
   empty working folder, and no approvals. Codex history, web search, shell
   commands, plugins, hooks, apps, browser and computer use, image tools
@@ -247,6 +249,7 @@ Two features use Codex differently, each with its own consent:
 | `Enigma/Cloud/CodexRuntimeInstaller.swift` | `CodexRuntime`: the pinned package per architecture, download, safe extraction, package checks, smoke test, install, old-version cleanup, and the daily check (`maintainDaily`, including the system Codex's version). |
 | `Enigma/Cloud/SubscriptionModelRefresh.swift` | `DailySchedule` and `SubscriptionModelRefresh`: the daily Codex check and model-list refresh. |
 | `Enigma/Cloud/CommandLineToolLocator.swift` | `CommandLineToolSearch` (the shared lookup folders, "looked in" text and `PATH` with the tool's folder) and `LoginShellToolLookup` (the cached login-shell question), both shared with Claude Code; and `Process.runTool`, which runs a setup tool with a time limit, shared with the local engine's install. |
+| `Enigma/Cloud/HelperProcess.swift` | Starts Codex, Claude Code, `llama-server`, the installers' tools and the login shell without Enigma's macOS permissions |
 | `Enigma/Cloud/CodexAppServer.swift` | `CodexRuntimeConfiguration` (executable lookup order, isolated environment, configuration overrides) and `CodexAppServer`, the JSON-RPC client that launches the app server, writes to it off the actor (`CodexPipeWriter`, so a Codex that stops reading can't block timeouts or Stop; a failed write disconnects), correlates requests, times out unanswered ones after 60 seconds, fans out notifications, restarts on a new Codex once idle, and checks File Mode support again for a new binary. |
 | `Enigma/Cloud/CodexSubscriptionClient.swift` | `CodexSubscriptionClient`: account status, browser sign-in and cancel, sign-out, paginated model discovery (input types and default), the default model, and streaming a response (`thread/start`, `turn/start` with text and any screenshot, text deltas, `turn/interrupt`, `thread/unsubscribe`). |
 | `Enigma/Cloud/CloudConnectionControls.swift` | `ChatGPTConnectionControls`, the row shared by Settings and welcome setup. |

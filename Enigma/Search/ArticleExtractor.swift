@@ -6,6 +6,11 @@ struct ArticleBlock: Equatable, Sendable {
   enum Kind: String, Sendable, Decodable { case paragraph, listItem, heading, code, tableRow }
   let kind: Kind
   let text: String
+
+  init(kind: Kind, text: String) {
+    self.kind = kind
+    self.text = VisibleText.drawn(text)
+  }
 }
 
 /// What Readability found in a page: plain text only, never HTML.
@@ -22,8 +27,8 @@ struct ExtractedArticle: Equatable, Sendable {
 
   init(title: String, siteName: String?, published: Date?, modified: Date? = nil,
        blocks: [ArticleBlock], isReaderable: Bool) {
-    self.title = title
-    self.siteName = siteName
+    self.title = VisibleText.drawn(title)
+    self.siteName = siteName.map(VisibleText.drawn)
     self.published = published
     self.modified = modified
     self.blocks = blocks

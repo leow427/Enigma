@@ -200,7 +200,7 @@ enum SearchSufficiencyCheck {
       let words = source.text.split(whereSeparator: \.isWhitespace)
       let taken = words.prefix(budget)
       budget -= taken.count
-      lines.append("[\(index + 1)] \(source.title): \(taken.joined(separator: " "))")
+      lines.append(VisibleText.drawn("[\(index + 1)] \(source.title): \(taken.joined(separator: " "))"))
     }
     return """
       Question: \(question)

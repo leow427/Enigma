@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Finds a command-line tool such as `codex` or `claude`. An app opened from
 /// Finder gets a minimal `PATH`, so after a file the person chose and the tool's
@@ -175,24 +174,18 @@ final class LoginShellToolLookup: @unchecked Sendable {
     guard FileManager.default.createFile(atPath: output.path, contents: nil),
           let file = try? FileHandle(forWritingTo: output) else { return nil }
     defer { try? file.close(); try? FileManager.default.removeItem(at: output) }
-    let process = Process()
+    let process = HelperProcess()
     process.executableURL = shell
     process.arguments = arguments
-    process.standardInput = FileHandle.nullDevice
     process.standardOutput = file
-    process.standardError = FileHandle.nullDevice
     let finished: Bool = await withCheckedContinuation { continuation in
       let once = ResumeOnce(continuation)
       process.terminationHandler = { _ in once.resume(true) }
       do { try process.run() } catch { once.resume(false); return }
       Task {
         try? await Task.sleep(for: timeout)
-        // An interactive shell ignores SIGTERM. `Process` makes the shell a process
-        // group leader, so this also ends anything its profile started.
-        if process.isRunning {
-          let pid = process.processIdentifier
-          if kill(-pid, SIGKILL) != 0 { kill(pid, SIGKILL) }
-        }
+        // An interactive shell ignores SIGTERM. The group holds anything its profile started.
+        process.signal(SIGKILL, group: true)
         once.resume(false)
       }
     }
@@ -215,57 +208,5 @@ private final class ResumeOnce: @unchecked Sendable {
       return continuation
     }
     pending?.resume(returning: value)
-  }
-}
-
-extension Process {
-  /// Ends a child that may ignore a polite request: SIGTERM, then SIGKILL if it's still running.
-  func terminateThenKill(after delay: Duration = .seconds(2)) {
-    guard isRunning else { return }
-    terminate()
-    Task.detached {
-      try? await Task.sleep(for: delay)
-      if self.isRunning { Darwin.kill(self.processIdentifier, SIGKILL) }
-    }
-  }
-
-  /// Runs a setup tool to its end and returns its exit status and what it printed, errors included.
-  /// A tool still running at `limit`, or when the install is cancelled, is stopped and, after `grace`,
-  /// killed. `output` holds the file it prints to; `failure` turns an ending into the installer's error.
-  static func runTool(_ executable: URL, _ arguments: [String], output directory: URL, currentDirectory: URL? = nil,
-                      environment: [String: String], limit: Duration, grace: Duration,
-                      failure: (_ status: Int32, _ timedOut: Bool) -> (any Error)?)
-    async throws -> (status: Int32, output: String) {
-    let output = directory.appending(path: "runtime-output-\(UUID().uuidString)")
-    FileManager.default.createFile(atPath: output.path, contents: nil)
-    let file = try FileHandle(forWritingTo: output)
-    defer { try? file.close(); try? FileManager.default.removeItem(at: output) }
-    let process = Process()
-    process.executableURL = executable
-    process.arguments = arguments
-    process.environment = environment
-    if let currentDirectory { process.currentDirectoryURL = currentDirectory }
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = file
-    process.standardError = file
-    let timedOut = Mutex(false)
-    let timeout = Task {
-      try await Task.sleep(for: limit)
-      if process.isRunning { timedOut.withLock { $0 = true }; process.terminateThenKill(after: grace) }
-    }
-    defer { timeout.cancel() }
-    try await withTaskCancellationHandler {
-      try Task.checkCancellation()
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        process.terminationHandler = { _ in continuation.resume() }
-        do {
-          try process.run()
-          if Task.isCancelled { process.terminateThenKill(after: grace) }
-        } catch { continuation.resume(throwing: error) }
-      }
-      try Task.checkCancellation()
-    } onCancel: { process.terminateThenKill(after: grace) }
-    if let error = failure(process.terminationStatus, timedOut.withLock { $0 }) { throw error }
-    return (process.terminationStatus, String(decoding: try Data(contentsOf: output), as: UTF8.self))
   }
 }

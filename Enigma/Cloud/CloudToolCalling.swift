@@ -617,11 +617,15 @@ enum CodexToolMode {
     CodexRuntimeConfiguration.live.directory.appending(path: "tool-workspace", directoryHint: .isDirectory)
   }
 
+  static func prepareWorkspace() throws {
+    try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+  }
+
   /// F32's thread. A provider-search thread (F30) also asks for Codex's web search in `searchMode`,
   /// with the area the user allowed for it (spec §2a); without `providerSearch` the mode is ignored.
   static func threadParameters(model: String, toolbox: any AgentToolbox,
                                providerSearch: ProviderSearch? = nil, searchMode: String? = nil) throws -> CodexValue {
-    try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+    try prepareWorkspace()
     var config: [String: CodexValue] = ["project_doc_max_bytes": .number(0), "features.skip_host_skill_discovery": .bool(true),
       "features.shell_tool": .bool(false), "features.unified_exec": .bool(false),
       "features.workspace_dependencies": .bool(false), "features.code_mode": .bool(false),

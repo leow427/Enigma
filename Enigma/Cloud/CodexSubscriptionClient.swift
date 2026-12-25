@@ -240,6 +240,7 @@ struct CodexSubscriptionClient: ChatProvider {
           }
           let parameters: CodexValue
           if let fileTools {
+            try CodexToolMode.prepareWorkspace()
             parameters = CodexFileMode.threadParameters(model: request.route.modelID, selection: fileTools.workspace.selection)
           } else if let toolbox {
             parameters = try CodexToolMode.threadParameters(model: request.route.modelID, toolbox: toolbox,
@@ -465,14 +466,11 @@ struct CodexSubscriptionClient: ChatProvider {
     ]
     // Without one, the thread's model uses its own default.
     if let thinkingCapacity { params["effort"] = .string(thinkingCapacity.rawValue) }
-    if let workspace {
-      params["cwd"] = .string(workspace.cwd.path)
-      params["environments"] = .array([])
-      params["sandboxPolicy"] = CodexFileMode.sandboxPolicy(selection: workspace)
-    } else if toolbox != nil {
+    if workspace != nil || toolbox != nil {
       params["cwd"] = .string(CodexToolMode.workspace.path)
       params["environments"] = .array([])
-      params["sandboxPolicy"] = .object(["type": .string("readOnly"), "networkAccess": .bool(false)])
+      params["sandboxPolicy"] = workspace != nil ? CodexFileMode.sandboxPolicy
+        : .object(["type": .string("readOnly"), "networkAccess": .bool(false)])
     }
     return .object(params)
   }

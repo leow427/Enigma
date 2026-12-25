@@ -21,10 +21,10 @@ enum WebSearchExcerpts {
   static func excerpts(_ results: [WebSearchResult], timeZone: TimeZone) -> [Excerpt] {
     let formatter = DateFormatter.fixed("yyyy-MM-dd", timeZone)
     return results.enumerated().map { index, result in
-      Excerpt(id: index + 1, title: result.source.title, site: result.site ?? result.source.siteName,
+      Excerpt(id: index + 1, title: result.source.title, site: VisibleText.drawn(result.site ?? result.source.siteName),
               url: result.source.url.absoluteString, published: result.published.map(formatter.string(from:)),
               kind: result.kind.rawValue,
-              text: result.snippets.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+              text: VisibleText.drawn(result.snippets.joined(separator: "\n")).trimmingCharacters(in: .whitespacesAndNewlines))
     }
   }
 

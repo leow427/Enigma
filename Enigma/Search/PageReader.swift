@@ -152,6 +152,7 @@ struct NetworkGuard: Sendable {
     case (172, 16...31): return false               // private
     case (192, 168): return false                   // private
     case (192, 0) where b[2] == 0 || b[2] == 2: return false      // protocol assignments, documentation
+    case (192, 88) where b[2] == 99: return false                 // old 6to4 relays
     case (198, 51) where b[2] == 100: return false                // documentation
     case (203, 0) where b[2] == 113: return false                 // documentation
     case (224..., _): return false                  // multicast, reserved, broadcast
@@ -172,13 +173,15 @@ struct NetworkGuard: Sendable {
     if b[0] == 0x00, b[1] == 0x64, b[2] == 0xFF, b[3] == 0x9B, b[4..<12].allSatisfy({ $0 == 0 }) {
       return isPublicIPv4(Array(b[12..<16]))
     }
-    if b[0..<6].elementsEqual([0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01]) { return false }  // 64:ff9b:1::/48, local NAT64
     if b[0] == 0x20, b[1] == 0x02 { return isPublicIPv4(Array(b[2..<6])) }           // 2002::/16, 6to4
+    // The internet routes only 2000::/3. Everything else is this Mac's, its network's or set aside:
+    // loopback, link-local, unique local, multicast, local NAT64 and the ranges not given out yet.
+    guard (b[0] & 0xE0) == 0x20 else { return false }
+    if b[0] == 0x20, b[1] == 0x01, b[2] < 0x02 { return false }                      // 2001::/23, Teredo and other protocols
     if b[0] == 0x20, b[1] == 0x01, b[2] == 0x0D, b[3] == 0xB8 { return false }       // 2001:db8::/32, documentation
-    if b[0] == 0xFF { return false }                           // ff00::/8 multicast
-    if b[0] == 0xFE && (b[1] & 0xC0) == 0x80 { return false }  // fe80::/10 link-local
-    if b[0] == 0xFE && (b[1] & 0xC0) == 0xC0 { return false }  // fec0::/10 old site-local (D64)
-    if (b[0] & 0xFE) == 0xFC { return false }                  // fc00::/7 unique local
+    if b[0] == 0x3F, b[1] == 0xFF, b[2] < 0x10 { return false }                      // 3fff::/20, documentation
+    // ISATAP carries its IPv4 address last.
+    if b[8] & 0xFD == 0, b[9] == 0, b[10] == 0x5E, b[11] == 0xFE { return isPublicIPv4(Array(b[12..<16])) }
     return true
   }
 }

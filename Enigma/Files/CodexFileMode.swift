@@ -4,31 +4,35 @@ typealias CodexServerRequestHandler = @Sendable (String, CodexValue) async -> Co
 
 /// Uses the native app-server DynamicToolSpec / item/tool/call contract. Disabling environment
 /// access excludes direct apply_patch and exec tools, so no write can bypass the shared journal.
+///
+/// Codex isn't told where the attachments are: it reads the settings in a thread's folder itself, without
+/// Enigma's permission for that folder. It gets an empty folder; the instructions name the attachments and
+/// say what may be done with them, in place of Codex's own words about that empty folder.
 enum CodexFileMode {
   static func threadParameters(model: String, selection: WorkspaceSelection) -> CodexValue {
     .object([
       "model": .string(model), "modelProvider": .string("openai"), "ephemeral": .bool(true),
-      "cwd": .string(selection.cwd.path), "sandbox": .string("workspace-write"),
+      "cwd": .string(CodexToolMode.workspace.path), "sandbox": .string("workspace-write"),
       "approvalPolicy": .string("untrusted"), "approvalsReviewer": .string("user"),
       "environments": .array([]),
-      "runtimeWorkspaceRoots": .array(selection.attachments.filter(\.isDirectory).map { .string($0.url.path) }),
+      "runtimeWorkspaceRoots": .array([]),
       "dynamicTools": .array(AgentFileTools.definitions(access: .readWrite, pageLimit: AgentFileTools.cloudPageLimit).map(\.codex)),
       "baseInstructions": .string(EnigmaPrompt.base),
       "developerInstructions": .string(AgentFileTools.instructions + "\nAccess: Read & Edit\n" + selection.context),
-      "config": .object(["project_doc_max_bytes": .number(0), "features.skip_host_skill_discovery": .bool(true),
-        "features.shell_tool": .bool(false), "features.unified_exec": .bool(false),
+      "config": .object(["project_doc_max_bytes": .number(0), "include_permissions_instructions": .bool(false),
+        "features.skip_host_skill_discovery": .bool(true), "features.shell_tool": .bool(false), "features.unified_exec": .bool(false),
         "features.workspace_dependencies": .bool(false), "features.code_mode": .bool(false),
         "features.code_mode_host": .bool(true), "features.artifact": .bool(false), "features.memories": .bool(false)]),
     ])
   }
 
-  static func sandboxPolicy(selection: WorkspaceSelection) -> CodexValue {
-    // Single-file attachments never grant their parent to a model. The directory cwd is only
-    // thread metadata: environments=[] leaves all file access with AgentFileTools.
+  static var sandboxPolicy: CodexValue {
+    // environments=[] leaves all file access with AgentFileTools. A Codex that still describes its
+    // sandbox would say it's read-only without a writable root.
     // Do not send the retired workspaceWrite.readOnlyAccess field. Read restrictions
     // are enforced by WorkspaceAccess, independently of native sandbox schema versions.
     .object(["type": .string("workspaceWrite"),
-      "writableRoots": .array(selection.attachments.map { .string($0.url.path) }),
+      "writableRoots": .array([.string(CodexToolMode.workspace.path)]),
       "networkAccess": .bool(false), "excludeSlashTmp": .bool(true), "excludeTmpdirEnvVar": .bool(true)])
   }
 

@@ -504,7 +504,7 @@ struct CodexRuntime: Sendable {
                   environment: [String: String] = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"],
                   timeout limit: Duration = .seconds(60), grace: Duration = .seconds(2))
     async throws -> (status: Int32, output: String) {
-    try await Process.runTool(
+    try await HelperProcess.runTool(
       executable, arguments, output: directory, currentDirectory: directory, environment: environment,
       limit: limit, grace: grace, failure: { _, timedOut in timedOut ? CodexRuntimeError.timedOut : nil })
   }

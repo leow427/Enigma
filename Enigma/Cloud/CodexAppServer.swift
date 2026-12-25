@@ -194,7 +194,7 @@ actor CodexAppServer: CodexRPCTransport {
   private let executable: @Sendable () -> URL?
   private let requestTimeout: Duration
   private let sleep: @Sendable (Duration) async throws -> Void
-  private var process: Process?
+  private var process: HelperProcess?
   private var input: CodexPipeWriter?
   private var readerTask: Task<Void, Never>?
   private var startupTask: Task<Void, Error>?
@@ -256,7 +256,7 @@ actor CodexAppServer: CodexRPCTransport {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("enigma-schema-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let process = Process()
+    let process = HelperProcess()
     process.executableURL = executableURL
     process.arguments = ["app-server", "generate-json-schema", "--out", directory.path, "--experimental"]
     // Match the app-server isolation. Xcode's injected libraries and the user's CLI
@@ -264,9 +264,6 @@ actor CodexAppServer: CodexRPCTransport {
     try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
     process.environment = configuration.environment(for: executableURL)
     process.currentDirectoryURL = directory
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
     try process.run()
     let deadline = ContinuousClock.now.advanced(by: .seconds(20))
     do {
@@ -393,16 +390,15 @@ actor CodexAppServer: CodexRPCTransport {
     try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
     let workspace = configuration.directory.appending(path: "workspace", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-    let process = Process()
+    let process = HelperProcess()
     let inputPipe = Pipe()
     let outputPipe = Pipe()
     process.executableURL = executableURL
     process.arguments = configuration.arguments
     process.environment = configuration.environment(for: executableURL)
     process.currentDirectoryURL = workspace
-    process.standardInput = inputPipe
-    process.standardOutput = outputPipe
-    process.standardError = FileHandle.nullDevice
+    process.standardInput = inputPipe.fileHandleForReading
+    process.standardOutput = outputPipe.fileHandleForWriting
     try process.run()
     // The parent must not keep the child's pipe ends alive, or EOF is never delivered.
     try? inputPipe.fileHandleForReading.close()

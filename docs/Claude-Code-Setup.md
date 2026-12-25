@@ -115,8 +115,9 @@ cloud model until you choose **Use** again or connect another. Running
   prompt replaces Claude Code's own. It is passed as a file only your account
   can read (`--system-prompt-file`), deleted when the process ends (or when
   Enigma quits, or next opens after a crash), because every account on a Mac can read a process's arguments.
-- macOS treats Claude Code as part of Enigma while it runs, so it has the
-  privacy permissions you gave Enigma. Its built-in tools are off.
+- macOS treats Claude Code as a program of its own, so it doesn't get the
+  privacy permissions you gave Enigma, such as Full Disk Access. Its built-in
+  tools are off.
 - Enigma sends the conversation on standard input as a bounded JSON transcript,
   up to 65,536 input tokens, and reads streamed text deltas. **Stop**
   terminates the process. Anthropic's data policies apply.
@@ -149,6 +150,7 @@ instructions name your approximate area; its search never gets coordinates. See
 | --- | --- |
 | `Enigma/Cloud/ClaudeCodeSubscriptionClient.swift` | `ClaudeCodeRuntime` (executable lookup order, environment, chat and tool-mode arguments, the install command, and the Terminal install and sign-in scripts), `ClaudeCodeProcess`, `ClaudeCodeStreamParser`, and `ClaudeCodeSubscriptionClient` (account status, the model aliases). Also `ClaudeCodeEffort`. |
 | `Enigma/Cloud/CommandLineToolLocator.swift` | The lookup folders shared with Codex, the "looked in" text, `PATH` with the tool's folder, and the cached login-shell question. |
+| `Enigma/Cloud/HelperProcess.swift` | Starts Codex, Claude Code, `llama-server`, the installers' tools and the login shell without Enigma's macOS permissions |
 | `Enigma/Cloud/CloudToolCalling.swift` | `ClaudeCodeSubscriptionClient.reply`, which streams a reply with or without tools, and `ClaudeCodeToolMode`, which serves Enigma's MCP server for tool requests such as `/messages`. |
 | `Enigma/Cloud/CloudConnectionControls.swift` | `ClaudeCodeConnectionControls`, the row shared by Settings and welcome setup. |
 | `Enigma/Cloud/CloudSettingsModel.swift` | Account state, the install and sign-in polling, the chosen Claude Code path, the preferred provider and model, and effort. |

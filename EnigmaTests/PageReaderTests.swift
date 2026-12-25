@@ -56,6 +56,11 @@ final class PageReaderTests: XCTestCase {
                    // 6to4 and local NAT64 around a private address, protocol and documentation ranges (X4-14).
                    "2002:c0a8:101::1", "2002:7f00:1::", "64:ff9b:1::1", "192.0.0.8", "192.0.2.1", "198.51.100.7",
                    "203.0.113.9", "2001:db8::1",
+                   // Only addresses the internet routes: not a tunnel's, not one set aside for something else.
+                   "2001:0:4136:e378:8000:63bf:80ff:fffe", "2001::1", "2001:2::1", "2001:20::1", "2001:1ff:ffff::1",
+                   "::ffff:0:127.0.0.1", "::ffff:0:192.168.1.1", "::ffff:0:8.8.8.8", "100::1", "3fff::1", "5f00::1",
+                   "4000::1", "1fff::1", "2606:2800:220:1:0:5efe:192.168.1.1", "2606:2800:220:1:200:5efe:127.0.0.1",
+                   "192.88.99.1",
                    "not-an-address", "", "1.2.3", "93.184.216.34.5"]
     for address in refused {
       XCTAssertFalse(NetworkGuard.isPublicAddress(address), address)
@@ -73,7 +78,8 @@ final class PageReaderTests: XCTestCase {
     let allowed = ["93.184.216.34", "2606:2800:220:1::1", "8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1",
                    "172.15.255.255", "172.32.0.1", "192.167.255.255", "192.169.0.1", "223.255.255.255",
                    "169.253.255.255", "11.0.0.1", "::ffff:93.184.216.34", "64:ff9b::93.184.216.34", "2001:4860:4860::8888",
-                   "2002:5db8:d822::1", "192.0.1.1", "198.18.0.1"]
+                   "2002:5db8:d822::1", "192.0.1.1", "198.18.0.1", "2001:200::1", "2400:cb00::1", "3ffe::1", "2a00:1450::1",
+                   "2606:2800:220:1:0:5efe:93.184.216.34", "192.88.98.1"]
     for address in allowed {
       XCTAssertTrue(NetworkGuard.isPublicAddress(address), address)
     }

@@ -4,6 +4,11 @@ struct WebSearchSource: Codable, Equatable, Sendable, Identifiable {
   let title: String
   let url: URL
   var id: URL { url }
+
+  init(title: String, url: URL) {
+    self.title = VisibleText.drawn(title)
+    self.url = url
+  }
 }
 
 /// What a result's text is: a read page, a search snippet, a places or weather excerpt, Wikidata's

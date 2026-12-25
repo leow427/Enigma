@@ -633,6 +633,48 @@ final class LocalInferenceTests: XCTestCase {
     XCTAssertTrue(chat.isTemporaryChat, "Only saved chats")
   }
 
+  /// The copy kept of a history that once couldn't be read in full may hold the chat too.
+  @MainActor
+  func testDeletingAChatRemovesItFromTheUnreadableCopyToo() async throws {
+    let root = try scratchFolder()
+    let store = ChatSessionStore(applicationSupportDirectory: root)
+    let saved = (0..<3).map { ChatSession(title: "Chat \($0)", messages: [ChatMessage(role: .user, content: "Secret \($0)")]) }
+    try store.save(saved)
+    let file = root.appending(path: "chats.json")
+    var entries = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+    let damaged = try XCTUnwrap(entries.firstIndex { $0["id"] as? String == saved[2].id.uuidString })
+    entries[damaged]["messages"] = "damaged"
+    try JSONSerialization.data(withJSONObject: entries).write(to: file)
+
+    let chat = ChatViewModel(engine: MockLocalModelEngine(), sessionStore: store)
+    XCTAssertEqual(Set(chat.historySessions.map(\.id)), [saved[0].id, saved[1].id])
+    let kept = Date(timeIntervalSinceNow: -3_600)
+    try FileManager.default.setAttributes([.modificationDate: kept], ofItemAtPath: store.unreadableCopyURL.path)
+    chat.deleteChat(id: saved[0].id)
+    var copy = String(decoding: try Data(contentsOf: store.unreadableCopyURL), as: UTF8.self)
+    XCTAssertFalse(copy.contains("Secret 0"))
+    XCTAssertFalse(copy.contains(saved[0].id.uuidString))
+    XCTAssertTrue(copy.contains("Secret 1"))
+    XCTAssertTrue(copy.contains(saved[2].id.uuidString), "The one kept for a repair stays")
+    let age = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: store.unreadableCopyURL.path)[.modificationDate] as? Date)
+    XCTAssertEqual(age.timeIntervalSince(kept), 0, accuracy: 1, "Its week still counts from when it was kept")
+
+    // A chat the copy doesn't hold leaves it alone.
+    store.forget(UUID())
+    XCTAssertEqual(String(decoding: try Data(contentsOf: store.unreadableCopyURL), as: UTF8.self), copy)
+    // A copy that can't be taken apart goes whole when it names the chat.
+    try Data("[{\"id\":\"\(saved[1].id.uuidString)\", cut off".utf8).write(to: store.unreadableCopyURL)
+    chat.deleteChat(id: saved[1].id)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.unreadableCopyURL.path))
+    // Nor is one left with nothing in it.
+    try JSONSerialization.data(withJSONObject: [["id": saved[1].id.uuidString]]).write(to: store.unreadableCopyURL)
+    store.forget(saved[1].id)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.unreadableCopyURL.path))
+    copy = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+    await chat.sessionWriter.waitForPendingWrites()
+    XCTAssertEqual(store.load().count, 0)
+  }
+
   @MainActor
   func testAFailedRequestCountsAsUseWithoutReorderingRecents() async throws {
     let store = makeSessionStore()
