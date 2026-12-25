@@ -590,6 +590,8 @@ Every local model runs in `llama-server` from PrismML's build of llama.cpp,
 environment so ordinary process listings don't show it, and with the model, projector,
 `--ctx-size` at the size chosen for this Mac, `--parallel 1`, `--offline`, `--no-webui`, `--jinja`,
 `--no-context-shift`, `--cache-ram 0`, `--ctx-checkpoints 2`, `--reasoning-budget -1` and `--fit off`.
+macOS treats it as a program of its own (`HelperProcess`), so it doesn't get the privacy
+permissions you gave Enigma.
 The checkpoints are copies of a sliding-window or hybrid model's memory, which let
 the next turn reuse the prompt cache. The server's default of 32 could add several
 GB on Gemma 4 (320 MiB a copy on the 12B); the memory estimate's reserve covers two,

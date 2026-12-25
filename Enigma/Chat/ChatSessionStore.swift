@@ -65,6 +65,25 @@ struct ChatSessionStore: Sendable {
     try? FileManager.default.removeItem(at: unreadableCopyURL)
   }
 
+  /// Takes a deleted chat out of that copy too, and leaves the others for a repair. A copy that can't
+  /// be read or taken apart goes whole, unless it plainly doesn't name the chat.
+  func forget(_ id: UUID) {
+    let files = FileManager.default
+    guard keepsCopies, let kept = (try? files.attributesOfItem(atPath: unreadableCopyURL.path))?[.modificationDate] as? Date else { return }
+    let data = try? Data(contentsOf: unreadableCopyURL)
+    if let data, data.range(of: Data(id.uuidString.utf8)) == nil { return }
+    let entries = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] } ?? []
+    let others = entries.filter { ($0 as? [String: Any])?["id"] as? String != id.uuidString }
+    do {
+      guard !others.isEmpty, others.count < entries.count else { return try files.removeItem(at: unreadableCopyURL) }
+      // Atomic, so `chats.json` isn't written through a link the two may share. Its age stays.
+      try JSONSerialization.data(withJSONObject: others).write(to: unreadableCopyURL, options: .atomic)
+      try files.setAttributes([.modificationDate: kept], ofItemAtPath: unreadableCopyURL.path)
+    } catch {
+      EnigmaLog.event("A deleted chat could not be taken out of the unreadable history", error: error)
+    }
+  }
+
   func save(_ sessions: [ChatSession]) throws {
     try FileManager.default.createDirectory(
       at: fileURL.deletingLastPathComponent(),

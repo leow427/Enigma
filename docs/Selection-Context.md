@@ -190,8 +190,8 @@ it. A sent replacement is never retried. To replace again, select the text and
 invoke Enigma again.
 
 **Put edits straight back** (off by default), in **Settings → Abilities → Ask about text you select**,
-skips the card: a completed **/edit** revision is pasted straight away. It applies
-only to **/edit** requests that start while it's on. On models that choose their
+skips the card: a completed **/edit** revision is pasted straight away, before you've
+read it. It applies only to **/edit** requests that start while it's on. On models that choose their
 own tools, it counts if it's on when the reply finishes, and only a typed **/edit** (or an `edit` chip in Auto) pastes on its own; a
 revision the model proposed without one waits for your click. It never applies to ordinary
 answers, translations, failed, stopped or incomplete replies, or a reply whose

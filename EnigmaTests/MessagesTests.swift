@@ -342,6 +342,30 @@ final class MessagesDatabaseTests: XCTestCase {
   }
 }
 
+/// What the send card names and shows, without the card itself.
+@MainActor
+final class MessagesSendCardTests: XCTestCase {
+  func testBlanksThatAreNotSpacesAreMarked() {
+    XCTAssertEqual(MessagesSendApprovalCard.displayText("Hi\u{2800}\u{2800}there\u{FFFC}"), "Hi\u{FFFD}\u{FFFD}there\u{FFFD}", "Blanks that aren't spaces to macOS")
+  }
+
+  /// Someone who isn't in Contacts is always named, first, wherever Messages lists them.
+  func testPeopleNotInContactsAreNamedFirst() {
+    func names(_ people: [String?], everyone: Bool = false) -> ([String], Int) {
+      let recipients = people.enumerated().map { MessagesSendApproval.Recipient(name: $1, handle: "+1 555 010\($0)") }
+      let listed = MessagesSendApprovalCard.listed(MessagesSendApproval(conversationName: "Team", isGroup: true,
+        recipients: recipients, service: "SMS", text: "Hi", target: .chat("c")), everyone: everyone)
+      return (listed.shown.map { $0.name ?? $0.handle }, listed.more)
+    }
+    XCTAssertEqual(names(["A", "B", "C", "D", "E", nil]).0, ["+1 555 0105", "A", "B", "C"])
+    XCTAssertEqual(names(["A", "B", "C", "D", "E", nil]).1, 2)
+    XCTAssertEqual(names(["A", "B", "C", "D", "E", nil], everyone: true).0, ["+1 555 0105", "A", "B", "C", "D", "E"])
+    let strangers = names(["A", nil, nil, nil, "B", nil, nil, "C"])
+    XCTAssertEqual(strangers.0, ["+1 555 0101", "+1 555 0102", "+1 555 0103", "+1 555 0105", "+1 555 0106"])
+    XCTAssertEqual(strangers.1, 3, "Only people in Contacts are left to the button")
+  }
+}
+
 final class MessagesHandleTests: XCTestCase {
   /// The same number as Messages stores it and as people write it, with the Mac's calling code.
   func testOneNumberWrittenTwoWaysMatches() {

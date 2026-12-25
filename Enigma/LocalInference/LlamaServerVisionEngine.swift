@@ -215,7 +215,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     return LocalInferenceError.bridgeFailure("The local model stopped working. It may have run out of memory. Try again, or choose a smaller model in Settings → Models.")
   }
 
-  private static func ending(_ process: Process) -> String {
+  private static func ending(_ process: HelperProcess) -> String {
     "\(process.terminationReason == .exit ? "status" : "signal") \(process.terminationStatus)"
   }
 
@@ -786,13 +786,11 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     let session = LocalModelRuntimeSession(model: model, port: port, silenceLimit: silenceLimit)
     session.process.executableURL = executable
     session.process.arguments = try Self.arguments(model: model, port: port, alias: session.alias)
-    if let fileContextOverride, let index = session.process.arguments?.firstIndex(of: "--ctx-size") {
-      session.process.arguments?[index + 1] = String(fileContextOverride)
+    if let fileContextOverride, let index = session.process.arguments.firstIndex(of: "--ctx-size") {
+      session.process.arguments[index + 1] = String(fileContextOverride)
     }
     // Out of the arguments, which ordinary process listings show. A program of the same account can still read it.
     session.process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8", "LLAMA_API_KEY": session.key]
-    session.process.standardOutput = FileHandle.nullDevice
-    session.process.standardError = FileHandle.nullDevice
     try Task.checkCancellation()
     let started = ContinuousClock.now
     try session.process.run()
@@ -894,7 +892,7 @@ private final class LocalRuntimeBenchmarkProbe: @unchecked Sendable {
 
 private final class LocalModelRuntimeSession: @unchecked Sendable {
   let model: LocalModel
-  let process = Process()
+  let process = HelperProcess()
   let transport: URLSessionCloudTransport
   let key = UUID().uuidString
   let alias = "local-" + UUID().uuidString
@@ -915,7 +913,7 @@ private final class LocalModelRuntimeSession: @unchecked Sendable {
         // Async actor cleanup is too late once AppKit is terminating. Kill only
         // this owned child so a large model cannot outlive the app.
         transport.close()
-        if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
+        process.signal(SIGKILL)
       }
   }
   func close() {
@@ -1045,7 +1043,7 @@ struct LocalVisionRuntime: Sendable {
 
   static func run(_ executable: URL, _ arguments: [String], in directory: URL,
                   timeout limit: Duration = .seconds(30), grace: Duration = .seconds(3)) async throws -> String {
-    try await Process.runTool(
+    try await HelperProcess.runTool(
       executable, arguments, output: directory, environment: ["PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"],
       limit: limit, grace: grace,
       failure: { status, _ in

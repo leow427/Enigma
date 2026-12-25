@@ -6,6 +6,17 @@ struct ArticleBlock: Equatable, Sendable {
   enum Kind: String, Sendable, Decodable { case paragraph, listItem, heading, code, tableRow }
   let kind: Kind
   let text: String
+
+  /// Leaves out characters that draw nothing, which can spell words a person never sees. The few that
+  /// shape emoji and letters stay.
+  init(kind: Kind, text: String) {
+    self.kind = kind
+    let isHidden = { (scalar: Unicode.Scalar) in
+      scalar.properties.isDefaultIgnorableCodePoint && !["\u{200C}", "\u{200D}", "\u{FE0E}", "\u{FE0F}"].contains(scalar)
+    }
+    self.text = text.unicodeScalars.contains(where: isHidden)
+      ? String(String.UnicodeScalarView(text.unicodeScalars.filter { !isHidden($0) })) : text
+  }
 }
 
 /// What Readability found in a page: plain text only, never HTML.

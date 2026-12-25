@@ -93,10 +93,6 @@ struct WorkspaceSelection: Codable, Equatable, Sendable {
   var displayName: String {
     attachments.count == 1 ? attachments[0].name : "\(attachments.count) attachments"
   }
-  var cwd: URL {
-    let first = attachments[0]
-    return first.isDirectory ? first.url : first.url.deletingLastPathComponent()
-  }
   func mountName(at index: Int) -> String {
     attachments.count == 1 ? attachments[index].name : "\(index + 1)-\(attachments[index].name)"
   }

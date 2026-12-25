@@ -4,14 +4,17 @@ typealias CodexServerRequestHandler = @Sendable (String, CodexValue) async -> Co
 
 /// Uses the native app-server DynamicToolSpec / item/tool/call contract. Disabling environment
 /// access excludes direct apply_patch and exec tools, so no write can bypass the shared journal.
+///
+/// Codex isn't told where the attachments are: it reads the settings in a thread's folder itself, without
+/// Enigma's permission for that folder. It gets an empty folder; the instructions name the attachments.
 enum CodexFileMode {
   static func threadParameters(model: String, selection: WorkspaceSelection) -> CodexValue {
     .object([
       "model": .string(model), "modelProvider": .string("openai"), "ephemeral": .bool(true),
-      "cwd": .string(selection.cwd.path), "sandbox": .string("workspace-write"),
+      "cwd": .string(CodexToolMode.workspace.path), "sandbox": .string("workspace-write"),
       "approvalPolicy": .string("untrusted"), "approvalsReviewer": .string("user"),
       "environments": .array([]),
-      "runtimeWorkspaceRoots": .array(selection.attachments.filter(\.isDirectory).map { .string($0.url.path) }),
+      "runtimeWorkspaceRoots": .array([]),
       "dynamicTools": .array(AgentFileTools.definitions(access: .readWrite, pageLimit: AgentFileTools.cloudPageLimit).map(\.codex)),
       "baseInstructions": .string(EnigmaPrompt.base),
       "developerInstructions": .string(AgentFileTools.instructions + "\nAccess: Read & Edit\n" + selection.context),
@@ -22,13 +25,12 @@ enum CodexFileMode {
     ])
   }
 
-  static func sandboxPolicy(selection: WorkspaceSelection) -> CodexValue {
-    // Single-file attachments never grant their parent to a model. The directory cwd is only
-    // thread metadata: environments=[] leaves all file access with AgentFileTools.
+  static var sandboxPolicy: CodexValue {
+    // environments=[] leaves all file access with AgentFileTools.
     // Do not send the retired workspaceWrite.readOnlyAccess field. Read restrictions
     // are enforced by WorkspaceAccess, independently of native sandbox schema versions.
     .object(["type": .string("workspaceWrite"),
-      "writableRoots": .array(selection.attachments.map { .string($0.url.path) }),
+      "writableRoots": .array([]),
       "networkAccess": .bool(false), "excludeSlashTmp": .bool(true), "excludeTmpdirEnvVar": .bool(true)])
   }
 

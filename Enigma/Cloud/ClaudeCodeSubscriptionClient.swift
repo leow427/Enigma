@@ -267,7 +267,9 @@ struct ClaudeCodeRuntime: Sendable {
 
 final class ClaudeCodeProcess: @unchecked Sendable {
   let output: AsyncStream<Data>
-  private let process = Process()
+  private let process = HelperProcess()
+  /// Kept while the program runs: nothing else holds its reading end, which closes when it's let go.
+  private let errorPipe = Pipe()
   private let lock = NSLock()
   private var errorTail = Data()
   private var errorClosed = false
@@ -279,15 +281,14 @@ final class ClaudeCodeProcess: @unchecked Sendable {
   init(executableURL: URL, arguments: [String], environment: [String: String], currentDirectory: URL, input: Data?,
        interactive: Bool = false, onExit: @escaping @Sendable () -> Void = {}) throws {
     let outputPipe = Pipe()
-    let errorPipe = Pipe()
     let inputPipe = input != nil || interactive ? Pipe() : nil
     process.executableURL = executableURL
     process.arguments = arguments
     process.environment = environment
     process.currentDirectoryURL = currentDirectory
-    process.standardInput = inputPipe ?? FileHandle.nullDevice
-    process.standardOutput = outputPipe
-    process.standardError = errorPipe
+    process.standardInput = inputPipe?.fileHandleForReading
+    process.standardOutput = outputPipe.fileHandleForWriting
+    process.standardError = errorPipe.fileHandleForWriting
     output = AsyncStream { continuation in
       outputPipe.fileHandleForReading.readabilityHandler = { handle in
         let data = handle.availableData

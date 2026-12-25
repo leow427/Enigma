@@ -12,7 +12,7 @@ struct MessagesSendApprovalCard: View {
   @State private var showsEveryone = false
   @Environment(\.enigmaPalette) private var palette
 
-  /// How many people a large group's card names before "and 3 more".
+  /// How many people a large group's card names before "and 3 more from your contacts".
   static let namedPeople = 4
 
   static func ask(_ approval: MessagesSendApproval) -> EnigmaAsk {
@@ -27,12 +27,15 @@ struct MessagesSendApprovalCard: View {
                      place: "I'd be sending it as you, by \(approval.service).")
   }
 
-  /// The recipients a card lists, and how many more there are. One left over is named too.
+  /// The recipients a card lists, and how many more there are. One left over is named too. People who
+  /// aren't in Contacts come first and are all named, so the button never hides one.
   static func listed(_ approval: MessagesSendApproval, everyone: Bool) -> (shown: [MessagesSendApproval.Recipient], more: Int) {
-    let all = approval.recipients
+    let strangers = approval.recipients.filter { $0.name == nil }
+    let all = strangers + approval.recipients.filter { $0.name != nil }
     guard approval.isGroup || all.count > 1 else { return ([], 0) }
-    guard !everyone, all.count > namedPeople + 1 else { return (all, 0) }
-    return (Array(all.prefix(namedPeople)), all.count - namedPeople)
+    let named = max(namedPeople, strangers.count)
+    guard !everyone, all.count > named + 1 else { return (all, 0) }
+    return (Array(all.prefix(named)), all.count - named)
   }
 
   /// The message as the card shows it; what is sent stays exact. Characters that draw nothing or
@@ -74,7 +77,7 @@ struct MessagesSendApprovalCard: View {
         .accessibilityElement(children: .combine)
       }
       if people.more > 0 {
-        Button("and \(people.more) more") { showsEveryone = true }
+        Button("and \(people.more) more from your contacts") { showsEveryone = true }
           .enigmaButtonStyle(.text)
           .padding(.leading, -EnigmaButtonKind.text.padding.leading)
           .enigmaTestMarker("Show everyone")
@@ -86,13 +89,16 @@ struct MessagesSendApprovalCard: View {
 /// Text with nothing hidden in it: characters that draw nothing or turn text around show as �. Kept out
 /// of the cards' views, which belong to the main thread, since tools clean their text on others.
 enum VisibleText {
+  /// The braille pattern with no dots and the stand-in for an attachment: Unicode calls both visible.
+  private static let blanks: Set<Unicode.Scalar> = ["\u{2800}", "\u{FFFC}"]
+
   static func visible(_ line: some StringProtocol) -> String {
     line.reduce(into: "") { result, character in
       let scalars = character.unicodeScalars
       var previous: Unicode.Scalar?
       for scalar in scalars {
         let isHidden = scalar != "\t" && (CharacterSet.controlCharacters.contains(scalar)
-          || scalar.properties.isDefaultIgnorableCodePoint)
+          || scalar.properties.isDefaultIgnorableCodePoint || blanks.contains(scalar))
         result.unicodeScalars.append(isHidden && !shapes(scalar, after: previous, in: character) ? "\u{FFFD}" : scalar)
         previous = scalar
       }

@@ -107,13 +107,13 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
         send({'id':1,'method':'initialize','params':{'clientInfo':{'name':'file_probe','version':'1'},'capabilities':{'experimentalApi':True}}}); receive(1)
         send({'method':'initialized'})
         send({'id':2,'method':'thread/start','params':{'model':'gpt-5.1-codex','modelProvider':'fixture','ephemeral':True,
-          'cwd':directory,'sandbox':'workspace-write','approvalPolicy':'untrusted','environments':[],
+          'cwd':directory,'sandbox':'workspace-write','approvalPolicy':'untrusted','environments':[],'runtimeWorkspaceRoots':[],
           'dynamicTools':[{'type':'function','name':'read_file','description':'Read an attached file','inputSchema':{
             'type':'object','properties':{'path':{'type':'string'}},'required':['path'],'additionalProperties':False}}]}})
         thread=receive(2)['thread']['id']
         send({'id':3,'method':'turn/start','params':{'threadId':thread,'environments':[],
           'input':[{'type':'text','text':'Read fixture.txt using read_file.'}],
-          'sandboxPolicy':{'type':'workspaceWrite','writableRoots':[directory],'networkAccess':False,
+          'sandboxPolicy':{'type':'workspaceWrite','writableRoots':[],'networkAccess':False,
             'excludeSlashTmp':True,'excludeTmpdirEnvVar':True}}})
         receive(3)
         deadline=time.monotonic()+45; calls=0

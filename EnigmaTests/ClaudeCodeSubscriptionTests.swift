@@ -258,7 +258,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
   func testAChildThatIgnoresTerminationIsKilled() async throws {
     let root = try scratchFolder()
     let ready = root.appending(path: "ready")
-    let process = Process()
+    let process = HelperProcess()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = ["-c", "trap '' TERM; echo $$ > '\(ready.path)'; i=0; while [ $i -lt 100 ]; do /bin/sleep 0.1; i=$((i + 1)); done"]
     try process.run()

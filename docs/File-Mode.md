@@ -253,10 +253,12 @@ flowchart TD
 - `Enigma/Files/CodexFileMode.swift`: Codex File Mode settings. It uses its own
   app-server connection with built-in file and shell environments turned off
   (`environments: []`), so every file operation arrives as a dynamic tool call to
-  `AgentFileTools`. Requests to run commands or apply native file changes are
-  declined, and extra permissions are never granted. `CodexFileModeSupport`
-  checks the installed CLI's schema first and refuses File Mode if it lacks that
-  contract.
+  `AgentFileTools`. Codex works in an empty folder of Enigma's: it reads settings
+  such as `.codex/config.toml` in its folder itself, and doesn't have Enigma's
+  permission for yours. The instructions name the attachments. Requests to run
+  commands or apply native file changes are declined, and extra permissions are
+  never granted. `CodexFileModeSupport` checks the installed CLI's schema first
+  and refuses File Mode if it lacks that contract.
 - `Enigma/Files/LocalFileInference.swift`, `LocalFileRuntimeSetup.swift` and
   `LocalFileToolsViews.swift`: finding, installing and starting `llama-server`,
   and the Settings rows. `Enigma/LocalInference/LlamaServerVisionEngine.swift`

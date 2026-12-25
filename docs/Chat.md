@@ -736,7 +736,8 @@ and `attachments`; everything else is session-only. `ChatSessionStore`
 (`Enigma/Chat/ChatSessionStore.swift`) loads and atomically writes `chats.json`,
 sorted by last activity and capped at `maximumRetainedSessions` (10), always
 keeping the open chat. A chat it can't read costs only itself; the file as it was
-is then copied to `chats-unreadable.json`.
+is then copied to `chats-unreadable.json`. Deleting a chat takes it out of that
+copy too (`forget`).
 
 `ChatSessionWriter` keeps saves off the main thread: one write at a time on a
 utility queue, and one replaceable pending snapshot so an older save can never
@@ -1001,8 +1002,8 @@ only.
   `chats-unreadable.json`, replacing any earlier copy, until the first launch
   more than 7 days later.
 - Only the 10 most recently active chats are kept. Chats can't be renamed or
-  searched. Deleting a chat doesn't touch `chats-unreadable.json`, the copy kept
-  for up to 7 days after a damaged file.
+  searched. Deleting a chat also takes it out of `chats-unreadable.json`. If that
+  copy names the chat but is too damaged to take apart, the whole copy goes.
 - Queued messages can't be edited, can't carry attachments or captures, and
   aren't available in the compact panel. A held queue stays held after a
   message sent directly from the field succeeds; choose **Send now** to resume

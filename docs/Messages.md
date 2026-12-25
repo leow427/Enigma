@@ -230,7 +230,8 @@ Before anything is sent, a **Should I send this to ‹name›?** card appears in
 chat (**to ‹n› people?** for a group). It shows:
 
 - the recipient's handle (phone number or email), or a group's name and its
-  people. A group of more than five shows four, with a button that lists the rest,
+  people. Anyone who isn't in your contacts comes first and is always named. In a
+  group of more than five, a button lists the rest of your contacts,
 - the service (iMessage, SMS, or RCS), and
 - the text. Characters that draw nothing or change the reading direction show as �, and
   three or more blank lines in a row as "(n blank lines)", so nothing in a message is
