@@ -39,6 +39,8 @@ struct AgentFileTools: Sendable {
   let confirm: @Sendable (WorkspaceConfirmation) async -> Bool
   /// The most characters one `read_file` returns: small models keep short histories.
   var pageLimit = localPageLimit
+  /// What the model calls `apply_patch`: Codex needs another name for it (`CodexFileMode.patchTool`).
+  var patchTool = "apply_patch"
   static let localPageLimit = 2_000
   static let cloudPageLimit = 16_000
 
@@ -182,9 +184,12 @@ struct AgentFileTools: Sendable {
          let data = try? encoder.encode(excerpt) {
         message += " The target excerpt is shown below. Copy the complete text you intend to replace, not just its label.\n" + String(decoding: data, as: UTF8.self)
       }
-      if error as? FileModeError == .partlyRead, let path = arguments["path"].string,
-         let excerpt = try? await workspace.readExcerpt(path, limit: pageLimit), let data = try? encoder.encode(excerpt) {
-        message += " Its start is shown below.\n" + String(decoding: data, as: UTF8.self)
+      if error as? FileModeError == .partlyRead {
+        message = message.replacing("apply_patch", with: patchTool)
+        if let path = arguments["path"].string,
+           let excerpt = try? await workspace.readExcerpt(path, limit: pageLimit), let data = try? encoder.encode(excerpt) {
+          message += " Its start is shown below.\n" + String(decoding: data, as: UTF8.self)
+        }
       }
       if error as? FileModeError == .invalidArguments {
         switch name {

@@ -253,6 +253,40 @@ final class FileAgentTests: XCTestCase {
     XCTAssertFalse(tooMuch.success)
   }
 
+  /// Codex runs current models' tools in its code mode, where its own `apply_patch` hides any other tool of
+  /// that name, and has no file to work on.
+  func testCodexGetsAPatchToolItsOwnDoesNotHide() async throws {
+    let thread = CodexFileMode.threadParameters(model: "m", selection: workspace.selection)
+    let offered = thread["dynamicTools"].array?.compactMap { $0["name"].string } ?? []
+    XCTAssertEqual(Set(offered), ["list_files", "read_file", "search_files", "get_file_metadata", "edit_file", "write_file",
+                                  "append_file", "create_file", "move_file", "delete_file"])
+    let instructions = try XCTUnwrap(thread["developerInstructions"].string)
+    XCTAssertTrue(instructions.contains("Use edit_file with a unique old_text match"), instructions)
+    XCTAssertTrue(instructions.contains("Codex's own apply_patch can't reach these files."), instructions)
+
+    let tools = AgentFileTools(workspace: workspace)
+    func call(_ name: String, _ arguments: [String: CodexValue]) async -> (success: Bool?, text: String) {
+      let result = await CodexFileMode.handle(method: "item/tool/call", params: .object([
+        "tool": .string(name), "turnId": .string("turn"), "callId": .string("call"), "namespace": .null,
+        "arguments": .object(arguments)]), tools: tools)
+      return (result["success"].bool, result["contentItems"].array?.first?["text"].string ?? "")
+    }
+    _ = await call("read_file", ["path": .string("file.txt")])
+    let edit = await call("edit_file", ["path": .string("file.txt"), "old_text": .string("Before"), "new_text": .string("After")])
+    XCTAssertEqual(edit.success, true, edit.text)
+    let text = try await workspace.readFile("file.txt")
+    XCTAssertEqual(text, "After")
+
+    // A refusal names the tool Codex knows, and leaves the file's own words alone.
+    try Data(("apply_patch notes\n" + String(repeating: "a", count: 20_000)).utf8).write(to: root.appendingPathComponent("Project/long.txt"))
+    _ = await call("read_file", ["path": .string("long.txt")])
+    let whole = await call("write_file", ["path": .string("long.txt"), "content": .string("Short")])
+    XCTAssertEqual(whole.success, false)
+    XCTAssertTrue(whole.text.contains("Use edit_file or append_file") && whole.text.contains("apply_patch notes"), String(whole.text.prefix(400)))
+    let local = AgentFileTools.definitions(access: .readWrite).map(\.name)
+    XCTAssertTrue(local.contains("apply_patch") && !local.contains("edit_file"), "Only Codex has one of its own")
+  }
+
   func testCodexNeverApprovesShellOrExtraPermissions() async throws {
     let tools = AgentFileTools(workspace: workspace)
     for method in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] {
