@@ -28,6 +28,27 @@ final class SettingsWindow: NSWindow {
   private var isAppearanceLocked = false
   private var lockedAppearance: NSAppearance?
 
+  /// Temporary: what showed or hid each window.
+  static var events: [String] = []
+  static func note(_ what: String, _ window: NSWindow? = nil) {
+    let frames = Thread.callStackSymbols.dropFirst(2).prefix(14).map { line -> String in
+      let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+      return parts.count > 3 ? parts[3...].prefix(2).joined(separator: " ").prefix(46).description : line
+    }
+    events.append("\(Int(ProcessInfo.processInfo.systemUptime * 1000) % 1_000_000) \(what) #\(window?.windowNumber ?? 0) "
+      + "visible \(window?.isVisible ?? false) active \(NSApp.isActive) < " + frames.joined(separator: " < "))
+  }
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    Self.note("order \(place.rawValue) before", self)
+    super.order(place, relativeTo: otherWin)
+    Self.note("order \(place.rawValue) after", self)
+  }
+  override func close() {
+    Self.note("close before", self)
+    super.close()
+    Self.note("close after", self)
+  }
+
   func lockAppearance(_ appearance: NSAppearance?) {
     lockedAppearance = appearance
     isAppearanceLocked = true

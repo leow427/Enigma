@@ -391,7 +391,27 @@ final class AppCommandTests: XCTestCase {
   }
 
   @MainActor
+  func testZZZWhatHappenedToTheWindow() async throws {
+    let left = NSApp.windows.filter { $0.isVisible && $0.canBecomeKey }
+    guard !left.isEmpty else { return }
+    for window in left { XCTFail("LEFT #\(window.windowNumber) \(type(of: window)) mini \(window.isMiniaturized) space \(window.isOnActiveSpace)") }
+    for event in SettingsWindow.events where event.contains("#\(left[0].windowNumber) ") || event.contains("#0 ") {
+      for (part, start) in stride(from: 0, to: event.count, by: 270).enumerated() {
+        XCTFail("\(part) " + event.dropFirst(start).prefix(270))
+      }
+    }
+  }
+
+  @MainActor
   func testSettingsWindowOpensAndReopensWithoutASwiftUIScene() async throws {
+    SettingsWindow.events = []
+    let tokens = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                  NSApplication.didHideNotification, NSApplication.didUnhideNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+        MainActor.assumeIsolated { SettingsWindow.note(name.rawValue) }
+      }
+    }
+    _ = tokens
     let controller = try isolatedSettingsWindowController()
     let window = try XCTUnwrap(controller.window)
     defer { window.close() }
