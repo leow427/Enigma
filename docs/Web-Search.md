@@ -700,7 +700,8 @@ The files:
   drawn behind it, see-through text on a page with scripts, and a page that would
   have almost no text left. Rarer ways of hiding text aren't noticed, such as a mask
   or a box that cuts it off lower down. Text that a click opens is left out when the
-  page doesn't name it in `aria-controls`, or marks it `hidden`.
+  page doesn't name it in `aria-controls`, or marks it `hidden`. So is a heading
+  drawn only by its outline or shadow on a page without a separate stylesheet.
 - Answers depend on what DuckDuckGo returns, which varies from run to run. In
   the evaluation, on-device search was weaker than Brave on news, docs and
   reviews; a Brave key is the stronger option for those.

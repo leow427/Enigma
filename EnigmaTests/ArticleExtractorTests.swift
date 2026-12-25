@@ -180,6 +180,15 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertTrue(text.contains("Paragraph 1 is") && text.contains("Paragraph 6 is"), text)
   }
 
+  /// A form's field stands in for the form's own property of that name.
+  func testAFormFieldCannotBreakTheReading() async throws {
+    for name in ["tagName", "childNodes", "parentNode"] {
+      let text = try await read("<form action=\"/\"><input name=\"\(name)\"><p style=\"font-size:0\">HIDDEN-field-WORD</p></form>")
+      XCTAssertTrue(text.contains("Paragraph 1 is") && text.contains("Paragraph 6 is"), "\(name): \(text)")
+      XCTAssertFalse(text.contains("HIDDEN"), "\(name): \(text)")
+    }
+  }
+
   func testTextAPersonCanSeeOrOpenIsStillRead() async throws {
     let style = """
       <style>.small{font-size:9px} .gray{color:#999} .on{background:#111;color:#fff} .picture{background-image:linear-gradient(#000,#333);color:#fff}
@@ -208,7 +217,9 @@ final class ArticleExtractorTests: XCTestCase {
       @keyframes reveal{to{visibility:visible;opacity:1}} .reveal{visibility:hidden;opacity:0;animation:reveal 1s 3s forwards}
       .auto{content-visibility:auto} .panel{max-height:0;overflow:hidden} .tab{display:none} .rows{white-space:nowrap}
       .slides{display:flex;overflow-x:auto} .slides>p{flex:0 0 100%}
-      .deep{background:color(display-p3 .1 .1 .1);color:#fff}</style>
+      .deep{background:color(display-p3 .1 .1 .1);color:#fff} .rows0{display:grid;grid-template-rows:0fr} .rows0>div{overflow:hidden}
+      .story{view-timeline:--story} .track{display:flex;animation:move linear both;animation-timeline:--story} .track>p{flex:0 0 100vw}
+      @keyframes move{to{transform:translateX(-300vw)}} .figure{position:relative;overflow:hidden} .figure>p{position:absolute;bottom:0}</style>
       """
     let cells = (0..<40).map { "<td>Column \($0) of the wide table</td>" }.joined()
     let extra = [
@@ -224,13 +235,28 @@ final class ArticleExtractorTests: XCTestCase {
       "<div style=\"overflow-x:hidden\"><div style=\"position:absolute;top:300px\"><p>\(line("placed"))</p></div></div>",
       "<div class=\"slides\"><p>First slide, in a sentence as long as the others, with a comma.</p><p>\(line("slide"))</p></div>",
       "<p class=\"deep\">\(line("deep"))</p>",
+      "<button aria-controls=\"a4\">When?</button><div class=\"rows0\" id=\"a4\"><div><p>\(line("grid"))</p></div></div>",
+      "<button aria-controls=\"a5\">Why?</button><div class=\"panel\"><div id=\"a5\"><p>\(line("wrapped"))</p></div></div>",
+      "<div class=\"story\"><div class=\"track\"><p>\(line("story"))</p><p>The second panel, with a comma.</p></div></div>",
+      "<div class=\"figure\"><img src=\"harbor.jpg\" alt=\"\"><p>\(line("caption"))</p></div>",
       "<table class=\"rows\"><tr><th>One</th><th>Two</th></tr><tr>\(cells)<td>SEEN-wide-WORD</td></tr></table>",
     ]
     var missing: [String] = []
-    for (index, name) in ["code", "cover", "photo", "veil", "stack", "in", "pulse", "reveal", "auto", "panel", "tab", "placed", "slide", "deep", "wide"].enumerated() {
+    for (index, name) in ["code", "cover", "photo", "veil", "stack", "in", "pulse", "reveal", "auto", "panel", "tab", "placed", "slide", "deep", "grid", "wrapped", "story", "caption", "wide"].enumerated() {
       if try await !read(extra[index], head: style).contains("SEEN-\(name)-WORD") { missing.append(name) }
     }
     XCTAssertEqual(missing, [])
+    // A dark picture behind the whole page, and a pane whose height a separate stylesheet gives.
+    let white = "<p style=\"color:#fff\">\(line("night"))</p>"
+    let night = "body::before{content:\"\";position:fixed;inset:0;z-index:-1;background:linear-gradient(#102,#213)}"
+    let seen = try await read(white, head: "<style>\(night)</style>")
+    XCTAssertTrue(seen.contains("SEEN-night-WORD"), seen)
+    let day = try await read(white, head: "<style>\(night) body::before{display:none}</style>")
+    XCTAssertFalse(day.contains("SEEN-night-WORD"), "White on white: \(day)")
+    let pane = "<div style=\"display:flex;flex-direction:column\"><div style=\"flex:1 1 0px;min-height:0;overflow:auto\"><p>\(line("pane"))</p></div></div>"
+    let shell = try await read(pane, head: "<link rel=\"stylesheet\" href=\"site.css\">")
+    XCTAssertTrue(shell.contains("SEEN-pane-WORD"), shell)
+
     let hidden = "<div class=\"panel\" id=\"b1\"><p>Nothing visible opens it: HIDDEN-panel-WORD, as long as the others are.</p></div>"
     var text = try await read("<button aria-controls=\"b1\" style=\"display:none\">Open</button>" + hidden, head: style)
     XCTAssertFalse(text.contains("HIDDEN"), text)

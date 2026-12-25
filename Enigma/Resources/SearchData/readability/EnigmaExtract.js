@@ -146,9 +146,17 @@ function settle() {
     for (const element of waiting) element.style.setProperty("content-visibility", "visible", "important");
   }
   for (const animation of document.getAnimations()) {
-    // One that never ends can't be finished, so its text is judged without it.
-    try { animation.finish(); } catch { animation.cancel(); }
+    // One that never ends can't be finished, so its text is judged without it. Nor is one that follows
+    // scrolling: the page opens at its start.
+    try {
+      if (animation.timeline === document.timeline) animation.finish();
+      else animation.cancel();
+    } catch { animation.cancel(); }
   }
+  // Pictures aren't loaded, so one without a size of its own would leave none for the text over it.
+  const flat = Array.from(document.querySelectorAll("img, video"))
+    .filter((picture) => picture.getBoundingClientRect().height === 0);
+  for (const picture of flat) picture.style.setProperty("min-height", "300px", "important");
 }
 
 // The IDs of what a button or tab that can be seen opens.
@@ -186,13 +194,16 @@ function hidesContents(style) {
 function isEmptyWindow(element, style) {
   if (style.overflowX === "visible" && style.overflowY === "visible") return false;
   if (style.display === "inline" || style.display === "contents") return false;
+  // A pane that scrolls may get its height from a separate stylesheet.
+  if (stylesheets && /auto|scroll/.test(style.overflowX + style.overflowY)) return false;
   const box = element.getBoundingClientRect();
   return box.width <= 3 || box.height <= 3;
 }
 
 // Whether what a button opens is closed.
 function isClosed(element, style) {
-  return hidesContents(style) || strength(style) < 0.05 || style.visibility !== "visible" || isEmptyWindow(element, style);
+  return hidesContents(style) || strength(style) < 0.05 || style.visibility !== "visible" ||
+    element.getBoundingClientRect().height <= 3;
 }
 
 // What's behind an element's text: a color, or null when that can't be told, as over a picture.
@@ -211,7 +222,7 @@ function findDrawnBoxes() {
     const isPicture = style.backgroundImage !== "none" || (!isPseudo && PICTURES.has(element.tagName.toUpperCase()));
     if (isPicture || color[3] > 0) boxes.push({ element, isPseudo, area, color: isPicture ? null : color });
   }
-  for (const element of document.body.querySelectorAll("*")) {
+  for (const element of [document.documentElement, document.body, ...document.body.querySelectorAll("*")]) {
     const style = getComputedStyle(element);
     if (style.display === "none" || style.visibility !== "visible") continue;
     const place = element.getBoundingClientRect();
@@ -221,7 +232,8 @@ function findDrawnBoxes() {
     add(element, style, isPlaced && (place.width === 0 || place.height === 0) ? around : place, false);
     for (const name of ["::before", "::after"]) {
       const pseudo = getComputedStyle(element, name);
-      if (pseudo.content === "none" || pseudo.content === "normal" || !/absolute|fixed/.test(pseudo.position)) continue;
+      if (pseudo.content === "none" || pseudo.content === "normal" || pseudo.display === "none" ||
+        !/absolute|fixed/.test(pseudo.position)) continue;
       add(element, pseudo, style.position === "static" ? around : place, true);
     }
   }
@@ -292,10 +304,13 @@ function withoutHiddenText() {
     const tag = element.tagName.toUpperCase();
     if (SKIPPED.has(tag) && !WRAPPERS.has(tag)) continue;
     const style = getComputedStyle(element);
-    const opens = tag === "DETAILS" ? !element.open : opened.has(element.id) && isClosed(element, style);
+    const opens = tag === "DETAILS" ? !element.open :
+      opened.has(element.id) && (cut !== "" || isClosed(element, style));
     shown = opens ? 1 : shown * strength(style);
-    if (opens) opener = style.visibility;
-    else if (hidesContents(style) || (!scripts && shown < 0.05)) {
+    if (opens) {
+      opener = style.visibility;
+      cut = "";
+    } else if (hidesContents(style) || (!scripts && shown < 0.05)) {
       element.setAttribute(mark, style.display === "none" ? "none" : "all");
       found = true;
       continue;
@@ -331,6 +346,10 @@ function withoutHiddenText() {
 
 // MARK: Readability
 
+// A field named "tagName" or the like stands in for its form's own property, which everything below reads.
+for (const field of document.querySelectorAll("form input[name], form img[name]")) {
+  if (field.getAttribute("name") in HTMLFormElement.prototype) field.removeAttribute("name");
+}
 const readerable = isProbablyReaderable(document);
 const read = (page) => new Readability(page, { serializer: (element) => element }).parse();
 const visiblePage = withoutHiddenText();
