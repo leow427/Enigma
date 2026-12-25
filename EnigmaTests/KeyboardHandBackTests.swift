@@ -32,7 +32,14 @@ final class KeyboardHandBackTests: XCTestCase {
 
   private var state: String {
     "front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"), Enigma active: \(NSApp.isActive), "
-      + "key window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none")"
+      + "key window: \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"), "
+      + "open: " + NSApp.windows.filter { $0.isVisible && $0.canBecomeKey }
+        .map { "\(type(of: $0)) \"\($0.title)\" #\($0.windowNumber) level \($0.level.rawValue) alpha \($0.alphaValue)" }.joined(separator: "; ")
+  }
+
+  /// Temporary: always fails, to print what earlier tests left open.
+  func testAAAWhatWasLeftOpen() {
+    XCTFail("Now \(state). Left: " + TestFocusObserver.leftOpen.joined(separator: " | "))
   }
 
   private var finderHasKeyboard: Bool {

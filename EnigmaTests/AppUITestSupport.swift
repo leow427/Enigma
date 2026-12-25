@@ -309,7 +309,16 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     if ApplicationDelegate.runsTestsWithoutWindows { _ = WindowGuard(testCase) }
   }
 
+  /// Temporary: every window that can take the keyboard and is still up after a test, with the test's name.
+  static var leftOpen: [String] = []
+  private var alreadyOpen: Set<Int> = []
+
   func testCaseDidFinish(_ testCase: XCTestCase) {
+    for window in NSApp.windows where window.isVisible && window.canBecomeKey && window.level < .statusBar {
+      if alreadyOpen.insert(window.windowNumber).inserted {
+        Self.leftOpen.append("\(testCase.name): \(type(of: window)) \"\(window.title)\" #\(window.windowNumber) \(window.frame.size) level \(window.level.rawValue)")
+      }
+    }
     guard ApplicationDelegate.runsTestsInBackground, NSApp.isActive, let developerApp, !developerApp.isTerminated else { return }
     NSApp.yieldActivation(to: developerApp)
     developerApp.activate()
