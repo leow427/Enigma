@@ -257,7 +257,9 @@ flowchart TD
   such as `.codex/config.toml` in its folder itself, and doesn't have Enigma's
   permission for yours. The instructions name the attachments and say they can be
   read and edited; Codex's own description of its sandbox, which is about the empty
-  folder, is left out. Requests to run commands or apply native file changes are
+  folder, is left out. Codex is offered `apply_patch` as `edit_file`: ChatGPT's
+  current models run tools in Codex's code mode, where its own `apply_patch` would
+  hide Enigma's, and has no files to work on. Requests to run commands or apply native file changes are
   declined, and extra permissions are never granted. `CodexFileModeSupport` checks
   the installed CLI's schema first and refuses File Mode if it lacks that contract.
 - `Enigma/Files/LocalFileInference.swift`, `LocalFileRuntimeSetup.swift` and
@@ -354,7 +356,8 @@ Two scripts cover what XCTest doesn't:
 - `scripts/verify-file-mode-codex.py` starts the installed Codex app-server
   against a local fixture provider, with no account or real files, and checks
   that file operations arrive only as Enigma's dynamic tools. Add `--code-mode` to
-  also check the isolated tool runner. Set `AI_SPOTLIGHT_CODEX_PATH` to choose the
+  check the way ChatGPT's current models use them: from a script in Codex's isolated
+  tool runner, beside Codex's own tools. Run both before moving to a new Codex. Set `AI_SPOTLIGHT_CODEX_PATH` to choose the
   executable.
 - `scripts/evaluate-file-mode.py` measures the installed local model on synthetic
   file tasks, for example `--output new-run.jsonl --runs 20`, or `--matrix` for

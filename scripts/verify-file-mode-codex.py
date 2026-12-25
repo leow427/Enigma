@@ -3,6 +3,9 @@
 
 No account, cloud inference, or user file contents are used. Set
 AI_SPOTLIGHT_CODEX_PATH to probe a specific installed app-server version.
+
+--code-mode checks what current ChatGPT models use. Their own settings ask for Codex's
+code mode, where scripts also see Codex's tools and one can hide a tool of ours.
 """
 
 import http.server
@@ -21,18 +24,28 @@ if not codex_path:
     raise SystemExit('Install Codex or set AI_SPOTLIGHT_CODEX_PATH first.')
 
 code_mode = '--code-mode' in sys.argv
+model = 'gpt-6.1-sol' if code_mode else 'gpt-5.1-codex'
+own_tools = {'read_file': 'Fixture contents', 'edit_file': 'Fixture edited'}
 code_source = """
 if (typeof process !== "undefined" || typeof require !== "undefined" || typeof fetch !== "undefined") {
   throw new Error("Unexpected host IO globals");
 }
-const allowed = new Set(["read_file", "request_user_input", "skills__list", "skills__read"]);
+const allowed = new Set(["read_file", "edit_file", "request_user_input", "skills__list", "skills__read", "clock__curr_time",
+  "apply_patch", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
 const unexpected = ALL_TOOLS.map(tool => tool.name).filter(name => !allowed.has(name));
 if (unexpected.length) throw new Error("Unexpected tools: " + unexpected.join(","));
 let blocked = false;
 try { await import("node:fs"); } catch { blocked = true; }
 if (!blocked) throw new Error("Node filesystem imports must be unavailable");
+// Codex's own tools have nothing to work on: no folder, and no server of the user's.
+const servers = [await tools.list_mcp_resources?.({}), await tools.list_mcp_resource_templates?.({})].filter(Boolean).map(String);
+if (servers.some(list => !/:\\[\\]\\}$/.test(list))) throw new Error("Unexpected MCP resources: " + servers.join(" "));
+let patched = false;
+try { await tools.apply_patch?.("*** Begin Patch\\n*** Add File: patched.txt\\n+x\\n*** End Patch\\n"); patched = "apply_patch" in tools; } catch {}
+if (patched) throw new Error("Codex's own apply_patch must have no environment");
 text("ISOLATED_TOOL_RUNNER_VERIFIED");
 text(await tools.read_file({path: "fixture.txt"}));
+text(await tools.edit_file({path: "fixture.txt"}));
 """
 
 captures=[]
@@ -69,8 +82,7 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
       'features.workspace_dependencies=false','features.code_mode=false','features.code_mode_host=false',
       'features.artifact=false','features.memories=false','features.tool_suggest=false','features.goals=false',
       'features.enable_request_compression=false','web_search="disabled"','project_doc_max_bytes=0']
-    if code_mode:
-        config += ['features.code_mode=true', 'features.code_mode_only=true', 'features.code_mode_host=true']
+    if code_mode: config += ['features.code_mode_host=true']
     args=[codex_path,'app-server','--listen','stdio://']
     for value in config: args+=['-c',value]
     errors=open(os.path.join(directory,'stderr.txt'),'w+')
@@ -106,38 +118,44 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
     try:
         send({'id':1,'method':'initialize','params':{'clientInfo':{'name':'file_probe','version':'1'},'capabilities':{'experimentalApi':True}}}); receive(1)
         send({'method':'initialized'})
-        send({'id':2,'method':'thread/start','params':{'model':'gpt-5.1-codex','modelProvider':'fixture','ephemeral':True,
+        send({'id':2,'method':'thread/start','params':{'model':model,'modelProvider':'fixture','ephemeral':True,
           'cwd':directory,'sandbox':'workspace-write','approvalPolicy':'untrusted','environments':[],'runtimeWorkspaceRoots':[],
-          'config':{'include_permissions_instructions':False},
-          'dynamicTools':[{'type':'function','name':'read_file','description':'Read an attached file','inputSchema':{
-            'type':'object','properties':{'path':{'type':'string'}},'required':['path'],'additionalProperties':False}}]}})
+          'config':{'include_permissions_instructions':False,'agents.enabled':False},
+          'dynamicTools':[{'type':'function','name':name,'description':'Read or edit an attached file','inputSchema':{
+            'type':'object','properties':{'path':{'type':'string'}},'required':['path'],'additionalProperties':False}}
+            for name in own_tools]}})
         thread=receive(2)['thread']['id']
         send({'id':3,'method':'turn/start','params':{'threadId':thread,'environments':[],
           'input':[{'type':'text','text':'Read fixture.txt using read_file.'}],
           'sandboxPolicy':{'type':'workspaceWrite','writableRoots':[directory],'networkAccess':False,
             'excludeSlashTmp':True,'excludeTmpdirEnvVar':True}}})
         receive(3)
-        deadline=time.monotonic()+45; calls=0
+        deadline=time.monotonic()+45; calls=[]
         while True:
             message=next_message(deadline,'completed turn')
             if message.get('method')=='item/tool/call':
-                calls+=1
-                assert message['params']['tool']=='read_file'
-                send({'id':message['id'],'result':{'success':True,'contentItems':[{'type':'inputText','text':'Fixture contents'}]}})
+                calls.append(message['params']['tool'])
+                send({'id':message['id'],'result':{'success':True,'contentItems':[{'type':'inputText','text':own_tools[calls[-1]]}]}})
             if message.get('method')=='turn/completed':
                 assert message['params']['turn']['status']=='completed',message
                 break
-        offered=[(tool.get('type'),tool.get('name')) for tool in captures[0]['tools']]
+        # Newer models get their tools in the input instead.
+        listed=captures[0].get('tools') or [tool for item in captures[0]['input'] for group in item.get('tools',[])
+                                            for tool in group.get('tools',[group])]
+        offered=[(tool.get('type'),tool.get('name')) for tool in listed]
+        outputs=json.dumps([item.get('output') for item in captures[-1]['input'] if str(item.get('type')).endswith('_call_output')])
         print(json.dumps({'native_tool_calls':calls,'provider_requests':len(captures),'offered_tools':offered},indent=2))
         assert 'only permits reading' not in json.dumps(captures[0]['input']), 'Codex tells the model that File Mode is read-only'
         unsafe={'exec_command','shell','shell_command','write_stdin','view_image','read_file','apply_patch',
-          'filesystem','terminal','computer','browser'}
-        assert calls==1 and len(captures)==2
-        assert any(item.get('type') in {'function_call_output', 'custom_tool_call_output'} and 'Fixture contents' in str(item.get('output'))
-                   for item in captures[1].get('input', [])), 'Tool output did not reach the next model step'
+          'filesystem','terminal','computer','browser','spawn_agent','send_message'}
+        expected=list(own_tools) if code_mode else ['read_file']
+        if code_mode: assert ('custom','exec') in offered, f'This Codex does not run {model} in code mode'
+        assert calls==expected and len(captures)==2, f'Enigma was asked for {calls}, not {expected}. The step gave: {outputs[:1500]}'
+        assert all(own_tools[name] in outputs for name in expected), 'Tool output did not reach the next model step'
         assert all(name not in unsafe or (name=='read_file' and kind=='function') for kind,name in offered)
         if code_mode:
-            assert 'ISOLATED_TOOL_RUNNER_VERIFIED' in json.dumps(captures[1].get('input', []))
+            assert 'ISOLATED_TOOL_RUNNER_VERIFIED' in outputs
+        assert not os.path.exists(os.path.join(directory,'patched.txt')), 'Codex wrote a file itself'
         print('NATIVE CODEX FILE TOOL CONTRACT PASSED' + (' (isolated code mode)' if code_mode else ' (direct tools)'))
     finally:
         process.terminate()

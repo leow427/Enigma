@@ -162,7 +162,7 @@ struct CodexRuntimeConfiguration: Sendable {
       "features.apps=false", "features.plugins=false", "features.remote_plugin=false",
       "features.hooks=false", "features.multi_agent=false", "features.browser_use=false",
       "features.computer_use=false", "features.image_generation=false", "features.view_image=false",
-      "features.skill_search=false", "tools.view_image=false", "project_doc_max_bytes=0",
+      "features.skill_search=false", "project_doc_max_bytes=0",
       "features.skip_host_skill_discovery=true", "features.workspace_dependencies=false",
       "features.code_mode=false", "features.code_mode_host=\(allowsFileTools)", "features.artifact=false",
       "features.memories=false", "features.tool_suggest=false", "features.goals=false",
@@ -211,6 +211,8 @@ actor CodexAppServer: CodexRPCTransport {
   private var restartsWhenIdle = false
   /// The binary the running process was started from.
   private var launchedExecutable: URL?
+  /// What the running process calls itself, with its version.
+  private var userAgent: String?
   /// A startup task exists but hasn't finished; a restart then waits for a later request.
   private var isStarting = false
   private var pending: [Int: CheckedContinuation<CodexValue, Error>] = [:]
@@ -232,7 +234,25 @@ actor CodexAppServer: CodexRPCTransport {
   func request(_ method: String, params: CodexValue) async throws -> CodexValue {
     restartIfRequestedAndIdle()
     try await start()
-    return try await sendRequest(method, params: params)
+    return try await sendRequest(method, params: method == "thread/start" ? withoutSubAgents(params) : params)
+  }
+
+  /// Current models ask for sub-agents in their own settings, whatever `features.multi_agent` says. An older
+  /// Codex refuses the setting that turns them off, so only a thread of one that knows it asks for that.
+  private func withoutSubAgents(_ params: CodexValue) -> CodexValue {
+    guard Self.knowsAgentsSetting(userAgent: userAgent), case .object(var fields) = params else { return params }
+    var config: [String: CodexValue] = if case .object(let config)? = fields["config"] { config } else { [:] }
+    config["agents.enabled"] = .bool(false)
+    fields["config"] = .object(config)
+    return .object(fields)
+  }
+
+  /// `agents.enabled` came with 0.145. The server names its version after its client: `enigma/0.164.0 (…)`.
+  private static func knowsAgentsSetting(userAgent: String?) -> Bool {
+    guard let version = userAgent?.split(separator: "/", maxSplits: 1).dropFirst().first?.prefix(while: { $0.isNumber || $0 == "." })
+    else { return false }
+    let numbers = version.split(separator: ".").compactMap { Int($0) }
+    return numbers.count >= 2 && !numbers.lexicographicallyPrecedes([0, 145])
   }
 
   func notifications() async throws -> CodexNotificationSubscription {
@@ -366,12 +386,13 @@ actor CodexAppServer: CodexRPCTransport {
     startupID = id
     let task = Task {
       try launch()
-      _ = try await sendRequest("initialize", params: .object([
+      let server = try await sendRequest("initialize", params: .object([
         "clientInfo": .object([
           "name": .string("enigma"), "title": .string("Enigma"), "version": .string("1.0"),
         ]),
         "capabilities": .object(["experimentalApi": .bool(true)]),
       ]))
+      userAgent = server["userAgent"].string
       try write(.object(["method": .string("initialized")]))
     }
     startupTask = task

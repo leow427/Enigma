@@ -22,6 +22,10 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertNil(configuration.environment["OPENAI_BASE_URL"])
     XCTAssertTrue(configuration.arguments.contains("features.code_mode_host=false"))
     XCTAssertTrue(CodexRuntimeConfiguration.fileMode.arguments.contains("features.code_mode_host=true"))
+    // Codex before 0.145 doesn't start with this one, so each thread asks for it instead.
+    XCTAssertFalse(configuration.arguments.contains("agents.enabled=false"))
+    // Codex ignores this one since 0.164.0, and later versions refuse to start with a setting they don't know.
+    XCTAssertFalse(configuration.arguments.contains("tools.view_image=false"))
     XCTAssertEqual(CodexRuntimeConfiguration.fileMode.directory, CodexRuntimeConfiguration.live.directory)
     for setting in [
       "forced_login_method=\"chatgpt\"", "cli_auth_credentials_store=\"keyring\"",
@@ -30,6 +34,42 @@ final class CodexSubscriptionTests: XCTestCase {
       "features.hooks=false", "features.multi_agent=false", "features.computer_use=false",
     ] {
       XCTAssertTrue(configuration.arguments.contains(setting), setting)
+    }
+  }
+
+  /// Current models ask for sub-agents in their own settings, whatever `features.multi_agent` says.
+  func testThreadsTurnSubAgentsOffWhereCodexKnowsTheSetting() async throws {
+    for (reply, expected) in [
+      (#"{"userAgent":"enigma/0.164.0 (Mac OS 27.0.1; arm64) unknown (enigma; 1.0)"}"#, CodexValue.bool(false)),
+      (#"{"userAgent":"enigma/0.180.0-alpha.5 (Mac OS 27.0.1; arm64)"}"#, .bool(false)),
+      (#"{"userAgent":"enigma/0.145.0"}"#, .bool(false)), (#"{"userAgent":"enigma/1.0.0 (Mac OS)"}"#, .bool(false)),
+      (#"{"userAgent":"enigma/0.144.9 (Mac OS)"}"#, .null), (#"{"userAgent":"enigma/next"}"#, .null), ("{}", .null),
+    ] {
+      let root = try scratchFolder()
+      let sent = root.appending(path: "sent")
+      let executable = try makeExecutable(in: root, script: """
+      #!/bin/sh
+      while IFS= read -r line; do
+        id=${line#*'"id":'}; id=${id%%[!0-9]*}
+        case "$line" in
+          *'"method":"initialize"'*) /usr/bin/printf '{"id":%s,"result":%s}\\n' "$id" '\(reply)' ;;
+          *'"id":'*) /usr/bin/printf '%s\\n' "$line" >> '\(sent.path)'; /usr/bin/printf '{"id":%s,"result":{}}\\n' "$id" ;;
+        esac
+      done
+      """)
+      let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")), executable: { executable }, requestTimeout: .seconds(5))
+      _ = try await server.request("thread/start", params: CodexSubscriptionClient.threadParameters(model: "m"))
+      _ = try await server.request("thread/start", params: .object(["config": .object(["project_doc_max_bytes": .number(0)])]))
+      _ = try await server.request("turn/start", params: .object(["threadId": .string("t")]))
+      await server.disconnect()
+      let requests = try String(contentsOf: sent, encoding: .utf8).split(separator: "\n")
+        .map { try JSONDecoder().decode(CodexValue.self, from: Data($0.utf8))["params"] }
+      XCTAssertEqual(requests.count, 3)
+      XCTAssertEqual(requests[0]["config"]["agents.enabled"], expected, reply)
+      XCTAssertEqual(requests[0]["model"], .string("m"))
+      XCTAssertEqual(requests[1]["config"]["agents.enabled"], expected, reply)
+      XCTAssertEqual(requests[1]["config"]["project_doc_max_bytes"].integer, 0, "The thread's own settings stay")
+      XCTAssertEqual(requests[2], .object(["threadId": .string("t")]))
     }
   }
 

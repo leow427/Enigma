@@ -54,7 +54,7 @@ final class FileModeRuntimeTests: XCTestCase {
       return
     }
     let request = ChatRequest(sessionID: UUID(), messages: [.init(role: .user, content:
-      "Read fixture.rtf. Use apply_patch to replace only the word before with after in its visible text. Keep the rest unchanged. Read again to verify. Do not create or rename files.")],
+      "Read fixture.rtf. Use edit_file to replace only the word before with after in its visible text. Keep the rest unchanged. Read again to verify. Do not create or rename files.")],
       route: .init(mode: .cloud, providerID: CloudProviderID.chatGPT.rawValue, modelID: modelID, usesNetwork: true))
     var response = ""
     do {
