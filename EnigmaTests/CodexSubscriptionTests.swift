@@ -1473,6 +1473,33 @@ extension CodexSubscriptionTests {
                    "A reply that never searched has no search sources")
   }
 
+  /// The searches ChatGPT says it ran: each whole query, not the shortened summary beside them.
+  func testCodexReportsWhatItSearchedFor() async throws {
+    func queries(_ script: [CodexNotification]) async throws -> [SentSearch] {
+      let transport = SearchCodexTransport(script: script)
+      return try await collect(CodexSubscriptionClient(transport: transport).stream(searchRequest(), toolbox: SearchNoteToolbox())).compactMap {
+        if case .activity(.sent(let search)) = $0 { search } else { nil }
+      }
+    }
+    let recorded = try await queries(try fixtureNotifications("codex-web-search.jsonl"))
+    XCTAssertEqual(recorded.map(\.service), Array(repeating: .provider(.chatGPT), count: 4))
+    XCTAssertEqual(recorded.map(\.text), [
+      "site:apple.com/shop/buy-mac MacBook Air buy US", "site:apple.com/shop/buy-mac MacBook Pro buy US",
+      #"site:apple.com/us/shop/buy-mac/macbook-air "Buy from $1299" 13-inch M5"#,
+      #"site:apple.com/us/shop/buy-mac/macbook-pro "Buy from $1999" 14-inch M6 OR M5"#,
+    ])
+    let made = try await queries([
+      webSearchCompleted(results: []),
+      webSearchCompleted(results: [], action: .object(["type": .string("search"), "query": .string("one"),
+                                                       "queries": .array([.string("one"), .string("two"), .string(" ")])])),
+      // A page it opened isn't a search, and neither is one it doesn't describe.
+      webSearchCompleted(results: [], action: .object(["type": .string("openPage"), "url": .string("https://page.example/")])),
+      webSearchCompleted(results: [], action: .object(["type": .string("other")])),
+      delta("Done."), completion("completed"),
+    ])
+    XCTAssertEqual(made.map(\.text), ["swift", "one", "two"])
+  }
+
   func testMalformedSearchResultsAreSkipped() async throws {
     let transport = SearchCodexTransport(script: [
       webSearchStarted(),

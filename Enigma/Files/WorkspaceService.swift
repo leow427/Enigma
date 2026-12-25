@@ -518,8 +518,8 @@ actor WorkspaceService {
       let movedAway = Set(mutations.compactMap { if case .move(let from, _) = $0 { from } else { nil } })
       for path in after.keys.sorted() where after[path]!.data != nil || movedAway.contains(path) {
         let full = access.absolutePath(try access.location(path, writing: true))
-        guard WorkspaceWriteClassifier.canRunCode(path: full), !approvedSettings.contains(full) else { continue }
-        guard !refusedSettings.contains(full), await confirm(.changeSettings(path: path)) else {
+        guard let kind = WorkspaceWriteClassifier.settingsKind(path: full), !approvedSettings.contains(full) else { continue }
+        guard !refusedSettings.contains(full), await confirm(kind.confirmation(path: path)) else {
           refusedSettings.insert(full)
           throw FileModeError.operation("The user did not approve changing this file. Keep it as it is.")
         }

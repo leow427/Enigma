@@ -127,7 +127,8 @@ final class SettingsWindowController: NSWindowController {
     // The chat's standalone NSHostingView has no SwiftUI settings-scene action.
     NSApp.unhide(nil)
     NSApp.activate(ignoringOtherApps: true)
-    window?.deminiaturize(nil)
+    // Only from the Dock: macOS answers a little later by showing the window, even one closed since.
+    if window?.isMiniaturized == true { window?.deminiaturize(nil) }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
     if let destination {

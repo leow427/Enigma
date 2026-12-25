@@ -296,6 +296,24 @@ on this Mac**, the first lookup of any kind asks, such as **Can I search the
 web after using your files?** **Allow** then covers every web search, places
 lookup and weather check in that chat; there is no **Always**.
 
+**Always** covers every later chat, until you remove it in **Settings → Privacy**; the card says so.
+
+## What was searched for
+
+A reply's open **Sources** list starts with the searches it sent, in order, as they left your Mac:
+the text and who received it, like **“ramen in Soho” · Apple Maps**. That includes searches Enigma
+reworded or added, such as a nearby question with your city in it. The receivers are **search
+sites**, **Brave**, **Apple Maps**, **Open-Meteo**, or the provider for its own search. When your
+rough area went along to Apple Maps, the row says so, and a forecast for where you are reads **Your
+rough area · Open-Meteo**. A text sent to the same receiver twice is listed once. A search that was
+declined or never sent isn't listed. If a reply searched but has no sources, its steps show the
+list.
+
+For ChatGPT's and Claude Code's own search, the list has the queries they report. If they report
+none, none are shown.
+
+The list is kept in memory only. It isn't saved with the chat, logged or put in a bug report.
+
 ## Cloud models' own search
 
 On **ChatGPT (Codex)** and **Claude Code**, a model that chooses its own tools
@@ -597,6 +615,8 @@ The files:
 - `Enigma/Search/WebSearch.swift`: the shared types: `WebSearchProvider`,
   `WebSearchRequest`, `WebSearchResult`, `WebSearchSource`, `WebSearchError` and
   `WebSearchLimits` (8 sources, 2,048 tokens each, 8,192 in all).
+- `Enigma/Search/SentSearch.swift`: what a search sent and to whom, reported just before each
+  request.
 - `Enigma/Search/SearchRouting.swift`: `SearchRouting.decide` picks weather,
   places or web from the typed question; `webQuery` turns "near me" into
   "near ‹city›".

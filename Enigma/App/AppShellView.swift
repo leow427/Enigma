@@ -22,6 +22,7 @@ struct AppShellView: View {
   @ObservedObject private var files: FileModeCoordinator
   @ObservedObject private var messages: MessagesCoordinator
   @ObservedObject private var toolPermissions: ToolPermissionCoordinator
+  @ObservedObject private var replyLinks: ReplyLinks
   @ObservedObject private var saves: SaveService
   /// Whether a selection chat stays private when opened in the window.
   @ObservedObject private var selectionEditing: SelectionEditingSettings
@@ -109,6 +110,7 @@ struct AppShellView: View {
     self.files = chat.files
     self.messages = chat.appleMessages
     self.toolPermissions = chat.toolPermissions
+    self.replyLinks = chat.replyLinks
     self.saves = chat.saves
     self.selectionEditing = chat.selectionEditingSettings
   }
@@ -191,7 +193,14 @@ struct AppShellView: View {
         ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { sender.reviewScreenPermission() },
                              openSettings: { openSettings(.screen) })
       }
-      askCards
+      // The person has just clicked a link, so its card goes first. What waits is still waiting after it.
+      if let link = replyLinks.pending {
+        ReplyLinkCard(request: link, slot: askSlot) { replyLinks.answer($0, to: link.id) }
+          .id(link.id)
+          .transition(askTransition)
+      } else {
+        askCards
+      }
       if let issue = messages.issue {
         MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
       }
@@ -201,11 +210,11 @@ struct AppShellView: View {
             : localChat.installedModel.flatMap { $0.allowsSensitiveTools ? nil : $0.displayName },
           useCodex: { isFileCloudConsentPresented = true })
       }
-      if let codexQuestion {
+      if replyLinks.pending == nil, let codexQuestion {
         CodexFilesCard(files: codexQuestion.attachments.map(\.name), slot: askSlot, answer: answerCodexConsent)
           .transition(askTransition)
       }
-      if let confirmation = files.confirmation {
+      if replyLinks.pending == nil, let confirmation = files.confirmation {
         FileConfirmationCard(confirmation: confirmation) { files.answerConfirmation($0, to: confirmation) }
           .id(confirmation.path)
           .transition(askTransition)
@@ -347,6 +356,7 @@ struct AppShellView: View {
 
   /// What the open card asks, for its motion and VoiceOver. Nil when nothing waits.
   private var openAsk: EnigmaAsk? {
+    if let link = replyLinks.pending { return ReplyLinkCard.ask(link.url) }
     if let confirmation = files.confirmation { return FileConfirmationCard.ask(confirmation) }
     if let choice = messages.pendingChoice { return MessagesRecipientCard.ask(choice) }
     if let approval = messages.pendingSend { return MessagesSendApprovalCard.ask(approval) }
@@ -368,7 +378,8 @@ struct AppShellView: View {
 
   /// A card the character asks from is open.
   private var isCharacterAsking: Bool {
-    messages.pendingChoice != nil || messages.pendingSend != nil || toolPermissions.pending != nil || saves.approval != nil || asksBeforeSending
+    messages.pendingChoice != nil || messages.pendingSend != nil || toolPermissions.pending != nil || saves.approval != nil
+      || replyLinks.pending != nil || asksBeforeSending
   }
 
   /// A card asks about the draft before it is sent, so the draft waits as it is.
@@ -613,7 +624,11 @@ struct AppShellView: View {
     }
     // A request waits on these cards, wherever VoiceOver is.
     .onChange(of: openAsk) { _, ask in
-      SpokenStatus.announce(messages.pendingSend.map(SpokenStatus.send) ?? ask?.spoken, isUrgent: true)
+      let send = replyLinks.pending == nil ? messages.pendingSend.map(SpokenStatus.send) : nil
+      SpokenStatus.announce(send ?? ask?.spoken, isUrgent: true)
+    }
+    .onChange(of: replyLinks.pending) { _, link in
+      if shell.isSelectionComposer, link != nil { shell.revealSelectionProblem() }
     }
     // Only on a change, never at launch, when the model arrives after the window (F27).
     .onChange(of: sensitiveToolsAllowed) { old, new in
@@ -716,6 +731,7 @@ struct AppShellView: View {
     characterObservedShell
     // "Never use this site" on source rows, for the main window and the compact panel (spec §8).
     .environment(\.sourceBlocking, SourceBlocking(settings: searchSettings))
+    .environment(\.replyLinks, replyLinks)
     // Drops on the window or panel outside the message field, which takes its own (F4).
     // shortcut: reads the system drag pasteboard (NSDraggingInfo's) so drops follow the field's
     // rules; move to NSItemProvider loading if SwiftUI ever stops using it.

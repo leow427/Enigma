@@ -546,7 +546,7 @@ final class MessagesToolsTests: XCTestCase {
                      sender: MessagesSender? = nil,
                      approve: @escaping @Sendable (MessagesSendApproval) async -> Bool = { _ in true }) -> MessagesTools {
     var tools = MessagesTools(database: database, contacts: contacts, sender: sender ?? MessagesSender(run: runner.run),
-      timeZone: utc, confirmSend: approve)
+      timeZone: utc, confirmSend: approve, gate: AllowingMessagesGate())
     tools.sendConfirmationTimeout = .zero
     tools.sendConfirmationPause = { XCTFail("A zero timeout checks once without pausing"); throw CancellationError() }
     return tools
@@ -630,7 +630,7 @@ final class MessagesToolsTests: XCTestCase {
       XCTAssertNil(result.stop)
     }
     let locked = MessagesTools(database: MessagesDatabase(url: root.appendingPathComponent("none.db")),
-      contacts: FixtureContacts(), confirmSend: { _ in true })
+      contacts: FixtureContacts(), confirmSend: { _ in true }, gate: AllowingMessagesGate())
     let missing = await locked.execute(name: "list_conversations", arguments: .object([:]))
     XCTAssertFalse(missing.success)
     XCTAssertTrue(missing.text.contains("Messages has no history"))
@@ -1163,7 +1163,7 @@ final class MessagesToolsTests: XCTestCase {
   func testConfirmedSendIsReportedFromMessagesHistory() async throws {
     // Simulate Messages recording the outgoing message after osascript returns.
     let recording = sender { Self.outgoing($0, id: 20) }
-    let tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: recording, confirmSend: { _ in true })
+    let tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: recording, confirmSend: { _ in true }, gate: AllowingMessagesGate())
     let output = try json(await tools.execute(name: "send_message",
       arguments: .object(["recipient": .string("Alice Smith"), "text": .string("See you soon")])))
     XCTAssertEqual(output["status"].string, "sent")
@@ -1552,6 +1552,14 @@ actor RecordingMessagesGate: MessagesAccessGate {
   func didReturnContactDetails() async { contactMarks += 1 }
 }
 
+/// Allows every read without a card, for tests of what the tools return.
+struct AllowingMessagesGate: MessagesAccessGate {
+  func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool { true }
+  func maySearch(query: String) async -> Bool { true }
+  func isAllowed(chatGUID: String) async -> Bool { true }
+  func didReturnMessageText() async {}
+}
+
 /// Holds every read back, as F30's gate does on a provider-search request.
 private struct RestartingMessagesGate: MessagesAccessGate {
   func mayRead(chatGUID: String, name: String, participants: [String]) async -> Bool { true }
@@ -1585,7 +1593,7 @@ extension MessagesToolsTests {
     let budget = ToolStepBudget()
     budget.measure(ContextBudget(contextWindow: tokens * 2 + 1_024, outputTokens: 1_024, overheadTokens: 0), usedTokens: 0)
     tools.stepBudget = budget
-    tools.gate = gate
+    if let gate { tools.gate = gate }
     return tools
   }
 
@@ -1692,10 +1700,25 @@ extension MessagesToolsTests {
     await tools.execute(name: "get_messages", arguments: .object(["chat_id": .string(chatID)]))
   }
 
-  func testUngatedToolsAreUnchanged() async throws {
-    XCTAssertNil(tools().gate)
-    let list = try json(await tools().execute(name: "list_conversations", arguments: .object([:])))
-    XCTAssertEqual(list["conversations"].array?.first?["last_message"]["text"].string, "Bringing snacks 🍿")
+  func testWithoutAGateNoMessageTextIsReturned() async throws {
+    let allowed = try json(await tools().execute(name: "list_conversations", arguments: .object([:])))
+    XCTAssertEqual(allowed["conversations"].array?.first?["last_message"]["text"].string, "Bringing snacks 🍿")
+
+    let ungated = MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: { _ in false })
+    let list = try json(await ungated.execute(name: "list_conversations", arguments: .object([:])))
+    let conversations = try XCTUnwrap(list["conversations"].array)
+    XCTAssertEqual(conversations.count, allowed["conversations"].array?.count, "Names and times are still listed")
+    for conversation in conversations {
+      XCTAssertNotEqual(conversation["last_message"], .null)
+      XCTAssertEqual(conversation["last_message"]["text"], .null)
+      XCTAssertEqual(conversation["last_message"]["reaction"], .null)
+    }
+    for (name, arguments) in [("get_messages", ["chat_id": CodexValue.string(MessagesFixture.aliceChat)]),
+                              ("search_messages", ["query": .string("Luna")])] {
+      let result = await ungated.execute(name: name, arguments: .object(arguments))
+      XCTAssertFalse(result.success, name)
+      XCTAssertEqual(result.text, MessagesTools.declinedResult, name)
+    }
   }
 
   func testReadAsksWithChatName() async throws {

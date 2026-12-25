@@ -684,7 +684,8 @@ final class MessagesRequestTests: XCTestCase {
     let inference = ScriptedToolInference()
     let runner = RecordingRunner()
     let tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender(run: runner.run),
-      confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false })
+      confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false },
+      gate: AllowingMessagesGate())
     let collected = LockedBox("")
     try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Who texted last?")],
       model: LocalModel(id: "m", displayName: "M", fileURL: root.appendingPathComponent("m.gguf")), toolbox: tools,
@@ -746,7 +747,10 @@ final class MessagesRequestTests: XCTestCase {
     MessagesFixture.fillAliceChat(60, bytes: 1_800, at: database.url)
     let inference = NativeScriptedInference(steps: [
       .call("get_messages", #"{"chat_id":"\#(MessagesFixture.aliceChat)","limit":60}"#), .text("Done.")])
-    let chat = ChatViewModel(engine: MessagesTestEngine(), messagesToolbox: { confirm in
+    // The chat asks before it reads, and here Alice's chat is always allowed.
+    let grants = ToolGrantStore(defaults: scratchDefaults())
+    grants.record(.always, for: .readChat(chatGUID: MessagesFixture.aliceChat, name: "Alice Smith"), destination: .thisMac, session: UUID())
+    let chat = ChatViewModel(engine: MessagesTestEngine(), toolPermissions: ToolPermissionCoordinator(store: grants), messagesToolbox: { confirm in
         MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: confirm) }, messagesAccess: {},
       localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
@@ -920,7 +924,7 @@ final class MessagesRequestTests: XCTestCase {
     let runner = RecordingRunner()
     runner.result = ProcessOutput(status: 1, output: "", error: "execution error: Not authorized to send Apple events to Messages. (-1743)")
     var tools = MessagesTools(database: database, contacts: FixtureContacts(), sender: MessagesSender(run: runner.run),
-      confirmSend: { _ in true })
+      confirmSend: { _ in true }, gate: AllowingMessagesGate())
     tools.sendConfirmationTimeout = .zero
     do {
       try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Text Alice hi")],
@@ -1479,7 +1483,8 @@ extension MessagesRequestTests {
     let inference = ScriptedToolInference()
     let runner = RecordingRunner()
     let tools = MessagesTools(database: MessagesDatabase(url: try MessagesFixture(directory: root).url), contacts: FixtureContacts(), sender: MessagesSender(run: runner.run),
-      confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false })
+      confirmSend: { _ in XCTFail("The discarded batch call must not reach approval"); return false },
+      gate: AllowingMessagesGate())
     let collected = LockedBox("")
     try await LocalToolAgent(inference: inference).runStreaming(messages: [ChatMessage(role: .user, content: "Who texted last?")],
       model: streamingModel, toolbox: tools, onActivity: { _ in }) { collected.append($0) }

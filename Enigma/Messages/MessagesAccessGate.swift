@@ -1,6 +1,6 @@
 import Foundation
 
-/// Asks before `MessagesTools` returns message text. Without a gate the tools behave as for a typed /messages.
+/// Asks before `MessagesTools` returns message text. Without a gate the tools return none.
 protocol MessagesAccessGate: Sendable {
   /// Shows the read-a-chat card unless the chat is already allowed. `participants` say who is
   /// behind a name other people can choose.

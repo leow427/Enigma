@@ -98,6 +98,10 @@ struct AssistantActivityView: View {
         }
         .font(EnigmaTypography.mono(11))
       }
+      // With sources, the searches are at the top of their list instead.
+      if activity.sources.isEmpty {
+        ForEach(activity.searches, id: \.self) { SentSearchRow(search: $0) }
+      }
       if activity.sources.isEmpty && activity.phase.isSearching {
         Text("Waiting for search results…")
           .font(EnigmaTypography.mono(11))
@@ -219,13 +223,38 @@ struct SourceBadgeView: View {
   }
 }
 
-/// A reply's open web sources, as the rows the activity panel used to show.
+/// One search a reply sent: the whole text, however long, and who got it.
+struct SentSearchRow: View {
+  let search: SentSearch
+  @Environment(\.enigmaPalette) private var palette
+
+  var body: some View {
+    Text(search.title)
+      .font(EnigmaTypography.mono(11))
+      .foregroundStyle(palette.textSecondary.color)
+      .fixedSize(horizontal: false, vertical: true)
+      .textSelection(.enabled)
+      .accessibilityLabel(search.spoken)
+      .enigmaTestMarker(search.title)
+  }
+}
+
+/// What a reply searched for, over its open web sources: rows the activity panel used to show.
 struct ReplySourceList: View {
   let activity: AssistantActivity
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
+        if !activity.searches.isEmpty {
+          VStack(alignment: .leading, spacing: 4) {
+            ForEach(activity.searches, id: \.self) { SentSearchRow(search: $0) }
+          }
+          .padding(.horizontal, 6)
+          .padding(.vertical, 8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .overlay(alignment: .bottom) { EnigmaHairline() }
+        }
         ForEach(activity.sources) { source in
           ActivitySourceRow(source: source, detail: sourceDetail(source))
         }
@@ -233,7 +262,8 @@ struct ReplySourceList: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .scrollBounceBehavior(.basedOnSize)
-    .frame(height: min(CGFloat(activity.sources.count) * ActivitySourceRow.height, 260))
+    .frame(maxHeight: 260)
+    .fixedSize(horizontal: false, vertical: true)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Web sources")
     .enigmaTestMarker("Activity sources")

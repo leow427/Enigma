@@ -4,6 +4,15 @@ protocol Geocoding: Sendable {
   /// The place's coordinate (rounded to 2 decimals) and its resolved name with country, or nil
   /// when nothing matches.
   func locate(_ place: String) async throws -> (coordinate: SearchCoordinate, name: String)?
+  /// The same, telling `onSent` each name it sends.
+  func locate(_ place: String, onSent: @escaping SentSearchSink) async throws -> (coordinate: SearchCoordinate, name: String)?
+}
+
+extension Geocoding {
+  func locate(_ place: String, onSent: @escaping SentSearchSink) async throws -> (coordinate: SearchCoordinate, name: String)? {
+    await onSent(SentSearch(text: place, service: .openMeteo))
+    return try await locate(place)
+  }
 }
 
 /// Open-Meteo's geocoding (spec §6.4, CP0b's Q4), within 2 s in all. It asks for enough matches to
@@ -79,6 +88,11 @@ struct OpenMeteoGeocoder: Geocoding {
       (SearchCoordinate(latitude: (best.latitude * 100).rounded() / 100,
                         longitude: (best.longitude * 100).rounded() / 100), best.displayName)
     }
+  }
+
+  func locate(_ place: String, onSent: @escaping SentSearchSink) async throws -> (coordinate: SearchCoordinate, name: String)? {
+    let reporting = ReportingSearchClient.reading(["name"], in: client, service: .openMeteo, onSent: onSent)
+    return try await Self(client: reporting, language: language, clock: clock).locate(place)
   }
 
   private func find(_ place: String) async throws -> Match? {

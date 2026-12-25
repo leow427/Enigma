@@ -2,8 +2,8 @@
 
 Add `/messages` to a message and the selected model can read, search, and send
 your Apple Messages (iMessage, SMS, and RCS) for that one request. Enigma reads
-the Messages history on this Mac read-only, and sends only after you approve the
-exact recipient and text.
+the Messages history on this Mac read-only, asks before the model reads a chat or
+searches your messages, and sends only after you approve the exact recipient and text.
 
 Models that choose their own tools don't need the command: they have the
 Messages tools on every message and use them when you ask about your messages,
@@ -36,6 +36,10 @@ The command applies only to the message that contains it, like `/search`. The
 model can list recent conversations, page back through one conversation, search
 message text across all conversations, look up contacts, and propose a message
 to send.
+
+Typing the command doesn't skip the question. On every model, local or cloud, the
+reply pauses on a [card](#permission-cards) before a chat is read or all your messages
+are searched, and the card names where the text goes.
 
 `/messages` can't be combined with `/screen`, `/snapshot`, `/search`, `/maps`, an
 attached screenshot, or attached files. Enigma shows an error instead of
@@ -172,8 +176,9 @@ and ChatGPT via Codex), **Anthropic** (the Anthropic API and Claude Code) or
   and listed in **Settings → Privacy**, under **What you always allow**, one row
   per grant with a **Remove** button.
 
-A line on the card says what **For this conversation** and **Always** cover. A
-card answers only its own question, and for the first half second it takes only
+A line on the card says what **For this conversation** covers, and every card with
+**Always** ends with *Always covers every later chat with me, until you remove it in
+Settings.* A card answers only its own question, and for the first half second it takes only
 **Don't allow** (or **Don't Send**), so a double-click can't allow the next one.
 
 A card shows a query on one line, with hidden characters shown as `�`, and the
@@ -358,8 +363,11 @@ different signing identity, such as the unsigned product of
 - **Models that choose their own tools:** no message text reaches any model,
   local or cloud, without a card answered for that chat (or for searching all
   chats) and that destination, and no web query leaves the Mac after message
-  text entered the chat without its own card. A provider's own search runs
-  after message text only once you've allowed it for that provider. The cards run in Enigma before a
+  text entered the chat without its own card. A typed `/messages` asks the same way
+  before it reads, on every model. A provider's own search runs
+  after message text only once you've allowed it for that provider. In a chat that holds
+  message text, a link in a reply shows its address and asks before it opens (see
+  [Chat](Chat.md#links-in-a-chat-with-your-messages)). The cards run in Enigma before a
   tool returns anything; see [Permission cards](#permission-cards).
 
 | Provider | Destination |
@@ -444,13 +452,14 @@ accepted request, a new chat, or switching chats.
 resolved draft into a Messages request and rejects conflicting typed commands. `ComposerSender` asks for cloud
 consent, then `ChatViewModel.submitMessages`
 (`Enigma/Chat/ChatViewModel.swift`) checks Full Disk Access and
-the selected route before starting:
+the selected route before starting. Every route's `MessagesTools` has a
+`CoordinatorMessagesGate`; without a gate, the tools return no message text:
 
 - **Local and Auto** run `LocalToolAgent` over `llama-server`, the same runtime
   as local File Mode.
 - **Flagged routes** go to `ChatViewModel.submitNative` instead (see
-  [Chat](Chat.md#native-tool-turns)), with `MessagesTools` gated by
-  `CoordinatorMessagesGate`, alongside web search and the selection tools.
+  [Chat](Chat.md#native-tool-turns)), with `MessagesTools`
+  alongside web search and the selection tools.
 - **Cloud** runs the provider's native tool calling
   (`Enigma/Cloud/CloudToolCalling.swift`): OpenAI Responses function calls,
   Anthropic `tool_use`, and Gemini function calls through `CloudToolLoop`
@@ -499,6 +508,8 @@ card, whose button is named after the pane.
   context, read-only connections), permission errors, `osascript`'s arguments
   and input, recipient resolution, send approval and decline, cancellation, the
   per-provider cloud consent, and `/messages` parsing.
+- `EnigmaTests/MessagesAskTests.swift` covers a typed `/messages` asking before it reads, on local and
+  cloud models with and without native tools.
 - `EnigmaTests/MessagesToolCallingTests.swift` covers each provider's tool loop
   with recorded responses, the step limit, Codex and Claude Code tool isolation,
   the local tool agent, a terminal result stopping each route with its error,

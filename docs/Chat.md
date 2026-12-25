@@ -302,6 +302,20 @@ listed source means its excerpt was sent, not that the full page was read.
 
 ![A reply with its sources open](images/reply-sources-paper.png)
 
+The list starts with the searches Enigma knows were sent for that reply, in order: the text as
+it left your Mac and who received it, such as **“ramen in Soho” · Apple Maps** or
+**Your rough area · Open-Meteo**. A reply that searched but has no sources lists them with its steps.
+They last until you quit Enigma. See [Web search](Web-Search.md#what-was-searched-for).
+
+### Links in a chat with your messages
+
+In a chat that holds text from your messages, clicking a link in a reply, or one of its sources,
+shows a card first: **Can I open this link?**, with the whole address in a box (a long one scrolls)
+and whether it opens in your browser or your mail app. The answers are **Don't open** (Escape) and
+**Open**, which opens exactly that address. It asks each time. Leaving the chat, starting a new one
+or deleting it closes the card without opening anything. If a tool is waiting on its own card, that
+card comes back once you've answered about the link. In every other chat, links open at once.
+
 ### When a request fails
 
 A card under the reply, or over the composer if there is no reply yet, says in one
@@ -333,7 +347,7 @@ failure is shown, and it isn't saved.
 
 ### Permission cards
 
-On a model that chooses its own tools, a reply can pause on a card in the chat
+On a model that chooses its own tools, or with a typed `/messages` on any model, a reply can pause on a card in the chat
 before a tool reads private data: **Can I read your chat with ‹name›?** or
 **Can I search all your messages?**, or, once message text, names or numbers of
 people you know, or your files on this Mac are in the chat, **Can I search the
@@ -343,7 +357,8 @@ Claude Code's own search). The character steps onto the card to ask, and goes ba
 to its reply once you answer. The line under the question says where the data goes:
 ● **It stays on this Mac.** or ○ **I'd be sending what I read to ‹company›.** What a
 model wrote, like a search, is in its own box. The answers are **Don't allow**
-(Escape), **For this conversation** and **Always**.
+(Escape), **For this conversation** and **Always**. A card with **Always** says that it covers every
+later chat until you remove it in Settings.
 One card is open at a time; the reply carries on once you answer, and Stop or
 a new chat answers Don't allow. Other chats can't be opened while it waits. A chat holding message text
 can also ask **Can I send this chat to ‹company›?** before a cloud
@@ -447,7 +462,7 @@ beside it for about a week (see [Limitations](#limitations)). A chat also rememb
 attached when you come back to it.
 
 These are never saved: screenshot pixels, selected text from other apps, request
-activity, the **/think** flag, and the model and route shown in the meta line.
+activity, the searches listed under a reply, the **/think** flag, and the model and route shown in the meta line.
 After a relaunch, older replies show only what was saved, for example a meta line
 with just the time.
 
@@ -702,8 +717,16 @@ draws, independent of provider. `showsStatus` decides whether a finished
 request's line stays. Only safe http(s) links are listed, each URL once.
 Once sources are selected, only those appear. The sources open from the reply's
 meta line (`ReplySourcesButton`, `ReplySourceList`), once the reply finishes.
-Activity is session-only; a saved reply's `searchSources` show only there, with
+Its `searches` are the `SentSearch` values (`Enigma/Search/SentSearch.swift`) reported as each
+request is sent. Activity is session-only; a saved reply's `searchSources` show only there, with
 no activity line.
+
+### Links
+
+`ReplyLinks` (`Enigma/Chat/ReplyLinks.swift`) holds the link a card is asking about.
+`asksBeforeOpeningLinks()` sets the `openURL` action for a reply's text and its sources, and
+`ChatViewModel` tells `ReplyLinks` whether the open chat holds message text and closes the card when
+the chat changes.
 
 ### History
 
@@ -1049,6 +1072,7 @@ only.
   queued rows' Send now and x.
 - `EnigmaTests/WebSearchTests.swift`: activity events, source selection and
   evidence packing.
+- `EnigmaTests/ReplyLinksTests.swift`: links asking first in a chat that holds message text, and only there.
 - `EnigmaTests/LocalInferenceTests.swift`: streaming partial Markdown, failures
   and Stop on the local route, launch and New chat opening no chat, empty chats
   never saved or listed, and request activity counting as use.

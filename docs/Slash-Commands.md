@@ -16,7 +16,7 @@ work anywhere in a message and are highlighted as you type.
 | `/think` | Take longer, answer more carefully | Asks the model to reason more carefully for this answer, with a larger answer allowance on local models and a higher reasoning effort on cloud models that support it. Works with File Mode and `/messages` too. |
 | `/edit` | Rewrite the selected text | With Selection Context attached, returns one revised version of the selected text in a card you can edit and use to replace the selection. See [Selection Context](Selection-Context.md). |
 | `/translate` | Translate, into English by default | Translates the text you give, or the selected text when you give none. English unless you name another language, as in `/translate this to Spanish`. Always read-only. |
-| `/messages` | Read, search and send Messages | Gives the model the Messages tools for this message only. Sending still needs your approval. See [Messages](Messages.md). |
+| `/messages` | Read, search and send Messages | Gives the model the Messages tools for this message only. It asks before a chat is read, and sending needs your approval. See [Messages](Messages.md). |
 | `/compact` | Shorten this chat to free up room | Summarizes every turn of the chat with the selected model, whatever the chat's usage, and sends nothing else. Shows "Summarizing earlier messages…" while it runs, then "Earlier messages summarized" in the chat. With no complete turn it says "Nothing to summarize yet.", and if the summary fails, "Couldn't summarize earlier messages. Try again." In Auto it uses this Mac's model, or Auto's cloud model when there's none; a chat that used your files stays on this Mac, so with no local model it isn't summarized. In Cloud with every free model out of usage it uses this Mac's model too. See [Chat](Chat.md#compaction). |
 
 Every command applies to the message it's in. The next message goes back to
@@ -239,11 +239,11 @@ literal. The Messages follow-up reads only an in-memory note that the chat's
 previous request used Messages, never the earlier text. Every recognized command
 is shown as a chip before anything runs, and a recognized `messages` keeps every
 safeguard of `/messages`: the Full Disk Access check, the one-time cloud notice,
-Auto staying on this Mac, and your approval for each message sent. On a flagged
+Auto staying on this Mac, a card before a chat is read, and your approval for each message sent. On a flagged
 route the model chooses its own tools, but Enigma's permission cards, not the
 model, decide whether message text is read or a search leaves after a read; text
 in a tool result can't answer a card. `/search` sends a query to the search sites (or Brave, while a key is saved);
-`/messages` reads your local Messages database and needs your approval to send.
+`/messages` reads your local Messages database after you allow it, and needs your approval to send.
 
 ## How it works
 

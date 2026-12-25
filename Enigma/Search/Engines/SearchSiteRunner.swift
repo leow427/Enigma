@@ -23,24 +23,28 @@ struct SearchSiteRunner: Sendable {
     self.clock = clock
   }
 
-  func run(_ query: EngineQuery) async -> [SearchEngineID: EngineOutcome] {
+  /// `onSent` hears the query as a site is asked: one that is skipped or stopped gets nothing.
+  func run(_ query: EngineQuery, onSent: @escaping SentSearchSink = { _ in }) async -> [SearchEngineID: EngineOutcome] {
     await withTaskGroup(of: (SearchEngineID, EngineOutcome).self) { group in
       for (id, engine) in engines {
-        group.addTask { (id, await runEngine(id, engine, query)) }
+        group.addTask { (id, await runEngine(id, engine, query, onSent: onSent)) }
       }
       return await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
     }
   }
 
-  func lookUpWikipedia(_ query: String, preferredLanguages: [String]) async -> WikipediaOutcome {
+  func lookUpWikipedia(_ query: String, preferredLanguages: [String],
+                       onSent: @escaping SentSearchSink = { _ in }) async -> WikipediaOutcome {
     await LookupTimeLimit.value(within: Self.primaryTimeout, clock: clock) {
-      await wikipedia.lookup(query, preferredLanguages: preferredLanguages, using: client)
+      await wikipedia.lookup(query, preferredLanguages: preferredLanguages,
+                             using: ReportingSearchClient.searchSites(client, sending: query, onSent: onSent))
     } ?? .failed
   }
 
   /// One site: skipped while cooling down, paced, timed out, and its outcome recorded. A run
   /// cancelled from outside, a skip, a timeout and a network error record nothing (D37, D41, D45, D47).
-  private func runEngine(_ id: SearchEngineID, _ engine: any SearchEngine, _ query: EngineQuery) async -> EngineOutcome {
+  private func runEngine(_ id: SearchEngineID, _ engine: any SearchEngine, _ query: EngineQuery,
+                         onSent: @escaping SentSearchSink) async -> EngineOutcome {
     // Both skips are reported as rate limited, so the user hears "limiting requests" rather than to
     // check their connection, and nothing is recorded.
     if await health.isCoolingDown(id) { return .rateLimited }
@@ -56,7 +60,7 @@ struct SearchSiteRunner: Sendable {
     }
     guard !Task.isCancelled else { return .failed }
 
-    let observer = ObservingClient(base: client)
+    let observer = ObservingClient(base: ReportingSearchClient.searchSites(client, sending: query.text, onSent: onSent))
     let outcome = await LookupTimeLimit.value(within: Self.primaryTimeout, clock: clock) {
       await engine.search(query, using: observer)
     } ?? .failed

@@ -55,6 +55,8 @@ final class ChatViewModel: ObservableObject {
   @Published private(set) var sessions: [ChatSession]
   /// The tour's scripted reply while it plays.
   private var tourReply: Task<Void, Never>?
+  /// Asks before a link in a reply opens, in a chat that holds text from Messages.
+  let replyLinks = ReplyLinks()
   @Published private(set) var selectedSessionID: UUID? {
     // Another chat has its own usage, known after its next preparation.
     didSet {
@@ -62,6 +64,7 @@ final class ChatViewModel: ObservableObject {
       if oldValue != nil { contextUsage = nil }
       // An edit handed back is for the chat it was typed in, while it's still open (F9).
       returnedEdit = nil
+      replyLinks.close()
     }
   }
   /// The chat whose last accepted request used Messages, typed or recognized. It lets a
@@ -638,6 +641,7 @@ final class ChatViewModel: ObservableObject {
     for session in sessions where session.holdsContactDetails == true {
       self.toolPermissions.store.markContactDetails(session: session.id)
     }
+    replyLinks.asksFirst = { [weak self] in self.map { $0.selectedSessionID.map($0.chatHoldsMessageText) == true } ?? false }
     self.files.onSelectionChange = { [weak self] selection in
       guard let self else { return }
       let sessionID = self.ensureSelectedSession()
@@ -1021,6 +1025,11 @@ final class ChatViewModel: ObservableObject {
     }
     let route = Route(mode: local ? .local : .cloud, providerID: local ? "llama.cpp" : cloudProvider.rawValue,
       modelID: local ? model!.id : cloudModelID, usesNetwork: !local)
+    // No card may name the wrong company, so a route whose company Enigma doesn't know gets no Messages.
+    guard let destination = ToolDestination(route: route) else {
+      appleMessages.report("\(cloudProvider.displayName) can't use Messages tools. Choose another provider or a local model.")
+      return
+    }
     guard messageTextMayGo(to: route) else {
       appleMessages.report(NativeToolsError.messageTextStays.localizedDescription)
       return
@@ -1028,29 +1037,30 @@ final class ChatViewModel: ObservableObject {
     var userMessage = contextualMessage(prompt)
     userMessage.turnKind = .messages
     let history = requestMessages(for: route) + [ConversationContextPrompt.expand(userMessage)]
+    let sendingOff = local && model?.allowsSensitiveTools != true
+    let responseID = UUID()
+    let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
+    let sessionID = ensureSelectedSession()
     var toolbox = makeMessagesToolbox { [weak appleMessages, weak self] approval in
       let approved = await appleMessages?.confirm(approval) ?? false
       if approved { await self?.noteApprovedSend() }
       return approved
     }
-    let sendingOff = local && model?.allowsSensitiveTools != true
-    let responseID = UUID()
     if var messages = toolbox as? MessagesTools {
+      messages.gate = messagesGate(destination: destination, sessionID: sessionID)
       messages.allowsSending = !sendingOff
       messages.stepBudget = ToolStepBudget()
       messages.chooseRecipient = { [weak appleMessages] in await appleMessages?.choose($0) }
       messages.onReceipt = { [weak self] id, receipt in await self?.noteReceipt(receipt, id: id, messageID: responseID) }
       toolbox = messages
     }
-    let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
-    let sessionID = ensureSelectedSession()
     state = .preparing
     // Says why before the model can't send (F27); the shell offers Switch to Cloud beside it.
     contextNotice = sendingOff ? model.map { SensitiveTools.offNotice($0.displayName) } : nil
     autoRouteDecision = nil
     screenRouteDecision = nil
-    // A typed /messages reads freely, so later searches by a capable model ask first (gate 3).
-    markMessageText(in: sessionID, destination: ToolDestination(route: route) ?? .thisMac)
+    // A typed /messages is about their messages, so later searches ask first even if it reads none (gate 3).
+    markMessageText(in: sessionID, destination: destination)
     append(userMessage, to: sessionID)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
     generationTask = Task { [weak self, fileInference] in
@@ -1479,7 +1489,6 @@ final class ChatViewModel: ObservableObject {
                              location: ProviderSearchLocation? = nil, locationDeclined: Bool = false,
                              providerSearchApproved: Bool = false,
                              sendLedger: MessagesSendLedger? = nil) -> AssistantToolbox {
-    let coordinator = toolPermissions
     var parts: [any AgentToolbox] = []
     if plan.parts.contains(.search(.provider)) {
       parts.append(ProviderSearchPart(blockedDomains: searchSettings?.blockedDomainsMostRecentFirst ?? [],
@@ -1518,19 +1527,20 @@ final class ChatViewModel: ObservableObject {
       let onSources: @Sendable ([WebSearchSource]) async -> Void = { [weak self] sources in
         await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
       }
+      let onSent: SentSearchSink = { [weak self] in await self?.noteSent($0, requestID: requestID) }
       if plan.offeredParts.contains(.places) {
         parts.append(PlaceSearchTool(places: placeSearch, location: location, units: { .current },
                                      mayQuery: { await mayLookUp(.placesAfterMessages(place: $0)) }, onSources: onSources,
                                      onPlaces: { @MainActor [weak self] places in
                                        self?.addReplyPlaces(places, messageID: responseID, requestID: requestID)
-                                     }))
+                                     }, onSent: onSent))
       }
       if plan.offeredParts.contains(.weather) {
         parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
                                  mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
-                                 }))
+                                 }, onSent: onSent))
       }
     }
     if plan.parts.contains(.messages),
@@ -1540,13 +1550,9 @@ final class ChatViewModel: ObservableObject {
          if approved { await self?.markSentMessages(sessionID: sessionID) }
          return approved
        }) as? MessagesTools {
-      // Flagged routes always gate message text; a toolbox that can't take the gate isn't offered.
-      messages.gate = SavingMessagesGate(gate: CoordinatorMessagesGate(coordinator: coordinator, destination: destination,
-                                                                      session: sessionID),
-                                         restartsProviderSearch: plan.searchBackend == .provider && !providerSearchApproved) {
-        [weak self] in
-        await self?.saveToolMarks(sessionID)
-      }
+      // Message text is always gated; a toolbox that can't take the gate isn't offered.
+      messages.gate = messagesGate(destination: destination, sessionID: sessionID,
+                                   restartsProviderSearch: plan.searchBackend == .provider && !providerSearchApproved)
       if let sendLedger { messages.ledger = sendLedger }
       messages.chooseRecipient = { [weak appleMessages] in await appleMessages?.choose($0) }
       messages.onReceipt = { [weak self] id, receipt in await self?.noteReceipt(receipt, id: id, messageID: responseID) }
@@ -1568,6 +1574,12 @@ final class ChatViewModel: ObservableObject {
     var toolbox = AssistantToolbox(parts: parts, requiredTool: plan.requiredTool, extraInstructions: plan.extraInstructions)
     toolbox.stepBudget = stepBudget
     return toolbox
+  }
+
+  /// Asks before message text is read in this chat, for a plain message and a typed `/messages` alike.
+  private func messagesGate(destination: ToolDestination, sessionID: UUID, restartsProviderSearch: Bool = false) -> SavingMessagesGate {
+    SavingMessagesGate(gate: CoordinatorMessagesGate(coordinator: toolPermissions, destination: destination, session: sessionID),
+                       restartsProviderSearch: restartsProviderSearch) { [weak self] in await self?.saveToolMarks(sessionID) }
   }
 
   /// The running request sent an iMessage, which is its answer even if no text follows: a failed
@@ -1763,7 +1775,7 @@ final class ChatViewModel: ObservableObject {
     }
     hasReceivedResponse = false
     state = .preparing
-    activity = AssistantActivity(id: requestID)
+    activity = AssistantActivity(id: requestID, keeping: activity?.searches ?? [])
     receiveActivity(.phase(.thinking), requestID: requestID)
   }
 
@@ -2802,6 +2814,7 @@ final class ChatViewModel: ObservableObject {
       if case .sourcesDiscovered = event {
         await self?.receiveActivity(.phase(.readingSources), requestID: requestID)
       }
+      if case .sent(let search) = event { await self?.noteSent(search, requestID: requestID) }
     }
     var results: [WebSearchResult]
     // Brave answers web searches only: places and weather stay on Apple Maps and Open-Meteo (D138).
@@ -2840,6 +2853,11 @@ final class ChatViewModel: ObservableObject {
     guard activeRequest?.id == requestID else { return }
     braveSearchRequest = requestID
     if let activityMessageID { updateMessage(activityMessageID) { $0.origin?.braveSearch = true } }
+  }
+
+  /// One of Enigma's own searches, for the list under the reply. Without a network none has gone.
+  private func noteSent(_ search: SentSearch, requestID: UUID) {
+    if !isOffline() { receiveActivity(.sent(search), requestID: requestID) }
   }
 
   private func receiveActivity(_ event: AssistantActivityEvent, requestID: UUID) {

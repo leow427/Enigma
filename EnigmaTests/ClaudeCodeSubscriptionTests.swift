@@ -1233,6 +1233,32 @@ extension ClaudeCodeSubscriptionTests {
     XCTAssertEqual(events.last.map { if case .completed = $0 { true } else { false } }, true)
   }
 
+  /// The searches Claude Code says it ran, on the reply only when it was let search.
+  func testClaudeCodeReportsWhatItSearchedFor() async throws {
+    let fixture = CloudSearchFixture.url("claude-code-web-search.jsonl")
+    let client = try client(root: try scratchFolder(), script: """
+      #!/bin/sh
+      /bin/cat '\(fixture.path)'
+      exec /bin/sleep 10
+      """)
+    func queries(_ request: ChatRequest) async throws -> [SentSearch] {
+      try await events(client.stream(request, toolbox: RecordingToolbox())).compactMap {
+        if case .activity(.sent(let search)) = $0 { search } else { nil }
+      }
+    }
+    let searched = try await queries(searchRequest())
+    XCTAssertEqual(searched, [
+      SentSearch(text: "cheapest MacBook Air price US Apple.com starting price", service: .provider(.claudeCode)),
+      SentSearch(text: "cheapest MacBook Pro price US starting price Apple", service: .provider(.claudeCode)),
+    ])
+    let plain = try await queries(request())
+    XCTAssertEqual(plain, [])
+    // A tool of Enigma's with a query isn't a web search.
+    var parser = ClaudeCodeStreamParser()
+    let other = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"mcp__enigma__lookup","input":{"query":"mine"}},{"type":"tool_use","id":"u","name":"WebSearch","input":{}}]}}"#
+    XCTAssertEqual(try parser.consume(Data((other + "\n").utf8)), [])
+  }
+
   func testParserSkipsMalformedSearchResults() throws {
     var parser = ClaudeCodeStreamParser()
     let start = #"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu-9","name":"WebSearch","input":{}}}}"#

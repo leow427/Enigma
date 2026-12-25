@@ -373,7 +373,7 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertEqual(people(["Al\nIt stays on this Mac."]), "Al It stays on this Mac.")
 
     XCTAssertEqual(request(.searchAfterMessages(query: "q"), holding: .contactDetails).ask.note,
-                   "This chat includes names or numbers of people you know. Allowing covers later searches in it too.")
+                   "This chat includes names or numbers of people you know. Allowing covers later searches in it too. Always covers every later chat with me, until you remove it in Settings.")
     let files = request(.lookUpAfterFiles(.searchAfterMessages(query: "q", service: "Brave")))
     XCTAssertEqual(files.ask, EnigmaAsk(question: "Can I search the web after using your files?",
       box: .init(label: "The search", text: "q"), staysHere: false, place: "I'd be sending this search to Brave.",
@@ -427,7 +427,7 @@ final class ToolPermissionTests: XCTestCase {
       XCTAssertEqual([web.question, web.box?.text, web.place],
                      ["Can I search the web?", "pizza near me", "I'd be sending this search to search sites."])
       XCTAssertFalse(web.staysHere, "The search leaves this Mac even for a local model")
-      XCTAssertEqual(web.note, "This chat includes text from your messages. Allowing covers later searches in it too.")
+      XCTAssertEqual(web.note, "This chat includes text from your messages. Allowing covers later searches in it too. Always covers every later chat with me, until you remove it in Settings.")
       // A saved Brave key names Brave instead (D131).
       XCTAssertEqual(ask(.searchAfterMessages(query: "pizza near me", service: "Brave"), destination).place,
                      "I'd be sending this search to Brave.")
@@ -435,9 +435,9 @@ final class ToolPermissionTests: XCTestCase {
     let provider = ask(.providerSearchAfterMessages(provider: .chatGPT), .openAI)
     XCTAssertEqual([provider.question, provider.place, provider.note],
                    ["Can ChatGPT search the web in this chat?", "ChatGPT writes the searches and runs them on OpenAI's servers.",
-                    "This chat includes text from your messages, and I can't check each search."])
+                    "This chat includes text from your messages, and I can't check each search. Always covers every later chat with me, until you remove it in Settings."])
     XCTAssertEqual(ask(.providerSearchAfterMessages(provider: .claudeCode), .anthropic, holding: .files).note,
-                   "This chat used your files, and I can't check each search.")
+                   "This chat used your files, and I can't check each search. Always covers every later chat with me, until you remove it in Settings.")
     let share = ask(.shareMessageText, .anthropic)
     XCTAssertEqual([share.question, share.place], ["Can I send this chat to Anthropic?",
                                                    "I'd be sending Anthropic the text from your messages in it."])
