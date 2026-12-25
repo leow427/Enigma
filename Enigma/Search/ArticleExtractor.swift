@@ -7,15 +7,9 @@ struct ArticleBlock: Equatable, Sendable {
   let kind: Kind
   let text: String
 
-  /// Leaves out characters that draw nothing, which can spell words a person never sees. The few that
-  /// shape emoji and letters stay.
   init(kind: Kind, text: String) {
     self.kind = kind
-    let isHidden = { (scalar: Unicode.Scalar) in
-      scalar.properties.isDefaultIgnorableCodePoint && !["\u{200C}", "\u{200D}", "\u{FE0E}", "\u{FE0F}"].contains(scalar)
-    }
-    self.text = text.unicodeScalars.contains(where: isHidden)
-      ? String(String.UnicodeScalarView(text.unicodeScalars.filter { !isHidden($0) })) : text
+    self.text = VisibleText.drawn(text)
   }
 }
 
@@ -33,8 +27,8 @@ struct ExtractedArticle: Equatable, Sendable {
 
   init(title: String, siteName: String?, published: Date?, modified: Date? = nil,
        blocks: [ArticleBlock], isReaderable: Bool) {
-    self.title = title
-    self.siteName = siteName
+    self.title = VisibleText.drawn(title)
+    self.siteName = siteName.map(VisibleText.drawn)
     self.published = published
     self.modified = modified
     self.blocks = blocks

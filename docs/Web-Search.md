@@ -575,8 +575,8 @@ A web search on this Mac goes through these steps:
    scripts, images and every other subresource blocked, within 0.8 seconds,
    the shortest waiting page first. Text the page hides is left out: text that
    isn't shown, is see-through, tiny, off the page or the color of its background,
-   and characters that draw nothing. What a click opens, such as a closed
-   `<details>`, is read.
+   and characters that draw nothing. What a click opens is read when the page says
+   so: a closed `<details>`, or what a button or tab names in `aria-controls`.
    Pages that are too short, walled, duplicates, in another language or off
    topic are dropped; stale pages count half for recency questions. Only news
    questions tell the site to hide older pages, and when that leaves fewer than 3,
@@ -696,8 +696,11 @@ The files:
   snippet.
 - Hidden text is judged from the page alone, since its separate stylesheets and
   scripts aren't loaded. Text hidden by those is still read. So is text in its
-  background's color on a page with a separate stylesheet, see-through text on a
-  page with scripts, and a page that would have almost no text left.
+  background's color on a page with a separate stylesheet or with something else
+  drawn behind it, see-through text on a page with scripts, and a page that would
+  have almost no text left. Rarer ways of hiding text aren't noticed, such as a mask
+  or a box that cuts it off lower down. Text that a click opens is left out when the
+  page doesn't name it in `aria-controls`, or marks it `hidden`.
 - Answers depend on what DuckDuckGo returns, which varies from run to run. In
   the evaluation, on-device search was weaker than Brave on news, docs and
   reviews; a Brave key is the stronger option for those.

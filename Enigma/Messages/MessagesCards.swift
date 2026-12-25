@@ -105,6 +105,20 @@ enum VisibleText {
     }
   }
 
+  /// A web page's text without the characters that draw nothing, which can spell words a person never sees.
+  static func drawn(_ text: String) -> String {
+    guard text.unicodeScalars.contains(where: \.properties.isDefaultIgnorableCodePoint) else { return text }
+    return text.reduce(into: "") { result, character in
+      var previous: Unicode.Scalar?
+      for scalar in character.unicodeScalars {
+        if !scalar.properties.isDefaultIgnorableCodePoint || shapes(scalar, after: previous, in: character) {
+          result.unicodeScalars.append(scalar)
+        }
+        previous = scalar
+      }
+    }
+  }
+
   /// Whether a character that draws nothing itself shapes the one it's in: an emoji such as
   /// 👨‍👩‍👧, 1️⃣ or a flag, or Arabic and Indic letters that do or don't connect. A run of them shapes
   /// nothing, and could spell out hidden text.

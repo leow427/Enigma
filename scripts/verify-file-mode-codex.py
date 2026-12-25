@@ -108,12 +108,13 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
         send({'method':'initialized'})
         send({'id':2,'method':'thread/start','params':{'model':'gpt-5.1-codex','modelProvider':'fixture','ephemeral':True,
           'cwd':directory,'sandbox':'workspace-write','approvalPolicy':'untrusted','environments':[],'runtimeWorkspaceRoots':[],
+          'config':{'include_permissions_instructions':False},
           'dynamicTools':[{'type':'function','name':'read_file','description':'Read an attached file','inputSchema':{
             'type':'object','properties':{'path':{'type':'string'}},'required':['path'],'additionalProperties':False}}]}})
         thread=receive(2)['thread']['id']
         send({'id':3,'method':'turn/start','params':{'threadId':thread,'environments':[],
           'input':[{'type':'text','text':'Read fixture.txt using read_file.'}],
-          'sandboxPolicy':{'type':'workspaceWrite','writableRoots':[],'networkAccess':False,
+          'sandboxPolicy':{'type':'workspaceWrite','writableRoots':[directory],'networkAccess':False,
             'excludeSlashTmp':True,'excludeTmpdirEnvVar':True}}})
         receive(3)
         deadline=time.monotonic()+45; calls=0
@@ -128,6 +129,7 @@ with tempfile.TemporaryDirectory(prefix='ai-codex-probe-') as directory:
                 break
         offered=[(tool.get('type'),tool.get('name')) for tool in captures[0]['tools']]
         print(json.dumps({'native_tool_calls':calls,'provider_requests':len(captures),'offered_tools':offered},indent=2))
+        assert 'only permits reading' not in json.dumps(captures[0]['input']), 'Codex tells the model that File Mode is read-only'
         unsafe={'exec_command','shell','shell_command','write_stdin','view_image','read_file','apply_patch',
           'filesystem','terminal','computer','browser'}
         assert calls==1 and len(captures)==2
