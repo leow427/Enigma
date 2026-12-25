@@ -43,7 +43,7 @@ struct AppShellView: View {
   /// The reply ⇧⌘C copied last, whose Copy button shows the tick.
   @State private var copiedReply: CopiedReply?
   /// A sent message is open in its editor.
-  @State private var isEditingMessage = false
+  private var isEditingMessage: Bool { localChat.isEditingMessage }
   /// A tour stop chosen in Help, until the sheet has closed.
   @State private var requestedStop: GuidedTour.Stop?
   /// The chat and mode a stop from Help was opened in.
@@ -1510,7 +1510,7 @@ struct AppShellView: View {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
-    .onPreferenceChange(EditsMessage.self) { isEditingMessage = $0 }
+    .onPreferenceChange(EditsMessage.self) { localChat.isEditingMessage = $0 }
     .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
     .environment(\.characterIsAsking, (isCharacterAsking || failureSlot != nil) && !shell.isSelectionComposer)
   }

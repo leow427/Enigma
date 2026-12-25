@@ -58,7 +58,7 @@ final class ShortcutRecorder: ObservableObject {
     store.isRecording = false
   }
 
-  private func receive(_ event: NSEvent) -> NSEvent? {
+  func receive(_ event: NSEvent) -> NSEvent? {
     guard let action = recording else { return event }
     let flags = event.modifierFlags.intersection(KeyBinding.relevant)
     if event.type == .keyDown {

@@ -7,7 +7,7 @@ import XCTest
 /// where, and what is left in the composer once it went, or when it didn't.
 @MainActor
 final class ComposerSenderTests: XCTestCase {
-  private typealias Fixture = EnigmaMainWindowTests.Fixture
+  typealias Fixture = EnigmaMainWindowTests.Fixture
 
   // MARK: Nothing to send
 
@@ -716,7 +716,7 @@ final class ComposerSenderTests: XCTestCase {
 
   /// A shell whose models, captures and reading of pictures are scripted, with an Anthropic key.
   @MainActor
-  private final class Setup {
+  final class Setup {
     static let model = LocalModel(id: "fixture", displayName: "Fixture 8B", fileURL: URL(fileURLWithPath: "/tmp/enigma-main-fixture.gguf"))
     static let readable = ScreenOCRResult(text: "The tide table for the harbour lists two high tides and two low tides today.", confidence: 0.95)
 
@@ -819,7 +819,7 @@ final class ComposerSenderTests: XCTestCase {
 }
 
 /// A cloud provider that records where each request went, how, and whether a picture went with it.
-private final class SenderTestProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
+final class SenderTestProvider: ChatProvider, ToolCallingChatProvider, @unchecked Sendable {
   enum Behavior { case answer, fail, hold }
   let sends = LockedStrings()
   private let lock = NSLock()
@@ -850,7 +850,7 @@ private final class SenderTestProvider: ChatProvider, ToolCallingChatProvider, @
 
 /// Captures that can be held open, given up or denied.
 @MainActor
-private final class SenderTestCapture: ScreenCapturing {
+final class SenderTestCapture: ScreenCapturing {
   var isDenied = false
   var isGivenUp = false
   var holds = false
@@ -873,7 +873,7 @@ private final class SenderTestCapture: ScreenCapturing {
   }
 }
 
-private struct SenderTestReader: ScreenOCRReading {
+struct SenderTestReader: ScreenOCRReading {
   let result: ScreenOCRResult
   func recognize(_ image: CGImage) async throws -> ScreenOCRResult { result }
 }

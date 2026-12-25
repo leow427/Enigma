@@ -8,7 +8,7 @@ final class FreeModelsTests: XCTestCase {
   private var perMinute: String {
     perDay.replacingOccurrences(of: "PerDay", with: "PerMinute").replacingOccurrences(of: "3600s", with: "21s")
   }
-  private let now = Date(timeIntervalSince1970: 1_800_000_000)
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
 
   // MARK: - Task 1: usage errors
 
@@ -202,9 +202,9 @@ final class FreeModelsTests: XCTestCase {
 
   // MARK: - Task 4: fallback in the pool
 
-  private let ranked = ["gemini-3.8-flash", "apple-pcc", "gemini-2.5-flash"]
+  let ranked = ["gemini-3.8-flash", "apple-pcc", "gemini-2.5-flash"]
 
-  private func pool(_ fake: ScriptedFreeProvider, usage: FreeModelUsage, models: [String]? = nil,
+  func pool(_ fake: ScriptedFreeProvider, usage: FreeModelUsage, models: [String]? = nil,
                     allowsGeminiInAuto: Bool = false, switches: LockedStrings = LockedStrings(),
                     firstEventDeadline: Duration = .seconds(30), thinkingDeadline: Duration = .seconds(30)) -> FreeModelPool {
     let models = models ?? ranked
@@ -306,12 +306,12 @@ final class FreeModelsTests: XCTestCase {
     } catch { XCTAssertEqual(error as? CloudProviderError, .quotaExhausted(.free, resetsAt: reset)) }
   }
 
-  private func request(_ model: String, mode: ChatMode = .cloud, prompt: String = "hi") -> ChatRequest {
+  func request(_ model: String, mode: ChatMode = .cloud, prompt: String = "hi") -> ChatRequest {
     ChatRequest(sessionID: UUID(), messages: [ThinkCommand.message(prompt)],
                 route: Route(mode: mode, providerID: CloudProviderID.free.rawValue, modelID: model, usesNetwork: true))
   }
 
-  private func events(_ stream: AsyncThrowingStream<ChatEvent, Error>) async throws -> [ChatEvent] {
+  func events(_ stream: AsyncThrowingStream<ChatEvent, Error>) async throws -> [ChatEvent] {
     var all: [ChatEvent] = []
     for try await event in stream { all.append(event) }
     return all

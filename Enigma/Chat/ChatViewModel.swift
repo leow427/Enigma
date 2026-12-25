@@ -207,6 +207,8 @@ final class ChatViewModel: ObservableObject {
     let text: String
   }
   @Published private(set) var returnedEdit: ReturnedEdit?
+  /// A sent message is open in its editor, so there are typed words that nothing has sent.
+  @Published var isEditingMessage = false
 
   /// The text of an edit to `messageID` that never started, once.
   func takeReturnedEdit(for messageID: UUID) -> String? {
