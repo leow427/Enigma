@@ -55,6 +55,10 @@ struct FileConfirmationCard: View {
       EnigmaAsk(question: "Change this settings file?", box: .init(label: "The file", text: ToolPermissionRequest.oneLine(path)),
                 staysHere: true, place: "It is on this Mac. You can change it back with Undo.",
                 note: "It can make this Mac run commands or decide who gets in. Allow it only if you asked for this change.")
+    case .changeAgentInstructions(let path):
+      EnigmaAsk(question: "Change this agent's instructions?", box: .init(label: "The file", text: ToolPermissionRequest.oneLine(path)),
+                staysHere: true, place: "It is on this Mac. You can change it back with Undo.",
+                note: "Coding agents follow what it says. Allow it only if you asked for this change.")
     }
   }
 

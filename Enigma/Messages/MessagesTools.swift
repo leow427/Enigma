@@ -113,7 +113,7 @@ struct MessagesTools: AgentToolbox {
   var chooseRecipient: (@Sendable (MessagesRecipientChoice) async -> Int?)?
   /// Told what became of each send as it goes: nil takes its receipt back, for a problem with its own card.
   var onReceipt: (@Sendable (UUID, MessagesReceipt?) async -> Void)?
-  /// Asks before message text is returned (F32). Nil for a typed /messages, which reads freely.
+  /// Asks before message text is returned (F32). Without one, no message text is returned.
   var gate: (any MessagesAccessGate)?
   var timeZone: TimeZone = .current
   var sendConfirmationTimeout: Duration = .seconds(3)
@@ -128,7 +128,7 @@ struct MessagesTools: AgentToolbox {
   static let maximumTextLength = 4_000
   static let declinedResult = "The user declined. Don't ask for this again in this reply: answer without it."
   static let noRoom = "No room is left in this conversation for more from Messages. Answer from what you already have."
-  /// Flagged routes only (F32 CP5): every model tried searched all chats for a question about one
+  /// With a gate, as every chat has (F32 CP5): every model tried searched all chats for a question about one
   /// person's chat, which asks the user for more than the question needs.
   static let namedChatInstruction = "For a question about one person's or group's messages, find their chat_id with search_contacts or list_conversations, then read that chat with get_messages. Use search_messages only when the user asks to search across all their chats or names no person or group."
   /// Flagged routes offer Messages on every turn (B22): a small local model answered "what were we
@@ -153,7 +153,7 @@ struct MessagesTools: AgentToolbox {
   }
 
   var instructions: String {
-    // Flagged routes offer Messages on every turn, so "for this request only" is /messages's alone.
+    // With a gate, Messages can be offered on every turn, so these words don't say it is for one request.
     (gate == nil ? "Messages is enabled for this request only. " : "") + """
     Use the Messages tools to read\(allowsSending ? ", search, and send" : " and search") the user's Apple Messages (iMessage, SMS, and RCS).
     Times are local ISO 8601. Use chat_id values exactly as returned. "from": "me" is the user. A message with several lines has its text as a list of lines; quote it with real line breaks.
@@ -310,8 +310,8 @@ struct MessagesTools: AgentToolbox {
       // Names, participants and times are free; the preview is the chat's text.
       var preview = await message(record.lastMessage, limit: Self.previewLength)
       showsText.append(false)
-      if let gate, case .object(var fields) = preview {
-        if await gate.isAllowed(chatGUID: record.chat.guid) {
+      if case .object(var fields) = preview {
+        if await gate?.isAllowed(chatGUID: record.chat.guid) == true {
           showsText[showsText.count - 1] = fields["text"] != nil || fields["reaction"] != nil
         } else {
           fields["text"] = nil
@@ -351,12 +351,10 @@ struct MessagesTools: AgentToolbox {
     guard let chat = try database.chat(guid: chatID) else { throw MessagesError.chatNotFound }
     let room = try room()
     let summary = try await summary(of: chat)
-    if let gate {
-      let name = summary["name"]?.string ?? chat.guid
-      guard await gate.mayRead(chatGUID: chat.guid, name: name, participants: await participants(of: chat, shownAs: name)) else {
-        try Task.checkCancellation()
-        throw AccessDeclined()
-      }
+    let name = summary["name"]?.string ?? chat.guid
+    guard let gate, await gate.mayRead(chatGUID: chat.guid, name: name, participants: await participants(of: chat, shownAs: name)) else {
+      try Task.checkCancellation()
+      throw AccessDeclined()
     }
     var result = try Self.trimmed(summary, to: room)
     let records = try database.messages(chatGUID: chatID, limit: limit, beforeMessageID: before)
@@ -377,8 +375,8 @@ struct MessagesTools: AgentToolbox {
     result["messages"] = .array(Array(messages.suffix(kept)))
     result["next_before"] = records.count == limit || kept < records.count
       ? records.suffix(kept).first.map { .number(Double($0.rowID)) } ?? .null : .null
-    await gate?.didReturnContactDetails()
-    if !records.isEmpty { try await gate?.didReturnMessageText() }
+    await gate.didReturnContactDetails()
+    if !records.isEmpty { try await gate.didReturnMessageText() }
     return .object(result)
   }
 
@@ -386,15 +384,13 @@ struct MessagesTools: AgentToolbox {
     guard var query = arguments["query"].string else { throw MessagesError.invalidArguments("query must be a string.") }
     let limit = try bounded(arguments["limit"], default: 10, maximum: 20, name: "limit")
     let room = try room()
-    if let gate {
-      // A search that can't run never shows a card, and the card shows what is searched.
-      try database.checkAccess()
-      query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !query.isEmpty else { throw MessagesError.invalidArguments("query must not be empty.") }
-      guard await gate.maySearch(query: query) else {
-        try Task.checkCancellation()
-        throw AccessDeclined()
-      }
+    // A search that can't run never shows a card, and the card shows what is searched.
+    try database.checkAccess()
+    query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty else { throw MessagesError.invalidArguments("query must not be empty.") }
+    guard let gate, await gate.maySearch(query: query) else {
+      try Task.checkCancellation()
+      throw AccessDeclined()
     }
     let result = try database.search(query, limit: limit)
     var chats: [String: [String: CodexValue]] = [:]
@@ -440,7 +436,7 @@ struct MessagesTools: AgentToolbox {
       output["truncated"] = .bool(true)
     }
     output["results"] = .array(kept)
-    if !kept.isEmpty { try await gate?.didReturnMessageText() }
+    if !kept.isEmpty { try await gate.didReturnMessageText() }
     return .object(output)
   }
 

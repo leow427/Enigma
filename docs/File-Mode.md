@@ -114,11 +114,17 @@ a note to a source file or writing JSON into a `.txt` file still counts as
 protected. Cloud requests through Codex skip this check: you already chose to use
 Codex.
 
-Some files can make your Mac run commands or decide who gets in, so a page the
-model reads could aim for them. Changing one, or moving it away, always asks first,
+Some files can make your Mac run commands or decide who gets in, so creating or
+changing one, or moving one to or away, always asks first,
 **Change this settings file?**, once per file in a task, whichever model does it: shell
-startup files such as `.zshrc`, `.envrc`, `.mcp.json`, `.claude.json`, anything in `.claude`, `.cursor`,
+startup files such as `.zshrc`, `.envrc`, `.gitconfig`, `.pre-commit-config.yaml`, `.mcp.json`, `.claude.json`, anything in `.claude`, `.cursor`,
 `.vscode`, `.idea`, `.ssh`, `.husky` or `LaunchAgents`, and GitHub workflows.
+
+Files that coding agents follow ask in the same way, with **Change this agent's
+instructions?**: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`,
+`GEMINI.md`, `copilot-instructions.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`
+(a file or a folder) and `.goosehints`, in any folder and any capitals. Build files such as
+`Makefile` and `package.json` don't ask, since editing them is ordinary work.
 
 ## Review and undo
 

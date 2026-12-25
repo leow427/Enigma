@@ -64,7 +64,7 @@ Files can be up to 2 MB.
 - A click on Save, or asking for a file, is the permission. There is no question for an ordinary new
   file.
 - In an attached folder, a model asks first when the name could change how other software behaves:
-  hidden files, agent instructions such as `AGENTS.md`, configuration files, and names with *secret*,
+  hidden files, agent instructions such as `AGENTS.md`, `CLAUDE.md` or `.cursorrules`, configuration files, and names with *secret*,
   *credential* or *password*, and files that could run by themselves, such as one in `LaunchAgents`. The card says **Create config.json in MyProject?** with **Don't Create**
   (Escape) and **Create**. Stopping the reply counts as Don't Create. Your own click on Save doesn't ask.
 - `save_file` can only add a file. It can't list, read, move or delete any, and tells the model only

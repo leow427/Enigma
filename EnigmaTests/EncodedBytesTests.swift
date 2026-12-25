@@ -48,7 +48,7 @@ final class EncodedBytesTests: XCTestCase {
       INSERT INTO message (ROWID, guid, text, handle_id, date, is_from_me) VALUES (30, 'g30', 'See https://example.com/a', 1, \(date), 0);
       INSERT INTO chat_message_join VALUES (1, 30, \(date));
       """, at: database.url)
-    let tools = MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: { _ in false })
+    let tools = MessagesTools(database: database, contacts: FixtureContacts(), confirmSend: { _ in false }, gate: AllowingMessagesGate())
     let result = await tools.execute(name: "get_messages", arguments: .object(["chat_id": .string(MessagesFixture.aliceChat)]))
     XCTAssertTrue(result.success, result.text)
     try assertFormatted(result.text, [.sortedKeys, .withoutEscapingSlashes])

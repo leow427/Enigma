@@ -207,6 +207,55 @@ final class WorkspaceWritePolicyTests: XCTestCase {
     XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)).intersection([".zprofile", ".envrc", ".MCP.json", "gone.txt"]), [])
   }
 
+  /// Creating, changing, and moving one to or away all ask, on either policy, in the agent card's words.
+  func testEveryChangeToAnAgentsInstructionsAsks() async throws {
+    let files = FileManager.default
+    try Data("Be kind.".utf8).write(to: folder.appendingPathComponent("claude.md"))
+    try Data("a note".utf8).write(to: folder.appendingPathComponent("plain.md"))
+    for name in ["docs", ".clinerules"] {
+      try files.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+    }
+    let local = WorkspaceWritePolicy.local(cloudAvailability: { .unavailable(reason: "") }, notice: { _ in })
+    let changes: [(WorkspaceMutation, asks: String)] = [
+      (.write(path: "claude.md", content: "x"), "claude.md"), (.append(path: "claude.md", content: "x"), "claude.md"),
+      (.patch(path: "claude.md", old: "kind", new: "rude"), "claude.md"), (.create(path: "Agents.Override.MD", content: "x"), "Agents.Override.MD"),
+      (.create(path: "docs/GEMINI.md", content: "x"), "docs/GEMINI.md"), (.create(path: ".clinerules/style.md", content: "x"), ".clinerules/style.md"),
+      (.move(from: "claude.md", to: "gone.txt"), "claude.md"), (.move(from: "plain.md", to: "AGENTS.md"), "AGENTS.md"),
+    ]
+    for policy in [WorkspaceWritePolicy.cloud, local] {
+      for (change, asks) in changes {
+        let workspace = try service(policy)
+        let asked = LockedStrings()
+        for _ in 0..<2 {
+          do {
+            try await workspace.apply([change], confirm: { asked.append("\($0)"); return false })
+            XCTFail("\(change)")
+          } catch {}
+        }
+        XCTAssertEqual(asked.values, ["\(WorkspaceConfirmation.changeAgentInstructions(path: asks))"], "\(change)")
+      }
+    }
+    XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("claude.md"), encoding: .utf8), "Be kind.")
+    let allowing = try service(.cloud)
+    let asked = LockedStrings()
+    for text in ["One.", "Two."] {
+      try await allowing.apply([.write(path: "claude.md", content: text)], confirm: { asked.append($0.path); return true })
+    }
+    XCTAssertEqual(asked.values, ["claude.md"], "Asked once for the task")
+    XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("claude.md"), encoding: .utf8), "Two.")
+  }
+
+  func testAnAgentsInstructionsAndASettingsFileHaveTheirOwnCards() {
+    let agent = FileConfirmationCard.ask(.changeAgentInstructions(path: "docs/CLAUDE.md"))
+    XCTAssertEqual(agent.question, "Change this agent's instructions?")
+    XCTAssertEqual(agent.box?.text, "docs/CLAUDE.md")
+    XCTAssertEqual(agent.note, "Coding agents follow what it says. Allow it only if you asked for this change.")
+    let settings = FileConfirmationCard.ask(.changeSettings(path: ".zshrc"))
+    XCTAssertEqual(settings.question, "Change this settings file?")
+    XCTAssertEqual(settings.note, "It can make this Mac run commands or decide who gets in. Allow it only if you asked for this change.")
+    XCTAssertEqual(settings.place, agent.place)
+  }
+
   func testCloudSearchLeavesOutFoldersOfSecretsButNotAProjectNamedForThem() async throws {
     let secrets = folder.appendingPathComponent("secrets")
     try FileManager.default.createDirectory(at: secrets, withIntermediateDirectories: true)
@@ -221,11 +270,15 @@ final class WorkspaceWritePolicyTests: XCTestCase {
   func testWhichFilesCanRunCode() {
     for path in ["/Users/x/.zshrc", "/p/.claude/settings.json", "/p/.vscode/tasks.json", "/p/.github/workflows/ci.yml", "/p/.husky/pre-commit",
                  "/Users/x/.ssh/authorized_keys", "/p/.mcp.json", "/p/.envrc", "/Users/x/Library/LaunchAgents/a.plist",
-                 "/Users/x/.zſhrc", "/Users/x/.claude.json", "/Users/x/.tcshrc", "/Users/x/.config/fish/conf.d/a.fish"] {
+                 "/Users/x/.zſhrc", "/Users/x/.claude.json", "/Users/x/.tcshrc", "/Users/x/.config/fish/conf.d/a.fish",
+                 "/p/AGENTS.md", "/p/agents.OVERRIDE.md", "/p/docs/CLAUDE.md", "/p/Claude.local.md", "/p/GEMINI.md", "/p/.github/copilot-instructions.md",
+                 "/p/.cursorrules", "/p/.windsurfrules", "/p/.clinerules", "/p/.clinerules/style.md", "/p/.goosehints", "/Users/x/.gitconfig",
+                 "/p/.pre-commit-config.yaml", "/p/.claude/worktrees/fix/CLAUDE.md"] {
       XCTAssertTrue(WorkspaceWriteClassifier.canRunCode(path: path), path)
     }
     for path in ["/p/main.swift", "/p/.github/README.md", "/p/workflows/ci.yml", "/p/.gitignore", "/p/.claude/worktrees/fix/Sources/main.swift",
-                 "/p/.cursor/worktrees/fix/main.swift", "/p/conf.d/a.fish"] {
+                 "/p/.cursor/worktrees/fix/main.swift", "/p/conf.d/a.fish", "/p/Makefile", "/p/package.json", "/p/setup.py",
+                 "/p/agents.txt", "/p/README.md"] {
       XCTAssertFalse(WorkspaceWriteClassifier.canRunCode(path: path), path)
     }
     XCTAssertTrue(WorkspaceWriteClassifier.canRunCode(path: "/p/.claude/worktrees/fix/.vscode/tasks.json"))

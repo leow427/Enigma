@@ -31,17 +31,19 @@ struct PlaceSearchTool: AgentToolbox {
   private let mayQuery: @Sendable (String) async -> Bool
   private let onSources: @Sendable ([WebSearchSource]) async -> Void
   private let onPlaces: @Sendable ([MapPlace]) async -> Void
+  private let onSent: SentSearchSink
 
   init(places: any PlaceSearching, location: @escaping @Sendable () async -> ApproximateLocation?,
        units: @escaping @Sendable () -> MeasurementUnits, mayQuery: @escaping @Sendable (String) async -> Bool,
        onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
-       onPlaces: @escaping @Sendable ([MapPlace]) async -> Void) {
+       onPlaces: @escaping @Sendable ([MapPlace]) async -> Void, onSent: @escaping SentSearchSink = { _ in }) {
     self.places = places
     self.location = location
     self.units = units
     self.mayQuery = mayQuery
     self.onSources = onSources
     self.onPlaces = onPlaces
+    self.onSent = onSent
   }
 
   var instructions: String { PlacesAndWeatherTools.instructions }
@@ -92,8 +94,11 @@ struct PlaceSearchTool: AgentToolbox {
       return AgentToolResult(text: MessagesTools.declinedResult, success: false)
     }
     let found: [PlaceResult]
+    let words = area.map { "\(query) in \($0)" } ?? query
     do {
-      found = try await places.places(matching: area.map { "\(query) in \($0)" } ?? query, near: near?.coordinate)
+      try Task.checkCancellation()
+      await onSent(SentSearch(text: words, service: .appleMaps, hasArea: near != nil))
+      found = try await places.places(matching: words, near: near?.coordinate)
       try Task.checkCancellation()
     } catch is CancellationError {
       return PlacesAndWeatherTools.stopped
@@ -167,12 +172,13 @@ struct WeatherTool: AgentToolbox {
   private let mayQuery: @Sendable (String) async -> Bool
   private let onSources: @Sendable ([WebSearchSource]) async -> Void
   private let onCard: @Sendable (WeatherCardModel) async -> Void
+  private let onSent: SentSearchSink
   private let now: @Sendable () -> Date
 
   init(weather: any WeatherLooking, geocoder: any Geocoding, location: @escaping @Sendable () async -> ApproximateLocation?,
        units: @escaping @Sendable () -> MeasurementUnits, mayQuery: @escaping @Sendable (String) async -> Bool,
        onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
-       onCard: @escaping @Sendable (WeatherCardModel) async -> Void = { _ in },
+       onCard: @escaping @Sendable (WeatherCardModel) async -> Void = { _ in }, onSent: @escaping SentSearchSink = { _ in },
        now: @escaping @Sendable () -> Date = Date.init) {
     self.weather = weather
     self.geocoder = geocoder
@@ -181,6 +187,7 @@ struct WeatherTool: AgentToolbox {
     self.mayQuery = mayQuery
     self.onSources = onSources
     self.onCard = onCard
+    self.onSent = onSent
     self.now = now
   }
 
@@ -257,9 +264,11 @@ struct WeatherTool: AgentToolbox {
       let coordinate: SearchCoordinate
       let placeName: String
       if let near {
+        try Task.checkCancellation()
+        await onSent(SentSearch(text: nil, service: .openMeteo, hasArea: true))
         coordinate = near.coordinate
         placeName = near.searchCity ?? "your area"
-      } else if let place, let found = try await geocoder.locate(place) {
+      } else if let place, let found = try await geocoder.locate(place, onSent: onSent) {
         coordinate = found.coordinate
         placeName = found.name
       } else {

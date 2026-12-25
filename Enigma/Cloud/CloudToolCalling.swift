@@ -888,6 +888,8 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
               case .searchStarted:
                 startNextStep()
                 if providerSearch != nil { continuation.yield(.activity(.phase(.searching))) }
+              case .searched(let query):
+                if providerSearch != nil { continuation.yield(.activity(.sent(SentSearch(text: query, service: .provider(.claudeCode))))) }
               case .searchResults(let found):
                 guard providerSearch != nil else { continue }
                 sources.discovered(found)

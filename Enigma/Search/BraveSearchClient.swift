@@ -73,26 +73,39 @@ struct BraveSearchClient: WebSearchProvider {
   /// Brave reads location as a line appended to the query. It gets only the city, like the
   /// search sites: coordinates never go to a search provider (spec §7, D136).
   func search(_ request: WebSearchRequest) async throws -> [WebSearchResult] {
+    try await search(request, onSent: { _ in })
+  }
+
+  func search(_ request: WebSearchRequest,
+              onActivity: @escaping AssistantActivitySink) async throws -> [WebSearchResult] {
+    let results = try await search(request, onSent: { await onActivity(.sent($0)) })
+    try Task.checkCancellation()
+    await onActivity(.sourcesDiscovered(results.map(\.source)))
+    return results
+  }
+
+  private func search(_ request: WebSearchRequest, onSent: @escaping SentSearchSink) async throws -> [WebSearchResult] {
     var query = request.query
     if request.coordinate != nil, let city = request.city?.trimmingCharacters(in: .whitespacesAndNewlines), !city.isEmpty {
       query = Self.query(from: query, suffix: "Approximate current location: " + city)
     }
     guard let filter = request.dateFilter else {
-      return try await search(query, maximumTokens: request.maximumTokens)
+      return try await search(query, maximumTokens: request.maximumTokens, onSent: onSent)
     }
     var recent: [WebSearchResult] = []
     do {
-      recent = try await search(query, maximumTokens: request.maximumTokens, recency: filter)
+      recent = try await search(query, maximumTokens: request.maximumTokens, recency: filter, onSent: onSent)
       if recent.count >= WebSearchPolicy.fewestFilteredResults { return recent }
     } catch WebSearchError.noResults {}
     // Hardly anything that recent: older pages still beat no answer.
     let seen = Set(recent.map(\.source.url))
     do {
-      return recent + (try await search(query, maximumTokens: request.maximumTokens)).filter { !seen.contains($0.source.url) }
+      return recent + (try await search(query, maximumTokens: request.maximumTokens, onSent: onSent)).filter { !seen.contains($0.source.url) }
     } catch where !recent.isEmpty && !(error is CancellationError) { return recent }
   }
 
-  func search(_ query: String, maximumTokens: Int, recency: SearchRecency? = nil) async throws -> [WebSearchResult] {
+  func search(_ query: String, maximumTokens: Int, recency: SearchRecency? = nil,
+              onSent: @escaping SentSearchSink = { _ in }) async throws -> [WebSearchResult] {
     try Task.checkCancellation()
     guard let key = try credentials.apiKey()?.trimmingCharacters(in: .whitespacesAndNewlines),
           !key.isEmpty else { throw WebSearchError.missingAPIKey }
@@ -109,6 +122,7 @@ struct BraveSearchClient: WebSearchProvider {
       freshness: Self.freshness(recency), country: Self.country(region()), search_lang: Self.language(region())
     ))
     let response: CloudDataResponse
+    await onSent(SentSearch(text: query, service: .brave))
     do {
       response = try await transport.data(for: request)
     } catch {

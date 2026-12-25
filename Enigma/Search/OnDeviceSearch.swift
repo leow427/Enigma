@@ -176,13 +176,16 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     fallback.namedPlace = nil
     fallback.query = place.map { "weather " + $0 } ?? request.query
     fallback.isTypedQuestion = place == nil && request.isTypedQuestion
+    let onSent: SentSearchSink = { await onActivity(.sent($0)) }
     do {
       let coordinate: SearchCoordinate
       let name: String
       if let known = request.coordinate {
         coordinate = known
         name = request.city ?? "your area"
-      } else if let namedPlace = request.namedPlace, let found = try await geocoder.locate(namedPlace) {
+        try Task.checkCancellation()
+        await onSent(SentSearch(text: nil, service: .openMeteo, hasArea: true))
+      } else if let namedPlace = request.namedPlace, let found = try await geocoder.locate(namedPlace, onSent: onSent) {
         coordinate = found.coordinate
         name = found.name
       } else {
@@ -220,6 +223,10 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let mapQuery = SearchRouting.webQuery(request.query, city: nil)
     var web = request
     web.route = .web
+    try Task.checkCancellation()
+    if !mapQuery.isEmpty {
+      await onActivity(.sent(SentSearch(text: mapQuery, service: .appleMaps, hasArea: request.coordinate != nil)))
+    }
     async let found: [PlaceResult]? = { [places] in
       guard !mapQuery.isEmpty else { return nil }
       return try? await places.places(matching: mapQuery, near: request.coordinate)
@@ -242,6 +249,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
 
   private func searchWeb(_ request: WebSearchRequest, assistant: (any SearchModelAssistant)?,
                          onActivity: @escaping AssistantActivitySink) async throws -> [WebSearchResult] {
+    let onSent: SentSearchSink = { await onActivity(.sent($0)) }
     await extractor.warmUp()
     let quality = try await self.quality()
     let languages = preferredLanguages()
@@ -262,7 +270,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     // questions. Wikidata starts now when the rewrite named an entity, or from Wikipedia's article.
     let asksWikipedia = request.recency != .day && request.recency != .week
     let wikipediaTask: Task<WikipediaOutcome, Never>? = asksWikipedia ? Task { [sites] in
-      await sites.lookUpWikipedia(plan.queries[0], preferredLanguages: languages)
+      await sites.lookUpWikipedia(plan.queries[0], preferredLanguages: languages, onSent: onSent)
     } : nil
     /// The article, when it isn't blocked and shares a content word with the question.
     @Sendable func usable(_ outcome: WikipediaOutcome) -> WikipediaArticle? {
@@ -280,7 +288,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
         }
         return await LookupTimeLimit.value(within: extras.factsTimeout, clock: clock) { [title] in
           await extras.facts.lookup(entity: plan.entity, wikipediaTitle: title, preferredLanguages: languages,
-                                    using: extras.client)
+                                    using: ReportingSearchClient.reading(["search", "titles"], in: extras.client,
+                                                                         service: .searchSites, onSent: onSent))
         } ?? nil
       }
     }
@@ -294,7 +303,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       let query = plan.queries[0]
       return Task { [clock] in
         await LookupTimeLimit.value(within: extras.newsTimeout, clock: clock) {
-          await extras.news.search(query, region: region, using: extras.client)
+          await extras.news.search(query, region: region,
+                                   using: ReportingSearchClient.searchSites(extras.client, sending: query, onSent: onSent))
         } ?? nil
       }
     }
@@ -309,7 +319,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     var runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { [dateFilter] group in
       for (index, query) in plan.queries.enumerated() {
         group.addTask { [sites] in
-          (index, await sites.run(EngineQuery(text: query, region: region, recency: dateFilter)))
+          (index, await sites.run(EngineQuery(text: query, region: region, recency: dateFilter), onSent: onSent))
         }
       }
       var results: [Int: [SearchEngineID: EngineOutcome]] = [:]
@@ -327,7 +337,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     if dateFilter != nil, siteAnswers.contains(where: { $0 == .noResults || !Self.results($0).isEmpty }),
        Set(siteAnswers.flatMap(Self.results).map { URLNormalizer.key($0.url) }).count < WebSearchPolicy.fewestFilteredResults {
       dateFilter = nil
-      let anyDate = await sites.run(EngineQuery(text: plan.queries[0], region: region, recency: nil))
+      let anyDate = await sites.run(EngineQuery(text: plan.queries[0], region: region, recency: nil), onSent: onSent)
       try Task.checkCancellation()
       for (engine, outcome) in anyDate { siteOutcomes[engine.rawValue + "#anyDate"] = Self.outcomeName(outcome) }
       runs.append(anyDate)
@@ -407,7 +417,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     if let assistant, request.isTypedQuestion {
       if let missing = await check(request.query, ordered: assembled.ordered, excerpts: excerpts, assistant: assistant) {
         let retryQuery = Self.siteQuery(plan.queries[0] + " " + missing)
-        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: dateFilter))
+        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: dateFilter), onSent: onSent)
         try Task.checkCancellation()
         for outcome in retryRun.values { siteOutcomes["retry"] = Self.outcomeName(outcome) }
         trace?.recordSites(siteOutcomes)

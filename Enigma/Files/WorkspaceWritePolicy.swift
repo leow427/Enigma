@@ -7,7 +7,10 @@ enum WorkspaceWriteClass: String, Sendable { case safeWrite = "safe-write", prot
 enum WorkspaceWriteClassifier {
   static let documentExtensions: Set<String> = ["md", "markdown", "txt", "text"]
   static let noteNames: Set<String> = ["note", "notes", "plan", "plans", "checklist", "checklists", "todo", "readme"]
-  static let sensitiveNames: Set<String> = ["agents.md", "claude.md", "gemini.md", "copilot-instructions.md"]
+  /// Files that coding agents read and follow.
+  static let agentInstructionNames: Set<String> = ["agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md",
+                                                  "copilot-instructions.md", ".cursorrules", ".windsurfrules", ".clinerules", ".goosehints"]
+  static let sensitiveNames = agentInstructionNames
 
   /// Names as a case-insensitive disk compares them, where `.zſhrc` opens `.zshrc`; lowercasing alone keeps the ſ.
   private static func folded(_ path: String) -> [String] {
@@ -48,32 +51,54 @@ enum WorkspaceWriteClassifier {
   }
 }
 
+/// Why a file asks before any model changes it.
+enum WorkspaceSettingsKind: Sendable {
+  case runsCode, instructsAgents
+
+  func confirmation(path: String) -> WorkspaceConfirmation {
+    switch self {
+    case .runsCode: .changeSettings(path: path)
+    case .instructsAgents: .changeAgentInstructions(path: path)
+    }
+  }
+}
+
 /// A change that waits for the user's answer, whichever model asked for it.
 enum WorkspaceConfirmation: Equatable, Sendable {
   case delete(path: String)
   /// A file that other software runs or trusts without asking.
   case changeSettings(path: String)
+  /// A file that tells coding agents how to work.
+  case changeAgentInstructions(path: String)
 
-  var path: String { switch self { case .delete(let path), .changeSettings(let path): path } }
+  var path: String {
+    switch self { case .delete(let path), .changeSettings(let path), .changeAgentInstructions(let path): path }
+  }
 }
 
 extension WorkspaceWriteClassifier {
-  /// Shell startup files, editor and agent settings that run commands, login items, SSH access and
-  /// GitHub workflows: a text the model read could aim for these. `path` is the full path.
-  static func canRunCode(path: String) -> Bool {
+  /// Shell startup files, editor, Git and agent settings that run commands, login items, SSH access,
+  /// GitHub workflows and what coding agents are told to do: a text the model read could aim for these.
+  static func canRunCode(path: String) -> Bool { settingsKind(path: path) != nil }
+
+  /// Nil for a file that changes without asking. `path` is the full path.
+  static func settingsKind(path: String) -> WorkspaceSettingsKind? {
     var components = folded(path)
     // A project checked out under `.claude/worktrees/<name>` or `.cursor/worktrees/<name>` isn't settings.
     if let index = components.lastIndex(of: "worktrees"), index > 0, [".claude", ".cursor"].contains(components[index - 1]) {
       components.removeFirst(min(index + 2, components.count))
     }
-    guard let name = components.popLast() else { return false }
+    guard let name = components.popLast() else { return nil }
     let folders: Set<String> = [".claude", ".cursor", ".vscode", ".idea", ".ssh", ".husky", "launchagents", "launchdaemons"]
-    if components.contains(where: folders.contains) { return true }
+    if components.contains(where: folders.contains) { return .runsCode }
     if zip(components, components.dropFirst()).contains(where: {
       ($0 == ".github" && $1 == "workflows") || ($0 == "fish" && $1 == "conf.d")
-    }) { return true }
-    return [".mcp.json", ".claude.json", ".tcshrc", ".cshrc", ".login", ".logout", ".kshrc", ".envrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile",
-            ".bash_login", ".bash_logout", ".profile", "config.fish"].contains(name)
+    }) { return .runsCode }
+    // Some agents read a folder of rules in place of the one file.
+    if agentInstructionNames.contains(name) || components.contains(".clinerules") { return .instructsAgents }
+    let names: Set<String> = [".mcp.json", ".claude.json", ".tcshrc", ".cshrc", ".login", ".logout", ".kshrc", ".envrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile",
+            ".bash_login", ".bash_logout", ".profile", "config.fish", ".gitconfig", ".pre-commit-config.yaml"]
+    return names.contains(name) ? .runsCode : nil
   }
 
   /// Files a cloud search leaves out unless asked for by name: a match would send a line of them.

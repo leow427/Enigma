@@ -19,8 +19,12 @@ struct ToolPermissionRequest: Sendable, Equatable, Identifiable {
     self.permission = permission
     self.destination = destination
     self.session = session
-    ask = Self.ask(permission, destination: destination, holding: holding)
+    var ask = Self.ask(permission, destination: destination, holding: holding)
+    if Self.offersAlways(permission) { ask.note = [ask.note, Self.alwaysCovers].compactMap(\.self).joined(separator: " ") }
+    self.ask = ask
   }
+
+  static let alwaysCovers = "Always covers every later chat with me, until you remove it in Settings."
 
   private static func ask(_ permission: ToolPermission, destination: ToolDestination, holding: Holding) -> EnigmaAsk {
     let holds = switch holding {
@@ -89,7 +93,9 @@ struct ToolPermissionRequest: Sendable, Equatable, Identifiable {
   }
 
   /// Sharing a chat's message text, and lookups after files, are answered for this chat only.
-  var offersAlways: Bool {
+  var offersAlways: Bool { Self.offersAlways(permission) }
+
+  private static func offersAlways(_ permission: ToolPermission) -> Bool {
     switch permission {
     case .shareMessageText, .lookUpAfterFiles: false
     default: true

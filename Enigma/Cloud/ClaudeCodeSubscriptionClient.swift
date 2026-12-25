@@ -413,6 +413,8 @@ struct ClaudeCodeStreamParser {
     case toolsListed([String])
     /// The model called `WebSearch`.
     case searchStarted
+    /// What a `WebSearch` call searched for.
+    case searched(String)
     /// The model called one of Enigma's tools: any text after it is a new paragraph.
     case toolStarted
     /// The CLI lost its connection and is trying again.
@@ -458,6 +460,13 @@ struct ClaudeCodeStreamParser {
         events.append(.toolsListed(tools.compactMap(\.string)))
       case "system" where message["subtype"].string == "api_retry":
         events.append(.retrying)
+      // The whole call, once its words are written.
+      case "assistant":
+        for block in message["message"]["content"].array ?? []
+        where block["type"].string == "tool_use" && block["name"].string == ClaudeCodeToolMode.webSearch {
+          let query = block["input"]["query"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          if !query.isEmpty { events.append(.searched(query)) }
+        }
       case "user":
         let answers = (message["message"]["content"].array ?? []).compactMap { $0["tool_use_id"].string }
         guard answers.contains(where: searchIDs.contains) else { continue }

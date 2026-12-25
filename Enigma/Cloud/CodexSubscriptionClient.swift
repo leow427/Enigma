@@ -330,6 +330,9 @@ struct CodexSubscriptionClient: ChatProvider {
             case "item/completed" where providerSearch != nil:
               guard notification.params["turnId"].string == activeTurnID,
                     notification.params["item"]["type"].string == "webSearch" else { continue }
+              for query in Self.webSearchQueries(in: notification.params["item"]) {
+                continuation.yield(.activity(.sent(SentSearch(text: query, service: .provider(.chatGPT)))))
+              }
               let found = Self.webSearchSources(in: notification.params["item"])
               sources.discovered(found)
               if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
@@ -402,6 +405,18 @@ struct CodexSubscriptionClient: ChatProvider {
     guard let allowed = requirements?["requirements"]["allowedWebSearchModes"].array else { return "live" }
     let modes = allowed.compactMap(\.string)
     return ["live", "cached"].first(where: modes.contains)
+  }
+
+  /// What a `webSearch` item searched for: its action's queries, or its own when the action has none.
+  /// The item's own can be a shortened summary of several. Opening a page isn't a search.
+  static func webSearchQueries(in item: CodexValue) -> [String] {
+    let action = item["action"]
+    guard action == .null || action["type"].string == "search" else { return [] }
+    let named = (action["queries"].array ?? []).compactMap(\.string) + [action["query"].string].compactMap(\.self)
+    return (named.isEmpty ? [item["query"].string].compactMap(\.self) : named).reduce(into: []) { queries, query in
+      let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !query.isEmpty, !queries.contains(query) { queries.append(query) }
+    }
   }
 
   /// A completed `webSearch` item's pages: each result object with a string URL, then the page an

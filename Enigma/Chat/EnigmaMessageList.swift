@@ -528,6 +528,7 @@ struct EnigmaReplyView<Revision: View>: View {
         if !reply.content.isEmpty {
           ChatMarkdownView(content: reply.content)
             .environment(\.saveCode, saveCode)
+            .asksBeforeOpeningLinks()
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Enigma's reply")
             .enigmaTestMarker("Reply")
@@ -582,7 +583,7 @@ struct EnigmaReplyView<Revision: View>: View {
           }
           .padding(.top, 2)
           if sourcesExpanded, let activity = reply.activity, !activity.sources.isEmpty {
-            ReplySourceList(activity: activity).transition(.opacity)
+            ReplySourceList(activity: activity).asksBeforeOpeningLinks().transition(.opacity)
           }
         }
       }

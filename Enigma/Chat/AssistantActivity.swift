@@ -13,6 +13,8 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case answeredBy(String)
   /// A tool gave the model what it asked for. One that was refused or failed says nothing.
   case used(AssistantActivity.Phase)
+  /// A search left this Mac, or the provider reported one of its own.
+  case sent(SentSearch)
 }
 
 extension AssistantActivityEvent {
@@ -77,12 +79,15 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private(set) var answeredBy: String?
   /// The steps whose tool worked, each once.
   private(set) var used: [Phase] = []
+  /// What the reply's searches sent, each text once per service, in order. Session-only.
+  private(set) var searches: [SentSearch] = []
 
   var sourceSummary: String { "\(sources.count) " + (sources.count == 1 ? "source" : "sources") }
 
   /// The tools a finished request used that nothing else under the reply shows: a search, places and weather have their sources.
   private var toolsUsed: String? {
-    let used = used.compactMap { phase -> String? in
+    let steps = (used + searches.map(\.service.step)).reduce(into: [Phase]()) { if !$0.contains($1) { $0.append($1) } }
+    let used = steps.compactMap { phase -> String? in
       switch phase {
       case .readingMessages: "Checked Messages"
       case .findingPlaces where sources.isEmpty: "Looked up places"
@@ -112,6 +117,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   }
 
   mutating func apply(_ event: AssistantActivityEvent) {
+    // One can leave this Mac just as the reply is stopped.
+    if case .sent(let search) = event { add(search); return }
     // A notice can arrive once the reply has ended (the local fallback names itself last).
     if case .notice(let text) = event { notice = text; return }
     // The line above a reply may already say why another model answers.
@@ -135,8 +142,22 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       sources = []
       selectedSourceIDs = Set(selected.filter(\.isSafeWebLink).map(\.id))
       apply(.sourcesDiscovered(selected))
-    case .notice, .cutOff, .answeredBy, .used: break
+    case .notice, .cutOff, .answeredBy, .used, .sent: break
     }
+  }
+
+  /// A reply that runs again keeps what its first run sent, which has left this Mac all the same.
+  init(id: UUID, keeping searches: [SentSearch] = []) {
+    self.id = id
+    self.searches = searches
+  }
+
+  private mutating func add(_ search: SentSearch) {
+    guard let index = searches.firstIndex(where: { $0.text == search.text && $0.service == search.service }) else {
+      searches.append(search)
+      return
+    }
+    if search.hasArea { searches[index].hasArea = true }
   }
 
   static func savedSources(_ sources: [WebSearchSource], messageID: UUID) -> Self {
