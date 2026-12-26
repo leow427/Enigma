@@ -358,7 +358,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
 
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? {
     let id = UUID()
-    let tookTooLong = Mutex(false)
+    let probe = LocalRuntimeBenchmarkProbe()
     // It measures loading, so it takes the server from a warm-up as from any request.
     take(for: id)
     server.session?.cachedPrefix = nil
@@ -367,7 +367,6 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let loadStart = ProcessInfo.processInfo.systemUptime
         let session = try await load(model, requestID: id)
         let loadSeconds = ProcessInfo.processInfo.systemUptime - loadStart
-        let probe = LocalRuntimeBenchmarkProbe()
         let pid = session.process.processIdentifier
         let sampler = Task.detached {
           while !Task.isCancelled {
@@ -378,7 +377,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         let limit = benchmarkLimit
         let deadline = Task { [weak self] in
           do { try await Task.sleep(for: limit) } catch { return }
-          tookTooLong.withLock { $0 = true }
+          probe.stopForTime()
           await self?.cancel(id: id)
         }
         defer { sampler.cancel(); deadline.cancel() }
@@ -398,7 +397,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         release(id: id)
         return metrics
       } catch {
-        if tookTooLong.withLock({ $0 }), !Task.isCancelled {
+        if probe.tookTooLong, !Task.isCancelled {
           throw LocalInferenceError.bridgeFailure("The performance check took too long, so it was stopped. This model may be too large for this Mac.")
         }
         let error = await localError(error, id: id)
@@ -810,6 +809,9 @@ private final class LocalRuntimeBenchmarkProbe: @unchecked Sendable {
   private let lock = NSLock()
   private var timings: [String: Double] = [:]
   private var peak: Int64 = 0
+  private var isOverTime = false
+  var tookTooLong: Bool { lock.withLock { isOverTime } }
+  func stopForTime() { lock.withLock { isOverTime = true } }
   func record(_ value: [String: Double]) { lock.withLock { timings = value } }
   func sample(pid: Int32) {
     let memory = Self.residentBytes(pid) + Self.residentBytes(getpid())
