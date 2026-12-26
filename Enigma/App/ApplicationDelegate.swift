@@ -76,7 +76,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     let launch = Date()
     Task.detached(priority: .utility) {
       ScreenCaptureService.removeLeftovers()
-      ApplicationMover.removeLeftovers(beside: Bundle.main.bundleURL)
       ClaudeCodeRuntime.live.removePromptFiles(before: launch)
     }
     NSApp.setActivationPolicy(.accessory)

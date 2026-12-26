@@ -28,8 +28,6 @@ struct ApplicationMover {
   }
 
   private static let quarantineAttribute = "com.apple.quarantine"
-  /// The hidden names a move uses beside the app, with a UUID between them.
-  private static let hiddenPrefix = ".Enigma-", stagedSuffix = ".app"
 
   var fileManager: FileManager = .default
   /// Moves an item to the Trash and returns where it went, when known.
@@ -110,7 +108,7 @@ struct ApplicationMover {
     }
 
     // Stage in the same folder so the final step is a same-volume rename.
-    let staging = folder.appendingPathComponent("\(Self.hiddenPrefix)\(UUID().uuidString)\(Self.stagedSuffix)", isDirectory: true)
+    let staging = folder.appendingPathComponent(".Enigma-\(UUID().uuidString).app", isDirectory: true)
     do {
       do {
         try fileManager.copyItem(at: source, to: staging)
@@ -138,7 +136,7 @@ struct ApplicationMover {
   /// The old copy waits in a hidden folder beside the new one and goes to the Trash last, since macOS may
   /// not let Enigma take it back out of there.
   private func replace(_ destination: URL, with staging: URL) throws {
-    let aside = destination.deletingLastPathComponent().appendingPathComponent("\(Self.hiddenPrefix)\(UUID().uuidString)", isDirectory: true)
+    let aside = destination.deletingLastPathComponent().appendingPathComponent(".Enigma-\(UUID().uuidString)", isDirectory: true)
     let old = aside.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
     // Only when it's empty: an old copy that couldn't be put back isn't deleted.
     defer { rmdir(aside.path) }
@@ -160,22 +158,6 @@ struct ApplicationMover {
       try? fileManager.moveItem(at: destination, to: staging)
       try? fileManager.moveItem(at: old, to: destination)
       throw MoveError.couldNotReplace(error.localizedDescription)
-    }
-  }
-
-  /// Removes the hidden copies that a move stopped partway left beside `app`, the running copy. One from the last day
-  /// may belong to a move under way. The folder for an old copy has no `.app` in its name, and stays.
-  static func removeLeftovers(beside app: URL, now: Date = .now) {
-    let folder = app.deletingLastPathComponent()
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
-      let item = folder.appending(path: name)
-      // Not when it was changed: a copy keeps the dates of the app it was made from.
-      guard name.hasPrefix(hiddenPrefix), name.hasSuffix(stagedSuffix),
-            UUID(uuidString: String(name.dropFirst(hiddenPrefix.count).dropLast(stagedSuffix.count))) != nil,
-            !isSameBundle(item, app),
-            let added = try? item.resourceValues(forKeys: [.addedToDirectoryDateKey]).addedToDirectoryDate,
-            now.timeIntervalSince(added) > 24 * 60 * 60 else { continue }
-      try? FileManager.default.removeItem(at: item)
     }
   }
 

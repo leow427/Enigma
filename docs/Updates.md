@@ -131,9 +131,6 @@ it runs and offers to move itself:
   dragging Enigma into Applications in Finder; Enigma keeps running where it
   is. A staged copy is removed, and an existing copy is only touched once the
   new one is ready to take its place.
-- **A move cut short.** Enigma stages the new copy as a hidden
-  `.Enigma-<UUID>.app` beside its destination. If a crash or a power cut stops
-  the move, the next launch from that folder removes it once it's a day old.
 
 Three files implement it: `Enigma/App/InstallLocation.swift` (the decision,
 version comparison and alert wording; no AppKit or file access),
