@@ -315,6 +315,22 @@ final class ToolPermissionTests: XCTestCase {
     XCTAssertTrue(opening.acceptsGrants)
   }
 
+  /// A card nobody answered in time isn't a no: the reply may ask again.
+  func testACardWithNoAnswerInTimeIsNotADecline() async {
+    let coordinator = ToolPermissionCoordinator(store: store())
+    let session = UUID()
+    let late = await ToolDeadline.$current.withValue(.now + .milliseconds(30)) {
+      await coordinator.authorize(mom, destination: .anthropic, session: session)
+    }
+    XCTAssertFalse(late)
+    XCTAssertNil(coordinator.pending)
+    let again = Task { await coordinator.authorize(mom, destination: .anthropic, session: session) }
+    await waitForCard(coordinator)
+    coordinator.answer(.conversation)
+    let allowed = await again.value
+    XCTAssertTrue(allowed)
+  }
+
   func testDontAllowLastsForTheReply() async {
     let coordinator = ToolPermissionCoordinator(store: store())
     let session = sessionA, mom = mom

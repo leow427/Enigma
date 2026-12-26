@@ -22,24 +22,32 @@ final class HelperProcess: @unchecked Sendable {
   /// Called once, on a background queue, after the program ends.
   var terminationHandler: (@Sendable (HelperProcess) -> Void)?
 
-  private struct State {
-    var pid: pid_t = 0
-    var isRunning = false
-    /// As `waitpid` gives it.
-    var ending: Int32 = 0
+  private enum State {
+    case idle
+    case running(pid_t)
+    /// How it ended, as `waitpid` gives it.
+    case ended(pid_t, Int32)
   }
-  private let state = Mutex(State())
+  private let state = Mutex(State.idle)
 
-  var processIdentifier: pid_t { state.withLock { $0.pid } }
-  var isRunning: Bool { state.withLock { $0.isRunning } }
-  /// The exit status, or the signal that ended it.
-  var terminationStatus: Int32 { state.withLock { $0.ending & 0x7F == 0 ? ($0.ending >> 8) & 0xFF : $0.ending & 0x7F } }
-  var terminationReason: Process.TerminationReason { state.withLock { $0.ending & 0x7F == 0 ? .exit : .uncaughtSignal } }
+  var processIdentifier: pid_t {
+    state.withLock {
+      switch $0 {
+      case .idle: 0
+      case .running(let pid), .ended(let pid, _): pid
+      }
+    }
+  }
+  var isRunning: Bool { state.withLock { if case .running = $0 { true } else { false } } }
+  private var ending: Int32? { state.withLock { if case .ended(_, let ending) = $0 { ending } else { nil } } }
+  /// The exit status, or the signal that ended it; nil until it has ended.
+  var terminationStatus: Int32? { ending.map { $0 & 0x7F == 0 ? ($0 >> 8) & 0xFF : $0 & 0x7F } }
+  var terminationReason: Process.TerminationReason? { ending.map { $0 & 0x7F == 0 ? .exit : .uncaughtSignal } }
 
   func run() throws {
     guard let executableURL else { throw CocoaError(.fileNoSuchFile) }
     let pid = try spawn(executableURL.path(percentEncoded: false))
-    state.withLock { $0 = State(pid: pid, isRunning: true) }
+    state.withLock { $0 = .running(pid) }
     // Keeps this object until the program has ended, so its exit is always collected. A program that
     // ended already is reported too.
     let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
@@ -55,11 +63,11 @@ final class HelperProcess: @unchecked Sendable {
   private func collectExit() {
     // Under the lock, so `signal` never reaches another program that got the same number.
     state.withLock { state in
+      guard case .running(let pid) = state else { return }
       var ending: Int32 = 0
-      var result = waitpid(state.pid, &ending, 0)
-      while result == -1, errno == EINTR { result = waitpid(state.pid, &ending, 0) }
-      state.ending = ending
-      state.isRunning = false
+      var result = waitpid(pid, &ending, 0)
+      while result == -1, errno == EINTR { result = waitpid(pid, &ending, 0) }
+      state = .ended(pid, ending)
     }
   }
 
@@ -68,8 +76,8 @@ final class HelperProcess: @unchecked Sendable {
   /// Sends a signal while the program runs; with `group`, to everything it started too.
   func signal(_ signal: Int32, group: Bool = false) {
     state.withLock { state in
-      guard state.isRunning else { return }
-      if !group || Darwin.kill(-state.pid, signal) != 0 { Darwin.kill(state.pid, signal) }
+      guard case .running(let pid) = state else { return }
+      if !group || Darwin.kill(-pid, signal) != 0 { Darwin.kill(pid, signal) }
     }
   }
 
@@ -172,7 +180,9 @@ extension HelperProcess {
       }
       try Task.checkCancellation()
     } onCancel: { process.terminateThenKill(after: grace) }
-    if let error = failure(process.terminationStatus, timedOut.withLock { $0 }) { throw error }
-    return (process.terminationStatus, String(decoding: try Data(contentsOf: output), as: UTF8.self))
+    // Known by now: the wait above ends with the program.
+    let status = process.terminationStatus ?? -1
+    if let error = failure(status, timedOut.withLock { $0 }) { throw error }
+    return (status, String(decoding: try Data(contentsOf: output), as: UTF8.self))
   }
 }

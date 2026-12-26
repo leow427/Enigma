@@ -121,6 +121,7 @@ extension EnigmaLog {
     case .invalidResponse: "codex-invalidResponse"
     case .fileModePreparationFailed(let status): "codex-fileModePreparationFailed-\(status)"
     case .disconnected: "codex-disconnected"
+    case .signedOut: "codex-signedOut"
     case .timedOut: "codex-timedOut"
     case .browserUnavailable: "codex-browserUnavailable"
     case .server: "codex-server"

@@ -112,8 +112,6 @@ private struct EnigmaSlashSuggestions: View {
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.enigmaTourDemo) private var isTourDemo
-  /// Where the pointer was when the rows last moved under it: resting there doesn't choose a row.
-  @State private var restingPointer = NSEvent.mouseLocation
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -149,7 +147,7 @@ private struct EnigmaSlashSuggestions: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .onHover { if $0, NSEvent.mouseLocation != restingPointer { completion.selected = index } }
+        .onHover { if $0 { completion.hover(index) } }
         .accessibilityLabel(command.token + ", " + command.description)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .enigmaTestMarker("Slash command \(command.token)")
@@ -161,7 +159,6 @@ private struct EnigmaSlashSuggestions: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Slash commands")
     // The field keeps the focus, so VoiceOver is told which command Return would pick.
-    .onChange(of: completion.commands) { restingPointer = NSEvent.mouseLocation }
     .onChange(of: spokenSelection, initial: true) { _, text in if !isTourDemo { SpokenStatus.announce(text) } }
     .frame(width: 400)
     .fixedSize(horizontal: false, vertical: true)
@@ -177,21 +174,40 @@ private struct EnigmaSlashSuggestions: View {
 
 @MainActor
 final class CommandCompletionModel: ObservableObject {
-  @Published var commands: [SlashCommand] = []
-  @Published var selected = 0
-  @Published var height: CGFloat = 20
+  enum List {
+    case closed
+    /// The rows stand for the token `completion` was read from.
+    case open(SlashCommand.Completion, ListHighlight<Int>)
+  }
+
+  @Published private(set) var list = List.closed
+  @Published private(set) var height: CGFloat = 20
   weak var editor: SlashCommandTextView?
   var availableCommands = SlashCommand.allCases
-  private var active: SlashCommand.Completion?
+
+  private var active: SlashCommand.Completion? {
+    if case .open(let completion, _) = list { completion } else { nil }
+  }
+  var commands: [SlashCommand] { active?.commands ?? [] }
+  var selected: Int {
+    if case .open(_, let highlight) = list { highlight.row ?? 0 } else { 0 }
+  }
+
+  func hover(_ index: Int) {
+    guard case .open(let completion, var highlight) = list else { return }
+    highlight.hover(index)
+    if highlight.row != selected { list = .open(completion, highlight) }
+  }
+
+  private func select(_ index: Int) {
+    if let active { list = .open(active, ListHighlight(index)) }
+  }
 
   func refresh() {
     guard let editor, editor.isEditable, !editor.hasMarkedText() else { dismiss(); return }
     let next = SlashCommand.completion(in: editor.string, selection: editor.selectedRange(),
                                       availableCommands: availableCommands)
-    if next != active { selected = 0 }
-    active = next
-    let matches = next?.commands ?? []
-    if commands != matches { commands = matches }
+    if next != active { list = next.map { .open($0, ListHighlight(0)) } ?? .closed }
     updateHeight()
   }
 
@@ -204,10 +220,9 @@ final class CommandCompletionModel: ObservableObject {
 
   @discardableResult
   func dismiss() -> Bool {
-    let wasVisible = !commands.isEmpty
-    if !commands.isEmpty { commands = [] }
-    active = nil
-    return wasVisible
+    guard case .open = list else { return false }
+    list = .closed
+    return true
   }
 
   func accept(_ command: SlashCommand) {
@@ -252,8 +267,8 @@ final class CommandCompletionModel: ObservableObject {
           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
     switch event.keyCode {
     case 53: return dismiss()
-    case 125: selected = (selected + 1) % commands.count
-    case 126: selected = (selected + commands.count - 1) % commands.count
+    case 125: select((selected + 1) % commands.count)
+    case 126: select((selected + commands.count - 1) % commands.count)
     case 48, 36, 76: accept(commands[selected])
     default: return false
     }
@@ -301,16 +316,20 @@ final class SlashCommandTextView: NSTextView {
   }
 
   override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-    guard attach != nil, ComposerPasteboard.hasItem(sender.draggingPasteboard) else { return super.draggingEntered(sender) }
-    guard canAttach?() != false else { return [] }
-    dropTargetChanged?(true)
-    return .copy
+    takesDrop(sender) ?? super.draggingEntered(sender)
   }
 
   override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-    guard attach != nil, ComposerPasteboard.hasItem(sender.draggingPasteboard) else { return super.draggingUpdated(sender) }
-    guard canAttach?() != false else { return [] }
-    return .copy
+    takesDrop(sender) ?? super.draggingUpdated(sender)
+  }
+
+  /// What a drop of files or an image would do now, which can change while the drag is over the field.
+  /// Nil leaves the drag to AppKit.
+  private func takesDrop(_ sender: any NSDraggingInfo) -> NSDragOperation? {
+    guard attach != nil, ComposerPasteboard.hasItem(sender.draggingPasteboard) else { return nil }
+    let takes = canAttach?() != false
+    dropTargetChanged?(takes)
+    return takes ? .copy : []
   }
 
   override func draggingExited(_ sender: (any NSDraggingInfo)?) {
@@ -359,21 +378,32 @@ final class SlashCommandTextView: NSTextView {
     return (string as NSString).replacingCharacters(in: suggestion, with: "")
   }
 
+  /// Whether an input method is composing: AppKit's own suggestion is marked text too, but nobody typed it.
+  var isComposing: Bool { hasMarkedText() && suggestion?.length != markedRange().length }
+
+  /// Runs `change` with nothing reported as typed.
+  func withoutReporting(_ change: () -> Void) {
+    let reported = (delegate, compositionChanged)
+    (delegate, compositionChanged) = (nil, nil)
+    change()
+    (delegate, compositionChanged) = reported
+  }
+
   /// Replaces the draft, dropping text still being composed. The old undo steps describe text that
   /// is gone, so they go too: running one would raise, and leave undo stuck.
   func replaceDraft(with text: String, undo: UndoManager) {
-    // Without the delegate, ending a composition would leave its step with the window's undo.
-    allowsUndo = false
-    defer { allowsUndo = true }
-    if hasMarkedText() {
-      let changed = compositionChanged
-      compositionChanged = nil
-      inputContext?.discardMarkedText()
-      unmarkText()
-      compositionChanged = changed
+    withoutReporting {
+      // Without the delegate, ending a composition would leave its step with the window's undo.
+      allowsUndo = false
+      if hasMarkedText() {
+        inputContext?.discardMarkedText()
+        unmarkText()
+      }
+      string = text
+      breakUndoCoalescing()
+      allowsUndo = true
+      highlightCommands()
     }
-    string = text
-    breakUndoCoalescing()
     undo.removeAllActions()
   }
 
@@ -414,6 +444,15 @@ final class SlashCommandTextView: NSTextView {
       }
     }
     return accepted
+  }
+
+  /// Lets go of the keyboard because the app asked, so without reporting it: a report arrives a moment
+  /// later, and could undo a focus the app has asked for since.
+  func giveUpFocus() {
+    let report = focusChanged
+    focusChanged = nil
+    window?.makeFirstResponder(nil)
+    focusChanged = report
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -540,10 +579,11 @@ private struct CommandTextEditor: NSViewRepresentable {
     editor.compositionChanged = { context.coordinator.parent.text = $0 }
     let isReplaced = editor.draft != text
     if isReplaced || (needsFontUpdate && !editor.hasMarkedText()) {
-      editor.delegate = nil
-      if isReplaced { editor.replaceDraft(with: text, undo: context.coordinator.undo) }
-      editor.highlightCommands()
-      editor.delegate = context.coordinator
+      if isReplaced {
+        editor.replaceDraft(with: text, undo: context.coordinator.undo)
+      } else {
+        editor.withoutReporting { editor.highlightCommands() }
+      }
       DispatchQueue.main.async { completion.refresh() }
     }
     if !isEnabled { DispatchQueue.main.async { completion.dismiss() } }
@@ -553,7 +593,11 @@ private struct CommandTextEditor: NSViewRepresentable {
         editor.window?.makeFirstResponder(editor)
       }
     } else if !isFocused && editor.window?.firstResponder === editor {
-      editor.window?.makeFirstResponder(nil)
+      // A click's focus is reported a turn later, so it may be on its way.
+      DispatchQueue.main.async { [weak editor] in
+        guard let editor, !context.coordinator.parent.isFocused, editor.window?.firstResponder === editor else { return }
+        editor.giveUpFocus()
+      }
     }
   }
 

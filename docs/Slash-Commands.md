@@ -44,6 +44,7 @@ leaves out still works when typed.
 - **↑** and **↓** choose a command.
 - **Tab** or **Return** completes it. Clicking a command does the same.
 - **Esc** closes the list before it does anything else, such as hiding the panel.
+  While an input method is composing text, it cancels that instead.
 - **Shift-Return** inserts a new line. **Return** sends when the list is closed.
 
 Completion replaces only the command at the caret, adds a space after it when

@@ -821,11 +821,13 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
   /// nothing more: no control message is sent or answered, and its text is shown exactly as it arrives.
   func reply(to request: ChatRequest, toolbox: (any AgentToolbox)?) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
+      let began = ContinuousClock.now
       let task = Task {
         var process: ClaudeCodeProcess?
         // F30: Claude Code's own WebSearch on a turn the plan gave provider search.
         let providerSearch = toolbox == nil ? nil : request.providerSearch
-        var sources = NativeWebSearchSources()
+        // Text before and after a tool call is separate paragraphs, as on the API-key routes.
+        var written = PlanReply(searches: providerSearch != nil, hasParagraphs: toolbox != nil)
         do {
           guard request.route.providerID == CloudProviderID.claudeCode.rawValue else { throw ClaudeCodeError.invalidResponse }
           let prompt = try Self.prompt(for: request, toolbox: toolbox)
@@ -851,65 +853,59 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
           }
           var parser = ClaudeCodeStreamParser()
           var completed = false
-          var streamedText = false
-          var reconnecting = false
-          // Text before and after a tool call is separate paragraphs, as on the API-key routes.
-          var step = CloudToolLoop.StepText(afterEarlierText: false)
-          func startNextStep() { step = CloudToolLoop.StepText(afterEarlierText: step.started || step.afterEarlierText) }
           // A policy can withhold WebSearch; the `init` check comes before any text reaches the reply.
-          var toolsChecked = providerSearch == nil
-          var heldText: [String] = []
-          func show(_ text: String) {
-            if providerSearch != nil { sources.answered(text) }
-            if toolsChecked { continuation.yield(.token(text)) } else { heldText.append(text) }
+          enum SearchCheck { case waiting(held: [ChatEvent]), done }
+          var searchCheck = providerSearch == nil ? SearchCheck.done : .waiting(held: [])
+          func show(_ events: [ChatEvent]) {
+            for event in events {
+              if case .token = event, case .waiting(let held) = searchCheck { searchCheck = .waiting(held: held + [event]) }
+              else { continuation.yield(event) }
+            }
           }
-          func releaseHeldText() {
-            toolsChecked = true
-            for text in heldText { continuation.yield(.token(text)) }
-            heldText = []
+          func finishSearchCheck() {
+            guard case .waiting(let held) = searchCheck else { return }
+            searchCheck = .done
+            show(held)
           }
-          outer: for await chunk in running.output {
+          outer: for await (chunk, arrived) in running.chunks {
             try Task.checkCancellation()
             for event in try parser.consume(chunk) {
               switch event {
               case .token(let text):
-                streamedText = true
-                if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
-                if toolbox == nil { show(text) } else if let text = step.append(text) { show(text) }
+                show(written.text(text))
               case .retrying:
-                reconnecting = true
-                continuation.yield(.activity(.phase(.reconnecting)))
+                continuation.yield(written.retrying())
               case .responseStarted:
-                if reconnecting { continuation.yield(.activity(.phase(.thinking))) }
-                reconnecting = false
-              case .toolStarted: startNextStep()
+                if let event = written.resumed() { continuation.yield(event) }
+              case .toolStarted: written.startParagraph()
               case .toolsListed(let tools):
-                guard !toolsChecked else { continue }
+                guard case .waiting = searchCheck else { continue }
                 guard tools.contains(ClaudeCodeToolMode.webSearch) else {
                   throw CloudProviderError.webSearchUnavailable(.claudeCode)
                 }
-                releaseHeldText()
+                finishSearchCheck()
               case .searchStarted:
-                startNextStep()
+                written.startParagraph()
                 if providerSearch != nil { continuation.yield(.activity(.phase(.searching))) }
               case .searched(let query):
                 if providerSearch != nil { continuation.yield(.activity(.sent(SentSearch(text: query, service: .provider(.claudeCode))))) }
               case .searchResults(let found):
                 guard providerSearch != nil else { continue }
-                sources.discovered(found)
-                if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
+                if let event = written.found(found) { continuation.yield(event) }
               case .controlRequest(let id, let controlRequest):
                 guard let toolbox else { continue }
-                let response = try await ClaudeCodeToolMode.controlResponse(
-                  id: id, request: controlRequest, toolbox: toolbox,
-                  onCall: { continuation.yield(.activity(.phase(toolbox.phase(for: $0)))) },
-                  onUse: { continuation.yield(.activity(.used(toolbox.phase(for: $0)))) })
+                let response = try await ToolDeadline.$current.withValue(arrived + answerLimit) {
+                  try await ClaudeCodeToolMode.controlResponse(
+                    id: id, request: controlRequest, toolbox: toolbox,
+                    onCall: { continuation.yield(.activity(.phase(toolbox.phase(for: $0)))) },
+                    onUse: { continuation.yield(.activity(.used(toolbox.phase(for: $0)))) })
+                }
                 try Task.checkCancellation()
                 if controlRequest["subtype"].string == "mcp_message" { continuation.yield(.activity(.phase(.thinking))) }
                 try await running.send(response)
               case .completed(let result):
-                releaseHeldText()
-                if !streamedText, let result, !result.isEmpty { show(result) }
+                finishSearchCheck()
+                if !written.hasText, let result, !result.isEmpty { show(written.whole(result)) }
                 completed = true
                 break outer
               case .failed(let message):
@@ -922,12 +918,10 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
           try Task.checkCancellation()
           guard completed else {
             try? await running.waitForExit(timeout: .seconds(2))
-            throw ClaudeCodeError.exited(running.isRunning ? -1 : running.terminationStatus, running.errorText)
+            throw running.ending ?? .exited(-1, running.errorText)
           }
           // The answer's links are Claude Code's citations (spec §5).
-          if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection())))
-          }
+          if let event = written.selectedSources { continuation.yield(event) }
           continuation.yield(.completed)
           continuation.finish()
         } catch {
@@ -935,10 +929,9 @@ extension ClaudeCodeSubscriptionClient: ToolCallingChatProvider {
           if let running = process, error as? ClaudeCodeError == .inputClosed, !Task.isCancelled {
             error = await running.errorAfterClosedInput()
           }
+          if error as? ClaudeCodeError == .notSignedIn { signInEnded(began) }
           // The sources so far are saved with the partial reply (spec §6).
-          if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection())))
-          }
+          if let event = written.selectedSources { continuation.yield(event) }
           continuation.finish(throwing: Task.isCancelled ? CancellationError() : error)
         }
         // Stop and failures both end the child so generation does not continue unseen.

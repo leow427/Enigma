@@ -92,8 +92,14 @@ final class EnigmaCharacterController: ObservableObject {
   }
   /// The outfit the stage draws: `costume`, once a change's smoke is thick enough.
   private(set) var wornCostume: EnigmaCharacterCostume?
-  private var outfitSwapAt: TimeInterval?
-  private var outfitSwapPending = false
+  private enum OutfitSwap {
+    case none
+    /// Its smoke starts on the next frame.
+    case nextFrame
+    /// In the smoke, until it's thick enough.
+    case at(TimeInterval)
+  }
+  private var outfitSwap = OutfitSwap.none
 
   /// Low Power Mode: the idle loop stops soon after the last event.
   var savesPower = false {
@@ -104,15 +110,14 @@ final class EnigmaCharacterController: ObservableObject {
   }
 
   /// The slot the character is at or heading to.
-  @Published private(set) var activeSlot: EnigmaCharacterSlotID?
+  var activeSlot: EnigmaCharacterSlotID? { presence.slot }
   @Published private(set) var activity: EnigmaCharacterPacing = .live
 
   private(set) var model: EnigmaCharacterModel
   /// Whether the character is drawn: its slot has been laid out and is still there.
-  private(set) var isPresent = false
-  private var pendingTransition: EnigmaCharacterTransition?
-  /// An `assemble()` sent before the first slot was laid out, played on arrival.
-  private var assemblesOnArrival = false
+  var isPresent: Bool { presence.isDrawn }
+  /// Changes while SwiftUI renders too, where publishing isn't allowed, so what changes it elsewhere publishes.
+  private var presence = EnigmaCharacterPresence.waiting(for: nil, grows: false)
   private var targets: [EnigmaCharacterTargetID: CGPoint] = [:]
   private var lastFrameTime: TimeInterval?
   /// While recording, what each frame the stage computes shows, so a test can
@@ -123,9 +128,9 @@ final class EnigmaCharacterController: ObservableObject {
   /// The slots laid out in the latest frame.
   private var laidOutSlots: Set<EnigmaCharacterSlotID> = []
   private var hideCheckScheduled = false
-  /// Counts moves, so a stalled-move check knows whether a newer move replaced it.
   private var moveCount = 0
-  private var stalledMoveCheckScheduled = false
+  /// The last move given its `stalledMoveGrace`.
+  private var checkedMove = 0
   /// How long a move may wait for its slot before the character hides. Longer
   /// than any layout pass, so a slot that appears an update or two after the
   /// move, like a new chat reply, still gets the fall.
@@ -143,9 +148,9 @@ final class EnigmaCharacterController: ObservableObject {
 
   /// Sends the character to `slot`. It appears there instantly the first time.
   func move(to slot: EnigmaCharacterSlotID, _ transition: EnigmaCharacterTransition = .automatic) {
-    activeSlot = slot
-    pendingTransition = transition
+    objectWillChange.send()
     moveCount += 1
+    presence.move(to: slot, by: transition, number: moveCount)
     wake()
   }
 
@@ -170,20 +175,19 @@ final class EnigmaCharacterController: ObservableObject {
   /// the next frame, after a move sent in the same update has put the character on its new slot.
   private func changeOutfit() {
     if isPresent, !model.reduceMotion {
-      outfitSwapPending = true
+      outfitSwap = .nextFrame
       wake()
     } else {
       wornCostume = costume
-      outfitSwapPending = false
-      outfitSwapAt = nil
+      outfitSwap = .none
     }
   }
 
   /// Grows the character from nothing at its slot, as on the welcome screen.
   /// Sent before the character is drawn, it plays once the slot is laid out.
   func assemble() {
-    guard isPresent else {
-      if !model.reduceMotion { assemblesOnArrival = true }
+    if case .waiting(let slot, _) = presence {
+      if !model.reduceMotion { presence = .waiting(for: slot, grows: true) }
       return
     }
     if model.assemble() { wake() }
@@ -201,17 +205,17 @@ final class EnigmaCharacterController: ObservableObject {
     // Long gaps, like a paused timeline resuming, advance at most one 20 fps frame.
     let dt = lastFrameTime.map { min(0.05, max(0, time - $0)) } ?? 0
     lastFrameTime = time
-    if outfitSwapPending {
-      outfitSwapPending = false
+    if case .nextFrame = outfitSwap {
       if isPresent, model.changeOutfit() {
-        outfitSwapAt = time + EnigmaCharacterTuning.outfitSwapDelay
+        outfitSwap = .at(time + EnigmaCharacterTuning.outfitSwapDelay)
       } else {
+        outfitSwap = .none
         wornCostume = costume
       }
     }
     model.step(dt: dt)
-    if let swap = outfitSwapAt, time >= swap || !isPresent || reduceMotion {
-      outfitSwapAt = nil
+    if case .at(let swap) = outfitSwap, time >= swap || !isPresent || reduceMotion {
+      outfitSwap = .none
       wornCostume = costume
     }
     refreshActivityLater()
@@ -223,7 +227,7 @@ final class EnigmaCharacterController: ObservableObject {
   /// no longer drawn, so its next slot is taken instantly, and an `assemble()`
   /// sent with it, as on Replay, plays again.
   func stageDidDisappear() {
-    isPresent = false
+    presence.hide()
     lastFrameTime = nil
     model.cancelDrag()
   }
@@ -248,33 +252,41 @@ final class EnigmaCharacterController: ObservableObject {
     wake()
   }
 
+  /// Something took the character's handle away, so SwiftUI may never end the drag.
+  func cancelDrag() {
+    guard model.isDragging else { return }
+    model.cancelDrag()
+    wake()
+  }
+
   private func sync(_ slots: [EnigmaCharacterSlotID: EnigmaCharacterModel.Slot]) {
     laidOutSlots = Set(slots.keys)
     guard let id = activeSlot, let slot = slots[id] else {
       // A slot that's gone, like a reply scrolled out of a lazy list, hides the
       // character until it returns. A pending move waits for its slot instead,
       // but not forever.
-      if isPresent {
-        if pendingTransition == nil { scheduleHideCheck() } else { scheduleStalledMoveCheck() }
+      switch presence {
+      case .waiting: break
+      case .drawn: scheduleHideCheck()
+      case .moving(_, _, let number): scheduleStalledMoveCheck(number)
       }
       return
     }
-    if !isPresent {
+    switch presence {
+    case .waiting(_, let grows):
       model.place(at: slot, instantly: true)
-      if assemblesOnArrival { model.assemble() }
-    } else if let transition = pendingTransition {
+      if grows { model.assemble() }
+    case .moving(_, let transition, _):
       switch transition {
       case .automatic: model.fall(to: slot)
       case .glide: model.place(at: slot, instantly: false)
       case .fly: model.fly(to: slot)
       case .instant: model.place(at: slot, instantly: true)
       }
-    } else {
+    case .drawn:
       model.updateSlot(slot)
     }
-    pendingTransition = nil
-    assemblesOnArrival = false
-    isPresent = true
+    presence = .drawn(at: id)
   }
 
   /// A slot can leave in the same update that sends the character on, as
@@ -288,36 +300,33 @@ final class EnigmaCharacterController: ObservableObject {
     Task { @MainActor [weak self] in
       guard let self else { return }
       hideCheckScheduled = false
-      guard isPresent, pendingTransition == nil, let id = activeSlot, !laidOutSlots.contains(id) else { return }
-      isPresent = false
-      model.cancelDrag()
-      // Redraw once without the character, even with the timeline paused,
-      // and let the timeline rest.
-      objectWillChange.send()
-      if activity != neededActivity { activity = neededActivity }
+      guard case .drawn(let id) = presence, !laidOutSlots.contains(id) else { return }
+      hide()
     }
+  }
+
+  private func hide() {
+    presence.hide()
+    model.cancelDrag()
+    // Redraw once without the character, even with the timeline paused,
+    // and let the timeline rest.
+    objectWillChange.send()
+    if activity != neededActivity { activity = neededActivity }
   }
 
   /// A move whose slot never arrives, like a reply below the visible part of a
   /// chat, would leave the character drawn where its old slot was, with the
   /// timeline running. After `stalledMoveGrace` it hides instead, and takes
-  /// the slot instantly when it appears.
-  private func scheduleStalledMoveCheck() {
-    guard !stalledMoveCheckScheduled else { return }
-    stalledMoveCheckScheduled = true
-    let move = moveCount
+  /// the slot instantly when it appears. Each move gets its own check: with
+  /// the timeline paused, no later frame comes to ask for one.
+  private func scheduleStalledMoveCheck(_ move: Int) {
+    guard checkedMove != move else { return }
+    checkedMove = move
     let grace = stalledMoveGrace
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: grace)
-      guard let self else { return }
-      stalledMoveCheckScheduled = false
-      // A newer move gets its own grace from the next frame that misses it.
-      guard move == moveCount, isPresent, pendingTransition != nil, let id = activeSlot,
-            !laidOutSlots.contains(id) else { return }
-      isPresent = false
-      model.cancelDrag()
-      objectWillChange.send()
-      if activity != neededActivity { activity = neededActivity }
+      guard let self, case .moving(let id, _, move) = presence, !laidOutSlots.contains(id) else { return }
+      hide()
     }
   }
 
@@ -496,6 +505,7 @@ struct EnigmaCharacterStage: ViewModifier {
       .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
         controller.savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
       }
+      .onChange(of: isAway) { if isAway { controller.cancelDrag() } }
       .onDisappear { controller.stageDidDisappear() }
   }
 }

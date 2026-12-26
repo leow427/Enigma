@@ -209,10 +209,9 @@ struct SavePlan: Equatable, Sendable {
 /// Saves answers as files (F39), through File Mode's verified writes, recovery copies and Undo.
 @MainActor
 final class SaveService: ObservableObject {
-  /// The protected new file waiting for an answer.
+  /// The protected new file waiting for an answer. Only `asking` sets it.
   @Published private(set) var approval: SaveApproval?
-  private var waiting: CheckedContinuation<Bool, Never>?
-  private var opening = CardOpening()
+  private lazy var asking = PendingAsk<SaveApproval, Bool> { [weak self] in self?.approval = $0 }
   let folder: SaveFolder
   let files: FileModeCoordinator
   let opener: SavedFileOpener
@@ -298,25 +297,11 @@ final class SaveService: ObservableObject {
           case let path = attachment.url.path + "/" + plan.path,
           WorkspaceWriteClassifier.classifyNewFile(path: path) == .protectedWrite
             || WorkspaceWriteClassifier.canRunCode(path: path) else { return true }
-    guard approval == nil, !Task.isCancelled else { return false }
-    let asked = SaveApproval(id: UUID(), title: "Create \(plan.name) in \(attachment.name)?", detail: plan.path)
-    return await withTaskCancellationHandler {
-      await withCheckedContinuation { continuation in
-        waiting = continuation
-        opening.start()
-        approval = asked
-      }
-    } onCancel: { Task { @MainActor [weak self] in self?.answer(false, to: asked.id) } }
+    return await asking.ask(SaveApproval(id: UUID(), title: "Create \(plan.name) in \(attachment.name)?", detail: plan.path)) ?? false
   }
 
   /// A click meant for the card before this one never creates a file.
-  func answer(_ create: Bool, to approval: UUID) {
-    guard self.approval?.id == approval, !create || opening.acceptsGrants else { return }
-    let continuation = waiting
-    waiting = nil
-    self.approval = nil
-    continuation?.resume(returning: create)
-  }
+  func answer(_ create: Bool, to approval: UUID) { asking.answer(create, to: approval, allows: create) }
 }
 
 /// One save, kept on its card so Choose Folder… can try it again.
@@ -359,7 +344,9 @@ extension ChatViewModel {
       let plan = try SavePlan(name: name, folder: folder, destination: request.destination)
       guard await saves.mayCreate(plan, in: request.destination) else {
         guard !Task.isCancelled, case .attached(let attachment) = request.destination else { return SaveTools.stopped }
-        return AgentToolResult(text: "The user didn't allow creating \(plan.path) in \(attachment.name).", success: false)
+        return AgentToolResult(text: ToolDeadline.hasPassed
+          ? "The user didn't answer in time, so \(plan.path) wasn't created in \(attachment.name)."
+          : "The user didn't allow creating \(plan.path) in \(attachment.name).", success: false)
       }
     } catch {
       // Refused below too, where the card says why.

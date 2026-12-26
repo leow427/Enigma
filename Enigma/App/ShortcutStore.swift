@@ -177,7 +177,7 @@ final class ShortcutStore: ObservableObject {
   static let sameAsSummonKey = "enigma.shortcuts.selectionSameAsSummon.v1"
   /// ⌥⇧Space always asks about a selection, as a backup.
   static let selectionBackup = KeyBinding.keys(" ", [.shift, .option], keyCode: 49)
-  /// Its entry in `failedActions`.
+  /// Its entry in `registrations`.
   static let selectionBackupID = "selection.backup"
   /// Shortcuts macOS or every text field uses, which no action may take.
   // shortcut: common macOS shortcuts only, not every app's; extend when users report a clash.
@@ -195,13 +195,15 @@ final class ShortcutStore: ObservableObject {
     didSet {
       defaults.set(selectionSameAsSummon, forKey: Self.sameAsSummonKey)
       // The selection then follows summon, so its own shortcut's note no longer applies.
-      if selectionSameAsSummon { failedActions.remove(ShortcutAction.selection.id) }
+      if selectionSameAsSummon { clearNote(ShortcutAction.selection.id) }
     }
   }
   /// While a shortcut is being recorded, no shortcut fires.
   @Published var isRecording = false
-  /// Global actions whose shortcut couldn't be registered, by `ShortcutAction.id`.
-  @Published var failedActions: Set<String> = []
+  /// The shortcuts that work in any app, by `ShortcutAction.id`, as `ShortcutHotKeys` last tried them.
+  @Published private(set) var registrations: [String: ShortcutRegistration] = [:]
+  /// Those whose last choice couldn't be registered.
+  var failedActions: Set<String> { Set(registrations.filter(\.value.hasNote).keys) }
 
   private let defaults: UserDefaults
 
@@ -227,7 +229,7 @@ final class ShortcutStore: ObservableObject {
 
   /// A new choice; it clears the note that the last one couldn't be set.
   func set(_ binding: KeyBinding?, for action: ShortcutAction) {
-    failedActions.remove(action.id)
+    clearNote(action.id)
     keep(binding, for: action)
   }
 
@@ -239,16 +241,30 @@ final class ShortcutStore: ObservableObject {
   }
 
   func reset(_ action: ShortcutAction) {
-    failedActions.remove(action.id)
+    clearNote(action.id)
     overrides[action.id] = nil
     save()
   }
 
   func resetAll() {
-    failedActions = []
+    registrations.keys.forEach(clearNote)
     overrides = [:]
     selectionSameAsSummon = false
     save()
+  }
+
+  func tried(_ binding: KeyBinding, for id: String, worked: Bool) {
+    let next = ShortcutRegistration.next(after: registrations[id], binding, worked: worked)
+    if registrations[id] != next { registrations[id] = next }
+  }
+
+  func hasNoShortcut(_ action: ShortcutAction) {
+    if registrations[action.id] != nil { registrations[action.id] = nil }
+  }
+
+  /// What worked stays known, to go back to if the next choice is refused.
+  private func clearNote(_ id: String) {
+    if let registration = registrations[id], registration.hasNote { registrations[id] = registration.working.map { .works($0) } }
   }
 
   /// What already uses `binding`, other than `action`, or nil when it's free.

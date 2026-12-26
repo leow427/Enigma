@@ -21,17 +21,17 @@ enum ChatCopy {
   /// copied as shown. `# ` is never a prompt: it is also a comment.
   static func copyableCode(_ code: String, language: String?) -> String {
     guard let language, terminalLanguages.contains(language.lowercased()) else { return code }
+    // The highlighter knows which lines go on: what is coloured as a command is what's copied.
+    var state = CodeHighlighter.State(language: .shell, code: code)
+    guard state.hasPrompts else { return code }
     var kept: [String] = []
-    var continues = false
     for line in code.split(separator: "\n", omittingEmptySubsequences: false) {
-      if continues {
+      let carried = state.carry
+      _ = CodeHighlighter.segments(line, state: &state)
+      if case .continued = carried {
         kept.append(String(line))
-        continues = Self.continuesOnNextLine(line)
-      } else if line.hasPrefix("$ ") || line.hasPrefix("% ") {
-        let command = line.dropFirst(2)
-        guard !command.allSatisfy(\.isWhitespace) else { continue }
-        kept.append(String(command))
-        continues = Self.continuesOnNextLine(command)
+      } else if line.hasPrefix("$ ") || line.hasPrefix("% "), !line.dropFirst(2).allSatisfy(\.isWhitespace) {
+        kept.append(String(line.dropFirst(2)))
       }
     }
     // No prompt line, or only empty ones, leaves nothing worth replacing the clipboard with.
@@ -305,8 +305,9 @@ struct ChatCopyButton: View {
   var keyboardCopies = 0
   let payload: () -> ChatCopyPayload
   @Environment(\.enigmaPasteboard) private var pasteboard
-  @State private var copied = false
-  @State private var reset: Task<Void, Never>?
+  /// How often it was copied since the check mark last went.
+  @State private var copies = 0
+  private var copied: Bool { copies > 0 }
 
   /// How long the check mark stays.
   static let confirmationDuration = Duration.seconds(1.5)
@@ -323,23 +324,16 @@ struct ChatCopyButton: View {
   var body: some View {
     ChatIconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : label, isEmphasized: isEmphasized,
                    width: size.width, height: size.height, isActive: copied, action: copy)
-    .onChange(of: keyboardCopies) { _, copies in if copies > 0 { confirm() } }
-    .onDisappear {
-      reset?.cancel()
-      copied = false
+    .onChange(of: keyboardCopies) { _, copies in if copies > 0 { self.copies += 1 } }
+    .task(id: copies) {
+      guard copied else { return }
+      try? await Task.sleep(for: Self.confirmationDuration)
+      if !Task.isCancelled { copies = 0 }
     }
+    .onDisappear { copies = 0 }
   }
 
   private func copy() {
-    if ChatCopy.write(payload(), to: pasteboard) { confirm() }
-  }
-
-  private func confirm() {
-    copied = true
-    reset?.cancel()
-    reset = Task {
-      try? await Task.sleep(for: Self.confirmationDuration)
-      if !Task.isCancelled { copied = false }
-    }
+    if ChatCopy.write(payload(), to: pasteboard) { copies += 1 }
   }
 }

@@ -162,7 +162,7 @@ final class F35LiveTests: XCTestCase {
         let followUp = timings.value
         await engine.unload()
         let warmed = await engine.warm(messages: chat.dropLast() + [ChatMessage(role: .user, content: ".")], model: model)
-        XCTAssertTrue(warmed, model.id)
+        XCTAssertEqual(warmed, .ready, model.id)
         _ = try await ask(chat)
         let afterWarmUp = timings.value
         print("LIVE V5-2 model=\(model.id) followUp reused/read=\(followUp["cache_n"] ?? -1)/\(followUp["prompt_n"] ?? -1)",

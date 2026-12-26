@@ -68,6 +68,8 @@ enum CodexError: LocalizedError, Equatable {
   case invalidResponse
   case fileModePreparationFailed(Int32)
   case disconnected
+  /// The person signed out while this ran.
+  case signedOut
   case timedOut
   case browserUnavailable
   case server(String)
@@ -86,6 +88,8 @@ enum CodexError: LocalizedError, Equatable {
       "Enigma could not prepare Codex File Mode (startup check exited with code \(status)). Restart Enigma and try again."
     case .disconnected:
       "The Codex connection closed. Try again; if it persists, update the Codex CLI."
+    case .signedOut:
+      "You signed out of ChatGPT. Sign in again in Settings to use your plan."
     case .timedOut:
       "Codex did not respond in time. Check your connection and try again."
     case .browserUnavailable:
@@ -194,13 +198,41 @@ actor CodexAppServer: CodexRPCTransport {
   private let executable: @Sendable () -> URL?
   private let requestTimeout: Duration
   private let sleep: @Sendable (Duration) async throws -> Void
-  private var process: HelperProcess?
-  private var input: CodexPipeWriter?
-  private var readerTask: Task<Void, Never>?
-  private var startupTask: Task<Void, Error>?
-  private var startupID: UUID?
-  private var generation = UUID()
-  private var buffer = Data()
+
+  /// One started Codex. What it sends is dropped once another has taken its place.
+  private final class Running {
+    let id: UUID
+    let process: HelperProcess
+    let program: CodexProgram
+    let input: CodexPipeWriter
+    let reader: Task<Void, Never>
+    /// The start of a line whose rest hasn't arrived.
+    var buffer = Data()
+    /// What it calls itself, with its version.
+    var userAgent: String?
+
+    init(id: UUID, process: HelperProcess, program: CodexProgram, input: CodexPipeWriter, reader: Task<Void, Never>) {
+      self.id = id
+      self.process = process
+      self.program = program
+      self.input = input
+      self.reader = reader
+    }
+  }
+
+  private enum Connection {
+    case off
+    /// Codex runs and hasn't answered `initialize`. The task ends when it has.
+    case starting(Running, Task<Void, Error>)
+    case ready(Running)
+  }
+  private var connection = Connection.off
+  private var running: Running? {
+    switch connection {
+    case .off: nil
+    case .starting(let running, _), .ready(let running): running
+    }
+  }
   private var nextID = 0
   private var fileHandlers: [String: CodexServerRequestHandler] = [:]
   /// Every call of the running turns, kept so a replay can't run one again.
@@ -209,12 +241,6 @@ actor CodexAppServer: CodexRPCTransport {
   /// The Codex whose schema File Mode last checked; another one is checked again.
   private var fileModeVerifiedProgram: CodexProgram?
   private var restartsWhenIdle = false
-  /// The Codex the running process was started from.
-  private var launchedProgram: CodexProgram?
-  /// What the running process calls itself, with its version.
-  private var userAgent: String?
-  /// A startup task exists but hasn't finished; a restart then waits for a later request.
-  private var isStarting = false
   private var pending: [Int: CheckedContinuation<CodexValue, Error>] = [:]
   private var timeouts: [Int: Task<Void, Never>] = [:]
   private var observers: [UUID: AsyncThrowingStream<CodexNotification, Error>.Continuation] = [:]
@@ -240,7 +266,7 @@ actor CodexAppServer: CodexRPCTransport {
   /// Current models ask for sub-agents in their own settings, whatever `features.multi_agent` says. An older
   /// Codex refuses the setting that turns them off, so only a thread of one that knows it asks for that.
   private func withoutSubAgents(_ params: CodexValue) -> CodexValue {
-    guard Self.knowsAgentsSetting(userAgent: userAgent), case .object(var fields) = params else { return params }
+    guard Self.knowsAgentsSetting(userAgent: running?.userAgent), case .object(var fields) = params else { return params }
     var config: [String: CodexValue] = if case .object(let config)? = fields["config"] { config } else { [:] }
     config["agents.enabled"] = .bool(false)
     fields["config"] = .object(config)
@@ -293,7 +319,7 @@ actor CodexAppServer: CodexRPCTransport {
         guard ContinuousClock.now < deadline else { throw CodexError.timedOut }
         try await Task.sleep(for: .milliseconds(50))
       }
-      guard process.terminationStatus == 0 else { throw CodexError.fileModePreparationFailed(process.terminationStatus) }
+      guard process.terminationStatus == 0 else { throw CodexError.fileModePreparationFailed(process.terminationStatus ?? -1) }
       try CodexFileModeSupport.validateSchema(at: directory)
       fileModeVerifiedProgram = program
     } catch {
@@ -320,7 +346,7 @@ actor CodexAppServer: CodexRPCTransport {
         "code": .number(-32601), "message": .string("Unsupported by Enigma")])]))
       return
     }
-    let generation = generation
+    let id = running?.id
     // Deduplicate native tool call IDs so a replay cannot apply an edit twice.
     let key = threadID + ":" + (params["callId"].string ?? UUID().uuidString)
     let task: Task<CodexValue, Never>
@@ -333,16 +359,17 @@ actor CodexAppServer: CodexRPCTransport {
     }
     Task {
       let result = await task.value
-      if generation == self.generation { unfinishedFileCalls.remove(key) }
+      if id == running?.id { unfinishedFileCalls.remove(key) }
       // A call whose handler was removed (Stop, or a held-back provider-search result) isn't
       // answered: its turn is being interrupted.
-      guard generation == self.generation, fileHandlers[threadID] != nil else { return }
+      guard id == running?.id, fileHandlers[threadID] != nil else { return }
       try? write(.object(["id": message["id"], "result": result]))
     }
   }
 
-  func disconnect() {
-    close(with: CodexError.disconnected)
+  /// Ends the connection, and whatever runs on it with `error`.
+  func disconnect(with error: CodexError = .disconnected) {
+    close(with: error)
   }
 
   /// After a new Codex is installed: the running process keeps its binary, so the next
@@ -361,54 +388,61 @@ actor CodexAppServer: CodexRPCTransport {
   /// person's own Codex upgraded where it was), but
   /// only while idle.
   private func restartIfRequestedAndIdle() {
-    // `isStarting` covers the moments with nothing pending yet mid-startup: before the
-    // startup task sends `initialize`, and after its reply until the task finishes.
-    guard !isStarting, pending.isEmpty, observers.isEmpty, fileHandlers.isEmpty else { return }
+    // Nothing is pending yet before the startup task sends `initialize`, and after its reply.
+    if case .starting = connection { return }
+    guard pending.isEmpty, observers.isEmpty, fileHandlers.isEmpty else { return }
     guard restartsWhenIdle || isRunningOutdatedExecutable else { return }
     restartsWhenIdle = false
     fileModeVerifiedProgram = nil
-    if process != nil || startupTask != nil { close(with: CodexError.disconnected) }
+    if running != nil { close(with: CodexError.disconnected) }
   }
 
   private var isRunningOutdatedExecutable: Bool {
-    guard process != nil, let launchedProgram else { return false }
-    return executable().map(CodexProgram.init) != launchedProgram
+    guard let running else { return false }
+    return executable().map(CodexProgram.init) != running.program
   }
 
   /// Whether the next request reaches the Codex the lookup finds now: true unless a
   /// process started from another binary must stay because something is in flight.
   func usesCurrentExecutable() -> Bool {
     restartIfRequestedAndIdle()
-    return process == nil || (!restartsWhenIdle && !isRunningOutdatedExecutable)
+    return running == nil || (!restartsWhenIdle && !isRunningOutdatedExecutable)
   }
 
   private func start() async throws {
-    if let startupTask { return try await startupTask.value }
-    let id = UUID()
-    startupID = id
-    let task = Task {
-      try launch()
-      let server = try await sendRequest("initialize", params: .object([
-        "clientInfo": .object([
-          "name": .string("enigma"), "title": .string("Enigma"), "version": .string("1.0"),
-        ]),
-        "capabilities": .object(["experimentalApi": .bool(true)]),
-      ]))
-      userAgent = server["userAgent"].string
-      try write(.object(["method": .string("initialized")]))
+    // A Codex that has ended is replaced, even while something it started still holds its output open.
+    if case .ready(let running) = connection, !running.process.isRunning { close(with: CodexError.disconnected) }
+    switch connection {
+    case .ready: return
+    case .starting(_, let task): return try await task.value
+    case .off: break
     }
-    startupTask = task
-    isStarting = true
+    let running = try launch()
+    let id = running.id
+    let task = Task { try await initialize(id) }
+    connection = .starting(running, task)
     do {
       try await task.value
-      if startupID == id { isStarting = false }
     } catch {
-      if startupID == id { isStarting = false; close(with: error) }
+      if id == self.running?.id { close(with: error) }
       throw error
     }
+    if id == self.running?.id { connection = .ready(running) }
   }
 
-  private func launch() throws {
+  private func initialize(_ id: UUID) async throws {
+    let server = try await sendRequest("initialize", params: .object([
+      "clientInfo": .object([
+        "name": .string("enigma"), "title": .string("Enigma"), "version": .string("1.0"),
+      ]),
+      "capabilities": .object(["experimentalApi": .bool(true)]),
+    ]))
+    guard let running, running.id == id else { throw CodexError.disconnected }
+    running.userAgent = server["userAgent"].string
+    try write(.object(["method": .string("initialized")]))
+  }
+
+  private func launch() throws -> Running {
     guard let executableURL = executable() else { throw CodexError.notInstalled }
     try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
     let workspace = configuration.directory.appending(path: "workspace", directoryHint: .isDirectory)
@@ -430,14 +464,11 @@ actor CodexAppServer: CodexRPCTransport {
     try? outputPipe.fileHandleForWriting.close()
     // A write after the server exits must fail with EPIPE rather than signal Enigma.
     _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-    self.process = process
-    launchedProgram = program
-    let currentGeneration = UUID()
-    generation = currentGeneration
+    let id = UUID()
     // Writes happen off the actor, so a Codex that stops reading can't block timeouts,
     // Stop or disconnect; a failed write closes this connection, failing its requests.
-    input = CodexPipeWriter(handle: inputPipe.fileHandleForWriting) { [weak self] in
-      Task { await self?.writeFailed(generation: currentGeneration) }
+    let input = CodexPipeWriter(handle: inputPipe.fileHandleForWriting) { [weak self] in
+      Task { await self?.lost(id) }
     }
     let chunks = AsyncStream<Data> { continuation in
       outputPipe.fileHandleForReading.readabilityHandler = { handle in
@@ -449,12 +480,13 @@ actor CodexAppServer: CodexRPCTransport {
         outputPipe.fileHandleForReading.readabilityHandler = nil
       }
     }
-    readerTask = Task { [weak self] in
+    let reader = Task { [weak self] in
       for await data in chunks {
-        await self?.receive(data, generation: currentGeneration)
+        await self?.receive(data, from: id)
       }
-      await self?.didReachEOF(generation: currentGeneration)
+      await self?.lost(id)
     }
+    return Running(id: id, process: process, program: program, input: input, reader: reader)
   }
 
   private func sendRequest(_ method: String, params: CodexValue) async throws -> CodexValue {
@@ -485,27 +517,32 @@ actor CodexAppServer: CodexRPCTransport {
   /// fails (the server exited or closed its input), the connection closes and every
   /// pending request fails as `.disconnected`.
   private func write(_ value: CodexValue) throws {
-    guard let input, process?.isRunning == true else { throw CodexError.disconnected }
+    guard let running, running.process.isRunning else {
+      close(with: CodexError.disconnected)
+      throw CodexError.disconnected
+    }
     var data = try JSONEncoder(.withoutEscapingSlashes).encode(value)
     data.append(0x0a)
-    input.send(data)
+    running.input.send(data)
   }
 
-  private func writeFailed(generation: UUID) {
-    guard generation == self.generation else { return }
+  /// A write failed, or the output ended.
+  private func lost(_ id: UUID) {
+    guard id == running?.id else { return }
     close(with: CodexError.disconnected)
   }
 
-  private func receive(_ data: Data, generation: UUID) {
-    guard generation == self.generation else { return }
-    buffer.append(data)
-    guard buffer.count <= 8 * 1_024 * 1_024 else {
+  private func receive(_ data: Data, from id: UUID) {
+    guard let running, running.id == id else { return }
+    running.buffer.append(data)
+    guard running.buffer.count <= 8 * 1_024 * 1_024 else {
       close(with: CodexError.invalidResponse)
       return
     }
-    while let newline = buffer.firstIndex(of: 0x0a) {
-      let line = Data(buffer[..<newline])
-      buffer.removeSubrange(...newline)
+    // A message can close the connection, and what came after it goes too.
+    while id == self.running?.id, let newline = running.buffer.firstIndex(of: 0x0a) {
+      let line = Data(running.buffer[..<newline])
+      running.buffer.removeSubrange(...newline)
       guard !line.isEmpty else { continue }
       guard let message = try? JSONDecoder().decode(CodexValue.self, from: line) else {
         close(with: CodexError.invalidResponse)
@@ -535,24 +572,11 @@ actor CodexAppServer: CodexRPCTransport {
 
   private func removeObserver(_ id: UUID) { observers.removeValue(forKey: id)?.finish() }
 
-  private func didReachEOF(generation: UUID) {
-    guard generation == self.generation else { return }
-    close(with: CodexError.disconnected)
-  }
-
   private func close(with error: Error) {
-    generation = UUID()
-    readerTask?.cancel()
-    readerTask = nil
-    input?.close()
-    input = nil
-    process?.terminateThenKill()
-    process = nil
-    startupTask = nil
-    startupID = nil
-    isStarting = false
-    launchedProgram = nil
-    buffer.removeAll()
+    running?.reader.cancel()
+    running?.input.close()
+    running?.process.terminateThenKill()
+    connection = .off
     for id in Array(pending.keys) { finish(id, result: .failure(error)) }
     for observer in observers.values { observer.finish(throwing: error) }
     observers.removeAll()

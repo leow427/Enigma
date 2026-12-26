@@ -202,6 +202,14 @@ final class CodeHighlighterTests: XCTestCase {
     XCTAssertEqual(tokens(#"echo 'a\' b"#, .shell), ["echo:command", #"'a\':string"#])
   }
 
+  /// Only one thing carries to the next line, and a word is a redirect's target once.
+  func testOneThingCarriesAtATime() {
+    XCTAssertEqual(tokens("cat <<EOF \\\nbody\nEOF\nls -la", .shell), ["cat:command", "EOF:path", "ls:command", "-la:flag"])
+    XCTAssertEqual(tokens("echo > $FILE next", .shell), ["echo:command", "$FILE:variable"])
+    XCTAssertEqual(tokens("echo > $DIR.log next", .shell), ["echo:command", "$DIR:variable", ".log:path"])
+    XCTAssertEqual(tokens("$ ls # all \\\nout", .shell), ["$ :output", "ls:command", "# all \\:comment", "out:output"])
+  }
+
   func testTerminalTokensHaveTheirOwnColoursAndOutputIsDimmed() {
     for palette in [EnigmaPalette.paper, .ink] {
       let colours = [CodeTokenKind.command, .flag, .path, .variable].map { CodeHighlightCache.color($0, palette: palette) }

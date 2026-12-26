@@ -158,7 +158,7 @@ The web view may follow exactly one navigation: the one Enigma starts. Which loa
 
 **Not settled by reading**
 
-- A blank page that hit its 2 s limit still uses up the next page's one permission. After 2 s the warm-up calls stopLoading (229) and ends its turn, but keeps the view, with onLoad set and allowsNextNavigation possibly still true. The next page sets it to true again (510). If WebKit asks about the old blank page only then, line 548 spends the permission on it, and the real page is refused (549). The policy question carries no navigation, so nothing here can tell the two apart. What would settle it: whether WebKit still asks decidePolicyFor for a load that was stopped before its process started. Effect if so: That one page would fail and give only its snippet. It needs a web process that takes over 2 s to start.
+- A blank page that hit its 2 s limit still uses up the next page's one permission. After 2 s the warm-up calls stopLoading (229) and ends its turn, but keeps the view, with onLoad set and allowsNextNavigation possibly still true. The next page sets it to true again (510). If WebKit asks about the old blank page only then, line 548 spends the permission on it, and the real page is refused (549). The policy question carries no navigation, so nothing here can tell the two apart. What would settle it: whether WebKit still asks decidePolicyFor for a load that was stopped before its process started. Effect if so: That one page would fail and give only its snippet. It needs a web process that takes over 2 s to start. Settled since, in a test with WebKit alone: it does still ask, and the real page was refused every time. The fix closes a view whose blank page WebKit hasn't asked about yet.
 
 **Checked and ruled out**
 

@@ -71,12 +71,11 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
       if isEnabled { forgetMissingAccess() } else { finish(.failure(LocationError.unavailable)) }
     }
   }
-  private static let usualStatus = "Location is requested only for nearby questions."
-  @Published private(set) var status = LocationService.usualStatus
   /// macOS's answer for Enigma, once the manager exists: see `refreshAuthorization()`.
   @Published private(set) var authorization = CLAuthorizationStatus.notDetermined {
     didSet { if authorization != oldValue { forgetMissingAccess() } }
   }
+  var isDenied: Bool { authorization == .denied || authorization == .restricted }
   var isAllowed: Bool { authorization == .authorizedAlways }
   /// Location Services in System Settings, where access is allowed or denied.
   static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!
@@ -89,18 +88,13 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
   /// One manager for the app's life: one released while macOS's prompt is up drops the answer, so the
   /// prompt came back on every question and Enigma never joined the Location Services list.
   private var manager: CLLocationManager?
-  /// The request is waiting for the prompt's answer; macOS reports `denied` meanwhile, which isn't final.
-  private var awaitingAuthorization = false
   /// The questions waiting: they share one request.
   private var waiting: [UUID: CheckedContinuation<ApproximateLocation, Error>] = [:]
-  /// The request under way, for its timers and address.
-  private var requestID: UUID?
-  private var timeout: Task<Void, Never>?
-  /// The best fix so far, until the first is good enough or `settleTime` is up.
-  private var best: CLLocation?
-  private var settle: Task<Void, Never>?
-  /// The address lookup for the chosen fix.
-  private var lookup: Task<Void, Never>?
+  @Published private var phase = LocationPhase.idle
+  /// The current phase's time limit.
+  private var timer: Task<Void, Never>?
+  /// How the last question's request ended.
+  @Published private var lastResult: LocationResult?
   private let settleTime: Duration
   private let addressTimeout: Duration
   /// The address of a rounded coordinate, or nil.
@@ -125,7 +119,21 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
 
   /// Once location is on, the last question's "enable location access" no longer holds.
   private func forgetMissingAccess() {
-    if isEnabled, isAllowed, status == LocationError.unavailable.localizedDescription { status = Self.usualStatus }
+    if isEnabled, isAllowed, lastResult == .unavailable { lastResult = nil }
+  }
+
+  static let deniedStatus = "macOS doesn’t let Enigma use your location. Choose Turn on… for Location in Settings → Privacy."
+
+  /// What Settings says under the switch.
+  var status: String {
+    if phase.isUnderWay { return "Finding your location…" }
+    if isEnabled, isDenied { return Self.deniedStatus }
+    return switch lastResult {
+    case nil: "Location is requested only for nearby questions."
+    case .used: "Location was used for your last nearby question."
+    case .cancelled: "Location request cancelled."
+    case .unavailable: LocationError.unavailable.localizedDescription
+    }
   }
 
   /// Made on first use, never at launch, and kept.
@@ -165,7 +173,7 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
       try await withCheckedThrowingContinuation { continuation in
         guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
         waiting[id] = continuation
-        if requestID == nil { startRequest() }
+        if !phase.isUnderWay { startRequest() }
       }
     } onCancel: {
       Task { @MainActor [weak self] in
@@ -181,54 +189,44 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
   }
 
   private func startRequest() {
-    let id = UUID()
-    requestID = id
     let manager = locationManager()
-    status = "Finding your location…"
     switch manager.authorizationStatus {
     case .denied, .restricted: finish(.failure(LocationError.unavailable))
     case .notDetermined:
       // Asking for a location alone fails with `denied` while the prompt is up (checked on macOS 27):
       // ask first, and request the location once macOS has an answer.
-      awaitingAuthorization = true
-      startTimeout(promptTimeout, id: id)
+      enter(.prompt, for: promptTimeout) { $0.finish(.failure(LocationError.unavailable)) }
       manager.requestWhenInUseAuthorization()
-    default: requestFix(manager, id: id)
+    default: requestFix(manager)
     }
   }
 
   /// Updates until a fix is good enough. `requestLocation()` would hold back every fix less precise
   /// than asked for until its own timeout, and a Mac, which locates by Wi-Fi, rarely gets to 10 m.
-  private func requestFix(_ manager: CLLocationManager, id: UUID) {
-    awaitingAuthorization = false
-    startTimeout(fixTimeout, id: id)
+  private func requestFix(_ manager: CLLocationManager) {
+    enter(.finding(until: .now + fixTimeout), for: fixTimeout) { $0.finish(.failure(LocationError.unavailable)) }
     manager.startUpdatingLocation()
   }
 
-  private func startTimeout(_ duration: Duration, id: UUID) {
-    timeout?.cancel()
-    timeout = after(duration, id: id) { service in
-      // A coarse fix still waiting for a better one is an answer.
-      if let best = service.best { service.use(best, id: id) } else { service.finish(.failure(LocationError.unavailable)) }
-    }
-  }
-
-  private func after(_ duration: Duration, id: UUID, _ action: @escaping @MainActor (LocationService) -> Void) -> Task<Void, Never> {
-    Task { [weak self] in
-      do { try await Task.sleep(for: duration) } catch { return }
-      guard let self, requestID == id else { return }
-      action(self)
+  /// Every phase has a time limit, and `onTimeout` belongs to it alone: the last phase's is cancelled here.
+  private func enter(_ next: LocationPhase, for limit: Duration, onTimeout: @escaping @MainActor (LocationService) -> Void) {
+    phase = next
+    timer?.cancel()
+    timer = Task { [weak self] in
+      try? await Task.sleep(for: limit)
+      // One cancelled as its sleep ended gets this far too.
+      guard let self, !Task.isCancelled else { return }
+      onTimeout(self)
     }
   }
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     guard self.manager === manager else { return }
     authorization = manager.authorizationStatus
-    guard let id = requestID else { return }
     switch manager.authorizationStatus {
     case .denied, .restricted: finish(.failure(LocationError.unavailable))
     case .notDetermined: return
-    default: if awaitingAuthorization { requestFix(manager, id: id) }
+    default: if case .prompt = phase { requestFix(manager) }
     }
   }
 
@@ -237,38 +235,48 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
   static let goodAccuracy: CLLocationAccuracy = 100
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    guard self.manager === manager, let id = requestID, lookup == nil else { return }
+    guard self.manager === manager else { return }
+    let deadline: ContinuousClock.Instant
+    var best: CLLocation?
+    switch phase {
+    case .finding(let until): deadline = until
+    case .settling(let coarse, let until): (deadline, best) = (until, coarse)
+    case .idle, .prompt, .address: return
+    }
     for location in locations where location.horizontalAccuracy >= 0 && abs(location.timestamp.timeIntervalSinceNow) < 300 {
       if location.horizontalAccuracy <= Self.goodAccuracy, abs(location.timestamp.timeIntervalSinceNow) < Self.freshAge {
-        return use(location, id: id)
+        return use(location)
       }
       if best.map({ location.horizontalAccuracy <= $0.horizontalAccuracy }) ?? true { best = location }
     }
-    if best != nil, settle == nil {
-      settle = after(settleTime, id: id) { service in
-        if let best = service.best { service.use(best, id: id) }
+    guard let best else { return }
+    if case .finding = phase {
+      // Never past the time limit, when a coarse fix still waiting for a better one is an answer.
+      let end = min(.now + settleTime, deadline)
+      enter(.settling(best, until: end), for: ContinuousClock.now.duration(to: end)) { service in
+        if case .settling(let best, _) = service.phase { service.use(best) }
       }
+    } else {
+      phase = .settling(best, until: deadline)
     }
   }
 
   /// Finishes with `location` and its address, or without one that takes too long.
-  private func use(_ location: CLLocation, id: UUID) {
+  private func use(_ location: CLLocation) {
     manager?.stopUpdatingLocation()
-    settle?.cancel()
     // Reverse geocoding gets the rounded coordinate; the exact one stays on the Mac.
     let exact = location.coordinate
     let fallback = ApproximateLocation(latitude: exact.latitude, longitude: exact.longitude)
-    timeout?.cancel()
-    timeout = after(addressTimeout, id: id) { $0.finish(.success(fallback)) }
-    lookup = Task { [weak self, address] in
+    let lookup = Task { [weak self, address] in
       let found = await address(CLLocation(latitude: fallback.latitude, longitude: fallback.longitude))
       // An older request's answer must not finish this one.
-      guard let self, requestID == id else { return }
+      guard let self, !Task.isCancelled else { return }
       finish(.success(found.map {
         ApproximateLocation(latitude: exact.latitude, longitude: exact.longitude, area: $0.area,
                             city: $0.city, region: $0.region, countryCode: $0.countryCode)
       } ?? fallback))
     }
+    enter(.address(lookup: lookup), for: addressTimeout) { $0.finish(.success(fallback)) }
   }
 
   struct Address: Sendable {
@@ -311,29 +319,29 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
 
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
     // Unknown for now: Core Location keeps trying, and the time limit still ends it.
-    guard self.manager === manager, !awaitingAuthorization, lookup == nil,
-          (error as? CLError)?.code != .locationUnknown else { return }
-    finish(.failure(LocationError.unavailable))
+    let code = (error as? CLError)?.code
+    guard self.manager === manager, code != .locationUnknown else { return }
+    switch phase {
+    // While its prompt is up, macOS reports `denied`, which isn't final.
+    case .idle, .prompt, .address: return
+    // As at the time limit, a coarse fix is an answer, unless the person just took access away.
+    case .settling(let best, _) where code != .denied: use(best)
+    case .finding, .settling: finish(.failure(LocationError.unavailable))
+    }
   }
 
   private func finish(_ result: Result<ApproximateLocation, Error>) {
-    guard requestID != nil else { return }
     let continuations = waiting.values
+    guard !continuations.isEmpty else { return }
     waiting = [:]
-    requestID = nil
-    timeout?.cancel()
-    timeout = nil
-    settle?.cancel()
-    settle = nil
-    best = nil
-    lookup?.cancel()
-    lookup = nil
-    awaitingAuthorization = false
+    timer?.cancel()
+    if case .address(let lookup) = phase { lookup.cancel() }
+    phase = .idle
     // The manager stays, so a prompt still on screen keeps its answer for the next question.
     manager?.stopUpdatingLocation()
-    switch result {
-    case .success: status = "Location was used for your last nearby question."
-    case .failure(let error): status = error is CancellationError ? "Location request cancelled." : LocationError.unavailable.localizedDescription
+    lastResult = switch result {
+    case .success: .used
+    case .failure(let error): error is CancellationError ? .cancelled : .unavailable
     }
     for continuation in continuations { continuation.resume(with: result) }
   }

@@ -34,8 +34,7 @@ final class ScreenRoutingTests: XCTestCase {
   func testLocalModeNeverRoutesToCloudAcrossPermissionMatrix() {
     for allowed in [false, true] {
       var input = request("describe this chart", mode: .local)
-      input.allowCloudScreenshots = allowed
-      input.hasExplainedCloudPermission = true
+      input.cloudPictures = allowed ? .allowed : .declined
       XCTAssertNil(ScreenRoutingPolicy.decide(input).model)
       input.localText = localVision
       XCTAssertEqual(ScreenRoutingPolicy.decide(input), .vision(localVision))
@@ -48,12 +47,12 @@ final class ScreenRoutingTests: XCTestCase {
       input.cloudText = vision
       input.autoRoute = vision.route
       XCTAssertEqual(ScreenRoutingPolicy.decide(input), .needsCloudPermission)
-      input.hasExplainedCloudPermission = true
+      input.cloudPictures = .declined
       XCTAssertNil(ScreenRoutingPolicy.decide(input).model)
       input.localText = localVision
       if mode == .auto { XCTAssertEqual(ScreenRoutingPolicy.decide(input), .vision(localVision)) }
       else { XCTAssertNil(ScreenRoutingPolicy.decide(input).model) }
-      input.allowCloudScreenshots = true
+      input.cloudPictures = .allowed
       XCTAssertEqual(ScreenRoutingPolicy.decide(input), .vision(vision))
       input.isOffline = true
       if mode == .auto { XCTAssertEqual(ScreenRoutingPolicy.decide(input), .vision(localVision)) }
@@ -72,7 +71,7 @@ final class ScreenRoutingTests: XCTestCase {
         let cloudModel = CloudModel(id: "gpt-4o-mini", displayName: "Cloud", provider: .openAI).screenModel
         let input = ScreenRoutingPolicy.Request(prompt: prompt, ocr: ocr, mode: .auto,
           localText: model.screenModel, cloudText: cloudModel, autoRoute: automatic.route,
-          allowCloudScreenshots: true, hasExplainedCloudPermission: true)
+          cloudPictures: .allowed)
         XCTAssertEqual(ScreenRoutingPolicy.decide(input).model?.id, automatic.route?.modelID)
       }
     }
@@ -90,8 +89,7 @@ final class ScreenRoutingTests: XCTestCase {
 
   func testTextOnlyModelsAndMissingProjectorsNeverGetImages() {
     var input = request("describe the chart", mode: .auto)
-    input.allowCloudScreenshots = true
-    input.hasExplainedCloudPermission = true
+    input.cloudPictures = .allowed
     input.cloudText = cloud
     input.localText = ScreenModel(id: "fake", provider: "llama.cpp", isLocal: true, capabilities: .textAndVision)
     XCTAssertNil(ScreenRoutingPolicy.decide(input).model)
@@ -147,16 +145,15 @@ final class ScreenRoutingTests: XCTestCase {
     for model in [claude, codex] {
       var input = request("describe the diagram", mode: .cloud)
       input.cloudText = model
-      input.hasExplainedCloudPermission = true
+      input.cloudPictures = .declined
       XCTAssertEqual(ScreenRoutingPolicy.decide(input), .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage),
                      "Cloud screenshots stay off until allowed")
-      input.allowCloudScreenshots = true
+      input.cloudPictures = .allowed
       XCTAssertEqual(ScreenRoutingPolicy.decide(input), .vision(model))
     }
     var textOnly = request("describe the diagram", mode: .cloud)
     textOnly.cloudText = codexText
-    textOnly.allowCloudScreenshots = true
-    textOnly.hasExplainedCloudPermission = true
+    textOnly.cloudPictures = .allowed
     XCTAssertNil(ScreenRoutingPolicy.decide(textOnly).model)
 
     // The request guard applies the same rules just before sending.
@@ -191,6 +188,33 @@ final class ScreenRoutingTests: XCTestCase {
     XCTAssertTrue(ScreenSettings(defaults: defaults).allowCloudScreenshots)
     settings.allowCloudScreenshots = false
     XCTAssertFalse(ScreenSettings(defaults: defaults).allowCloudScreenshots)
+  }
+
+  /// What earlier versions saved means the same, and a permission nobody was asked for is never allowed.
+  @MainActor
+  func testSavedPicturePermissionKeepsItsMeaning() {
+    let allowed = "screen.allowCloudScreenshots", asked = "screen.hasExplainedCloudPermission"
+    let saved: [([String: Bool], CloudPicturePermission)] = [
+      ([:], .notAsked), ([allowed: false, asked: false], .notAsked), ([allowed: true], .notAsked),
+      ([allowed: true, asked: false], .notAsked), ([asked: true], .declined), ([allowed: false, asked: true], .declined),
+      ([allowed: true, asked: true], .allowed),
+    ]
+    for (values, meaning) in saved {
+      let defaults = scratchDefaults()
+      for (key, value) in values { defaults.set(value, forKey: key) }
+      let settings = ScreenSettings(defaults: defaults)
+      XCTAssertEqual(settings.cloudPictures, meaning, "\(values)")
+      XCTAssertEqual(settings.sendsPicturesToCloud, meaning == .allowed, "\(values)")
+      settings.allowCloudScreenshots = false
+      XCTAssertEqual(settings.cloudPictures, meaning == .notAsked ? .notAsked : .declined, "Turned off: \(values)")
+      for allow in [true, false] {
+        settings.answerCloudPermission(allow: allow)
+        // As earlier versions read it.
+        XCTAssertEqual(defaults.bool(forKey: allowed), allow)
+        XCTAssertTrue(defaults.bool(forKey: asked))
+        XCTAssertEqual(ScreenSettings(defaults: defaults).cloudPictures, allow ? .allowed : .declined)
+      }
+    }
   }
 
   private func request(_ prompt: String, mode: ChatMode) -> ScreenRoutingPolicy.Request {

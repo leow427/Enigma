@@ -36,6 +36,9 @@ final class ChatCopyTests: XCTestCase {
     // Two backslashes are an escaped backslash, and a trailing space ends the command.
     XCTAssertEqual(ChatCopy.copyableCode("$ echo a \\\\\nout", language: "sh"), "echo a \\\\")
     XCTAssertEqual(ChatCopy.copyableCode("$ echo a \\ \nout", language: "sh"), "echo a \\ ")
+    // A comment has no continuation, whatever it ends with.
+    XCTAssertEqual(ChatCopy.copyableCode("$ echo a # b \\\nout", language: "sh"), "echo a # b \\")
+    XCTAssertEqual(ChatCopy.copyableCode("$ echo 'a # b' \\\nmore", language: "sh"), "echo 'a # b' \\\nmore")
     // An unfinished continuation at the end of the block is just the end.
     XCTAssertEqual(ChatCopy.copyableCode("$ echo a \\", language: "sh"), "echo a \\")
   }

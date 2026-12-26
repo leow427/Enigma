@@ -479,8 +479,15 @@ final class ComposerSenderTests: XCTestCase {
       setup.shell.holdSheets()
       try await setup.send("/snapshot What is this?")
       try await waitForUI("the question", in: setup.shell.view) { setup.shell.sheet != nil }
-      if changesPicture { try await setup.attachPicture() } else { setup.fixture.cloud.preferredProvider = .openAI }
-      try await setup.answerSheet("Allow & Send")
+      if changesPicture {
+        // The question goes with its picture, so there is no answer left to give.
+        try await setup.attachPicture()
+        XCTAssertNil(setup.fixture.screen.uploadConsent)
+        try await waitForUI("the question gone", in: setup.shell.view) { setup.shell.sheet == nil }
+      } else {
+        setup.fixture.cloud.preferredProvider = .openAI
+        try await setup.answerSheet("Allow & Send")
+      }
       try await setup.expectNothingSent(draft: "What is this?", "another \(changesPicture ? "picture" : "provider")")
       XCTAssertFalse(setup.settings.allowCloudScreenshots)
       XCTAssertFalse(setup.settings.hasExplainedCloudPermission)

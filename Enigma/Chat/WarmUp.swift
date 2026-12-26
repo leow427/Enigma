@@ -53,11 +53,11 @@ struct WarmUp {
     if case .warming(let start, _) = phase { phase = .warming(start, later: draft) }
   }
 
-  /// Returns the draft to look at now.
-  mutating func end(modelID: String, isReady: Bool) -> Draft? {
+  /// Returns the draft to look at now. One that found the server busy read nothing, so it doesn't count.
+  mutating func end(modelID: String, with result: LocalWarmUpResult) -> Draft? {
     guard case .warming(let start, let later) = phase else { return nil }
-    phase = start.map(Phase.warm) ?? .cold
-    if !isReady { failedModelID = modelID }
+    phase = if let start, result != .busy { .warm(start) } else { .cold }
+    if result == .failed { failedModelID = modelID }
     return later
   }
 

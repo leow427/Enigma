@@ -83,7 +83,7 @@ final class ChatStateTypesTests: XCTestCase {
     XCTAssertFalse(mayStart("b", after: 60))
     warmUp.lookAgain(at: .init(text: "first", mode: .local, hasScreenshot: false))
     warmUp.lookAgain(at: .init(text: "latest", mode: .local, hasScreenshot: false))
-    XCTAssertEqual(warmUp.end(modelID: "a", isReady: true)?.text, "latest")
+    XCTAssertEqual(warmUp.end(modelID: "a", with: .ready)?.text, "latest")
     XCTAssertFalse(warmUp.isRunning)
     XCTAssertFalse(mayStart())
     XCTAssertTrue(mayStart(after: 10))
@@ -91,6 +91,9 @@ final class ChatStateTypesTests: XCTestCase {
     XCTAssertTrue(mayStart("a", [.search]))
     warmUp.cool()
     XCTAssertTrue(mayStart(), "A title took the prompt cache")
+    warmUp.start(modelID: "a", commands: [], now: start)
+    XCTAssertNil(warmUp.end(modelID: "a", with: .busy))
+    XCTAssertTrue(mayStart(), "Another request had the server, so nothing was read")
   }
 
   func testAModelThatFailedToWarmWaitsForTheNextSend() {
@@ -98,7 +101,7 @@ final class ChatStateTypesTests: XCTestCase {
     warmUp.start(modelID: "a", commands: [])
     warmUp.cool()
     XCTAssertTrue(warmUp.isRunning)
-    XCTAssertNil(warmUp.end(modelID: "a", isReady: false))
+    XCTAssertNil(warmUp.end(modelID: "a", with: .failed))
     XCTAssertFalse(warmUp.mayStart(modelID: "a", commands: []))
     XCTAssertTrue(warmUp.mayStart(modelID: "b", commands: []))
     warmUp.forgetFailure()

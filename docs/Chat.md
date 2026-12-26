@@ -393,6 +393,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
 
 - **Waiting reply.** A reply that ends, or a question that comes up, while Enigma is hidden
   puts a small dot low on the menu bar icon until you open Enigma. It never says what the reply is.
+  Opening Enigma goes back to that chat, however long you were away.
 - **Recents** lists your chats, newest activity first. Point at one for its whole title and when it was last used. A chat is titled with the
   first 48 characters of its first message ("New Chat" until then).
 - **Short titles.** Once a chat's first reply finishes (a failed or stopped
@@ -428,6 +429,7 @@ model gets it. See [Messages](Messages.md#permission-cards).
   behind other apps is not away, and keeps its chat however long it stays
   there. You always come back to the same
   chat when there's nothing to leave (no chat, or one with no messages), when
+  a reply waits (the menu bar's dot is on), when
   something is unsent (text, a screenshot or files in the composer, a sent
   message open in its editor, queued messages, a selection revision not yet applied or dismissed, or a File Mode
   edit waiting on **Use Codex**), or while the chat is busy: a reply, file
@@ -820,7 +822,8 @@ was hidden, the time, and a `ChatReturnState` (the later of the open chat's
 last activity and `lastRequestActivityAt`, whether anything is unsent, and
 `isBusy`), which the
 controller reads through an injected closure from the shared chat and the
-window's own `ScreenComposerCoordinator`. `SpotlightPanelController.hide()`
+window's own `ScreenComposerCoordinator`. The controller adds `hasWaitingReply`
+from the menu bar's own `WaitingReply`, so the dot and the rule can't disagree. `SpotlightPanelController.hide()`
 records when the panel was hidden (keeping the first time if it's hidden
 again); every way the panel is shown clears it. `show()` asks the policy before
 ordering the panel front. A new chat goes out as `.newChatRequested`, the same

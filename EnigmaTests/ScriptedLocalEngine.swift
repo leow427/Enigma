@@ -77,7 +77,7 @@ extension LocalVisionServing {
                maximumTokens: Int?) async throws -> PreparedConversation {
     try LlamaServerVisionEngine.prepare(messages: messages, image: image, model: model, outputTokens: maximumTokens)
   }
-  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { true }
+  func warm(messages: [ChatMessage], model: LocalModel) async -> LocalWarmUpResult { .ready }
   func unload() async {}
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? { nil }
 }
@@ -85,7 +85,7 @@ extension LocalVisionServing {
 extension LocalToolInference {
   func unload() async {}
   /// With no prompt cache there is nothing to warm.
-  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool { true }
+  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> LocalWarmUpResult { .ready }
   /// A script that doesn't stream answers its step whole.
   func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
                    requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error> {

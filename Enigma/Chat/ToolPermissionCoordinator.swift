@@ -118,35 +118,32 @@ struct ToolPermissionRequest: Sendable, Equatable, Identifiable {
 @MainActor
 final class ToolPermissionCoordinator: ObservableObject {
   let store: ToolGrantStore
+  /// The request on the open card. Only `asking` sets it.
   @Published private(set) var pending: ToolPermissionRequest?
-  private var continuation: CheckedContinuation<ToolPermissionAnswer, Never>?
-  private var opened = CardOpening()
+  private let grantDelay: Duration
+  private lazy var asking = PendingAsk<ToolPermissionRequest, ToolPermissionAnswer>(grantDelay: grantDelay) { [weak self] in
+    self?.pending = $0
+  }
   /// What the user declined in this reply, so a model that tries again is refused without a card.
   private var declinedInTurn: [UUID: Set<ToolAlwaysGrant.Key>] = [:]
 
   init(store: ToolGrantStore, grantDelay: Duration = CardOpening.standardDelay) {
     self.store = store
-    opened.delay = grantDelay
+    self.grantDelay = grantDelay
   }
 
   /// A new reply may ask again for what the last one was refused.
   func startTurn() { declinedInTurn = [:] }
 
-  /// True when already granted, or when the user allows it now. Another open card, Stop,
-  /// or cancellation answers Don't allow.
+  /// True when already granted, or when the user allows it now. Another open card, Stop, cancellation
+  /// or no answer in time counts as no, but not as their Don't allow.
   func authorize(_ permission: ToolPermission, destination: ToolDestination, session: UUID,
                  holding: ToolPermissionRequest.Holding = .messageText) async -> Bool {
     if store.isGranted(permission, destination: destination, session: session) { return true }
     let key = ToolAlwaysGrant(permission, destination: destination).key
-    guard continuation == nil, !Task.isCancelled, declinedInTurn[session]?.contains(key) != true else { return false }
+    guard declinedInTurn[session]?.contains(key) != true else { return false }
     let request = ToolPermissionRequest(permission: permission, destination: destination, session: session, holding: holding)
-    let answer = await withTaskCancellationHandler {
-      await withCheckedContinuation { continuation in
-        pending = request
-        opened.start()
-        self.continuation = continuation
-      }
-    } onCancel: { Task { @MainActor [weak self] in self?.resolve(request.id, with: .deny) } }
+    guard let answer = await asking.ask(request) else { return false }
     if answer == .deny, permission.staysDeclinedInTurn, !Task.isCancelled { declinedInTurn[session, default: []].insert(key) }
     store.record(answer, for: permission, destination: destination, session: session)
     return answer != .deny
@@ -154,18 +151,7 @@ final class ToolPermissionCoordinator: ObservableObject {
 
   /// The user's answer to the card `id`. A click meant for the card before it never grants this one:
   /// it names the wrong card, or comes too soon after this one opened.
-  func answer(_ answer: ToolPermissionAnswer, to id: UUID) {
-    guard answer == .deny || opened.acceptsGrants else { return }
-    resolve(id, with: answer)
-  }
-
-  /// Resumes only the request it was asked about, so a late cancel never answers a newer card.
-  private func resolve(_ id: UUID, with answer: ToolPermissionAnswer) {
-    guard pending?.id == id, let continuation else { return }
-    self.continuation = nil
-    pending = nil
-    continuation.resume(returning: answer)
-  }
+  func answer(_ answer: ToolPermissionAnswer, to id: UUID) { asking.answer(answer, to: id, allows: answer != .deny) }
 }
 
 /// When a card that can grant something opened. For a moment after that a grant doesn't count, so
@@ -176,6 +162,12 @@ struct CardOpening {
   static let standardDelay: Duration = TestHost.isActive ? .zero : .milliseconds(500)
   var delay = Self.standardDelay
   private var openedAt: ContinuousClock.Instant?
+
+  init() {}
+  init(openedNowWith delay: Duration) {
+    self.delay = delay
+    start()
+  }
 
   mutating func start() { openedAt = .now }
   var acceptsGrants: Bool { openedAt.map { .now - $0 >= delay } ?? true }

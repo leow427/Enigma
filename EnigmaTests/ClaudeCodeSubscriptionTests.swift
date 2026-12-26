@@ -691,7 +691,7 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     XCTAssertNil(preferences.chosenClaudeCodePath())
 
     let program = root.appending(path: "claude")
-    try Data("#!/bin/sh\n".utf8).write(to: program)
+    try Data("#!/bin/sh\necho '{\"loggedIn\":false}'\n".utf8).write(to: program)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
     let accepted = await settings.chooseClaudeCode(at: program)
     XCTAssertTrue(accepted)
@@ -942,6 +942,52 @@ final class ClaudeCodeSubscriptionTests: XCTestCase {
     XCTAssertEqual(try read("input"), #"{"message":{"content":[{"source":{"data":"/9j/","media_type":"image/jpeg","type":"base64"},"type":"image"},{"text":"What is this?","type":"text"}],"role":"user"},"parent_tool_use_id":null,"session_id":"","type":"user"}"# + "\n")
     XCTAssertEqual(try read("system-prompt"), ClaudeCodeRuntime.systemPrompt)
     XCTAssertEqual(try read("tool-timeout"), "unset\n")
+  }
+
+  /// X3-04: Claude Code gives a tool call up after a while, so Enigma's card ends first, unanswered, and
+  /// a click after that sends nothing.
+  @MainActor
+  func testASendCardEndsBeforeClaudeCodeGivesTheCallUp() async throws {
+    let root = try scratchFolder(), runner = RecordingRunner()
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
+    let receipts = LockedBox<[MessagesReceipt.Outcome?]>([])
+    var tools = MessagesTools(database: MessagesDatabase(url: try MessagesFixture(directory: root).url),
+                              sender: MessagesSender(run: runner.run), confirmSend: { await coordinator.confirm($0) })
+    tools.onReceipt = { receipts.append($1?.outcome) }
+    let call = #"{"type":"control_request","request_id":"req-1","request":{"subtype":"mcp_message","server_name":"enigma","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_message","arguments":{"recipient":"\#(MessagesFixture.aliceChat)","text":"Hi"}}}}}"#
+    var client = try client(root: root, script: """
+      #!/bin/sh
+      echo "$MCP_TOOL_TIMEOUT" > '\(root.path)/tool-timeout'
+      /usr/bin/printf '%s\\n' '\(call)'
+      while read -r line; do
+        case "$line" in *req-1*) /usr/bin/printf '%s\\n' "$line" > '\(root.path)/answer'; break;; esac
+      done
+      /usr/bin/printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Not sent."}'
+      """)
+    // Long enough for the card to open on a busy machine.
+    client.answerLimit = .seconds(2)
+    var asked: UUID?
+    let token = coordinator.$pendingSend.compactMap { $0 }.sink { asked = $0.id }
+    defer { token.cancel() }
+    for try await _ in client.stream(request(), toolbox: tools) {}
+    XCTAssertNil(coordinator.pendingSend, "The card is gone")
+    XCTAssertFalse(coordinator.answer(true, to: try XCTUnwrap(asked)))
+    XCTAssertEqual(runner.invocations.count, 0)
+    XCTAssertEqual(receipts.value, [.unanswered])
+    let answer = try String(contentsOf: root.appending(path: "answer"), encoding: .utf8)
+    XCTAssertTrue(answer.contains("didn't answer in time"), answer)
+    XCTAssertEqual(try String(contentsOf: root.appending(path: "tool-timeout"), encoding: .utf8), "900000\n")
+    XCTAssertGreaterThan(ClaudeCodeRuntime.toolTimeout - ClaudeCodeRuntime.answerLimit, .seconds(125),
+                         "A yes at the last moment still has time to send")
+  }
+
+  /// A second call's time runs while the first one's card is open, as Claude Code counts it.
+  func testOutputKeepsTheTimeItCame() async throws {
+    let process = try ClaudeCodeProcess(executableURL: URL(fileURLWithPath: "/bin/echo"), arguments: ["hi"], environment: [:],
+                                        currentDirectory: try scratchFolder(), input: nil)
+    try await process.waitForExit()
+    try await Task.sleep(for: .milliseconds(500))
+    for await chunk in process.chunks { XCTAssertGreaterThan(ContinuousClock.now - chunk.arrived, .milliseconds(100)) }
   }
 
   /// Without tools there is nothing to initialize or answer: the prompt is all that is ever written.

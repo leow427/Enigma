@@ -68,6 +68,21 @@ final class LocalModelInstallationStoreTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: aside.path))
   }
 
+  /// The chosen model's file can go, as when someone deletes it in Finder. Another one answers, as after Delete.
+  func testAnotherModelIsUsedWhileTheChosenOneIsMissing() throws {
+    let fixture = try makeFixture()
+    let other = try fixture.store.install(fixture.input(id: "other", bytes: "other"))
+    let chosen = try fixture.store.install(fixture.input(id: "chosen", bytes: "chosen"))
+    let aside = fixture.root.appending(path: "aside.gguf")
+    let record = try Data(contentsOf: fixture.recordURL)
+    try FileManager.default.moveItem(at: chosen.fileURL, to: aside)
+    XCTAssertEqual(fixture.store.installedModels(), [other])
+    XCTAssertEqual(fixture.store.installedModel(), other)
+    XCTAssertEqual(try Data(contentsOf: fixture.recordURL), record, "The choice itself stays saved")
+    try FileManager.default.moveItem(at: aside, to: chosen.fileURL)
+    XCTAssertEqual(fixture.store.installedModel(), chosen)
+  }
+
   func testPunctuationCollisionsKeepIndependentBytesAndSelectionsAfterReload() throws {
     let fixture = try makeFixture()
     let first = try fixture.store.install(fixture.input(id: "model.v1", bytes: "first", name: "model.v1.gguf"))

@@ -15,25 +15,23 @@ struct ChatGPTConnectionControls: View {
   static let info = "Uses your ChatGPT plan's Codex allowance, not API billing. Plan limits and model availability apply. This is a Codex-powered chat, not the ChatGPT website. Codex securely stores your sign-in on this Mac."
   static let downloadCheckText = "Not signed in · Sign in downloads Codex from OpenAI (\(CodexRuntime.downloadSize))"
 
-  static func status(isConnected: Bool, isSelected: Bool = false, isSigningIn: Bool, isDownloading: Bool = false,
-                     isInstalling: Bool = false) -> (EnigmaStatusLine.Status, String) {
+  static func status(isConnected: Bool, isSelected: Bool = false, signIn: ChatGPTSignIn) -> (EnigmaStatusLine.Status, String) {
     if isConnected { return (.on, isSelected ? "connected · selected for cloud" : "connected") }
-    if isInstalling { return (.busy, "installing Codex") }
-    if isDownloading { return (.busy, "downloading Codex") }
-    if isSigningIn { return (.busy, "signing in") }
-    return (.off, "not connected")
+    switch signIn {
+    case .installingCodex: return (.busy, "installing Codex")
+    case .downloadingCodex: return (.busy, "downloading Codex")
+    case .findingCodex, .inBrowser: return (.busy, "signing in")
+    case .idle, .failed: return (.off, "not connected")
+    }
   }
 
   var body: some View {
-    // The download reports 100% before the package is checked and installed.
-    let isInstalling = settings.isDownloadingCodex && settings.codexDownloadProgress >= 1
     let isConnected = settings.hasCloudAccess(for: .chatGPT)
     let status = Self.status(isConnected: isConnected,
-                             isSelected: settings.preferredProvider == .chatGPT, isSigningIn: settings.isSigningIn,
-                             isDownloading: settings.isDownloadingCodex, isInstalling: isInstalling)
+                             isSelected: settings.preferredProvider == .chatGPT, signIn: settings.chatGPTSignIn)
     Group {
-      if isInSettings { line(isConnected: isConnected, isInstalling: isInstalling, status: status) }
-      else { row(isConnected: isConnected, isInstalling: isInstalling, status: status) }
+      if isInSettings { line(isConnected: isConnected, status: status) }
+      else { row(isConnected: isConnected, status: status) }
     }
     .task { await settings.refreshChatGPTAccount() }
     .onChange(of: settings.chatGPTCheck) { _, check in
@@ -43,7 +41,7 @@ struct ChatGPTConnectionControls: View {
 
   // MARK: In Settings
 
-  private func line(isConnected: Bool, isInstalling: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
+  private func line(isConnected: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
     let isInUse = isConnected && settings.preferredProvider == .chatGPT
     return SettingsOpenRow("ChatGPT", id: .chatGPT, subtitle: "Your ChatGPT plan", problem: problem(isInUse: isInUse)) {
       if isInUse {
@@ -56,7 +54,7 @@ struct ChatGPTConnectionControls: View {
       }
     } content: {
       if isInUse { CloudModelRows(settings: settings, provider: .chatGPT) }
-      if !isConnected { SettingsCardLines { progress(isInstalling: isInstalling) } }
+      if !isConnected { SettingsCardLines { progress } }
       EnigmaRow(isConnected ? "Signed in" : "Already signed in?",
                 subtitle: isConnected ? settings.chatGPTAccount?.email ?? "With ChatGPT" : "Checks for the sign-in Codex keeps on this Mac.") {
         checkResult.padding(.top, 4)
@@ -79,7 +77,7 @@ struct ChatGPTConnectionControls: View {
 
   // MARK: In setup
 
-  private func row(isConnected: Bool, isInstalling: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
+  private func row(isConnected: Bool, status: (EnigmaStatusLine.Status, String)) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow("ChatGPT", subtitle: "Through your ChatGPT plan, using Codex", info: Self.info) {
         HStack(spacing: 12) {
@@ -95,7 +93,7 @@ struct ChatGPTConnectionControls: View {
             signOutButton
           }
         } else {
-          progress(isInstalling: isInstalling)
+          progress
         }
         EnigmaDisclosure(EnigmaConnectionDetails<EmptyView>.troubleTitle,
                          opensWhen: settings.chatGPTCheck?.isProblem == true || settings.accountError != nil) {
@@ -114,16 +112,17 @@ struct ChatGPTConnectionControls: View {
   // MARK: Parts
 
   /// Where the download and the sign-in are, or what the first sign-in downloads.
-  @ViewBuilder private func progress(isInstalling: Bool) -> some View {
-    if isInstalling {
+  @ViewBuilder private var progress: some View {
+    switch settings.chatGPTSignIn {
+    case .installingCodex:
       EnigmaConnectionNote("Installing Codex… Sign-in continues in your browser when it finishes.")
-    } else if settings.isDownloadingCodex {
-      EnigmaProgressBar(fraction: settings.codexDownloadProgress, width: nil, label: "Codex download progress")
+    case .downloadingCodex(let fraction):
+      EnigmaProgressBar(fraction: fraction, width: nil, label: "Codex download progress")
       EnigmaConnectionNote("Downloading Codex from OpenAI. Sign-in continues in your browser when it finishes.")
-    } else if settings.isSigningIn {
+    case .findingCodex, .inBrowser:
       EnigmaConnectionNote("Finish signing in in your browser…")
-    } else if !settings.isCodexAvailable {
-      EnigmaConnectionNote(Self.downloadNote)
+    case .idle, .failed:
+      if !settings.isCodexAvailable { EnigmaConnectionNote(Self.downloadNote) }
     }
   }
 
@@ -162,7 +161,7 @@ struct ChatGPTConnectionControls: View {
     } else if settings.isSigningIn {
       Button("Cancel") { settings.cancelSignIn() }
         .enigmaButtonStyle(.secondary)
-        .accessibilityLabel(settings.isDownloadingCodex ? "Cancel Codex download and sign-in" : "Cancel ChatGPT sign-in")
+        .accessibilityLabel(settings.chatGPTSignIn.isDownloading ? "Cancel Codex download and sign-in" : "Cancel ChatGPT sign-in")
     } else {
       Button("Sign in") {
         settings.signInWithChatGPT { url in
@@ -368,10 +367,9 @@ struct ClaudeCodeConnectionControls: View {
   static let apiKeyNote = "Anthropic's supported way to use Claude in other apps is an Anthropic API key: add one under API keys."
 
   /// Once the installed Claude Code is found, the wait is for sign-in.
-  static func status(isConnected: Bool, isSelected: Bool, isWaiting: Bool, isInstalling: Bool = false,
-                     isFound: Bool = false) -> (EnigmaStatusLine.Status, String) {
+  static func status(isConnected: Bool, isSelected: Bool, signIn: ClaudeCodeSignIn, isFound: Bool = false) -> (EnigmaStatusLine.Status, String) {
     if isConnected { return (.on, isSelected ? "connected · selected for cloud" : "connected") }
-    if isWaiting { return (.busy, isInstalling && !isFound ? "installing" : "signing in") }
+    if signIn.isWaiting { return (.busy, signIn.installs && !isFound ? "installing" : "signing in") }
     return (.off, "not connected")
   }
 
@@ -379,8 +377,7 @@ struct ClaudeCodeConnectionControls: View {
     let isSelected = settings.preferredProvider == .claudeCode
     let isConnected = settings.hasCloudAccess(for: .claudeCode)
     let status = Self.status(isConnected: isConnected, isSelected: isSelected,
-                             isWaiting: settings.isWaitingForClaudeCodeSignIn,
-                             isInstalling: settings.isInstallingClaudeCode, isFound: settings.isClaudeCodeAvailable)
+                             signIn: settings.claudeCodeSignIn, isFound: settings.isClaudeCodeAvailable)
     let isMissing = !settings.isClaudeCodeAvailable && !isConnected
     Group {
       if isInSettings { line(isInUse: isConnected && isSelected, isMissing: isMissing, status: status) }

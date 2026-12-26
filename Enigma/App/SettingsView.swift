@@ -116,9 +116,7 @@ struct SettingsView: View {
   @State private var place: SettingsPlace
   @State private var query = ""
   /// The line the search or a link was last sent to.
-  @State private var landing: SettingsLanding?
-  /// The landing whose line is on the page and lit.
-  @State private var landed: UUID?
+  @State private var landing: SettingsLandingPhase?
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -153,7 +151,7 @@ struct SettingsView: View {
     _permissions = StateObject(wrappedValue: permissions())
     let start = Self.opening(initialDestination, opensAdvanced: opensAdvanced, settings: settings)
     _place = State(initialValue: SettingsPlace(page: initialDestination.page, openRow: openRow ?? start.row))
-    _landing = State(initialValue: start.target.map { SettingsLanding(title: $0) })
+    _landing = State(initialValue: start.target.map { .looking(SettingsLanding(title: $0)) })
   }
 
   /// The row a place opens, and the line to show.
@@ -195,7 +193,7 @@ struct SettingsView: View {
   /// At once, as Mac settings do.
   private func show(_ page: SettingsPage, row: SettingsRowID? = nil, target: String? = nil) {
     // Set before the page changes, so opening the row doesn't scroll to its top first.
-    landing = target.map { SettingsLanding(title: $0) }
+    landing = target.map { .looking(SettingsLanding(title: $0)) }
     place.page = page
     if let row { place.openRow = row }
   }
@@ -293,9 +291,9 @@ struct SettingsView: View {
   private var page: some View {
     ScrollViewReader { scroll in
       pageScroll
-        .onAppear { if let landing { land(on: landing, with: scroll) } }
+        .onAppear { if let landing { land(on: landing.landing, with: scroll) } }
         .onReceive(NotificationCenter.default.publisher(for: .settingsRowLanded)) { notification in
-          guard let landing, notification.object as? UUID == landing.id else { return }
+          guard let landing = landing?.landing, notification.object as? UUID == landing.id else { return }
           land(on: landing, with: scroll)
         }
         // A row opened near the bottom would open out of sight.
@@ -306,18 +304,17 @@ struct SettingsView: View {
             withAnimation(reduceMotion ? nil : EnigmaMotion.pageChange.animation) { scroll.scrollTo(row) }
           }
         }
-        // Over once it has shown, so opening a row by hand later doesn't go back to it.
-        .task(id: landed) {
-          guard let landed else { return }
-          try? await Task.sleep(for: SettingsLandingFill.hold + .seconds(SettingsLandingFill.fade * 2))
-          if !Task.isCancelled, landing?.id == landed { landing = nil }
+        .task(id: landing) {
+          guard let phase = landing else { return }
+          try? await Task.sleep(for: phase.lasts)
+          if !Task.isCancelled, landing == phase { landing = nil }
         }
     }
   }
 
   private func land(on landing: SettingsLanding, with scroll: ScrollViewProxy) {
     scroll.scrollTo(landing.id, anchor: UnitPoint(x: 0.5, y: 0.2))
-    landed = landing.id
+    self.landing = .lit(landing)
   }
 
   private var pageScroll: some View {
@@ -331,7 +328,7 @@ struct SettingsView: View {
     }
     .scrollBounceBehavior(.basedOnSize)
     .environment(\.settingsOpenRow, $place.openRow)
-    .environment(\.settingsLanding, landing)
+    .environment(\.settingsLanding, landing?.landing)
     // Each page gets its own scroll position.
     .id(place.page)
   }

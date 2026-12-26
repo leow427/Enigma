@@ -527,6 +527,34 @@ final class FileAgentTests: XCTestCase {
     XCTAssertEqual(changes.changes.first?.before.data, Data("Before".utf8))
   }
 
+  /// Another edit of the same file, under any of its names, makes an earlier one worth doing again.
+  func testAnEditIsRunAgainOnceTheFileWasChangedSince() async throws {
+    let project = root.appendingPathComponent("Project")
+    let steps = [
+      call("1", "create_file", #"{"path":"new.png","content":"Hello"}"#),
+      call("2", "delete_file", #"{"path":"new.md"}"#),
+      call("3", "create_file", #"{"path":"new.png","content":"Hello"}"#),
+      call("4", "move_file", #"{"from":"file.txt","to":"moved.txt"}"#),
+      call("5", "move_file", #"{"from":"moved.txt","to":"file.txt"}"#),
+      call("6", "move_file", #"{"from":"file.txt","to":"moved.txt"}"#),
+    ]
+    let inference = ScriptedFileInference(steps + [.init(role: "assistant", content: "Done.")])
+    try await LocalFileAgent(inference: inference).run(messages: [], model: model,
+      tools: AgentFileTools(workspace: workspace, confirm: { _ in true })) { _ in }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project.path).sorted(), ["moved.txt", "new.md"])
+  }
+
+  /// An edit of another file in between doesn't make a repeat a new edit.
+  func testARepeatedAppendAfterAnotherFilesEditIsNotRunTwice() async throws {
+    let project = root.appendingPathComponent("Project")
+    let append = #"{"path":"file.txt","content":"+"}"#
+    let inference = ScriptedFileInference([
+      call("1", "append_file", append), call("2", "create_file", #"{"path":"other.txt","content":"x"}"#),
+      call("3", "append_file", append), .init(role: "assistant", content: "Done.")])
+    try await LocalFileAgent(inference: inference).run(messages: [], model: model, tools: AgentFileTools(workspace: workspace)) { _ in }
+    XCTAssertEqual(try String(contentsOf: project.appendingPathComponent("file.txt"), encoding: .utf8), "Before+")
+  }
+
   /// Told that text can't be a Word document, the model saves .rtf instead, and the task ends well.
   func testAnotherFormatSettlesARefusedDocument() async throws {
     let inference = ScriptedFileInference([

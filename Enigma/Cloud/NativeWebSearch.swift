@@ -100,7 +100,8 @@ enum NativeWebSearch {
   }
 }
 
-/// Providers and models whose search failed this run, so later turns skip it. Memory only.
+/// Providers and models whose search failed this run, so later turns skip it until the
+/// provider's account or key changes. Memory only.
 struct NativeWebSearchAvailability: Equatable, Sendable {
   private struct Pair: Hashable, Sendable {
     let provider: CloudProviderID
@@ -111,6 +112,10 @@ struct NativeWebSearchAvailability: Equatable, Sendable {
 
   mutating func markUnavailable(_ provider: CloudProviderID, modelID: String) {
     unavailable.insert(Pair(provider: provider, modelID: modelID))
+  }
+
+  mutating func forget(_ provider: CloudProviderID) {
+    unavailable = unavailable.filter { $0.provider != provider }
   }
 
   func isAvailable(_ provider: CloudProviderID, modelID: String) -> Bool {

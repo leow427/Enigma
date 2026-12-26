@@ -99,8 +99,9 @@ struct SubscriptionModelRefresh: Sendable {
       codexIsInstalled: { CodexRuntimeConfiguration.executableURL() != nil },
       mayUseChatGPT: { await settings.mayUse(.chatGPT) },
       codexIsSignedIn: {
+        if await settings.isChatGPTRefused { return false }
         do { return try await CodexSubscriptionClient.live.account() != nil }
-        catch CodexError.notSignedIn, CodexError.notInstalled { return false }
+        catch CodexError.notSignedIn, CodexError.signedOut, CodexError.notInstalled { return false }
         catch { return nil }
       },
       maintainCodex: { usesChatGPT in
@@ -135,10 +136,10 @@ struct NewestModelProvider: ChatProvider, ToolCallingChatProvider {
   let provider: CloudProviderID
   let preferences: CloudPreferencesStore
 
-  /// `base`, unless the choice was moved and hasn't answered yet, or a newer version was refused.
+  /// `base`, unless the choice was moved to a model that hasn't answered yet, or a newer version was refused.
   static func wrapping(_ base: any ChatProvider, for provider: CloudProviderID,
                        preferences: CloudPreferencesStore = CloudPreferencesStore()) -> any ChatProvider {
-    preferences.modelMove(for: provider)?.isConfirmed == false || !preferences.refusedMoves(for: provider).isEmpty
+    preferences.moveOnTrial(for: provider, to: preferences.preferredModel(for: provider)) != nil || !preferences.refusedMoves(for: provider).isEmpty
       ? NewestModelProvider(base: base, provider: provider, preferences: preferences) : base
   }
 
@@ -166,7 +167,7 @@ struct NewestModelProvider: ChatProvider, ToolCallingChatProvider {
         for try await event in stream(request.using(refused.from), ReplyStart {}) { continuation.yield(event) }
       }
     }
-    guard let move = preferences.modelMove(for: provider), move.to == modelID else { return stream(request, ReplyStart {}) }
+    guard let move = preferences.moveOnTrial(for: provider, to: modelID) else { return stream(request, ReplyStart {}) }
     return CloudToolLoop.stream { continuation in
       let start = ReplyStart { preferences.confirmMove(for: provider, to: move.to) }
       do {
@@ -196,7 +197,7 @@ struct NewestModelProvider: ChatProvider, ToolCallingChatProvider {
   static func streamFiles(_ codex: CodexSubscriptionClient, _ request: ChatRequest, fileTools: AgentFileTools,
                           preferences: CloudPreferencesStore = CloudPreferencesStore()) -> AsyncThrowingStream<ChatEvent, Error> {
     let wrapper = NewestModelProvider(base: codex, provider: .chatGPT, preferences: preferences)
-    guard let move = preferences.modelMove(for: .chatGPT), move.to == request.route.modelID, !move.isConfirmed else {
+    guard let move = preferences.moveOnTrial(for: .chatGPT, to: request.route.modelID) else {
       return codex.stream(request, fileTools: fileTools)
     }
     return CloudToolLoop.stream { continuation in

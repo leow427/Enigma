@@ -179,8 +179,7 @@ struct ResumableArtifactTransfer: Sendable {
   }
 
   private func transfer(configuration: URLSessionConfiguration, delegate: ArtifactTransferDelegate) async throws {
-    // Consecutive attempts without new bytes: in all for the wait between them, and by kind for the budget.
-    var attemptsWithoutProgress = 0
+    // Consecutive attempts without new bytes: together they decide the wait between them, and each kind has its budget.
     var failedConnections = 0
     var refusals = 0
     // The furthest the file has reached. After a server ignores `Range` the
@@ -209,12 +208,11 @@ struct ResumableArtifactTransfer: Sendable {
         let madeProgress = onDisk > highWaterMark
         if madeProgress {
           highWaterMark = onDisk
-          (attemptsWithoutProgress, failedConnections, refusals) = (0, 0, 0)
+          (failedConnections, refusals) = (0, 0)
         }
         // Not a failure: it goes on at once, and counts toward nothing.
         if error as? ArtifactTransferFailure == .slowConnection { continue }
         if !madeProgress {
-          attemptsWithoutProgress += 1
           if error is URLError { failedConnections += 1 } else { refusals += 1 }
         }
         guard failedConnections < policy.connectionAttemptsWithoutProgress,
@@ -226,6 +224,7 @@ struct ResumableArtifactTransfer: Sendable {
           default: throw LocalModelCatalogError.invalidResponse
           }
         }
+        let attemptsWithoutProgress = failedConnections + refusals
         if attemptsWithoutProgress > 0 { delegate.reportWaiting() }
         var wait = ArtifactTransferPolicy.backoff(attemptsWithoutProgress: attemptsWithoutProgress)
         if case ArtifactTransferFailure.transientStatus(_, let asked?) = error { wait = max(wait, asked) }
@@ -330,20 +329,40 @@ private final class ArtifactTransferDelegate: NSObject, URLSessionDataDelegate, 
   private let policy: ArtifactTransferPolicy
   private let updates: AsyncStream<ModelDownloadProgress>.Continuation
   private let lock = NSLock()
+
+  /// One request for the file, from where it stood. The transfer waits for its end.
+  private struct Request {
+    let task: URLSessionDataTask
+    let offset: Int64
+    let continuation: CheckedContinuation<Void, Error>
+  }
+
+  private enum Attempt {
+    case none
+    case asking(Request)
+    /// The answer fits. `unknownLengthFrom` is where one of unknown length began, which can't be told
+    /// from a page that isn't the file.
+    case receiving(Request, unknownLengthFrom: Int64?)
+    /// Enigma ended it, for this reason, and the session has yet to say so.
+    case ending(Request, Error)
+    /// The person stopped the download: nothing starts after it.
+    case cancelled
+
+    var request: Request? {
+      switch self {
+      case .none, .cancelled: nil
+      case .asking(let request), .receiving(let request, _), .ending(let request, _): request
+      }
+    }
+  }
+
   // Shared state, guarded by `lock`.
   private var written: Int64
-  private var offset: Int64 = 0
-  private var accepted = false
-  private var failure: Error?
-  private var cancelled = false
-  private var task: URLSessionDataTask?
-  private var continuation: CheckedContinuation<Void, Error>?
+  private var attempt = Attempt.none
   // Used only on the delegate queue.
   private var throttle: ProgressThrottle
   private var speed: TransferSpeedWatch
   private var started: ContinuousClock.Instant?
-  /// Where an answer of unknown length began, which can't be told from a page that isn't the file.
-  private var unknownLengthStart: Int64?
   private var status: Int?
   private var networkProtocol: String?
 
@@ -369,56 +388,65 @@ private final class ArtifactTransferDelegate: NSObject, URLSessionDataDelegate, 
 
   func perform(_ task: URLSessionDataTask, offset: Int64) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      let shouldCancel = lock.withLock {
+      let starts = lock.withLock {
+        // Cancellation can arrive before the task has been registered.
+        if case .cancelled = attempt { return false }
         started = policy.now()
         status = nil
         networkProtocol = nil
-        unknownLengthStart = nil
-        self.task = task
-        self.continuation = continuation
-        self.offset = offset
-        accepted = false
-        failure = nil
-        return cancelled
+        attempt = .asking(Request(task: task, offset: offset, continuation: continuation))
+        return true
       }
-      // Cancellation can arrive before the task has been registered.
-      if shouldCancel { task.cancel() }
-      task.resume()
+      if starts { return task.resume() }
+      task.cancel()
+      continuation.resume(throwing: CancellationError())
     }
   }
 
   func cancel() {
-    let active = lock.withLock { cancelled = true; return task }
+    let active = lock.withLock {
+      let request = attempt.request
+      attempt = request.map { .ending($0, CancellationError()) } ?? .cancelled
+      return request?.task
+    }
     active?.cancel()
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                   completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-    let offset = lock.withLock {
+    let asking: Request? = lock.withLock {
       status = (response as? HTTPURLResponse)?.statusCode
-      return self.offset
+      if case .asking(let request) = attempt { return request }
+      return nil
     }
+    guard let asking else { return completionHandler(.cancel) }
     do {
-      if try ResumableArtifactTransfer.validate(response, offset: offset, expectedByteCount: expectedByteCount) == .restart {
+      if try ResumableArtifactTransfer.validate(response, offset: asking.offset, expectedByteCount: expectedByteCount) == .restart {
         try handle.truncate(atOffset: 0)
         lock.withLock { written = 0 }
         speed.stop()
         emit(0, force: true)
       }
       speed.began(at: policy.now(), bytes: bytesOnDisk)
-      unknownLengthStart = response.expectedContentLength < 0 ? bytesOnDisk : nil
-      lock.withLock { accepted = true }
-      completionHandler(.allow)
+      let accepted = lock.withLock {
+        guard case .asking(let request) = attempt else { return false }
+        attempt = .receiving(request, unknownLengthFrom: response.expectedContentLength < 0 ? written : nil)
+        return true
+      }
+      completionHandler(accepted ? .allow : .cancel)
     } catch {
-      lock.withLock { failure = error }
+      end(error)
       completionHandler(.cancel)
     }
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    // Only this serial queue changes `written`, `accepted` and `failure` while a task runs.
-    let (current, proceed) = lock.withLock { (written, accepted && failure == nil) }
-    guard proceed else { return }
+    // Only this serial queue changes `written` while a task runs.
+    let current: Int64? = lock.withLock {
+      if case .receiving = attempt { return written }
+      return nil
+    }
+    guard let current else { return }
     let next = current + Int64(data.count)
     guard next <= expectedByteCount else {
       // Stop as soon as the bytes on disk would exceed the manifest size.
@@ -445,29 +473,31 @@ private final class ArtifactTransferDelegate: NSObject, URLSessionDataDelegate, 
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    let completion = lock.withLock {
+    let ended: (request: Request, outcome: Result<Void, Error>, summary: String, unknownLengthFrom: Int64?)? = lock.withLock {
       let outcome: Result<Void, Error>
-      if let failure { outcome = .failure(failure) }
-      else if cancelled { outcome = .failure(CancellationError()) }
-      else if let error { outcome = .failure(error) }
-      else if !accepted { outcome = .failure(LocalModelCatalogError.invalidResponse) }
-      else { outcome = .success(()) }
-      let waiting = continuation
-      continuation = nil
-      self.task = nil
-      return (waiting, outcome, summary(of: outcome))
+      var start: Int64?
+      let request: Request
+      switch attempt {
+      case .none, .cancelled: return nil
+      case .asking(let asked): (request, outcome) = (asked, .failure(error ?? LocalModelCatalogError.invalidResponse))
+      case .receiving(let answered, let from): (request, outcome, start) = (answered, error.map(Result.failure) ?? .success(()), from)
+      case .ending(let ended, let reason): (request, outcome) = (ended, .failure(reason))
+      }
+      attempt = if case .failure(is CancellationError) = outcome { .cancelled } else { .none }
+      return (request, outcome, summary(of: outcome, from: request.offset), start)
     }
-    policy.log(completion.2)
+    guard let ended else { return }
+    policy.log(ended.summary)
     // It ended as if whole, but isn't the whole file: it was something else.
-    if case .success = completion.1, let start = unknownLengthStart, bytesOnDisk < expectedByteCount,
+    if case .success = ended.outcome, let start = ended.unknownLengthFrom, bytesOnDisk < expectedByteCount,
        (try? handle.truncate(atOffset: UInt64(start))) != nil {
       lock.withLock { written = start }
     }
-    completion.0?.resume(with: completion.1)
+    ended.request.continuation.resume(with: ended.outcome)
   }
 
   /// What the attempt did, for the log of a slow or failed install. Called with the lock held.
-  private func summary(of outcome: Result<Void, Error>) -> String {
+  private func summary(of outcome: Result<Void, Error>, from offset: Int64) -> String {
     let seconds = started.map { $0.duration(to: policy.now()) / .seconds(1) } ?? 0
     let bytes = Double(max(0, written - offset))
     var facts = [offset > 0 ? "resumed at \(offset / 1_000_000) MB" : "from the start",
@@ -486,8 +516,18 @@ private final class ArtifactTransferDelegate: NSObject, URLSessionDataDelegate, 
   }
 
   private func fail(_ task: URLSessionDataTask, _ error: Error) {
-    lock.withLock { failure = error }
+    end(error)
     task.cancel()
+  }
+
+  /// The first reason counts, unless the person cancels: what follows it comes from ending the attempt.
+  private func end(_ reason: Error) {
+    lock.withLock {
+      switch attempt {
+      case .asking(let request), .receiving(let request, _): attempt = .ending(request, reason)
+      case .none, .ending, .cancelled: break
+      }
+    }
   }
 
   /// The stream keeps only the newest update, so the main actor never works

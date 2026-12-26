@@ -690,11 +690,16 @@ enum SelectionCaptureNotice {
 @MainActor
 private final class SelectionInteractionGuard {
   static let eventMarker: Int64 = 0x454E_4947
-  private(set) var interrupted = false
-  /// The user pressed ⌘C or ⌘X themselves, so the clipboard holds their copy.
-  private(set) var copied = false
-  private var global: Any?
-  private var local: Any?
+  private enum Input {
+    case none, other
+    /// The user pressed ⌘C or ⌘X themselves, so the clipboard holds their copy.
+    case copy
+  }
+
+  private var input = Input.none
+  var interrupted: Bool { input != .none }
+  var copied: Bool { input == .copy }
+  private var monitors: [Any] = []
   /// Releasing the shortcut's modifiers (⇧⌥ after ⌥⇧Space) must not cancel the capture it started.
   private var modifiers = SelectionModifierTracker(previous: NSEvent.modifierFlags)
   /// Where this keyboard layout has C and X.
@@ -703,24 +708,24 @@ private final class SelectionInteractionGuard {
   init(copyKeys: [CGKeyCode]) {
     self.copyKeys = copyKeys
     let mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
-    global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.receive(event) }
-    local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+    let global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.receive(event) }
+    let local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
       self?.receive(event)
       return event
     }
+    monitors = [global, local].compactMap(\.self)
   }
 
   func stop() {
-    if let global { NSEvent.removeMonitor(global) }
-    if let local { NSEvent.removeMonitor(local) }
-    global = nil; local = nil
+    monitors.forEach(NSEvent.removeMonitor)
+    monitors = []
   }
 
   private func receive(_ event: NSEvent) {
     let isOwn = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.eventMarker
-    if modifiers.interrupts(type: event.type, flags: event.modifierFlags, isOwnEvent: isOwn) { interrupted = true }
+    if modifiers.interrupts(type: event.type, flags: event.modifierFlags, isOwnEvent: isOwn), input == .none { input = .other }
     if SelectionInteractionPolicy.isUserCopy(type: event.type, flags: event.modifierFlags, keyCode: event.keyCode,
-                                             copyKeys: copyKeys, isOwnEvent: isOwn) { copied = true }
+                                             copyKeys: copyKeys, isOwnEvent: isOwn) { input = .copy }
   }
 }
 

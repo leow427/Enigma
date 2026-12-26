@@ -829,9 +829,9 @@ final class SendPlannerTests: XCTestCase {
   func testAScreenshotFollowsItsModeAndConsent() {
     var shot = picture()
     XCTAssertEqual(planner(.cloud).screen(shot), .send(.needsCloudPermission, mode: .cloud, notice: nil))
-    shot.hasExplainedCloudPermission = true
+    shot.cloudPictures = .declined
     guard case .send(.blocked, .cloud, nil) = planner(.cloud).screen(shot) else { return XCTFail("uploads turned off") }
-    shot.allowsCloudScreenshots = true
+    shot.cloudPictures = .allowed
     var disconnected = planner(.cloud)
     disconnected.isCloudConfigured = { false }
     guard case .send(.blocked, .cloud, nil) = disconnected.screen(shot) else { return XCTFail("not connected") }

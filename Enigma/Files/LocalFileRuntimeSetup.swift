@@ -27,7 +27,7 @@ enum LocalFileRuntimeSetup {
     try runtime.validate()
     let endActivity = activity.begin("Installing the file-tools runtime")
     defer { endActivity() }
-    let staging = directory.deletingLastPathComponent().appending(path: ".file-tools-" + UUID().uuidString)
+    let staging = directory.deletingLastPathComponent().appending(path: LocalModelLeftover.fileTools(UUID()).name)
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
     defer { FileManager.default.removeItemIfPresent(at: staging) }
     let archive = staging.appendingPathComponent("runtime.tar.gz")
@@ -56,26 +56,48 @@ enum LocalFileRuntimeSetup {
 @MainActor
 final class LocalFileToolsInstallation: ObservableObject {
   static let shared = LocalFileToolsInstallation()
-  typealias Install = @Sendable (@escaping @Sendable (ModelDownloadProgress) async -> Void) async throws -> Void
+  typealias Progress = @Sendable (ModelDownloadProgress) async -> Void
+  typealias Install = @Sendable (@escaping Progress) async throws -> Void
 
-  @Published private(set) var isInstalling = false
-  @Published private(set) var progress: Double = 0
-  @Published private(set) var error: String?
-  @Published private(set) var didInstall = false
+  enum Phase: Equatable {
+    case idle
+    case installing(Double)
+    case failed(String)
+    case installed
+  }
+
+  /// What the row says for one model.
+  enum Status: Equatable {
+    /// Nothing has looked yet.
+    case unknown
+    case missing
+    case installing(Double)
+    case failed(String)
+    case ready
+  }
+
+  @Published private(set) var phase = Phase.idle
   /// The model last checked and what it was found to have.
   @Published private var checked: (model: LocalModel?, isReady: Bool)?
-  private var task: Task<Void, Never>?
+  private var task: Task<Void, Error>?
+  /// Shows the progress of an import that waits for the install.
+  private var importProgress: Progress?
   private let install: Install
 
   init(install: @escaping Install = { try await LocalFileRuntimeSetup.install(progress: $0) }) {
     self.install = install
   }
 
-  /// Ready once installed here, or when the model already has a runtime. Nil until `check` has looked.
-  func isReady(for model: LocalModel?) -> Bool? {
-    if didInstall { return true }
-    guard let checked, checked.model == model else { return nil }
-    return checked.isReady
+  /// Ready once installed here, or when the model already has a runtime, whatever an install ran into.
+  func status(for model: LocalModel?) -> Status {
+    let isReady = checked.flatMap { $0.model == model ? $0.isReady : nil }
+    if isReady == true { return .ready }
+    return switch phase {
+    case .installed: .ready
+    case .installing(let progress): .installing(progress)
+    case .failed(let reason): .failed(reason)
+    case .idle: isReady == nil ? .unknown : .missing
+    }
   }
 
   /// Looks on the disk, away from the window.
@@ -86,22 +108,33 @@ final class LocalFileToolsInstallation: ObservableObject {
   }
 
   func start() {
-    guard !isInstalling else { return }
-    isInstalling = true
-    progress = 0
-    error = nil
+    guard task == nil else { return }
+    phase = .installing(0)
     task = Task { @MainActor in
-      defer { isInstalling = false; task = nil }
+      defer { task = nil }
       do {
         try await install { update in
           await MainActor.run {
-            self.progress = Double(update.receivedByteCount) / Double(max(1, update.expectedByteCount))
+            self.phase = .installing(Double(update.receivedByteCount) / Double(max(1, update.expectedByteCount)))
           }
+          await self.importProgress?(update)
         }
-        didInstall = true
-      } catch is CancellationError { }
-      catch { self.error = error.localizedDescription }
+        phase = .installed
+      } catch {
+        phase = error is CancellationError ? .idle : .failed(error.localizedDescription)
+        throw error
+      }
     }
+  }
+
+  /// For an import that needs the engine: the same install the row shows, started unless it already
+  /// runs. Cancelling either one ends it.
+  func run(progress: @escaping Progress) async throws {
+    importProgress = progress
+    defer { importProgress = nil }
+    start()
+    guard let task else { return }
+    try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
   }
 
   func cancel() { task?.cancel() }

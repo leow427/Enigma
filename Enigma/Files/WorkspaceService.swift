@@ -110,21 +110,22 @@ actor WorkspaceService {
   /// The contents this task's record has on disk; nil while it has no record.
   private var stored: Set<String>?
   private var journal: WorkspaceChangeSet
-  /// The folder `save` made for the file it is about to write.
-  private var madeFolder = false
-  private var active = true
-  private var mutationInProgress = false
-  private var observedHashes: [String: Data] = [:]
-  private var observedExcerpts: [String: [String]] = [:]
-  private var observedRanges: [String: IndexSet] = [:]
-  private var canonicalReadPaths: [String: String] = [:]
+  private enum Phase {
+    case open
+    /// One edit is under way, perhaps waiting for an answer.
+    case editing
+    /// Stopped, finished, or broken by an edit that couldn't be put back.
+    case closed
+  }
+  private var phase = Phase.open
+  /// What the task has seen, by a file's real path: two names for one file are one entry.
+  private var observed: [String: WorkspaceObservation] = [:]
   /// The last PDF's text, so its next page doesn't extract it all again.
   private var extracted: (path: String, hash: Data, text: String)?
   private(set) var extractionCount = 0
-  /// Settings files the user let this task change.
-  private var approvedSettings: Set<String> = []
-  /// Asked once each in a task: asking again after "no" would only wear the user down.
-  private var refusedSettings: Set<String> = []
+  /// Whether the user let this task change a settings file. Asked once each in a task: asking again
+  /// after "no" would only wear them down.
+  private var settingsAnswers: [String: Bool] = [:]
   private var searchReadHandler: (@Sendable () -> Void)?
   private let writePolicy: WorkspaceWritePolicy
   /// Read from earlier records at the first write.
@@ -152,16 +153,16 @@ actor WorkspaceService {
   }
 
   func changeSet() -> WorkspaceChangeSet { journal }
-  func revoke() { active = false }
+  func revoke() { phase = .closed }
   func finish() -> WorkspaceChangeSet {
-    active = false
+    phase = .closed
     // An unfinished record is still listed, so failing here loses nothing.
     if stored != nil { try? persist(finished: true) }
     return journal
   }
 
   private func checkActive() throws {
-    guard active else { throw FileModeError.inactive }
+    guard phase != .closed else { throw FileModeError.inactive }
     try Task.checkCancellation()
   }
 
@@ -170,7 +171,7 @@ actor WorkspaceService {
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...32_000).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    return String(try textFile(path).dropFirst(offset).prefix(limit))
+    return String(try textFile(path).text.dropFirst(offset).prefix(limit))
   }
 
   /// A bounded, query-centered excerpt keeps small-model histories independent of file size.
@@ -179,7 +180,7 @@ actor WorkspaceService {
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...AgentFileTools.cloudPageLimit).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    let text = try textFile(path)
+    let (text, realPath) = try textFile(path)
     var start = fromEnd ? max(0, text.count - limit) : min(offset, text.count)
     if let query, !query.isEmpty {
       guard query.count <= 512 else { throw FileModeError.invalidArguments }
@@ -191,11 +192,8 @@ actor WorkspaceService {
       start = max(0, text.distance(from: text.startIndex, to: match.lowerBound) - min(200, limit / 4))
     }
     let excerpt = String(text.dropFirst(start).prefix(limit))
-    let key = canonicalReadPaths[path]!
-    observedExcerpts[key, default: []].append(excerpt)
-    observedExcerpts[key] = Array(observedExcerpts[key, default: []].suffix(8))
+    observed[realPath]?.show(excerpt, at: start)
     let end = start + excerpt.count
-    if start < end { observedRanges[key, default: []].insert(integersIn: start..<end) }
     return .object(["path": .string(path), "text": .string(excerpt), "offset": .number(Double(start)),
       "next_offset": .number(Double(end)), "total_characters": .number(Double(text.count)), "has_more": .bool(end < text.count)])
   }
@@ -209,7 +207,8 @@ actor WorkspaceService {
     }
   }
 
-  private func textFile(_ path: String) throws -> String {
+  /// The file's text and its real path, under which `observed` now has an entry for these contents.
+  private func textFile(_ path: String) throws -> (text: String, realPath: String) {
     try downloading(path) {
       try textFile(path, limit: path.lowercased().hasSuffix(".pdf") ? WorkspaceAccess.pdfLimit : WorkspaceAccess.fileLimit)
     }
@@ -224,26 +223,24 @@ actor WorkspaceService {
     }
   }
 
-  private func textFile(_ path: String, limit: Int, onRead: ((Int) -> Void)? = nil) throws -> String {
+  private func textFile(_ path: String, limit: Int, onRead: ((Int) -> Void)? = nil) throws -> (text: String, realPath: String) {
     let isPDF = path.lowercased().hasSuffix(".pdf")
-    let observed = try access.readWithPath(access.location(path), limit: limit,
+    let found = try access.readWithPath(access.location(path), limit: limit,
       skipsBinary: !isPDF && !WorkspaceDocument.isRTF(path: path), onRead: onRead)
-    let data = observed.data
+    let data = found.data
     let hash = Data(SHA256.hash(data: data))
     let text: String
     if isPDF {
-      if let extracted, extracted.path == observed.path, extracted.hash == hash { text = extracted.text } else {
+      if let extracted, extracted.path == found.path, extracted.hash == hash { text = extracted.text } else {
         text = try Self.pdfText(data)
-        extracted = (observed.path, hash, text)
+        extracted = (found.path, hash, text)
         extractionCount += 1
       }
     } else {
       text = try WorkspaceDocument.text(path: path, data: data)
     }
-    if let previous = observedHashes[observed.path], previous != hash { observedExcerpts[observed.path] = nil; observedRanges[observed.path] = nil }
-    observedHashes[observed.path] = hash
-    canonicalReadPaths[path] = observed.path
-    return text
+    if observed[found.path]?.hash != hash { observed[found.path] = WorkspaceObservation(hash: hash) }
+    return (text, found.path)
   }
 
   private static func pdfText(_ data: Data) throws -> String {
@@ -335,9 +332,9 @@ actor WorkspaceService {
           continue
         }
         guard result.bytesRead < byteLimit else { result.isTruncated = true; continue }
-        let text: String
+        let text: String, realPath: String
         searchReadHandler?()
-        do { text = try textFile(entry, limit: WorkspaceAccess.fileLimit) { result.bytesRead += $0 } }
+        do { (text, realPath) = try textFile(entry, limit: WorkspaceAccess.fileLimit) { result.bytesRead += $0 } }
         catch FileModeError.notDownloaded { result.notDownloaded += 1; continue }
         catch FileModeError.tooLarge { result.tooLarge += 1; continue }
         catch { continue }
@@ -345,10 +342,7 @@ actor WorkspaceService {
           where line.localizedCaseInsensitiveContains(query) {
           guard result.matches.count < 100 else { result.isTruncated = true; return result }
           result.matches.append("\(entry):\(index + 1): \(line.prefix(240))")
-          if let key = canonicalReadPaths[entry] {
-            observedExcerpts[key, default: []].append(String(line.prefix(240)))
-            observedExcerpts[key] = Array(observedExcerpts[key, default: []].suffix(8))
-          }
+          observed[realPath]?.show(String(line.prefix(240)))
         }
       }
     }
@@ -358,7 +352,7 @@ actor WorkspaceService {
   private func isFullyRead(_ path: String, _ data: Data) throws -> Bool {
     let count = try WorkspaceDocument.text(path: path, data: data).count
     let key = access.absolutePath(try access.location(path, writing: true))
-    return count == 0 || observedRanges[key]?.contains(integersIn: 0..<count) == true
+    return count == 0 || observed[key]?.covers(length: count) == true
   }
 
   static let oneFolderOnly = FileModeError.operation("Enigma can save into one new folder at most.")
@@ -376,24 +370,28 @@ actor WorkspaceService {
     let parent = try access.location(existing ?? folder, writing: true)
     if existing != nil, try !access.isFolder(parent) { throw Self.oneFolderOnly }
     let made = existing == nil ? try access.createFolder(parent) : false
-    madeFolder = made || store.madeFolder(access.absolutePath(parent))
-    defer { madeFolder = false }
+    let createdFolder = made || store.madeFolder(access.absolutePath(parent))
     let path = (existing ?? folder) + "/" + name
-    do { try await apply([.saveData(path: path, data: data, replacingSaved: replacingSaved)]) } catch {
+    do { try await apply([.saveData(path: path, data: data, replacingSaved: replacingSaved)], createdFolder: createdFolder) } catch {
       if made { access.removeEmptyFolder(parent) }
       throw error
     }
     return path
   }
 
+  static let editUnderWay = FileModeError.operation("Another file change is still being made, so this one wasn't. Nothing was changed by it. Try it again after that one.")
+
+  /// `createdFolder` says that Enigma made the folder the file goes in, which Undo then removes.
   func apply(_ mutations: [WorkspaceMutation],
+             createdFolder: Bool = false,
              requireObservedPatch: Bool = false,
              requireFullRead: Bool = false,
              confirm: (@Sendable (WorkspaceConfirmation) async -> Bool)? = nil) async throws {
     try checkActive()
-    guard !mutationInProgress else { throw FileModeError.conflict }
-    mutationInProgress = true
-    defer { mutationInProgress = false }
+    guard phase == .open else { throw Self.editUnderWay }
+    phase = .editing
+    // Stop can close it while a card asks, and it stays closed.
+    defer { if phase == .editing { phase = .open } }
     guard accessLevel == .readWrite else { throw FileModeError.readOnly }
     guard !mutations.isEmpty, mutations.count <= 100 else { throw FileModeError.invalidArguments }
     var before: [String: WorkspaceFileState] = [:]
@@ -403,7 +401,7 @@ actor WorkspaceService {
       if let value = after[path] { return value }
       let value = try state(path)
       let absolutePath = access.absolutePath(try access.location(path, writing: true))
-      if let observed = observedHashes[absolutePath], value.data.map({ Data(SHA256.hash(data: $0)) }) != observed {
+      if let seen = observed[absolutePath], value.data.map({ Data(SHA256.hash(data: $0)) }) != seen.hash {
         throw FileModeError.conflict
       }
       if let previous = journal.changes.first(where: { $0.path == path }), value.data != previous.after.data {
@@ -413,6 +411,8 @@ actor WorkspaceService {
       return value
     }
     var fullyRead: Set<String> = []
+    /// Where these changes move each file that is on the disk now.
+    var destinations: [String: String] = [:]
     for mutation in mutations {
       switch mutation {
       case .create(let path, let content):
@@ -445,7 +445,7 @@ actor WorkspaceService {
         if try isFullyRead(path, data) { fullyRead.insert(path) }
         if requireObservedPatch {
           let key = access.absolutePath(try access.location(path, writing: true))
-          guard observedExcerpts[key, default: []].contains(where: { $0.range(of: old, options: .literal) != nil || $0.range(of: old) != nil }) else {
+          guard observed[key]?.shows(old) == true else {
             throw FileModeError.patchUnobserved
           }
         }
@@ -459,6 +459,8 @@ actor WorkspaceService {
         // Real documents can be renamed; text can't become one.
         if WorkspaceDocument.isStructured(path: to), !WorkspaceDocument.isStructured(path: from),
            (try? WorkspaceDocument.text(path: from, data: bytes)) != nil { throw FileModeError.unsupportedNewFile }
+        let origin = destinations.first { $0.value == from }?.key ?? from
+        if before[origin]?.data != nil { destinations[origin] = to }
         after[to] = source
         after[from] = WorkspaceFileState(data: nil, mode: 0o600)
       case .delete(let path):
@@ -518,14 +520,22 @@ actor WorkspaceService {
       let movedAway = Set(mutations.compactMap { if case .move(let from, _) = $0 { from } else { nil } })
       for path in after.keys.sorted() where after[path]!.data != nil || movedAway.contains(path) {
         let full = access.absolutePath(try access.location(path, writing: true))
-        guard let kind = WorkspaceWriteClassifier.settingsKind(path: full), !approvedSettings.contains(full) else { continue }
-        guard !refusedSettings.contains(full), await confirm(kind.confirmation(path: path)) else {
-          refusedSettings.insert(full)
+        guard let kind = WorkspaceWriteClassifier.settingsKind(path: full), settingsAnswers[full] != true else { continue }
+        guard settingsAnswers[full] == nil, await confirm(kind.confirmation(path: path)) else {
+          settingsAnswers[full] = false
           throw FileModeError.operation("The user did not approve changing this file. Keep it as it is.")
         }
         try checkActive()
-        approvedSettings.insert(full)
+        settingsAnswers[full] = true
       }
+    }
+    // Tags, permissions and the like that the user changed while a card asked are theirs, and stay.
+    for (path, read) in before where read.data != nil {
+      let now = try state(path)
+      guard now.data == read.data else { throw FileModeError.conflict }
+      before[path] = now
+      let result = destinations[path] ?? path
+      if let planned = after[result], planned.data != nil { after[result] = planned.keepingMetadata(now, changedSince: read) }
     }
     let oldJournal = journal
     for path in after.keys.sorted() {
@@ -542,7 +552,7 @@ actor WorkspaceService {
       } else {
         journal.changes.append(WorkspaceChange(path: path, before: before[path]!, after: after[path]!,
           absolutePath: access.absolutePath(try access.location(path, writing: true)),
-          createdFolder: madeFolder ? true : nil))
+          createdFolder: createdFolder ? true : nil))
       }
     }
     for mutation in mutations {
@@ -590,23 +600,23 @@ actor WorkspaceService {
       }
       if !rollbackFailed { journal = oldJournal; try persist() }
       if rollbackFailed {
-        active = false
+        phase = .closed
         throw FileModeError.operation("Some files could not be restored. Their recovery copies were kept. Use Review and Undo before continuing.")
       }
       throw error
     }
     for (path, value) in after {
-      observedHashes[access.absolutePath(try access.location(path))] = value.data.map { Data(SHA256.hash(data: $0)) }
       let key = access.absolutePath(try access.location(path))
-      let count = value.data.flatMap { try? WorkspaceDocument.text(path: path, data: $0).count } ?? 0
-      observedRanges[key] = fullyRead.contains(path) && count > 0 ? IndexSet(integersIn: 0..<count) : nil
+      guard let data = value.data else { observed[key] = nil; continue }
+      observed[key] = WorkspaceObservation(hash: Data(SHA256.hash(data: data)), writtenOver: observed[key],
+        length: (try? WorkspaceDocument.text(path: path, data: data).count) ?? 0, isFullyKnown: fullyRead.contains(path))
     }
   }
 
   /// Undo uses the same authority and atomic replacement primitives, including after restart.
   /// Files already at their before-image are accepted after an interrupted operation.
   func undo(_ saved: WorkspaceChangeSet) throws -> WorkspaceChangeSet {
-    guard !mutationInProgress else { throw FileModeError.conflict }
+    guard phase != .editing else { throw Self.editUnderWay }
     guard saved.selection == selection, !saved.isUndone else { throw FileModeError.invalidArguments }
     var current: [String: WorkspaceFileState] = [:]
     for change in saved.changes {

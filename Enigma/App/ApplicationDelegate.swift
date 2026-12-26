@@ -116,8 +116,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       name: .bugReportRequested, object: nil)
 
     let panelController = SpotlightPanelController(welcomeSetup: .shared)
-    let menuBarController = MenuBarController(panelController: panelController, updater: .shared,
-      waitingReply: WaitingReply(moments: ChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible }))
+    let waitingReply = WaitingReply(moments: ChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible })
+    panelController.hasWaitingReply = { waitingReply.isWaiting }
+    let menuBarController = MenuBarController(panelController: panelController, updater: .shared, waitingReply: waitingReply)
     menuBarController.install()
     AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork().confirmsRestart() }
     AppRelaunch.confirms = { panelController.unfinishedWork().confirmsRestart(forUpdate: false) }

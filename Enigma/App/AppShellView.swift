@@ -26,7 +26,8 @@ struct AppShellView: View {
   @ObservedObject private var saves: SaveService
   /// Whether a selection chat stays private when opened in the window.
   @ObservedObject private var selectionEditing: SelectionEditingSettings
-  @State private var isFileCloudConsentPresented = false
+  /// **Use Codex** was pressed. `draftQuestion` is the question, while there are files to ask about.
+  @State private var asksAboutCodex = false
   /// Files or an image are dragged over the window or panel (F4).
   @State private var isDropTargeted = false
   /// Permissions an update cleared, for its one-time card.
@@ -34,7 +35,6 @@ struct AppShellView: View {
   @StateObject private var screen: ScreenComposerCoordinator
   @ObservedObject private var screenSettings: ScreenSettings
   @ObservedObject private var connectivity = ScreenConnectivity.shared
-  @State private var screenUploadConsent: ScreenUploadConsent?
   private var draft: String {
     get { screen.draft }
     nonmutating set { screen.draft = newValue }
@@ -48,15 +48,7 @@ struct AppShellView: View {
   private var isEditCovered: Bool {
     localChat.messageEdit.map { !conversationTranscript.editableMessageIDs.contains($0.messageID) } ?? false
   }
-  /// A tour stop chosen in Help, until the sheet has closed.
-  @State private var requestedStop: GuidedTour.Stop?
-  /// The chat and mode a stop from Help was opened in.
-  @State private var beforeStop: (chat: ChatBeforeStop, mode: ChatMode)?
-  private enum ChatBeforeStop {
-    case new, saved(UUID)
-    /// An empty temporary chat, so the next question isn't saved.
-    case ghost
-  }
+  @State private var helpStop: HelpStop?
   @State private var editedRevisions: Set<UUID> = []
   @Environment(\.enigmaPasteboard) private var pasteboard
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
@@ -124,102 +116,7 @@ struct AppShellView: View {
   /// `showsStatus` is for a page too short for its header, which says it otherwise.
   private func composerAccessories(showsScreenshot: Bool = true, showsStatus: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      // The empty page shows the status under its greeting instead. The panel has no page.
-      if showsStatus || !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary {
-        EnigmaRouteStatusLine(status: status, isActionEnabled: !localChat.isBusy,
-                              performAction: performRouteAction)
-          .transition(.opacity)
-      }
-      if let failure = shownFailure, !isFailureInReply {
-        EnigmaFailureCard(failure: failure, slot: failureSlot, isEnabled: canAnswerFailure, answer: answerFailure)
-          .transition(askTransition)
-      }
-      if let notice = localChat.contextNotice {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          EnigmaChatNote(notice)
-          if notice.hasPrefix(SensitiveTools.off) && shell.selectedMode != .cloud {
-            Button(cloudSettings.isConfigured ? "Switch to Cloud" : "Open Settings", action: switchToCloud)
-              .enigmaButtonStyle(.text)
-              .disabled(localChat.isBusy)
-              .accessibilityLabel(cloudSettings.isConfigured ? "Switch to Cloud" : "Open Cloud settings")
-              .enigmaTestMarker("Switch to Cloud")
-          }
-        }
-        .transition(.opacity)
-      }
-      if let held = screen.heldDraft, !guidedTour.isActive {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          EnigmaChatNote(held.text.isEmpty ? "Your screenshot was set aside." : "Your unsent message was set aside.")
-          Button("Restore draft") {
-            screen.restoreHeldDraft()
-            shell.isComposerFocused = true
-          }
-          .enigmaButtonStyle(.text)
-          .disabled(screen.isBusy)
-          .enigmaTestMarker("Restore draft")
-        }
-        .transition(.opacity)
-      }
-      if let decision = localChat.screenRouteDecision {
-        EnigmaChatNote(decision.status + (decision.sendsImage ? "" : " · Image not sent"), isLive: localChat.activeRequest != nil)
-      }
-      // A private selection chat in the window says it's temporary for as long
-      // as it's open, where the panel's chat says it: in the panel, its hint row.
-      if localChat.isTemporaryChat && !shell.isSelectionComposer {
-        EnigmaChatNote(CompactPanelHints.temporaryTag)
-          .enigmaTestMarker("Window tag \(CompactPanelHints.temporaryTag)")
-      }
-      // The selection's chat, in the panel or kept in the window, needs
-      // Accessibility to replace the selection.
-      // Not in the tour's demo chat, which never needs it.
-      if !selectionAccess.isGranted && localChat.isSelectionChat && !guidedTour.isActive {
-        AccessibilityNeededCard(appName: SelectionAccessibilityAccess.appName) { selectionAccess.requestAccess() }
-      }
-      // Above the selection, so its button is in view: the panel's details scroll.
-      if let error = screen.error {
-        ScreenErrorCard(error: error, permission: screen.permissionProblem) {
-          MacPermissionRows.openScreenSettings()
-        } reopen: {
-          AppRelaunch.askThenRestart()
-        }
-      }
-      if let notice = selectionContext.notice, localChat.isSelectionChat {
-        EnigmaChatNote(notice, mark: .attention)
-      }
-      if showsScreenshot, let attachment = screen.attachment, !screen.isDraftSent {
-        screenshotAttachment(attachment)
-      }
-      if asksAboutUploads {
-        ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { sender.reviewScreenPermission() },
-                             openSettings: { openSettings(.screen) })
-      }
-      // The person has just clicked a link, so its card goes first. What waits is still waiting after it.
-      if let link = replyLinks.pending {
-        ReplyLinkCard(request: link, slot: askSlot) { replyLinks.answer($0, to: link.id) }
-          .id(link.id)
-          .transition(askTransition)
-      } else {
-        askCards
-      }
-      if let issue = messages.issue {
-        MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
-      }
-      if files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil {
-        FileAttachmentCard(files: files, access: fileAccess, isCloud: shell.selectedMode == .cloud,
-          isBusy: localChat.isBusy, blockedModelName: shell.selectedMode == .cloud ? nil
-            : localChat.installedModel.flatMap { $0.allowsSensitiveTools ? nil : $0.displayName },
-          useCodex: { isFileCloudConsentPresented = true })
-      }
-      if replyLinks.pending == nil, let codexQuestion {
-        CodexFilesCard(files: codexQuestion.attachments.map(\.name), slot: askSlot, answer: answerCodexConsent)
-          .transition(askTransition)
-      }
-      if replyLinks.pending == nil, let confirmation = files.confirmation {
-        FileConfirmationCard(confirmation: confirmation) { files.answerConfirmation($0, to: confirmation) }
-          .id(confirmation.path)
-          .transition(askTransition)
-      }
-      FileChangeSummary(files: files, isBusy: localChat.isBusy)
+      ForEach(accessories(showsScreenshot: showsScreenshot, showsStatus: showsStatus)) { accessoryView($0) }
     }
     // Notices fade in and out; Reduce Motion keeps them still.
     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: localChat.contextNotice)
@@ -227,36 +124,141 @@ struct AppShellView: View {
     .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 1), value: openAsk)
   }
 
-  /// The cards that wait for an answer about Messages or a look-up, one at a time.
-  @ViewBuilder private var askCards: some View {
-    if let provider = messages.cloudDisclosure {
-      MessagesFirstUseCard(provider: provider, slot: askSlot) { answerDisclosure($0, to: provider) }
-        .id(provider)
-        .transition(askTransition)
+  /// Every notice and card there is now, in order. The panel's details also ask it whether they hold anything.
+  private func accessories(showsScreenshot: Bool, showsStatus: Bool = false) -> [ComposerAccessory] {
+    var all: [ComposerAccessory] = []
+    // The empty page shows the status under its greeting instead. The panel has no page.
+    if showsStatus || !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary { all.append(.status(status)) }
+    if let failure = shownFailure, !isFailureInReply { all.append(.failure(failure)) }
+    if let notice = localChat.contextNotice { all.append(.contextNotice(notice)) }
+    if let held = screen.heldDraft, !guidedTour.isActive { all.append(.heldDraft(held)) }
+    if let decision = localChat.screenRouteDecision { all.append(.screenDecision(decision)) }
+    // A private selection chat in the window says it's temporary for as long
+    // as it's open, where the panel's chat says it: in the panel, its hint row.
+    if localChat.isTemporaryChat && !shell.isSelectionComposer { all.append(.temporaryTag) }
+    // The selection's chat, in the panel or kept in the window, needs
+    // Accessibility to replace the selection.
+    // Not in the tour's demo chat, which never needs it.
+    if !selectionAccess.isGranted && localChat.isSelectionChat && !guidedTour.isActive { all.append(.accessibilityNeeded) }
+    // Above the selection, so its button is in view: the panel's details scroll.
+    if let problem = screen.problem { all.append(.screenProblem(problem)) }
+    if let notice = selectionContext.notice, localChat.isSelectionChat { all.append(.selectionNotice(notice)) }
+    if showsScreenshot, let attachment = screen.attachment, !screen.isDraftSent { all.append(.screenshot(attachment)) }
+    if asksAboutUploads { all.append(.uploadsOff) }
+    // The person has just clicked a link, so its card goes first. What waits is still waiting after it.
+    if let link = replyLinks.pending {
+      all.append(.link(link))
+    } else {
+      if case .messages(let provider) = draftQuestion { all.append(.messagesFirstUse(provider)) }
+      if let choice = messages.pendingChoice { all.append(.recipient(choice)) }
+      if let approval = messages.pendingSend { all.append(.sendApproval(approval)) }
+      if let request = toolPermissions.pending { all.append(.toolPermission(request)) }
+      if let approval = saves.approval { all.append(.saveApproval(approval)) }
     }
-    if let choice = messages.pendingChoice {
+    if let issue = messages.issue { all.append(.messagesIssue(issue)) }
+    if files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil { all.append(.files) }
+    if replyLinks.pending == nil {
+      if case .files(let selection) = draftQuestion { all.append(.codexFiles(selection)) }
+      if let question = files.question { all.append(.fileConfirmation(question)) }
+    }
+    if !files.visibleChanges.isEmpty { all.append(.fileChanges) }
+    return all
+  }
+
+  @ViewBuilder private func accessoryView(_ accessory: ComposerAccessory) -> some View {
+    switch accessory {
+    case .status(let status):
+      EnigmaRouteStatusLine(status: status, isActionEnabled: !localChat.isBusy, performAction: performRouteAction)
+        .transition(.opacity)
+    case .failure(let failure):
+      EnigmaFailureCard(failure: failure, slot: failureSlot, isEnabled: canAnswerFailure, answer: answerFailure)
+        .transition(askTransition)
+    case .contextNotice(let notice):
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        EnigmaChatNote(notice)
+        if notice.hasPrefix(SensitiveTools.off) && shell.selectedMode != .cloud {
+          Button(cloudSettings.isConfigured ? "Switch to Cloud" : "Open Settings", action: switchToCloud)
+            .enigmaButtonStyle(.text)
+            .disabled(localChat.isBusy)
+            .accessibilityLabel(cloudSettings.isConfigured ? "Switch to Cloud" : "Open Cloud settings")
+            .enigmaTestMarker("Switch to Cloud")
+        }
+      }
+      .transition(.opacity)
+    case .heldDraft(let held):
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        EnigmaChatNote(held.text.isEmpty ? "Your screenshot was set aside." : "Your unsent message was set aside.")
+        Button("Restore draft") {
+          screen.restoreHeldDraft()
+          shell.isComposerFocused = true
+        }
+        .enigmaButtonStyle(.text)
+        .disabled(screen.isBusy)
+        .enigmaTestMarker("Restore draft")
+      }
+      .transition(.opacity)
+    case .screenDecision(let decision):
+      EnigmaChatNote(decision.status + (decision.sendsImage ? "" : " · Image not sent"), isLive: localChat.activeRequest != nil)
+    case .temporaryTag:
+      EnigmaChatNote(CompactPanelHints.temporaryTag)
+        .enigmaTestMarker("Window tag \(CompactPanelHints.temporaryTag)")
+    case .accessibilityNeeded:
+      AccessibilityNeededCard(appName: SelectionAccessibilityAccess.appName) { selectionAccess.requestAccess() }
+    case .screenProblem(let problem):
+      ScreenErrorCard(error: problem.text, permission: screen.permissionProblem) {
+        MacPermissionRows.openScreenSettings()
+      } reopen: {
+        AppRelaunch.askThenRestart()
+      }
+    case .selectionNotice(let notice):
+      EnigmaChatNote(notice, mark: .attention)
+    case .screenshot(let attachment):
+      screenshotAttachment(attachment)
+    case .uploadsOff:
+      ScreenUploadsOffCard(recipient: cloudSettings.preferredProvider.recipientName, review: { sender.reviewScreenPermission() },
+                           openSettings: { openSettings(.screen) })
+    case .messagesIssue(let issue):
+      MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
+    case .files:
+      FileAttachmentCard(files: files, access: fileAccess, isCloud: shell.selectedMode == .cloud,
+        isBusy: localChat.isBusy, blockedModelName: shell.selectedMode == .cloud ? nil
+          : localChat.installedModel.flatMap { $0.allowsSensitiveTools ? nil : $0.displayName },
+        useCodex: {
+          // One question at a time about the draft: the newer one.
+          messages.withdrawDisclosure()
+          asksAboutCodex = true
+        })
+    case .fileChanges:
+      FileChangeSummary(files: files, isBusy: localChat.isBusy)
+    default:
+      askCard(accessory).transition(askTransition)
+    }
+  }
+
+  /// The cards that wait for an answer.
+  @ViewBuilder private func askCard(_ accessory: ComposerAccessory) -> some View {
+    switch accessory {
+    case .link(let link):
+      ReplyLinkCard(request: link, slot: askSlot) { replyLinks.answer($0, to: link.id) }
+    case .messagesFirstUse(let provider):
+      MessagesFirstUseCard(provider: provider, slot: askSlot) { answerDisclosure($0, to: provider) }
+    case .recipient(let choice):
       MessagesRecipientCard(choice: choice, slot: askSlot, takesFocus: draft.isEmpty) {
         if messages.pick($0, for: choice.id) { shell.isComposerFocused = true }
       }
-        .id(choice.id)
-        .transition(askTransition)
-    }
-    if let approval = messages.pendingSend {
+    case .sendApproval(let approval):
       MessagesSendApprovalCard(approval: approval, slot: askSlot) { messages.answer($0, to: approval.id) }
-        .id(approval.id)
-        .transition(askTransition)
-    }
-    if let request = toolPermissions.pending {
+    case .toolPermission(let request):
       ToolPermissionCard(request: request, localModel: localChat.installedModel?.displayName, slot: askSlot) {
         toolPermissions.answer($0, to: request.id)
       }
-      .id(request.id)
-      .transition(askTransition)
-    }
-    if let approval = saves.approval {
+    case .saveApproval(let approval):
       SaveApprovalCard(approval: approval, slot: askSlot) { saves.answer($0, to: approval.id) }
-        .id(approval.id)
-        .transition(askTransition)
+    case .codexFiles(let selection):
+      CodexFilesCard(files: selection.attachments.map(\.name), slot: askSlot, answer: answerCodexConsent)
+    case .fileConfirmation(let question):
+      FileConfirmationCard(confirmation: question.change) { files.answerConfirmation($0, to: question.id) }
+    default: EmptyView()
     }
   }
 
@@ -299,9 +301,7 @@ struct AppShellView: View {
     conversationTranscript.rows.contains { if case .reply(let reply) = $0 { reply.regeneratesFrom == question } else { false } }
   }
 
-  private var canAnswerFailure: Bool {
-    !localChat.isBusy && !screen.isBusy && !files.isWorking && !files.isPicking && !asksBeforeSending
-  }
+  private var canAnswerFailure: Bool { composerHold == nil }
 
   /// The failure's card is in the reply that failed. The panel shows no replies.
   private var isFailureInReply: Bool {
@@ -356,13 +356,17 @@ struct AppShellView: View {
     if let approval = messages.pendingSend { return MessagesSendApprovalCard.ask(approval) }
     if let request = toolPermissions.pending { return request.ask }
     if let approval = saves.approval { return SaveApprovalCard.ask(approval) }
-    if let provider = messages.cloudDisclosure { return MessagesFirstUseCard.ask(provider) }
-    if let codexQuestion { return CodexFilesCard.ask(codexQuestion.attachments.map(\.name)) }
-    return nil
+    switch draftQuestion {
+    case .messages(let provider): return MessagesFirstUseCard.ask(provider)
+    case .files(let selection): return CodexFilesCard.ask(selection.attachments.map(\.name))
+    case nil: return nil
+    }
   }
 
-  /// The files Codex is being asked about, while that question is open.
-  private var codexQuestion: WorkspaceSelection? { isFileCloudConsentPresented ? files.codexSelection : nil }
+  private var draftQuestion: DraftQuestion? {
+    if let provider = messages.cloudDisclosure { return .messages(provider) }
+    return asksAboutCodex ? files.codexSelection.map(DraftQuestion.files) : nil
+  }
 
   /// Where the character stands on a card. In the panel it stays beside the field, above the card, and
   /// in the tour it can be standing on the tour's own.
@@ -373,12 +377,7 @@ struct AppShellView: View {
   /// A card the character asks from is open.
   private var isCharacterAsking: Bool {
     messages.pendingChoice != nil || messages.pendingSend != nil || toolPermissions.pending != nil || saves.approval != nil
-      || replyLinks.pending != nil || asksBeforeSending
-  }
-
-  /// A card asks about the draft before it is sent, so the draft waits as it is.
-  private var asksBeforeSending: Bool {
-    messages.cloudDisclosure != nil || codexQuestion != nil
+      || replyLinks.pending != nil || draftQuestion != nil
   }
 
   private func answerDisclosure(_ allowed: Bool, to provider: CloudProviderID) {
@@ -388,7 +387,7 @@ struct AppShellView: View {
   }
 
   private func answerCodexConsent(_ allowed: Bool) {
-    isFileCloudConsentPresented = false
+    asksAboutCodex = false
     shell.isComposerFocused = true
     guard allowed else { return }
     cloudSettings.preferredProvider = .chatGPT
@@ -402,7 +401,7 @@ struct AppShellView: View {
   /// Closes a card about a draft that is no longer the one it asked about.
   private func withdrawDraftQuestions() {
     messages.withdrawDisclosure()
-    isFileCloudConsentPresented = false
+    asksAboutCodex = false
   }
 
   /// Where the attached picture would go on the mode picked now.
@@ -422,7 +421,7 @@ struct AppShellView: View {
   private func screenshotAttachment(_ attachment: ScreenAttachment) -> some View {
     ScreenAttachmentCard(attachment: attachment, place: screenshotPlace, isBusy: localChat.isBusy || screen.isBusy,
       remove: screen.removeAttachment, retake: captureScreen)
-      .sheet(item: $screenUploadConsent, onDismiss: { shell.isComposerFocused = !localChat.isBusy }) { consent in
+      .sheet(item: $screen.uploadConsent, onDismiss: { shell.isComposerFocused = !localChat.isBusy }) { consent in
         ScreenUploadConsentView(consent: consent,
           allow: { sender.answerScreenPermission(consent, allow: true) },
           decline: { sender.answerScreenPermission(consent, allow: false) })
@@ -511,6 +510,8 @@ struct AppShellView: View {
       guard shell.isSelectionComposer, report.height > 0 else { return }
       NotificationCenter.default.post(name: .selectionComposerHeightChanged, object: report)
     }
+    // Read here, not on the list, which goes with an empty chat.
+    .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
     .onReceive(NotificationCenter.default.publisher(for: .selectionPanelRestored)) { _ in
       shell.leaveSelectionPanel()
     }
@@ -557,7 +558,7 @@ struct AppShellView: View {
     .onReceive(NotificationCenter.default.publisher(for: .newChatRequested)) { _ in
       guard !welcomeSetup.isPresented else { return }
       // ⌘N asks for a new chat, except where it's the stop's own step.
-      if guidedTour.stop != .newChat { beforeStop = nil }
+      if guidedTour.stop != .newChat, case .showing = helpStop { helpStop = nil }
       setDraftAside()
       shell.startNewChat(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar)
       localChat.newChat()
@@ -638,8 +639,8 @@ struct AppShellView: View {
     .onChange(of: shell.selectedMode) { _, _ in choseProvider = false }
     .onChange(of: localChat.modelOperation != nil) { _, _ in choseProvider = false }
     .onChange(of: screenshotsMayGo) { _, may in
-      // What these say is no longer so.
-      if may, [ScreenRoutingPolicy.screenshotUploadDisabledMessage, ComposerSender.screenshotKeptMessage].contains(screen.error) { screen.error = nil }
+      // What it says is no longer so.
+      if may, case .uploadsOff = screen.problem { screen.problem = nil }
     }
     .onChange(of: screen.error) { _, error in
       SpokenStatus.announce(error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) })
@@ -667,13 +668,11 @@ struct AppShellView: View {
       guard !welcomeSetup.isPresented else { return }
       character.attention = typing ? MainWindowCharacter.composerTarget : nil
     }
-    .onChange(of: DraftQuestion(draft: screen.draft, isOpen: asksBeforeSending)) { old, new in
-      // The field is held while a card asks about its draft, so this is a new chat or a restored draft.
-      if old.isOpen, new.isOpen, old.draft != new.draft { withdrawDraftQuestions() }
-    }
-    // Its files were removed, so the next ones attached aren't what it asked about.
-    .onChange(of: files.codexSelection == nil) { _, isGone in
-      if isGone { isFileCloudConsentPresented = false }
+    .onChange(of: DraftQuestionContext(question: draftQuestion, draft: screen.draft, chat: localChat.selectedSessionID,
+                                       isBusy: localChat.isBusy)) { old, new in
+      if new.withdraws(after: old) { withdrawDraftQuestions() }
+      // Its files were removed, so the next ones attached aren't what it asked about.
+      if new.question == nil { asksAboutCodex = false }
     }
     // Nothing left to see: the last card was answered, or Accessibility is on now.
     .onChange(of: detailsHoldSomething) { _, holds in
@@ -745,16 +744,14 @@ struct AppShellView: View {
       screen.waitingMessageChanged(to: waiting.chat)
     }
     .onChange(of: isEditCovered) { _, isCovered in if isCovered { localChat.setEditAside() } }
-    .onChange(of: localChat.selectedSessionID) { _, _ in withdrawDraftQuestions() }
     .onChange(of: localChat.isBusy) { _, busy in
-      if busy { withdrawDraftQuestions() }
       // A disabled TextField cannot take focus at first-token acceptance.
       // Restore its editor only after the owning request has finished. The
       // window's editor stays editable during a reply, and keeps focus,
       // unless the person has moved on to another field meanwhile.
       shell.requestBusyChanged(busy, composerStaysEditable: !shell.isSelectionComposer && composerCanType,
                                isFocusElsewhere: !shell.isSelectionComposer && ComposerFocus.isElsewhere)
-      if !busy { messages.withdraw([ComposerSubmission.attachWhileBusyMessage]) }
+      if !busy { messages.withdraw([.attachWhileBusy]) }
       // Whatever held the chat has let go, such as the file picker: the
       // next queued message can go.
       if !busy { localChat.drainQueue() }
@@ -773,9 +770,9 @@ struct AppShellView: View {
       if shell.sessionChanged(isTemporaryChat: localChat.isTemporaryChat, isFirst: old == nil || new == nil) {
         NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
       }
-      // A screenshot stays with the draft, as its text does; a capture's error doesn't.
+      // A screenshot stays with the draft, as its text does, also one still loading; a capture's error doesn't.
       // Files left in the chat being opened take its place, as attaching them does.
-      if localChat.activeRequest == nil, screen.attachment == nil || localChat.files.selection != nil {
+      if localChat.activeRequest == nil, (screen.attachment == nil && !screen.isBusy) || localChat.files.selection != nil {
         screen.removeAttachment()
       }
     }
@@ -786,7 +783,7 @@ struct AppShellView: View {
     }
     // The sheet has to be gone before the tour moves the window.
     .sheet(isPresented: $shell.isHelpPresented, onDismiss: showRequestedStop) {
-      KeyboardShortcutsHelpView(canShowStops: canShowStops, show: { requestedStop = $0 })
+      KeyboardShortcutsHelpView(canShowStops: canShowStops, show: { helpStop = .chosen($0) })
         .enigmaTheme(appearance.appearance)
     }
     .sheet(isPresented: $shell.isWhatsNewPresented) {
@@ -1079,7 +1076,7 @@ struct AppShellView: View {
     ComposerControls(
       text: composerText, isFocused: composerFocus, isEnabled: isEnabled,
       availableCommands: availableCommands, insertion: composerInsertion, submit: { submitDraft() },
-      isAttachDisabled: localChat.isBusy || files.isPicking || files.isWorking || asksBeforeSending,
+      isAttachDisabled: composerHold != nil,
       attach: { activateFileMode(from: .menu) },
       route: routeIndicator, menu: modeAndModelMenu, menuActions: modeAndModelActions,
       isMenuPresented: $shell.isModePalettePresented,
@@ -1226,7 +1223,7 @@ struct AppShellView: View {
         if shell.isSelectionDetailsPresented {
           EnigmaCompactDetails { composerAccessories(showsScreenshot: false) }
             // Escape closes the details first, before the panel.
-            .enigmaDismissesOnEscape { shell.isSelectionDetailsPresented = false }
+            .enigmaDismissesOnEscape(isOpen: { shell.isSelectionDetailsPresented }) { shell.isSelectionDetailsPresented = false }
             .transition(.opacity)
         }
       })
@@ -1244,16 +1241,9 @@ struct AppShellView: View {
                                   modelName: shell.selectedMode == .auto ? nil : compactModelName))
   }
 
-  /// Whether the panel's details would show anything: the cards and notes `composerAccessories` holds.
-  /// The selection isn't one, since the panel's first line shows it. The tour's demo takes no clicks.
+  /// Whether the panel's details would show anything. The selection isn't one, since the panel's first line shows it. The tour's demo takes no clicks.
   private var detailsHoldSomething: Bool {
-    guard !guidedTour.isActive else { return false }
-    return CompactPanelCharacter.statusNeedsAttention(notice: selectionContext.notice, isAccessibilityGranted: selectionAccess.isGranted)
-      || routeStatusSummary != nil || (shownFailure != nil && !isFailureInReply)
-      || localChat.contextNotice != nil || screen.heldDraft != nil
-      || localChat.screenRouteDecision != nil || screen.error != nil
-      || asksAboutUploads || openAsk != nil || messages.issue != nil
-      || files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil || !files.visibleChanges.isEmpty
+    !guidedTour.isActive && !accessories(showsScreenshot: false).isEmpty
   }
 
   /// The context ring's usage: hidden on the empty page and in the tour (F35).
@@ -1396,17 +1386,18 @@ struct AppShellView: View {
 
   /// The stop chosen in Help, once its sheet is gone.
   private func showRequestedStop() {
-    guard let stop = requestedStop else { return }
-    requestedStop = nil
+    guard case .chosen = helpStop else { return }
     Task {
       // macOS 26 calls a sheet dismissed while it is still attached to its window.
       for _ in 0..<100 where NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
         try? await Task.sleep(for: .milliseconds(10))
       }
+      guard case .chosen(let stop) = helpStop else { return }
+      helpStop = nil
       guard canShowStops, !guidedTour.isActive else { return }
       let isGhostChat = localChat.isTemporaryChat && !localChat.isSelectionChat
       let saved = localChat.isTemporaryChat ? nil : localChat.selectedSessionID
-      beforeStop = (isGhostChat ? .ghost : saved.map { .saved($0) } ?? .new, shell.selectedMode)
+      helpStop = .showing(chat: isGhostChat ? .ghost : saved.map { .saved($0) } ?? .new, mode: shell.selectedMode)
       guidedTour.show(stop)
     }
   }
@@ -1417,8 +1408,8 @@ struct AppShellView: View {
     guidedTour.end()
     localChat.newChat()
     draft = ""
-    if let (chat, mode) = beforeStop {
-      beforeStop = nil
+    if case .showing(let chat, let mode) = helpStop {
+      helpStop = nil
       shell.selectedMode = mode
       switch chat {
       case .new: break
@@ -1455,16 +1446,17 @@ struct AppShellView: View {
 
   /// Whether the compact panel's field takes input. A panel send moves to the
   /// window as soon as its request starts, so there's no queue there.
-  private var composerIsEnabled: Bool {
-    canAnswerFailure && !welcomeSetup.isPresented
-  }
+  private var composerIsEnabled: Bool { composerHold == nil }
 
   /// Whether the window's field takes typing: during a reply too, including
   /// a File Mode run, so the next message can be queued. A capture, the file
   /// picker, and a model install, delete or performance check still block it.
-  private var composerCanType: Bool {
-    !(screen.isBusy || files.isPicking || localChat.modelOperation?.blocksChat == true)
-      && !welcomeSetup.isPresented && !asksBeforeSending
+  private var composerCanType: Bool { composerHold?.allowsTyping ?? true }
+
+  private var composerHold: ComposerHold? {
+    ComposerHold(isWelcomeOpen: welcomeSetup.isPresented, isCapturing: screen.isBusy, isPicking: files.isPicking,
+                 isModelAtWork: localChat.modelOperation?.blocksChat == true, isAsking: draftQuestion != nil,
+                 isWorking: localChat.isBusy || files.isWorking)
   }
 
   private var availableCommands: [SlashCommand] {
@@ -1473,8 +1465,8 @@ struct AppShellView: View {
 
   /// Send is available for a draft the selected route can take.
   private var canSendDraft: Bool {
-    !(!sender.canSubmit || asksBeforeSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || SlashCommand.isUnfinished(draft) || screen.isBusy || files.isWorking || files.isPicking)
+    composerHold == nil && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !SlashCommand.isUnfinished(draft)
   }
 
   /// Nothing has been sent in this chat, and nothing is on its way or
@@ -1515,7 +1507,6 @@ struct AppShellView: View {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
-    .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
     .environment(\.characterIsAsking, (isCharacterAsking || failureSlot != nil) && !shell.isSelectionComposer)
   }
 
@@ -1580,7 +1571,7 @@ struct AppShellView: View {
 
   /// Regenerate waits for the route, a running reply and anything queued (F3).
   private var canRegenerate: Bool {
-    sender.canSubmit && localChat.messageQueue.isEmpty && !screen.isBusy && !files.isWorking && !files.isPicking
+    sender.canSubmit && localChat.messageQueue.isEmpty && (composerHold == nil || composerHold == .asking)
   }
 
   /// ⇧⌘C: the newest finished reply, as its Copy button copies it.
@@ -1643,7 +1634,7 @@ struct AppShellView: View {
   }
 
   private func activateFileMode(from source: FileModeCoordinator.Activation) {
-    guard !localChat.isBusy, !screen.isBusy, !asksBeforeSending else { return }
+    guard composerHold == nil else { return }
     Task {
       await files.activate(from: source)
       if files.selection != nil {
@@ -1666,10 +1657,10 @@ struct AppShellView: View {
     guard !guidedTour.isActive, !welcomeSetup.isPresented else { return false }
     guard canAttach else {
       // A card that asks is on screen, and says why by itself.
-      if !asksBeforeSending { messages.report(ComposerSubmission.attachWhileBusyMessage) }
+      if draftQuestion == nil { messages.report(.attachWhileBusy) }
       return false
     }
-    messages.withdraw([ComposerSubmission.attachWhileBusyMessage])
+    messages.withdraw([.attachWhileBusy])
     let route: ComposerDrop?
     switch item {
     case .image(let data):
@@ -1717,13 +1708,13 @@ struct AppShellView: View {
     ComposerSender(localChat: localChat, screen: screen, files: files, messages: messages, cloudSettings: cloudSettings,
                    screenSettings: screenSettings, searchSettings: searchSettings, connectivity: connectivity,
                    shell: $shell, lastAttempt: $lastAttempt,
-                   screenUploadConsent: $screenUploadConsent, composerCanType: { composerCanType },
+                   composerCanType: { composerCanType },
                    submitAgain: { submitDraft(recognizesCommands: $0) })
   }
 
   private func submitDraft(recognizesCommands: Bool = true) {
     // Return after Esc closed the command list: "/" alone is no message.
-    guard !welcomeSetup.isPresented, !asksBeforeSending, !SlashCommand.isUnfinished(draft) else { return }
+    guard !welcomeSetup.isPresented, draftQuestion == nil, !SlashCommand.isUnfinished(draft) else { return }
     // During the tour a send plays a scripted reply.
     if guidedTour.isActive {
       advanceTour()
@@ -1740,7 +1731,7 @@ struct AppShellView: View {
   /// The decision is the last send's, so not once uploads are on or the picture stays here anyway.
   private var asksAboutUploads: Bool {
     guard !screenshotsMayGo, let decision = screen.attachment?.routingDecision else { return false }
-    return decision == .needsCloudPermission || decision == .blocked(ScreenRoutingPolicy.screenshotUploadDisabledMessage)
+    return decision == .needsCloudPermission || decision == .uploadsOff
   }
 
 
@@ -1759,13 +1750,6 @@ struct AppShellView: View {
       ? SettingsView.SettingsRequest(destination: .cloud, opensAdvanced: true) as Any
       : SettingsView.SettingsDestination.local as Any)
   }
-}
-
-/// The draft, and whether a card asks about it. Compared together, a question and the draft it is
-/// about arriving in one update isn't a changed draft.
-private struct DraftQuestion: Equatable {
-  let draft: String
-  let isOpen: Bool
 }
 
 /// The message waiting to be accepted, as the chat and the composer each know it.

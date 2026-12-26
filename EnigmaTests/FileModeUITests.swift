@@ -726,22 +726,22 @@ final class FileModeUITests: XCTestCase {
     for name in ["a.txt", "b.txt"] { try Data(name.utf8).write(to: project.appendingPathComponent(name)) }
     await files.activate(from: .menu)
     let tools = try files.begin(access: .readWrite)
-    func delete(_ name: String) async throws -> (task: Task<AgentToolResult, Never>, asked: WorkspaceConfirmation) {
+    func delete(_ name: String) async throws -> (task: Task<AgentToolResult, Never>, asked: FileQuestion) {
       let task = Task { await tools.execute(name: "delete_file", arguments: .object(["path": .string(name)])) }
       try await waitForUI("the question about \(name)") { files.confirmation != nil }
-      return (task, try XCTUnwrap(files.confirmation))
+      return (task, try XCTUnwrap(files.question))
     }
     let first = try await delete("a.txt")
-    files.answerConfirmation(true, to: first.asked)
-    XCTAssertEqual(files.confirmation, first.asked, "It only just opened")
-    files.answerConfirmation(false, to: first.asked)
+    files.answerConfirmation(true, to: first.asked.id)
+    XCTAssertEqual(files.question, first.asked, "It only just opened")
+    files.answerConfirmation(false, to: first.asked.id)
     let kept = await first.task.value
     XCTAssertFalse(kept.success, "Keep File always counts")
     let second = try await delete("b.txt")
     try await Task.sleep(for: .milliseconds(400))
-    files.answerConfirmation(true, to: first.asked)
-    XCTAssertEqual(files.confirmation, second.asked, "A click on the card before it")
-    files.answerConfirmation(true, to: second.asked)
+    files.answerConfirmation(true, to: first.asked.id)
+    XCTAssertEqual(files.question, second.asked, "A click on the card before it")
+    files.answerConfirmation(true, to: second.asked.id)
     let deleted = await second.task.value
     XCTAssertTrue(deleted.success)
     XCTAssertTrue(FileManager.default.fileExists(atPath: project.appendingPathComponent("a.txt").path))
@@ -769,6 +769,25 @@ final class FileModeUITests: XCTestCase {
     let secondAnswer = await second.value
     XCTAssertTrue(secondAnswer, "It got its own answer")
     await files.finish(workspace: tools.workspace)
+  }
+
+  /// Once stopped, a task asks nothing more, and it holds File Mode until it has ended.
+  func testAStoppedTaskAsksNothing() async throws {
+    let files = coordinator(FileTestPicker([project]))
+    await files.activate(from: .menu)
+    let tools = try files.begin(access: .readWrite)
+    let open = Task { await files.confirm(.delete(path: "a.txt")) }
+    try await waitForUI("the question") { files.confirmation != nil }
+    files.revoke()
+    let answer = await open.value
+    XCTAssertFalse(answer)
+    let late = await files.confirm(.delete(path: "b.txt"))
+    XCTAssertFalse(late)
+    XCTAssertNil(files.confirmation)
+    XCTAssertTrue(files.isWorking)
+    XCTAssertThrowsError(try files.begin(access: .readWrite))
+    await files.finish(workspace: tools.workspace)
+    XCTAssertFalse(files.isWorking)
   }
 
   /// Cancelling a request still ends its own question, as no.

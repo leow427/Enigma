@@ -119,7 +119,7 @@ enum MacPermission: String, CaseIterable {
   nonisolated static func shouldReset(status: OSStatus) -> Bool { status == OSStatus(errAEEventNotPermitted) }
 
   /// macOS asks about Automation only while Messages is open, so it opens
-  /// hidden for the question and quits again if Enigma opened it.
+  /// hidden for the question and quits again, unless the person has gone to it meanwhile.
   private static func askToControlMessages() async {
     let wasRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: messagesBundleID).isEmpty
     if !wasRunning, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: messagesBundleID) {
@@ -128,11 +128,17 @@ enum MacPermission: String, CaseIterable {
       configuration.hides = true
       _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
+    var isPersonsOwn = wasRunning
+    let watching = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification).sink { note in
+      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      if app?.bundleIdentifier == messagesBundleID { isPersonsOwn = true }
+    }
+    defer { watching.cancel() }
     // Off the main thread, since the answer waits on the person.
     if shouldReset(status: await Task.detached { automationStatus(asking: false) }.value) { await resetEntry(.automation) }
     let status = await Task.detached { automationStatus(asking: true) }.value
     if status != noErr { NSWorkspace.shared.open(MessagesPrivacyPane.automation.url) }
-    if !wasRunning {
+    if !isPersonsOwn {
       NSRunningApplication.runningApplications(withBundleIdentifier: messagesBundleID).first?.terminate()
     }
     NotificationCenter.default.post(name: .macPermissionChanged, object: nil)
@@ -208,10 +214,7 @@ struct PermissionsAgainCard: View {
 /// nothing, so they're checked again whenever Enigma comes back.
 @MainActor
 final class MacPermissionState: ObservableObject {
-  /// Missing for one macOS can't say yet.
-  @Published private var granted: [MacPermission: Bool] = [:]
-  /// The ones Turn on… was pressed for, whose rows say what to do next.
-  @Published private var asked: Set<MacPermission> = []
+  @Published private var statuses: [MacPermission: MacPermissionStatus] = [:]
   private let check: (MacPermission) -> Bool?
 
   init(_ check: @escaping (MacPermission) -> Bool? = { $0.isGranted }) {
@@ -219,18 +222,34 @@ final class MacPermissionState: ObservableObject {
     refresh()
   }
 
-  func isGranted(_ permission: MacPermission) -> Bool? { granted[permission] }
+  func status(_ permission: MacPermission) -> MacPermissionStatus { statuses[permission] ?? .unknown }
 
-  func refresh() {
-    let now = Dictionary(uniqueKeysWithValues: MacPermission.allCases.compactMap { permission in check(permission).map { (permission, $0) } })
-    if now != granted { granted = now }
+  /// Nil for one macOS can't say yet.
+  func isGranted(_ permission: MacPermission) -> Bool? {
+    switch status(permission) {
+    case .on: true
+    case .off, .waiting, .needsReopen: false
+    case .unknown: nil
+    }
   }
 
-  func hasAsked(_ permission: MacPermission) { asked.insert(permission) }
+  func refresh() {
+    let now = Dictionary(uniqueKeysWithValues: MacPermission.allCases.map { ($0, status($0).checked(check($0))) })
+    if now != statuses { statuses = now }
+  }
+
+  /// Turn on… was pressed.
+  func hasAsked(_ permission: MacPermission) {
+    guard status(permission) == .off else { return }
+    statuses[permission] = permission == .screenRecording ? .needsReopen : .waiting
+  }
 
   /// What to do in System Settings, once Turn on… has opened it and the permission is still off.
   func nextStep(_ permission: MacPermission) -> String? {
-    asked.contains(permission) && granted[permission] == false ? permission.nextStep : nil
+    switch status(permission) {
+    case .waiting, .needsReopen: permission.nextStep
+    case .on, .off, .unknown: nil
+    }
   }
 }
 
@@ -285,7 +304,7 @@ struct MacPermissionRow: View {
       if isGranted == true {
         EnigmaStatusLine(.on, "on")
       } else {
-        MacPermissionRows.turnOnButton(permission, needsAttention: isGranted == false) { permissions.hasAsked(permission) }
+        MacPermissionRows.button(for: permission, in: permissions)
       }
     }
   }
@@ -296,6 +315,17 @@ struct MacPermissionRow: View {
 enum MacPermissionRows {
   static func openScreenSettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+  }
+
+  /// What a row offers for a permission that isn't on: Turn on…, or reopening Enigma where that's what is left.
+  @ViewBuilder static func button(for permission: MacPermission, in permissions: MacPermissionState) -> some View {
+    if permissions.status(permission) == .needsReopen {
+      Button("Reopen Enigma") { AppRelaunch.askThenRestart() }
+        .enigmaButtonStyle(.secondary)
+        .enigmaTestMarker("Reopen Enigma")
+    } else {
+      turnOnButton(permission, needsAttention: permissions.isGranted(permission) == false) { permissions.hasAsked(permission) }
+    }
   }
 
   /// Turn on… for a permission that's off, with an `!` where that keeps something from working.

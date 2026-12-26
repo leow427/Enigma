@@ -12,7 +12,11 @@ struct CodexSubscriptionClient: ChatProvider {
   static let live = CodexSubscriptionClient(
     transport: CodexAppServer.shared,
     thinkingCapacity: { CloudPreferencesStore().preferredCodexThinkingCapacity() },
-    authenticationChanged: { await CodexAppServer.fileMode.disconnect() },
+    authenticationChanged: { isSignedIn in
+      // Whatever still runs on the account ends here, and says why.
+      await CodexAppServer.fileMode.disconnect(with: isSignedIn ? .disconnected : .signedOut)
+      if !isSignedIn { await CodexAppServer.shared.disconnect(with: .signedOut) }
+    },
     prepareTools: {
       try? await CodexAppServer.fileMode.prepareFileMode()
       _ = try? await CodexSubscriptionClient.fileMode.account()
@@ -34,7 +38,7 @@ struct CodexSubscriptionClient: ChatProvider {
   let transport: any CodexRPCTransport
   /// The saved level; nil uses each model's own.
   let thinkingCapacity: @Sendable () -> CodexThinkingCapacity?
-  let authenticationChanged: @Sendable () async -> Void
+  let authenticationChanged: @Sendable (_ isSignedIn: Bool) async -> Void
   /// Starts and checks the connection turns with tools use.
   let prepareTools: @Sendable () async -> Void
   /// ChatGPT refused the saved sign-in, in a request that began then.
@@ -43,7 +47,7 @@ struct CodexSubscriptionClient: ChatProvider {
   init(
     transport: any CodexRPCTransport,
     thinkingCapacity: @escaping @Sendable () -> CodexThinkingCapacity? = { nil },
-    authenticationChanged: @escaping @Sendable () async -> Void = {},
+    authenticationChanged: @escaping @Sendable (_ isSignedIn: Bool) async -> Void = { _ in },
     prepareTools: @escaping @Sendable () async -> Void = {},
     signInEnded: @escaping @Sendable (ContinuousClock.Instant) -> Void = { _ in }
   ) {
@@ -88,7 +92,7 @@ struct CodexSubscriptionClient: ChatProvider {
         throw CodexError.server(notification.params["error"].string ?? "ChatGPT sign-in was not completed.")
       }
       guard let account = try await account() else { throw CodexError.notSignedIn }
-      await authenticationChanged()
+      await authenticationChanged(true)
       return account
     }
     try Task.checkCancellation()
@@ -97,7 +101,7 @@ struct CodexSubscriptionClient: ChatProvider {
 
   func signOut() async throws {
     _ = try await transport.request("account/logout", params: .object([:]))
-    await authenticationChanged()
+    await authenticationChanged(false)
   }
 
   func models() async throws -> [CloudModel] {
@@ -188,22 +192,34 @@ struct CodexSubscriptionClient: ChatProvider {
     stream(request, fileTools: nil)
   }
 
+  /// How far a reply got on Codex: what is left to end there once it's over.
+  private enum Turn {
+    case preparing
+    case thread(String)
+    case running(thread: String, id: String)
+    case done(thread: String)
+    /// The connection went, and Codex's thread with it. A request now would only start Codex again.
+    case lost(thread: String)
+
+    var thread: String? {
+      switch self {
+      case .preparing: nil
+      case .thread(let thread), .running(let thread, _), .done(let thread), .lost(let thread): thread
+      }
+    }
+  }
+
   func stream(_ request: ChatRequest, fileTools: AgentFileTools?,
               toolbox: (any AgentToolbox)? = nil) -> AsyncThrowingStream<ChatEvent, Error> {
     AsyncThrowingStream { continuation in
       let began = ContinuousClock.now
       let task = Task {
-        var threadID: String?
-        var turnID: String?
-        var completed = false
+        var progress = Turn.preparing
         let toolStop = CodexToolMode.Stop()
         // F30: Codex's own web search on a tool turn the plan gave provider search.
         let providerSearch = toolbox == nil ? nil : request.providerSearch
-        var sources = NativeWebSearchSources()
-        var streamedText = false
-        var reconnecting = false
         // Each message the model writes between its tool calls is a paragraph of its own.
-        var step = CloudToolLoop.StepText(afterEarlierText: false)
+        var written = PlanReply(searches: providerSearch != nil)
         var stepItemID: String?
         func signInRefused() -> CodexError {
           signInEnded(began)
@@ -213,7 +229,7 @@ struct CodexSubscriptionClient: ChatProvider {
         func turnError(_ error: CodexValue, or fallback: String) -> Error {
           if Self.isSignInEnded(error) { return signInRefused() }
           let message = error["message"].string ?? fallback
-          if providerSearch != nil, !streamedText, Self.mentionsWebSearch(message) {
+          if providerSearch != nil, !written.hasText, Self.mentionsWebSearch(message) {
             return CloudProviderError.webSearchUnavailable(.chatGPT)
           }
           return Self.isRefusal(error, modelID: request.route.modelID) ? CodexError.refused(message) : CodexError.server(message)
@@ -257,10 +273,11 @@ struct CodexSubscriptionClient: ChatProvider {
             throw CodexError.refused(message)
           }
           guard let id = started["thread"]["id"].string else { throw CodexError.invalidResponse }
-          threadID = id
+          progress = .thread(id)
           if let fileTools {
+            let calls = CodexToolMode.Calls()
             try await transport.setFileHandler(threadID: id) { method, params in
-              await CodexFileMode.handle(method: method, params: params, tools: fileTools)
+              await calls.run { await CodexFileMode.handle(method: method, params: params, tools: fileTools) }
             }
           } else if let toolbox {
             let calls = CodexToolMode.Calls()
@@ -302,7 +319,8 @@ struct CodexSubscriptionClient: ChatProvider {
             )
           }.value
           guard let activeTurnID = turn["turn"]["id"].string else { throw CodexError.invalidResponse }
-          turnID = activeTurnID
+          progress = .running(thread: id, id: activeTurnID)
+          var completed = false
           for try await notification in notifications.stream {
             try Task.checkCancellation()
             guard notification.params["threadId"].string == id else { continue }
@@ -310,44 +328,37 @@ struct CodexSubscriptionClient: ChatProvider {
             case "item/agentMessage/delta":
               guard notification.params["turnId"].string == activeTurnID,
                     let delta = notification.params["delta"].string else { continue }
-              streamedText = true
-              if reconnecting { reconnecting = false; continuation.yield(.activity(.phase(.generating))) }
               let itemID = notification.params["itemId"].string
               if itemID != stepItemID {
                 stepItemID = itemID
-                step = CloudToolLoop.StepText(afterEarlierText: step.started || step.afterEarlierText)
+                written.startParagraph()
               }
-              guard let text = step.append(delta) else { continue }
-              if providerSearch != nil { sources.answered(text) }
-              continuation.yield(.token(text))
+              for event in written.text(delta) { continuation.yield(event) }
             case "item/started":
               guard notification.params["turnId"].string == activeTurnID else { continue }
+              let resumed = written.resumed()
               if providerSearch != nil, notification.params["item"]["type"].string == "webSearch" {
                 continuation.yield(.activity(.phase(.searching)))
-              } else if reconnecting {
-                continuation.yield(.activity(.phase(.thinking)))
-              }
-              reconnecting = false
+              } else if let resumed { continuation.yield(resumed) }
             case "item/completed" where providerSearch != nil:
               guard notification.params["turnId"].string == activeTurnID,
                     notification.params["item"]["type"].string == "webSearch" else { continue }
               for query in Self.webSearchQueries(in: notification.params["item"]) {
                 continuation.yield(.activity(.sent(SentSearch(text: query, service: .provider(.chatGPT)))))
               }
-              let found = Self.webSearchSources(in: notification.params["item"])
-              sources.discovered(found)
-              if !found.isEmpty { continuation.yield(.activity(.sourcesDiscovered(found))) }
+              if let event = written.found(Self.webSearchSources(in: notification.params["item"])) { continuation.yield(event) }
             case "turn/completed":
               let result = notification.params["turn"]
               guard result["id"].string == activeTurnID else { continue }
               switch result["status"].string {
-              case "completed": completed = true
+              case "completed":
+                completed = true
+                progress = .done(thread: id)
               case "interrupted": throw CancellationError()
               default: throw turnError(result["error"], or: "Codex could not complete the response.")
               }
             case "error" where notification.params["willRetry"].bool == true:
-              reconnecting = true
-              continuation.yield(.activity(.phase(.reconnecting)))
+              continuation.yield(written.retrying())
             case "error" where notification.params["willRetry"].bool == false:
               throw turnError(notification.params["error"], or: "The Codex request failed.")
             case "thread/closed":
@@ -360,33 +371,30 @@ struct CodexSubscriptionClient: ChatProvider {
           if let error = toolStop.error { throw error }
           guard completed else { throw CodexError.disconnected }
           if let fileTools { await fileTools.workspace.revoke() }
-          if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection())))
-          }
+          if let event = written.selectedSources { continuation.yield(event) }
           continuation.yield(.completed)
           continuation.finish()
         } catch {
           if let fileTools { await fileTools.workspace.revoke() }
           // The sources so far are saved with the partial reply (spec §6).
-          if providerSearch != nil, sources.searched {
-            continuation.yield(.activity(.sourcesSelected(sources.selection())))
-          }
+          if let event = written.selectedSources { continuation.yield(event) }
           // Codex can also refuse the thread, or the turn, before it starts.
           var error = error
           if case CodexError.server(let message) = error, Self.isSignInEnded(.object(["message": .string(message)])) {
             error = signInRefused()
           }
+          if let thread = progress.thread, [.disconnected, .signedOut].contains(error as? CodexError) { progress = .lost(thread: thread) }
           continuation.finish(throwing: toolStop.error ?? error)
         }
         // Cleanup runs outside the cancelled task so Stop also interrupts server-side generation.
-        if let threadID {
+        if let threadID = progress.thread {
           let transport = transport
-          let interruptedTurnID = completed ? nil : turnID
-          Task {
+          Task { [progress] in
             try? await transport.setFileHandler(threadID: threadID, handler: nil)
-            if let interruptedTurnID {
+            if case .lost = progress { return }
+            if case .running(_, let turnID) = progress {
               _ = try? await transport.request("turn/interrupt", params: .object([
-                "threadId": .string(threadID), "turnId": .string(interruptedTurnID),
+                "threadId": .string(threadID), "turnId": .string(turnID),
               ]))
             }
             _ = try? await transport.request("thread/unsubscribe", params: .object(["threadId": .string(threadID)]))

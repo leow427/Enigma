@@ -263,6 +263,11 @@ struct ReplyFailure: Equatable, Sendable {
       note = nil
       answers = [.onThisMac, .openSettings]
       isProblem = false
+    case .signedOut:
+      sentence = "You signed out of ChatGPT."
+      note = nil
+      answers = [.onThisMac, .openSettings]
+      isProblem = false
     case .notInstalled:
       answers = [.onThisMac, .openSettings]
     case .disconnected:

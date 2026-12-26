@@ -83,6 +83,7 @@ answer.
 
 **Escape** closes, in order, the command list, an open menu, the details, and then
 the panel, whatever has focus: after a click on a reply or empty space, too.
+While an input method is composing text, Escape cancels that and closes nothing.
 Hiding the panel keeps its chat until you start another one.
 
 ### Moving the panel

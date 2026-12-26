@@ -40,6 +40,7 @@ struct CloudModelRows: View {
   /// The account these lines are in. They can still be closing once another is in use.
   let provider: CloudProviderID
   @State private var typedModelID = ""
+  @State private var isTyping = false
 
   /// Whether the account in use lets people choose how long its models think.
   static func hasThinking(_ settings: CloudSettingsModel) -> Bool { settings.preferredProvider.isPlan }
@@ -64,6 +65,12 @@ struct CloudModelRows: View {
     }
   }
 
+  /// What the Model ID field holds once the model in use is `new`. A model changed elsewhere, as by a daily
+  /// refresh, doesn't take the place of an ID being typed.
+  static func fieldText(_ text: String, isTyping: Bool, from old: String, to new: String) -> String {
+    isTyping && text != old ? text : new
+  }
+
   private func useTypedModel() {
     settings.useTypedModel(typedModelID, for: provider)
     typedModelID = settings.preferredModelID
@@ -73,7 +80,7 @@ struct CloudModelRows: View {
     let compatibility = settings.selectedModelCompatibility
     EnigmaRow("Model", subtitle: settings.models.isEmpty ? CloudSettingsForm.emptyModelsNotice(in: settings) : nil) {
       if !settings.models.isEmpty {
-        EnigmaMenu("Cloud model", selection: Binding { settings.preferredModelID } set: { settings.chooseModel($0) },
+        EnigmaMenu("Cloud model", selection: Binding { settings.preferredModelID } set: { settings.chooseModel($0); typedModelID = $0 },
                    options: CloudSettingsForm.modelChoices(models: settings.models, preferredModelID: settings.preferredModelID)
                      .map { EnigmaOption($0.id, $0.title) })
       }
@@ -97,9 +104,11 @@ struct CloudModelRows: View {
     } trailing: {
       // Kept on Return or when the field is left, so half an ID is never used.
       EnigmaTextField("Manual model ID", text: $typedModelID,
-                      onFocusChange: { if !$0 { useTypedModel() } }, onSubmit: useTypedModel)
+                      onFocusChange: { isTyping = $0; if !$0 { useTypedModel() } }, onSubmit: useTypedModel)
         .frame(width: 200)
-        .onChange(of: settings.preferredModelID, initial: true) { _, id in typedModelID = id }
+        .onChange(of: settings.preferredModelID, initial: true) { old, new in
+          typedModelID = Self.fieldText(typedModelID, isTyping: isTyping, from: old, to: new)
+        }
         // Two providers can share an ID, such as none; one's half-typed text isn't the other's.
         .onChange(of: settings.preferredProvider) { typedModelID = settings.preferredModelID }
         .onDisappear(perform: useTypedModel)

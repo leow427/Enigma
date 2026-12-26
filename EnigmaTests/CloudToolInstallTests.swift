@@ -299,34 +299,29 @@ final class CloudToolInstallTests: XCTestCase {
 
   @MainActor
   func testConnectionStatusesFollowTheFlowInOrder() {
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: true, isSigningIn: true, isDownloading: true,
-                                                    isInstalling: true).1, "connected")
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: true, signIn: .installingCodex).1, "connected")
     // Like Claude's row, ChatGPT's says when it's the provider Cloud uses.
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: true, isSelected: true, isSigningIn: false).1,
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: true, isSelected: true, signIn: .idle).1,
                    "connected · selected for cloud")
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, isSelected: true, isSigningIn: false).1,
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, isSelected: true, signIn: .idle).1,
                    "not connected", "Selected but signed out isn't in use")
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, isSigningIn: true, isDownloading: true,
-                                                    isInstalling: true).1, "installing Codex")
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, isSigningIn: true, isDownloading: true).1,
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, signIn: .installingCodex).1, "installing Codex")
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, signIn: .downloadingCodex(0.5)).1,
                    "downloading Codex")
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, isSigningIn: true).1, "signing in")
-    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, isSigningIn: false).0, .off)
-    for busy in [ChatGPTConnectionControls.status(isConnected: false, isSigningIn: true, isDownloading: true),
-                 ChatGPTConnectionControls.status(isConnected: false, isSigningIn: true)] {
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, signIn: .inBrowser).1, "signing in")
+    XCTAssertEqual(ChatGPTConnectionControls.status(isConnected: false, signIn: .idle).0, .off)
+    for busy in [ChatGPTConnectionControls.status(isConnected: false, signIn: .downloadingCodex(0.5)),
+                 ChatGPTConnectionControls.status(isConnected: false, signIn: .inBrowser)] {
       XCTAssertEqual(busy.0, .busy)
     }
-    let installing = ClaudeCodeConnectionControls.status(isConnected: false, isSelected: false, isWaiting: true,
-                                                         isInstalling: true)
+    let installing = ClaudeCodeConnectionControls.status(isConnected: false, isSelected: false, signIn: .waiting(installs: true))
     XCTAssertEqual(installing.0, .busy)
     XCTAssertEqual(installing.1, "installing")
-    XCTAssertEqual(ClaudeCodeConnectionControls.status(isConnected: false, isSelected: false, isWaiting: true).1,
+    XCTAssertEqual(ClaudeCodeConnectionControls.status(isConnected: false, isSelected: false, signIn: .waiting(installs: false)).1,
                    "signing in")
-    XCTAssertEqual(ClaudeCodeConnectionControls.status(isConnected: false, isSelected: false, isWaiting: true,
-                                                       isInstalling: true, isFound: true).1,
+    XCTAssertEqual(ClaudeCodeConnectionControls.status(isConnected: false, isSelected: false, signIn: .waiting(installs: true), isFound: true).1,
                    "signing in", "Once the installed Claude Code is found, the wait is for sign-in")
-    XCTAssertEqual(ClaudeCodeConnectionControls.status(isConnected: true, isSelected: true, isWaiting: true,
-                                                       isInstalling: true).1, "connected · selected for cloud")
+    XCTAssertEqual(ClaudeCodeConnectionControls.status(isConnected: true, isSelected: true, signIn: .waiting(installs: true)).1, "connected · selected for cloud")
   }
 
   @MainActor
@@ -417,19 +412,44 @@ final class CloudToolInstallTests: XCTestCase {
   }
 
   func testLaunchStepCleansUpOnlyOnceThePinnedVersionIsInstalled() {
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: false, olderFolders: [], hasUsableOther: false), .nothing)
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: true, olderFolders: [], hasUsableOther: true), .nothing)
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: true, olderFolders: ["codex-0.1.0"], hasUsableOther: true),
-                   .cleanUp(["codex-0.1.0"]))
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: false, olderFolders: ["codex-0.1.0"], hasUsableOther: true),
-                   .upgrade)
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: false, olderFolders: ["codex-0.1.0"], hasUsableOther: false),
-                   .nothing, "A broken leftover alone is not worth a background download")
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: false, olderFolders: ["codex-0.1.0"], hasUsableOther: true,
-                                           hasUsableNewer: true),
-                   .nothing, "Another build's newer copy is used instead of re-downloading this pin")
-    XCTAssertEqual(CodexRuntime.launchStep(pinnedInstalled: true, olderFolders: ["codex-0.1.0"], hasUsableOther: true,
-                                           hasUsableNewer: true), .cleanUp(["codex-0.1.0"]))
+    XCTAssertEqual(CodexRuntime.launchStep(for: .missing), .nothing)
+    XCTAssertEqual(CodexRuntime.launchStep(for: .whole(olderFolders: [])), .nothing)
+    XCTAssertEqual(CodexRuntime.launchStep(for: .whole(olderFolders: ["codex-0.1.0"])), .cleanUp(["codex-0.1.0"]))
+    XCTAssertEqual(CodexRuntime.launchStep(for: .older), .upgrade)
+    XCTAssertEqual(CodexRuntime.launchStep(for: .damaged), .upgrade)
+    XCTAssertEqual(CodexRuntime.launchStep(for: .newer), .nothing,
+                   "Another build's newer copy is used instead of re-downloading this pin")
+  }
+
+  func testTheBuiltInCodexIsReadFromItsFolders() throws {
+    let installs = try scratchFolder(), pinned = "codex-\(CodexRuntime.version)/bin/"
+    XCTAssertEqual(BuiltInCodex(in: installs), .missing)
+    try FileManager.default.createDirectory(at: installs.appending(path: "codex-0.1.0"), withIntermediateDirectories: true)
+    XCTAssertEqual(BuiltInCodex(in: installs), .missing, "A broken leftover alone is not worth a background download")
+    _ = try executable(at: installs.appending(path: "codex-0.1.0/bin/codex"))
+    XCTAssertEqual(BuiltInCodex(in: installs), .older)
+    _ = try executable(at: installs.appending(path: pinned + "codex"))
+    XCTAssertEqual(BuiltInCodex(in: installs), .damaged)
+    let newer = try executable(at: installs.appending(path: "codex-999.0.0/bin/codex"))
+    XCTAssertEqual(BuiltInCodex(in: installs), .newer)
+    _ = try executable(at: installs.appending(path: pinned + "codex-code-mode-host"))
+    XCTAssertEqual(BuiltInCodex(in: installs), .whole(olderFolders: ["codex-0.1.0"]), "Whatever newer copy is there")
+    try FileManager.default.removeItem(at: newer)
+    XCTAssertEqual(BuiltInCodex(in: installs), .whole(olderFolders: ["codex-0.1.0"]))
+  }
+
+  /// Signing in while the launch upgrade downloads uses that download.
+  func testSigningInWaitsForAnInstallAlreadyRunning() async throws {
+    let installs = try scratchFolder(), pinned = "codex-\(CodexRuntime.version)/bin/"
+    CodexRuntime.runningInstall.withLock { $0 = ModelDownloadProgress(receivedByteCount: 1, expectedByteCount: 2) }
+    let shown = LockedBox<[Double]>()
+    let install = Task { try await CodexRuntime.installForSignIn(into: installs) { update in shown.append(update.fractionCompleted) } }
+    try await waitFor { !shown.values.isEmpty }
+    XCTAssertEqual(shown.values.first, 0.5, "The running one's progress")
+    for name in ["codex", "codex-code-mode-host"] { _ = try executable(at: installs.appending(path: pinned + name)) }
+    CodexRuntime.runningInstall.withLock { $0 = nil }
+    try await install.value
+    XCTAssertNil(CodexRuntime.runningInstall.withLock { $0 })
   }
 
   func testFailedQuietUpgradeOfTheSameVersionWaitsADay() {

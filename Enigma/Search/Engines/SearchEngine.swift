@@ -178,69 +178,48 @@ actor EngineHealth {
   static let pacingInterval: Duration = .seconds(1)
 
   private let now: @Sendable () -> ContinuousClock.Instant
-  private var failures: [SearchEngineID: Int] = [:]
-  private var coolingUntil: [SearchEngineID: ContinuousClock.Instant] = [:]
-  private var lastSearch: [SearchEngineID: ContinuousClock.Instant] = [:]
-  /// A pending rate-limit strike: the challenged query's fingerprint (`String.hashValue`, seeded
-  /// per launch; never logged or stored) and when its skip ends.
-  private var rateLimitStrike: [SearchEngineID: (query: Int, skipUntil: ContinuousClock.Instant)] = [:]
+  private var sites: [SearchEngineID: SiteHealth] = [:]
 
   init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
     self.now = now
   }
 
-  func isCoolingDown(_ id: SearchEngineID) -> Bool {
-    guard let until = coolingUntil[id] else { return false }
-    return now() < until
+  /// Books this site's next search slot and returns how long to wait for it; nil when this query sits
+  /// out. One call, so no other search comes between the question and the booking.
+  func admit(_ id: SearchEngineID, query: Int) -> Duration? {
+    sitsOut(id, query: query) ? nil : reservePacingSlot(id)
   }
+
+  /// The site rests, or this query was just challenged there (D45).
+  func sitsOut(_ id: SearchEngineID, query: Int) -> Bool {
+    isCoolingDown(id) || isSkipped(id, query: query)
+  }
+
+  func isCoolingDown(_ id: SearchEngineID) -> Bool { sites[id]?.isResting(at: now()) ?? false }
+
+  /// True while this query is sitting out after its own challenge.
+  func isSkipped(_ id: SearchEngineID, query: Int) -> Bool { sites[id]?.isSkipped(query, at: now()) ?? false }
 
   /// A block sign (spec §2): starts the next step of the ladder; stays at 3,600 s. A failure while the site is already
   /// cooling down (another search that was in flight) doesn't climb the ladder again.
-  func recordFailure(_ id: SearchEngineID) {
-    guard !isCoolingDown(id) else { return }
-    let step = min(failures[id, default: 0], Self.cooldownSteps.count - 1)
-    coolingUntil[id] = now().advanced(by: Self.cooldownSteps[step])
-    failures[id] = step + 1
-  }
+  func recordFailure(_ id: SearchEngineID) { sites[id, default: SiteHealth()].recordFailure(at: now()) }
 
   /// A rate-limit answer (DuckDuckGo's 202 challenge, or 429) for one query. CP0 and CP0b saw the
   /// challenge follow one query, not the network, so that query alone sits out the ladder's first
   /// step; a challenge for a different query while a strike is pending starts the ladder (D45).
   func recordRateLimited(_ id: SearchEngineID, query: Int) {
-    if let strike = rateLimitStrike[id], strike.query != query {
-      rateLimitStrike[id] = nil
-      recordFailure(id)
-    } else {
-      rateLimitStrike[id] = (query, now().advanced(by: Self.cooldownSteps[0]))
-    }
-  }
-
-  /// True while this query is sitting out after its own challenge.
-  func isSkipped(_ id: SearchEngineID, query: Int) -> Bool {
-    guard let strike = rateLimitStrike[id], strike.query == query else { return false }
-    return now() < strike.skipUntil
+    sites[id, default: SiteHealth()].recordRateLimited(query: query, at: now())
   }
 
   /// Resets the ladder and clears a pending rate-limit strike.
-  func recordSuccess(_ id: SearchEngineID) {
-    failures[id] = nil
-    coolingUntil[id] = nil
-    rateLimitStrike[id] = nil
-  }
+  func recordSuccess(_ id: SearchEngineID) { sites[id]?.recordSuccess() }
 
   /// Time until 1 s after this site's last search; zero if none is needed.
-  func pacingDelay(_ id: SearchEngineID) -> Duration {
-    guard let last = lastSearch[id] else { return .zero }
-    let ready = last.advanced(by: Self.pacingInterval)
-    let current = now()
-    return ready > current ? current.duration(to: ready) : .zero
-  }
+  func pacingDelay(_ id: SearchEngineID) -> Duration { sites[id]?.pacingDelay(at: now()) ?? .zero }
 
   /// Books this site's next search slot and returns how long to wait for it. Checking and booking
   /// in one call keeps two searches started together a second apart.
   func reservePacingSlot(_ id: SearchEngineID) -> Duration {
-    let delay = pacingDelay(id)
-    lastSearch[id] = now().advanced(by: delay)
-    return delay
+    sites[id, default: SiteHealth()].reservePacingSlot(at: now())
   }
 }

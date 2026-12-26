@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import Combine
 
 /// What `ModifierShortcutMonitor` reads and installs, so tests can stand in for the Mac.
 @MainActor
@@ -10,8 +11,7 @@ struct ModifierEventSource {
   var isSecureInputOn: () -> Bool = { IsSecureEventInputEnabled() }
   var inputCount: ([CGEventType]) -> UInt32 = { SystemInput.count($0) }
   var heldModifiers: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
-  var isTrusted: () -> Bool = { AXIsProcessTrusted() }
-  var refreshAccess: @MainActor () -> Void = { SelectionAccessibilityAccess.shared.refresh() }
+  var access = SelectionAccessibilityAccess.shared
   var activations = NSWorkspace.shared.notificationCenter
   var addGlobalMonitor: (@escaping (NSEvent) -> Void) -> Any? = {
     NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: $0)
@@ -36,7 +36,7 @@ final class ModifierShortcutMonitor {
   private var selectionChord: PanelShortcutChord
   private var summonDoubleTap: OptionDoubleTap
   private var selectionDoubleTap: OptionDoubleTap
-  private var accessibilityGranted = false
+  private var accessObservation: AnyCancellable?
   private var activationObserver: NSObjectProtocol?
   private var global: Any?
   private var local: Any?
@@ -57,15 +57,23 @@ final class ModifierShortcutMonitor {
 
   func start() {
     guard local == nil else { return }
-    accessibilityGranted = mac.isTrusted()
-    let held = mac.heldModifiers()
-    summonChord.synchronize(modifiers: held)
-    selectionChord.synchronize(modifiers: held)
+    addMonitors()
     activationObserver = mac.activations.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.applicationActivated() }
     }
+    // Monitors added before Accessibility was allowed have to be added again.
+    accessObservation = mac.access.$isGranted.removeDuplicates().dropFirst().sink { [weak self] _ in
+      self?.removeMonitors()
+      self?.addMonitors()
+    }
+  }
+
+  private func addMonitors() {
+    let held = mac.heldModifiers()
+    summonChord.synchronize(modifiers: held)
+    selectionChord.synchronize(modifiers: held)
     // Only modifiers wake Enigma; keys, clicks and scrolls in between show in the count.
     global = mac.addGlobalMonitor { [weak self] event in self?.receive(event) }
     local = mac.addLocalMonitor { [weak self] event in
@@ -77,6 +85,11 @@ final class ModifierShortcutMonitor {
   func stop() {
     if let activationObserver { mac.activations.removeObserver(activationObserver) }
     activationObserver = nil
+    accessObservation = nil
+    removeMonitors()
+  }
+
+  private func removeMonitors() {
     if let global { mac.removeMonitor(global) }
     if let local { mac.removeMonitor(local) }
     global = nil
@@ -93,11 +106,7 @@ final class ModifierShortcutMonitor {
 
   private func applicationActivated() {
     resetDoubleTaps()
-    mac.refreshAccess()
-    if accessibilityGranted != mac.isTrusted() {
-      stop()
-      start()
-    }
+    mac.access.refresh()
   }
 
   /// The order matters: Settings can leave both actions on one shortcut, and summon's handler resets
@@ -124,8 +133,10 @@ final class ModifierShortcutMonitor {
       return false
     }
     if chord.chord != binding.flags {
-      chord.chord = binding.flags
-      chord.synchronize(modifiers: event.modifierFlags)
+      // A press under way began before the change, so it doesn't count.
+      let isMidPress = !chord.isIdle
+      chord = Self.makeChord(mac, binding.flags)
+      if isMidPress { chord.synchronize(modifiers: event.modifierFlags) }
     }
     return chord.flagsChanged(modifiers: event.modifierFlags)
   }
@@ -144,8 +155,8 @@ final class ModifierShortcutMonitor {
     return doubleTap.flagsChanged(keyCode: event.keyCode, modifiers: event.modifierFlags, timestamp: event.timestamp)
   }
 
-  private static func makeChord(_ mac: ModifierEventSource) -> PanelShortcutChord {
-    PanelShortcutChord { [count = mac.inputCount] in count([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) }
+  private static func makeChord(_ mac: ModifierEventSource, _ chord: NSEvent.ModifierFlags = [.option, .control]) -> PanelShortcutChord {
+    PanelShortcutChord(chord: chord) { [count = mac.inputCount] in count([.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) }
   }
 
   private static func makeDoubleTap(_ mac: ModifierEventSource) -> OptionDoubleTap {

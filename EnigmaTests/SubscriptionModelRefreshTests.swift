@@ -303,15 +303,15 @@ final class SubscriptionModelRefreshTests: XCTestCase {
   func testADailyInstallWaitsForAQuietInstallAlreadyRunning() async throws {
     let installs = try scratchFolder().appending(path: "Codex Runtime")
     let defaults = scratchDefaults()
-    let wasRunning = CodexRuntime.quietInstall.withLock { isRunning in
-      defer { isRunning = true }
-      return isRunning
+    let wasRunning = CodexRuntime.runningInstall.withLock { running in
+      defer { running = ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: 1) }
+      return running != nil
     }
     XCTAssertFalse(wasRunning, "The launch upgrade is downloading")
     let skipped = await CodexRuntime.maintainDaily(in: installs, defaults: defaults, usesChatGPT: true,
       systemExecutable: URL(fileURLWithPath: "/opt/homebrew/bin/codex"), systemVersion: { _ in [0, 153, 4] },
       systemSignedByOpenAI: { _ in true }, upgrade: { _ in XCTFail("Only one quiet install at a time") })
-    CodexRuntime.quietInstall.withLock { $0 = false }
+    CodexRuntime.runningInstall.withLock { $0 = nil }
     XCTAssertEqual(skipped.step, .replaceOlderSystemCodex)
     XCTAssertFalse(skipped.installed)
     XCTAssertNil(defaults.string(forKey: "aiSpotlight.codexRuntime.lastFailedUpgradeVersion"), "Skipping is not a failure")

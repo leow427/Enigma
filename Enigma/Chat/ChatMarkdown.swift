@@ -258,46 +258,41 @@ enum ChatMarkdown {
 /// HTML blocks that can span empty lines) falls back to parsing everything.
 @MainActor
 final class ChatMarkdownStream {
-  private var settled = ""
+  /// The text whose lines have been read. A source that doesn't go on from it is another reply.
+  private var read = ""
+  /// How much of it, in UTF-8 bytes, `settledBlocks` came from.
+  private var settledLength = 0
   private var settledBlocks: [ChatMarkdownBlock] = []
   private var settledIdentity = 0
-  private var scan = Scan()
-  private var parsesWholeText = false
+  /// Nil once something reached across blocks, so everything is parsed each time.
+  private var scan: Scan? = Scan()
   /// How many characters the last call parsed, for tests.
   private(set) var lastParsedLength = 0
 
-  /// Line state from the end of `settled` up to the start of the first line
-  /// not yet read, which is `offset` UTF-8 bytes past `settled`.
+  /// Line state at the end of `read`.
   private struct Scan {
-    var offset = 0
     var repair = ChatResponseNormalizer.LineState()
-    var fence: (character: Character, count: Int, indent: Int)?
+    typealias Fence = (character: Character, count: Int, indent: Int)
+    var fence: Fence?
     var previousLineIsEmpty = false
     /// The start of the latest line that must begin a new top-level block.
-    var boundary: Int?
+    var boundary = 0
   }
 
   func blocks(_ source: String) -> [ChatMarkdownBlock] {
-    if !source.utf8.starts(with: settled.utf8) { reset() }
-    if !parsesWholeText { read(source) }
-    guard !parsesWholeText else {
-      lastParsedLength = source.utf8.count
-      return ChatMarkdown.blocks(source)
-    }
-    let tail = Substring(source.utf8.dropFirst(settled.utf8.count))
-    if let boundary = scan.boundary {
-      let chunk = String(Substring(tail.utf8.prefix(boundary)))
+    if !source.utf8.starts(with: read.utf8) { reset() }
+    readLines(of: source)
+    guard let boundary = scan?.boundary else { return fallBack(source) }
+    lastParsedLength = 0
+    if boundary > settledLength {
+      let chunk = String(Substring(source.utf8.dropFirst(settledLength).prefix(boundary - settledLength)))
       guard let parsed = parse(chunk) else { return fallBack(source) }
       settledBlocks = ChatMarkdown.appending(parsed.blocks, to: settledBlocks)
       settledIdentity = parsed.maximumIdentity
-      settled += chunk
-      scan.offset -= boundary
-      scan.boundary = nil
+      settledLength = boundary
       lastParsedLength = chunk.utf8.count
-    } else {
-      lastParsedLength = 0
     }
-    let rest = String(Substring(source.utf8.dropFirst(settled.utf8.count)))
+    let rest = String(Substring(source.utf8.dropFirst(settledLength)))
     lastParsedLength += rest.utf8.count
     guard let parsed = parse(rest) else { return fallBack(source) }
     return ChatMarkdown.appending(parsed.blocks, to: settledBlocks)
@@ -310,44 +305,54 @@ final class ChatMarkdownStream {
   }
 
   private func fallBack(_ source: String) -> [ChatMarkdownBlock] {
-    parsesWholeText = true
+    scan = nil
     lastParsedLength = source.utf8.count
     return ChatMarkdown.blocks(source)
   }
 
   private func reset() {
-    settled = ""
+    read = ""
+    settledLength = 0
     settledBlocks = []
     settledIdentity = 0
     scan = Scan()
-    parsesWholeText = false
   }
 
   /// Reads the complete lines not yet read, noting where blocks must start.
   /// The unfinished last line is only checked for cross-block Markdown.
-  private func read(_ source: String) {
-    let unread = source.utf8.dropFirst(settled.utf8.count + scan.offset)
+  private func readLines(of source: String) {
+    guard var scan else { return }
+    let unread = source.utf8.dropFirst(read.utf8.count)
     var start = unread.startIndex
     while let newline = unread[start...].firstIndex(of: UInt8(ascii: "\n")) {
       let line = String(Substring(unread[start..<newline]))
-      if reachesAcrossBlocks(line) { parsesWholeText = true; return }
+      if Self.reachesAcrossBlocks(line, in: scan.fence) { return giveUp(at: line) }
       if scan.previousLineIsEmpty, scan.repair.isInitial, scan.fence == nil, Self.startsTopLevelBlock(line) {
-        scan.boundary = scan.offset
+        scan.boundary = read.utf8.count
       }
       _ = ChatResponseNormalizer.normalize(line: line, state: &scan.repair)
       Self.updateFence(&scan.fence, with: line)
       scan.previousLineIsEmpty = line.isEmpty
-      scan.offset += line.utf8.count + 1
+      read += line
+      read += "\n"
       start = unread.index(after: newline)
     }
-    if reachesAcrossBlocks(String(Substring(unread[start...]))) { parsesWholeText = true }
+    let last = String(Substring(unread[start...]))
+    if Self.reachesAcrossBlocks(last, in: scan.fence) { return giveUp(at: last) }
+    self.scan = scan
+  }
+
+  /// Everything is parsed for as long as the text goes on from `line`.
+  private func giveUp(at line: String) {
+    read += line
+    scan = nil
   }
 
   /// Whether `line`, next to be read, needs the whole reply parsed. Code in a fence can't: `x[0]:` and
   /// `<!DOCTYPE` are only text there. But text indented less than the fence can close a list item, and
   /// the fence with it.
-  private func reachesAcrossBlocks(_ line: String) -> Bool {
-    guard let fence = scan.fence else { return Self.reachesAcrossBlocks(line) }
+  private static func reachesAcrossBlocks(_ line: String, in fence: Scan.Fence?) -> Bool {
+    guard let fence else { return reachesAcrossBlocks(line) }
     let indent = line.prefix(while: { $0 == " " }).count
     return indent < fence.indent && !line.allSatisfy(\.isWhitespace)
   }

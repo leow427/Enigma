@@ -298,6 +298,7 @@ struct MessagesReceiptCard: View {
     case .failed(isUnreachable: true): ("Not sent.", " Messages couldn't reach \(receipt.name) over iMessage.")
     case .failed(isUnreachable: false): ("Not sent.", " Messages couldn't send it.")
     case .declined: ("", "You chose not to send this.")
+    case .unanswered: ("Not sent.", " You didn't answer in time.")
     case .duplicate: ("", "Already tried in this request, so it wasn't sent again.")
     }
   }
@@ -314,7 +315,7 @@ struct MessagesReceiptCard: View {
     case .sent: .arrived
     case .uncertain: .stopped(.brokeOff)
     case .failed: .stopped(.notReached)
-    case .declined, .duplicate: nil
+    case .declined, .unanswered, .duplicate: nil
     }
   }
 

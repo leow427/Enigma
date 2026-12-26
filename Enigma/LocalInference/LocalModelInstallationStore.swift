@@ -88,9 +88,6 @@ struct LocalModelInstallationStore: Sendable {
 
   var modelsDirectoryURL: URL { modelsDirectory }
 
-  /// The folder a download is put together in, locked while its owner runs.
-  static let stagingPrefix = ".download-"
-
   init(modelsDirectory: URL? = nil, fileOperations: FileOperations = FileOperations(),
        contextWindow: @escaping @Sendable (LocalModelDescriptor) -> Int? = LocalContextWindowChoice.current) {
     let resolvedDirectory = modelsDirectory ?? EnigmaStorage.applicationSupport
@@ -147,7 +144,7 @@ struct LocalModelInstallationStore: Sendable {
     // Every import gets a fresh immutable file, including same-ID replacement.
     // The atomic metadata write is the commit point; existing bytes stay intact
     // until then. moveItem refuses to overwrite an occupied destination.
-    let installationID = UUID().uuidString
+    let installationID = UUID()
     let fileName = "model-\(installationID).gguf"
     let destinationURL = modelsDirectory.appending(path: fileName)
     let projectorDestination = modelsDirectory.appending(path: "mmproj-\(installationID).gguf")
@@ -160,7 +157,7 @@ struct LocalModelInstallationStore: Sendable {
     if !movesFiles {
       for index in files.indices {
         files[index].ready = modelsDirectory.appending(
-          path: ".installing-\(index == 0 ? "" : "mmproj-")\(installationID).gguf")
+          path: LocalModelLeftover.copy(installationID, isProjector: index > 0).name)
         try fileOperations.copyItem(files[index].source, files[index].ready)
         try Task.checkCancellation()
       }
@@ -230,13 +227,14 @@ struct LocalModelInstallationStore: Sendable {
                       runtimeContextWindow: runtimeWindow(of: record, at: destinationURL))
   }
 
+  /// The chosen model, or the first other one while its files are gone or this version can't read its
+  /// record, as after deleting it. The choice itself stays saved, for when it can be used again.
   func installedModel() -> LocalModel? {
     Self.libraryLock.lock()
     defer { Self.libraryLock.unlock() }
-    guard let library = try? loadLibrary(),
-          let selectedModelID = library.selectedModelID,
-          let record = library.models.first(where: { $0.id == selectedModelID }) else { return nil }
-    return localModel(from: record)
+    guard let library = try? loadLibrary() else { return nil }
+    return library.models.first { $0.id == library.selectedModelID }.flatMap(localModel(from:))
+      ?? library.models.lazy.compactMap(localModel(from:)).first
   }
 
   func installedModels() -> [LocalModel] {
@@ -301,13 +299,12 @@ struct LocalModelInstallationStore: Sendable {
 
     // Move managed resources aside first so a metadata failure can restore the
     // complete installation. The atomic library write is the deletion commit.
-    let deletionID = UUID().uuidString
+    let deletionID = UUID()
     var stagedResources: [(source: URL, staged: URL)] = []
     do {
       for source in resources
       where FileManager.default.fileExists(atPath: source.path) {
-        // With its own name, so a delete that never finished can be undone.
-        let staged = modelsDirectory.appending(path: "\(Self.deletionPrefix)\(deletionID)-\(source.lastPathComponent)")
+        let staged = modelsDirectory.appending(path: LocalModelLeftover.deleting(deletionID, source.lastPathComponent).name)
         try fileOperations.moveItem(source, staged)
         stagedResources.append((source, staged))
       }
@@ -384,53 +381,31 @@ struct LocalModelInstallationStore: Sendable {
     }
   }
 
-  private static let deletionPrefix = ".deleting-"
-
-  /// Removes what a quit, a crash or an update in the middle of an install or a delete left behind:
-  /// hidden names that only Enigma makes, and only when nothing can still be using them. Installed
-  /// files (`model-*`, `mmproj-*`, `vision-runtime-*`) are never touched, even if no record names
-  /// them, because a record may still be on its way.
+  /// Removes what a quit, a crash or an update in the middle of an install or a delete left behind,
+  /// and only when nothing can still be using it (`LocalModelLeftover`). Installed files (`model-*`,
+  /// `mmproj-*`, `vision-runtime-*`) are never touched, even if no record names them, because a record
+  /// may still be on its way.
   func removeAbandonedStaging(now: Date = Date()) {
-    let day: TimeInterval = 24 * 60 * 60
-    // Relative to the Models folder's parent, where the file-tools runtime is staged.
+    // The file-tools runtime is staged in the Models folder's parent.
     for directory in [modelsDirectory, modelsDirectory.deletingLastPathComponent()] {
       for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
         let url = directory.appending(path: name)
-        func isOlder(than age: TimeInterval) -> Bool {
-          Self.newestChange(in: url).map { now.timeIntervalSince($0) > age } ?? false
+        guard let leftover = LocalModelLeftover(name: name), leftover.isInModelsFolder == (directory == modelsDirectory),
+              let changed = Self.newestChange(in: url), now.timeIntervalSince(changed) > leftover.lifetime else { continue }
+        if case .deleting(_, let original) = leftover {
+          finishDeletion(of: url, named: original)
+          continue
         }
-        func isStaging(_ prefix: String, suffix: String = "") -> Bool {
-          name.hasPrefix(prefix) && name.hasSuffix(suffix)
-            && UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(suffix.count))) != nil
-        }
-        if directory != modelsDirectory {
-          if isStaging(".file-tools-"), isOlder(than: day) { try? fileOperations.removeItem(url) }
-        } else if isStaging(Self.stagingPrefix) {
-          // Its owner may be about to lock it.
-          guard isOlder(than: 60), let lock = FileLock(url) else { continue }
-          try? fileOperations.removeItem(url)
-          lock.release()
-        } else if name.hasPrefix(PartialDownload.prefix) {
-          guard name.dropFirst(PartialDownload.prefix.count).wholeMatch(of: /[0-9a-f]{64}/) != nil,
-                isOlder(than: PartialDownload.lifetime), let lock = FileLock(url) else { continue }
-          try? fileOperations.removeItem(url)
-          lock.release()
-        } else if isStaging(".vision-download-") || isStaging(".installing-", suffix: ".gguf")
-                    || isStaging(".installing-mmproj-", suffix: ".gguf") {
-          // Older versions' downloads, and copies, which nothing locks.
-          if isOlder(than: day) { try? fileOperations.removeItem(url) }
-        } else if name.hasPrefix(Self.deletionPrefix), isOlder(than: day) {
-          finishDeletion(of: url)
-        }
+        let lock = leftover.isLocked ? FileLock(url) : nil
+        if leftover.isLocked, lock == nil { continue }
+        try? fileOperations.removeItem(url)
+        lock?.release()
       }
     }
   }
 
   /// Finishes a delete that was cut short, or undoes it if the library still names the file.
-  private func finishDeletion(of url: URL) {
-    let rest = url.lastPathComponent.dropFirst(Self.deletionPrefix.count)
-    guard UUID(uuidString: String(rest.prefix(36))) != nil, rest.dropFirst(36).first == "-" else { return }
-    let name = String(rest.dropFirst(37))
+  private func finishDeletion(of url: URL, named name: String) {
     Self.libraryLock.lock()
     defer { Self.libraryLock.unlock() }
     guard let library = try? loadLibrary(),

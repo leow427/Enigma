@@ -1215,7 +1215,7 @@ final class EnigmaSettingsTests: XCTestCase {
     typealias Form = CloudSettingsForm
     XCTAssertNil(Form.connectionStatus(state: .idle, hasAPIKey: false))
     XCTAssertEqual(Form.connectionStatus(state: .idle, hasAPIKey: true)?.text, "API key stored in Keychain")
-    XCTAssertEqual(Form.connectionStatus(state: .testing, hasAPIKey: true)?.kind, .testing)
+    XCTAssertEqual(Form.connectionStatus(state: .testing(UUID()), hasAPIKey: true)?.kind, .testing)
     let connected = Form.connectionStatus(state: .connected(12), hasAPIKey: true)
     XCTAssertEqual(connected?.text, "API reachable · Compatible chat models: 12")
     XCTAssertEqual(connected?.detail, "Model-list check only. Sending and billing were not tested.")
@@ -1298,38 +1298,6 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertTrue(overBudget.permitsMemoryOverride)
     XCTAssertEqual(Logic.managerAction(for: overBudget, installed: [], activeID: nil, isBusy: false),
                    LocalModelActionState(action: .install, isEnabled: true))
-  }
-
-  @MainActor
-  func testFileToolsInstallationReportsProgressFailureAndCancellation() async throws {
-    struct Broken: LocalizedError { var errorDescription: String? { "The runtime couldn't be verified." } }
-    let working = LocalFileToolsInstallation { progress in
-      await progress(ModelDownloadProgress(receivedByteCount: 5, expectedByteCount: 10))
-    }
-    working.start()
-    try await waitForUI("the install to finish") { working.didInstall }
-    XCTAssertEqual(working.progress, 0.5)
-    XCTAssertFalse(working.isInstalling)
-    XCTAssertEqual(working.isReady(for: nil), true)
-    working.start()
-    XCTAssertEqual(working.progress, 0, "Each install counts from the start")
-    try await waitForUI("the second install to finish") { !working.isInstalling }
-
-    let failing = LocalFileToolsInstallation { _ in throw Broken() }
-    failing.start()
-    try await waitForUI("the failure") { failing.error != nil }
-    XCTAssertEqual(failing.error, Broken().localizedDescription)
-    XCTAssertNil(failing.isReady(for: nil), "Nothing has looked yet")
-    await failing.check(nil)
-    XCTAssertEqual(failing.isReady(for: nil), false)
-
-    let slow = LocalFileToolsInstallation { _ in try await Task.sleep(for: .seconds(30)) }
-    slow.start()
-    XCTAssertTrue(slow.isInstalling)
-    slow.cancel()
-    try await waitForUI("the cancellation") { !slow.isInstalling }
-    XCTAssertNil(slow.error, "Cancelling isn't an error")
-    XCTAssertFalse(slow.didInstall)
   }
 
   // MARK: Screenshots

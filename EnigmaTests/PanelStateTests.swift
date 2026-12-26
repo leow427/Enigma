@@ -124,7 +124,174 @@ final class PanelStateTests: XCTestCase {
     }
   }
 
-  // MARK: The tour (F5-05, F5-07)
+  // MARK: Away from the screen, and why (F3-05, F3-07, F3-09, F5-10)
+
+  private func post(_ name: Notification.Name, _ object: Any? = nil) { NotificationCenter.default.post(name: name, object: object) }
+
+  /// A paste that fails while a screenshot is taken would put Enigma in the picture.
+  func testAPasteEndingDuringAScreenCaptureLeavesTheWindowOut() throws {
+    let (controller, panel) = try makeController()
+    visible = big
+    controller.show()
+    let shown = panel.timesShown
+    for captureIsFirst in [true, false] {
+      if !captureIsFirst { post(.selectionReplacementBegan) }
+      post(.screenCaptureBegan)
+      if captureIsFirst { post(.selectionReplacementBegan) }
+      post(.selectionReplacementEnded, SelectionReplacementEnd(automatic: true, sent: false))
+      XCTAssertTrue(controller.isCapturingScreen)
+      XCTAssertEqual(panel.timesShown, shown + (captureIsFirst ? 0 : 1), "Not in the screenshot")
+      post(.screenCaptureEnded)
+      XCTAssertFalse(controller.isCapturingScreen)
+      XCTAssertEqual(panel.timesShown, shown + (captureIsFirst ? 1 : 2), "Back once it's taken")
+    }
+  }
+
+  /// At the tour's selection stop its document has the screen, and the tour brings the window back.
+  func testTheWindowStaysAsideForTheToursDocument() throws {
+    let (controller, panel) = try makeController()
+    visible = big
+    controller.show()
+    let shown = panel.timesShown
+    post(.guidedTourStepAside)
+    controller.summon()
+    controller.show()
+    XCTAssertEqual(panel.timesShown, shown, "Not over the document")
+    post(.guidedTourComeBack)
+    XCTAssertEqual(panel.timesShown, shown + 1)
+    controller.hide()
+    controller.summon()
+    XCTAssertEqual(panel.timesShown, shown + 2, "After the tour it opens as before")
+  }
+
+  func testPresenceMoves() {
+    let first = Date(timeIntervalSince1970: 1_800_000_000), later = first + 60
+    var presence = PanelPresence.unopened
+    XCTAssertNil(presence.hiddenSince)
+    presence.hide(at: first, isOnScreen: true)
+    presence.hide(at: later, isOnScreen: false)
+    XCTAssertEqual(presence.hiddenSince, first, "Hiding again keeps the first time")
+    presence.stepAside(for: .paste)
+    XCTAssertEqual(presence.hiddenSince, first, "An edit that pastes itself isn't the person coming back")
+    presence.hide(at: later, isOnScreen: false)
+    XCTAssertEqual(presence.hiddenSince, first)
+    presence.hide(at: later, isOnScreen: true)
+    XCTAssertEqual(presence.hiddenSince, later, "macOS had brought it back")
+    presence = .shown
+    presence.stepAside(for: .tour)
+    XCTAssertTrue(presence.isAsideForTour)
+    XCTAssertNil(presence.hiddenSince)
+    presence = .shown
+    presence.stepAside(for: .capture([NSWindow()]))
+    presence.stepAside(for: .paste)
+    presence.hide(at: later, isOnScreen: false)
+    guard case .aside(.capture(let windows), nil) = presence else { return XCTFail("\(presence)") }
+    XCTAssertEqual(windows.count, 1, "Only the capture's own end puts them back")
+  }
+
+  // MARK: A waiting reply (F3-06)
+
+  /// While the menu bar's dot is on, there's something to come back to, however long it's been.
+  func testAWaitingReplyIsComeBackToAfterFiveMinutes() throws {
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    let (controller, _) = try makeController(now: { now }, chat: ChatReturnState(lastUsedAt: now))
+    visible = big
+    let replies = PassthroughSubject<Void, Never>()
+    var isShown = true
+    let waiting = WaitingReply(moments: replies.eraseToAnyPublisher(), isShown: { isShown })
+    controller.hasWaitingReply = { waiting.isWaiting }
+    var newChats = 0
+    let observer = NotificationCenter.default.addObserver(forName: .newChatRequested, object: nil, queue: nil) { _ in
+      MainActor.assumeIsolated { newChats += 1 }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    controller.show()
+    controller.hide()
+    isShown = false
+    replies.send()
+    now += 3_600
+    controller.show()
+    XCTAssertEqual(newChats, 0, "Back to the reply the dot promised")
+    XCTAssertFalse(waiting.isWaiting)
+    controller.hide()
+    now += 3_600
+    controller.show()
+    XCTAssertEqual(newChats, 1, "Read, it's a chat like any other")
+    XCTAssertFalse(ChatReturnState(hasWaitingReply: true).isEmpty)
+  }
+
+  // MARK: Reading the selection (F3-12)
+
+  /// The small panel can't open over setup, so no other app is asked to copy for it.
+  func testNothingIsCapturedDuringSetup() async throws {
+    let setup = WelcomeSetup(defaults: scratchDefaults())
+    var captures = 0
+    let (controller, panel) = try makeController(welcomeSetup: setup, capture: { _ in captures += 1; return .cancelled })
+    visible = big
+    controller.show()
+    setup.replay()
+    try await waitUntil("setup's size") { panel.size != chosen }
+    let shown = panel.timesShown
+    controller.summonSelectionContext()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(captures, 0)
+    XCTAssertEqual(panel.timesShown, shown)
+    controller.summonOrSelect()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(captures, 0)
+    XCTAssertEqual(panel.timesShown, shown + 1, "The shortcut that also opens Enigma still does")
+  }
+
+  // MARK: The small panel's place (F3-01)
+
+  /// Its lists open above the field only where there's no room below it.
+  func testShowingTheSmallPanelSaysWhereItIsNow() throws {
+    let (controller, panel) = try makeController()
+    visible = big
+    controller.presentSelectionContext(nil, cursor: NSPoint(x: 400, y: 40), selection: nil, visible: visible)
+    var room: CGFloat?
+    let observer = NotificationCenter.default.addObserver(forName: .selectionPanelPlaced, object: nil, queue: nil) { note in
+      let below = note.object as? CGFloat
+      MainActor.assumeIsolated { room = below }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    controller.hide()
+    controller.show()
+    XCTAssertEqual(room, panel.window.frame.minY)
+  }
+
+  // MARK: The tour (F5-05, F5-07, F3-03, F5-12)
+
+  func testTheToursLayoutMoves() {
+    var layout = TourWindowLayout.page
+    layout.showPage()
+    XCTAssertEqual(layout, .page)
+    layout.setPageWidth(900)
+    XCTAssertEqual(layout, .pageAndCard(pageWidth: 900))
+    layout = .card(pageWidth: 900)
+    layout.setPageWidth(1_000)
+    XCTAssertEqual(layout, .card(pageWidth: 1_000), "Only the card until the window has grown")
+    layout.showPage()
+    XCTAssertEqual(layout, .pageAndCard(pageWidth: 1_000))
+    XCTAssertEqual([TourWindowLayout.page.pageWidth, layout.pageWidth], [nil, 1_000])
+  }
+
+  /// The card is made again for each stop, so going back and forth must not forget that Turn on… was pressed.
+  func testTheToursPermissionRows() {
+    var granted: Set<MacPermission> = []
+    let permissions = MacPermissionState { granted.contains($0) }
+    func rows(location: Bool = false) -> [TourPermission.Row] {
+      TourPermission.allCases.map { $0.row(permissions, locationIsAllowed: location) }
+    }
+    XCTAssertEqual(TourPermission.allCases, [.accessibility, .fullDiskAccess, .screenRecording, .location])
+    XCTAssertEqual(rows(), [.off, .off, .off, .off])
+    for permission in MacPermission.allCases { permissions.hasAsked(permission) }
+    XCTAssertEqual(rows(location: true), [.off, .off, .waitsForRestart, .on], "Only Screen Recording needs a restart")
+    granted = [.accessibility, .screenRecording]
+    permissions.refresh()
+    XCTAssertEqual(rows(), [.on, .off, .on, .off])
+    XCTAssertTrue(GuidedTour.shared.permissions === GuidedTour.shared.permissions, "The tour keeps it, not its card")
+  }
 
   /// People leave Enigma at the permissions stop, for as long as System Settings takes.
   func testTheTourWaitsLongerThanFiveMinutes() throws {

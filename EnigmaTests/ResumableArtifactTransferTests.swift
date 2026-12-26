@@ -72,7 +72,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
     for refusal in [ScriptedArtifactProtocol.Step.status(416), unusable] {
       let fixture = try Fixture(in: self, bytes: 300_000, steps: [refusal, .serve])
       let directory = fixture.output.deletingLastPathComponent()
-      let kept = directory.appending(path: PartialDownload.prefix + fixture.artifact.checksumSHA256)
+      let kept = directory.appending(path: LocalModelLeftover.partial(checksum: fixture.artifact.checksumSHA256).name)
       try fixture.body.prefix(100_000).write(to: kept)
       let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
       try await partial.download(part: "model", session: fixture.session, policy: .immediate) { _ in }
@@ -83,7 +83,7 @@ final class ResumableArtifactTransferTests: XCTestCase {
     // A refusal of the file itself says nothing about the bytes.
     let fixture = try Fixture(in: self, bytes: 300_000, steps: [.status(403)])
     let directory = fixture.output.deletingLastPathComponent()
-    let kept = directory.appending(path: PartialDownload.prefix + fixture.artifact.checksumSHA256)
+    let kept = directory.appending(path: LocalModelLeftover.partial(checksum: fixture.artifact.checksumSHA256).name)
     try fixture.body.prefix(100_000).write(to: kept)
     let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
     do {
@@ -93,6 +93,26 @@ final class ResumableArtifactTransferTests: XCTestCase {
     XCTAssertEqual(fixture.ranges, ["bytes=100000-"])
     XCTAssertEqual(try Data(contentsOf: kept).count, 100_000)
     partial.finish(keeps: false)
+  }
+
+  /// Something else in the file, such as a page a network sent in between, costs one more download and no more.
+  func testAFileThatCameWrongStartsOverOnce() async throws {
+    for (steps, isWhole) in [([ScriptedArtifactProtocol.Step.unsizedPage(type: "application/octet-stream"), .serve], true),
+                             ([.unsizedPage(type: "application/octet-stream")], false)] {
+      let page = Data("<html>Sign in</html>".utf8)
+      let fixture = try Fixture(in: self, bytes: page.count, steps: steps)
+      let directory = fixture.output.deletingLastPathComponent()
+      let partial = PartialDownload(fixture.artifact, in: directory, staging: directory, destination: directory.appending(path: "model.gguf"))
+      do {
+        try await partial.download(part: "model", session: fixture.session, policy: .immediate) { _ in }
+        XCTAssertTrue(isWhole)
+      } catch {
+        XCTAssertFalse(isWhole, "\(error)")
+        XCTAssertEqual(error as? LocalModelCatalogError, .checksumMismatch)
+      }
+      XCTAssertEqual(fixture.ranges, [nil, nil])
+      partial.finish(keeps: false)
+    }
   }
 
   func testResponseValidationRequiresTheRestOfTheFile() throws {

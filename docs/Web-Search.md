@@ -364,7 +364,7 @@ are asked, but Enigma can't enforce it.
 **Fallback.** If the provider's search isn't available (a plan, a workspace
 policy that allows no search mode, or a model without it), the same question
 runs with Enigma's `web_search`. Enigma remembers that for the provider and
-model until it quits. An error after the reply has started is shown like any
+model until it quits, or the provider's account or key changes. An error after the reply has started is shown like any
 other.
 
 **Nearby questions.** For a question about places or weather near you, with
@@ -516,7 +516,8 @@ and the answer.
 **Use my location for nearby questions**, in **Settings → Abilities** and on the location line in **Settings → Privacy**, is on by
 default. It's used only for a nearby question without a named place: places and
 weather near you. macOS asks for permission the first time, or when you choose
-**Turn on…** for Location in Settings → Privacy. The area is used for that
+**Turn on…** for Location in Settings → Privacy. While macOS denies it, the line under the
+switch says so and where to change that. The area is used for that
 question only and is not saved. A location within 100 m is used at once, otherwise
 the best one of the next 2 seconds; finding its city may take 2 seconds more, after
 which the answer goes on without it. Requests give up after 20 seconds (a minute
@@ -630,7 +631,7 @@ The files:
   and the steps above; `OnDeviceSearchTiming` holds its numbers.
 - `Enigma/Search/SearchAssist.swift`: the query rewrite, the code-only clean-up
   and the "enough?" check (`SearchAssistTuning`).
-- `Enigma/Search/Engines/SearchEngine.swift` and `SearchSiteRunner.swift`: the
+- `Enigma/Search/Engines/SearchEngine.swift`, `SiteHealth.swift` and `SearchSiteRunner.swift`: the
   site interface, pacing, health and cooldowns, and running the sites together.
 - `Enigma/Search/Engines/DuckDuckGoEngine.swift` and `WikipediaSearch.swift`:
   the two search sites. DuckDuckGo's request and parsing are ported from ddgs,
@@ -671,7 +672,7 @@ The files:
 - `Enigma/Search/LocationIntent.swift`: decides when a question is about nearby
   places or the weather, and which place it names.
 - `Enigma/Search/LocationService.swift`: `LocationService` makes one bounded,
-  cancellable location request.
+  cancellable location request; `LocationPhase.swift` names where it has got to.
 - `Enigma/Screen/ScreenPromptContext.swift`: `ScreenSearchContext` holds the one
   query-writing prompt for screenshots and attached text, and checks the query
   it writes.

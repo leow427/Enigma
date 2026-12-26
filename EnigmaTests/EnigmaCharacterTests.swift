@@ -558,6 +558,56 @@ final class EnigmaCharacterTests: XCTestCase {
     XCTAssertFalse(controller.model.isDragging)
   }
 
+  /// Reduce Motion takes the drag's gesture away, so its end may never come.
+  @MainActor
+  func testADragEndsWhenReduceMotionTurnsOn() {
+    let slot = mainSlot
+    let controller = EnigmaCharacterController(seed: 6)
+    controller.move(to: "main", .instant)
+    _ = controller.frame(at: 1, slots: ["main": slot], targets: [:], reduceMotion: false)
+    controller.beginDrag(at: slot.center)
+    controller.moveDrag(to: CGPoint(x: 300, y: 40))
+    _ = controller.frame(at: 1.1, slots: ["main": slot], targets: [:], reduceMotion: true)
+    XCTAssertFalse(controller.model.isDragging)
+    XCTAssertEqual(controller.model.position, slot.center)
+  }
+
+  /// The model picker takes the character's handle away, so a drag's end may never come.
+  @MainActor
+  func testADragEndsWhenTheCharacterIsAway() async throws {
+    let controller = EnigmaCharacterController(seed: 6)
+    controller.move(to: "main")
+    func stage(isAway: Bool) -> some View {
+      StageHarness(controller: controller, isAway: isAway).enigmaTheme(.paper).enigmaTestReduceMotion(false)
+    }
+    let host = NSHostingView(rootView: stage(isAway: false))
+    host.frame = NSRect(x: 0, y: 0, width: 220, height: 240)
+    try await waitForUI("the character at its slot", in: host) { controller.isPresent }
+    controller.beginDrag(at: controller.model.position)
+    controller.moveDrag(to: CGPoint(x: 200, y: 20))
+    host.rootView = stage(isAway: true)
+    try await waitForUI("the drag to end", in: host) { !controller.model.isDragging }
+  }
+
+  /// While redraws are paused, each move draws one frame and no other comes to look again.
+  @MainActor
+  func testTwoMovesToPlacesThatNeverAppearHideTheCharacter() async throws {
+    let controller = EnigmaCharacterController(seed: 5, stalledMoveGrace: .milliseconds(20))
+    var time = 10.0
+    func frame(_ slots: [EnigmaCharacterSlotID: Slot] = [:]) {
+      time += 1.0 / 60
+      _ = controller.frame(at: time, slots: slots, targets: [:], reduceMotion: true)
+    }
+    controller.move(to: "main")
+    frame(["main": mainSlot])
+    controller.move(to: "first")
+    frame()
+    controller.move(to: "second")
+    frame()
+    XCTAssertTrue(controller.isPresent)
+    try await waitUntil("the character to hide") { !controller.isPresent }
+  }
+
   @MainActor
   func testStageDrawsTheCharacterAtItsSlot() throws {
     for (appearance, palette) in [(EnigmaAppearance.paper, EnigmaPalette.paper), (.ink, .ink)] {
@@ -908,6 +958,7 @@ private struct StageHarness: View {
   let controller: EnigmaCharacterController
   /// Something shown in place over the character, from the top-left.
   var cover: CGRect?
+  var isAway = false
   @Environment(\.enigmaPalette) private var palette
 
   var body: some View {
@@ -928,7 +979,7 @@ private struct StageHarness: View {
     // slash-command list, adds to them rather than hiding them.
     .enigmaCharacterTarget("page")
     .background(palette.background.color)
-    .enigmaCharacterStage(controller)
+    .enigmaCharacterStage(controller, isAway: isAway)
   }
 }
 

@@ -83,6 +83,12 @@ struct ClaudeCodeRuntime: Sendable {
   /// Anthropic's official installer, from https://code.claude.com/docs/en/setup.
   static let installCommand = "curl -fsSL https://claude.ai/install.sh | bash"
 
+  /// How long Claude Code waits for one tool call.
+  static let toolTimeout: Duration = .seconds(15 * 60)
+  /// How long Enigma's cards wait inside one, so that Enigma always answers first. The rest is for the
+  /// send that a last-moment yes starts: Messages can take two minutes to say it doesn't answer.
+  static let answerLimit: Duration = .seconds(12 * 60)
+
   let directory: URL
   var executable: @Sendable () -> URL? = { ClaudeCodeRuntime.executableURL() }
   /// Asks the shell where `claude` is; `true` first forgets a cached "not found".
@@ -167,7 +173,7 @@ struct ClaudeCodeRuntime: Sendable {
     var environment = environment
     environment["PATH"] = CommandLineToolSearch.path(for: executableURL)
     // A send waits for the user's approval inside a tool call.
-    if interactive { environment["MCP_TOOL_TIMEOUT"] = "900000" }
+    if interactive { environment["MCP_TOOL_TIMEOUT"] = String(Self.toolTimeout.components.seconds * 1_000) }
     let (arguments, promptFile) = try movingSystemPromptToFile(arguments)
     do {
       return try ClaudeCodeProcess(
@@ -187,7 +193,7 @@ struct ClaudeCodeRuntime: Sendable {
     guard let flag = arguments.firstIndex(of: "--system-prompt"), flag + 1 < arguments.count else { return (arguments, nil) }
     let files = FileManager.default
     try files.createDirectory(at: promptFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let file = promptFolder.appending(path: UUID().uuidString + ".txt")
+    let file = promptFolder.appending(path: "\(getpid())-\(UUID().uuidString).txt")
     guard files.createFile(atPath: file.path, contents: Data(arguments[flag + 1].utf8), attributes: [.posixPermissions: 0o600]) else {
       throw CocoaError(.fileWriteUnknown)
     }
@@ -199,10 +205,12 @@ struct ClaudeCodeRuntime: Sendable {
   private var promptFolder: URL { directory.appending(path: "prompts", directoryHint: .isDirectory) }
 
   /// Deletes prompt files a quit or crash left: at quit all of them, and at launch those from before it.
+  /// Each is named after the Enigma that wrote it, so another copy still running keeps its own.
   func removePromptFiles(before date: Date = .distantFuture) {
     let files = FileManager.default
     let left = try? files.contentsOfDirectory(at: promptFolder, includingPropertiesForKeys: [.contentModificationDateKey])
     for url in left ?? [] {
+      if let owner = url.lastPathComponent.split(separator: "-").first.flatMap({ pid_t($0) }), owner != getpid(), kill(owner, 0) == 0 { continue }
       let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
       if (modified ?? .distantPast) < date { try? files.removeItem(at: url) }
     }
@@ -266,7 +274,9 @@ struct ClaudeCodeRuntime: Sendable {
 }
 
 final class ClaudeCodeProcess: @unchecked Sendable {
-  let output: AsyncStream<Data>
+  /// What the program wrote, and when it came: a tool call can wait here while another one runs.
+  let chunks: AsyncStream<(data: Data, arrived: ContinuousClock.Instant)>
+  var output: AsyncMapSequence<AsyncStream<(data: Data, arrived: ContinuousClock.Instant)>, Data> { chunks.map(\.data) }
   private let process = HelperProcess()
   /// Kept while the program runs: nothing else holds its reading end, which closes when it's let go.
   private let errorPipe = Pipe()
@@ -289,10 +299,10 @@ final class ClaudeCodeProcess: @unchecked Sendable {
     process.standardInput = inputPipe?.fileHandleForReading
     process.standardOutput = outputPipe.fileHandleForWriting
     process.standardError = errorPipe.fileHandleForWriting
-    output = AsyncStream { continuation in
+    chunks = AsyncStream { continuation in
       outputPipe.fileHandleForReading.readabilityHandler = { handle in
         let data = handle.availableData
-        if data.isEmpty { continuation.finish() } else { continuation.yield(data) }
+        if data.isEmpty { continuation.finish() } else { continuation.yield((data, .now)) }
       }
       continuation.onTermination = { _ in outputPipe.fileHandleForReading.readabilityHandler = nil }
     }
@@ -341,8 +351,7 @@ final class ClaudeCodeProcess: @unchecked Sendable {
       throw error
     } catch {
       // EPIPE: the CLI exited (report how) or closed its input.
-      if !process.isRunning { throw ClaudeCodeError.exited(process.terminationStatus, errorText) }
-      throw ClaudeCodeError.inputClosed
+      throw ending ?? .inputClosed
     }
   }
 
@@ -358,11 +367,12 @@ final class ClaudeCodeProcess: @unchecked Sendable {
   /// report its exit and reason when it does.
   func errorAfterClosedInput() async -> ClaudeCodeError {
     try? await waitForExit(timeout: .seconds(2))
-    return isRunning ? .inputClosed : .exited(terminationStatus, errorText)
+    return ending ?? .inputClosed
   }
 
   var isRunning: Bool { process.isRunning }
-  var terminationStatus: Int32 { process.terminationStatus }
+  /// How it ended; nil while it runs.
+  var ending: ClaudeCodeError? { process.terminationStatus.map { .exited($0, errorText) } }
 
   var errorText: String? {
     lock.lock()
@@ -505,7 +515,8 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
   static let defaultModelID = "sonnet"
   static let live = ClaudeCodeSubscriptionClient(
     runtime: .live,
-    effort: { CloudPreferencesStore().preferredClaudeCodeEffort() }
+    effort: { CloudPreferencesStore().preferredClaudeCodeEffort() },
+    signInEnded: { NotificationCenter.default.post(name: .claudeCodeSignInEnded, object: $0) }
   )
 
   /// Claude Code resolves these aliases to the newest model the plan offers.
@@ -519,15 +530,21 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
   let runtime: ClaudeCodeRuntime
   let effort: @Sendable () -> ClaudeCodeEffort
   let statusTimeout: Duration
+  /// How long a card may wait inside one tool call.
+  var answerLimit = ClaudeCodeRuntime.answerLimit
+  /// Claude Code said it isn't signed in, to a request that began then.
+  let signInEnded: @Sendable (ContinuousClock.Instant) -> Void
 
   init(
     runtime: ClaudeCodeRuntime,
     effort: @escaping @Sendable () -> ClaudeCodeEffort = { .automatic },
-    statusTimeout: Duration = .seconds(20)
+    statusTimeout: Duration = .seconds(20),
+    signInEnded: @escaping @Sendable (ContinuousClock.Instant) -> Void = { _ in }
   ) {
     self.runtime = runtime
     self.effort = effort
     self.statusTimeout = statusTimeout
+    self.signInEnded = signInEnded
   }
 
   var isInstalled: Bool { runtime.executable() != nil }
@@ -554,14 +571,17 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
         defer { group.cancelAll() }
         return try await group.next() ?? Data()
       }
-      try await process.waitForExit()
     } catch {
       process.terminate()
       throw error
     }
     guard let status = try? JSONDecoder().decode(CodexValue.self, from: data) else {
-      throw ClaudeCodeError.exited(process.terminationStatus, process.errorText)
+      defer { process.terminate() }
+      try await process.waitForExit()
+      throw process.ending ?? .invalidResponse
     }
+    // The answer is whole. An updater it started can hold its error output long after.
+    Task { try? await process.waitForExit() }
     guard status["loggedIn"].bool == true else { return nil }
     guard status["authMethod"].string == "claude.ai" else { throw ClaudeCodeError.notSubscription }
     return ClaudeCodeAccount(email: status["email"].string, plan: status["subscriptionType"].string)
@@ -600,4 +620,9 @@ struct ClaudeCodeSubscriptionClient: ChatProvider {
     data.append(0x0a)
     return data
   }
+}
+
+extension Notification.Name {
+  /// Posted when Claude Code answers a request by saying it isn't signed in, with when that request began.
+  static let claudeCodeSignInEnded = Notification.Name("ClaudeCodeSubscriptionClient.signInEnded")
 }
