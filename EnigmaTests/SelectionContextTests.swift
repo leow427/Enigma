@@ -19,10 +19,32 @@ final class SelectionContextTests: XCTestCase {
 
   private func completeRevisionRequest(_ chat: ChatViewModel, prompt: String = "/edit Rewrite this professionally", cloud: Bool = false, search: Bool = false) async {
     let done = expectation(description: "revision generation finished")
-    let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+    let observation = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
     if cloud { chat.submitCloud(prompt, provider: .chatGPT, modelID: "fixture", searchEnabled: search) } else { chat.submit(prompt, searchEnabled: search) }
     await fulfillment(of: [done], timeout: 3)
     observation.cancel()
+  }
+
+  /// The person removed the selection before the paste could start: the revision was in a card nobody could see.
+  func testAnAutomaticPasteThatCannotStartShowsItsCard() async throws {
+    var pastes = 0
+    let provider = SelectionTestCloud(output: revisionOutput)
+    let chat = ChatViewModel(engine: SelectionTestEngine(), selectionEditingSettings: revisionSettings(automatic: true),
+      replaceSelection: { _, _, _ in pastes += 1; return true },
+      cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
+      sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+    let context = ConversationContext(sourceName: "Editor", text: "original")
+    chat.startTemporaryChat(context: context)
+    let removal = chat.$selectionRevisions.dropFirst().filter { !$0.isEmpty }.prefix(1).sink { _ in
+      Task { @MainActor in chat.removeContext(id: context.id) }
+    }
+    await completeRevisionRequest(chat, cloud: true)
+    removal.cancel()
+    let revisionID = try XCTUnwrap(chat.messages.last?.id)
+    for _ in 0..<1_000 where chat.selectionRevisions[revisionID]?.automatic != false { await Task.yield() }
+    XCTAssertEqual(pastes, 0)
+    XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, .ready)
+    XCTAssertEqual(chat.selectionRevisions[revisionID]?.automatic, false)
   }
 
   func testReadOnlyRequestsNeverRecoverOrCreateRevisionsOnLocalAndCloud() async throws {
@@ -157,7 +179,7 @@ final class SelectionContextTests: XCTestCase {
       if isOther { chat.selectionNotCaptured("Another line") }
       works = true
       await chat.applySelectionRevision(messageID: revisionID)
-      XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, .sent)
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.isSent, true)
       XCTAssertEqual(chat.contextNotice, isOther ? "Another line" : nil)
     }
   }
@@ -226,7 +248,7 @@ final class SelectionContextTests: XCTestCase {
       chat.startTemporaryChat(context: ConversationContext(sourceName: "Editor", text: "original"))
       for prompt in [ComposerCommands("/think /edit make it warmer").submissionPrompt, "Explain your changes"] {
         let done = expectation(description: "route finished")
-        let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+        let observation = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
         if useScreen {
           chat.submitScreen(prompt, attachment: nil, decision: .text(try XCTUnwrap(chat.installedModel).screenModel),
             selectedMode: .local, cloudUploadAllowed: { false })
@@ -273,7 +295,7 @@ final class SelectionContextTests: XCTestCase {
     for (source, prompt, expected) in examples {
       chat.startTemporaryChat(context: ConversationContext(sourceName: "Test editor", text: source))
       let answered = expectation(description: prompt)
-      let completion = chat.$activeRequest.dropFirst().sink { if $0 == nil { answered.fulfill() } }
+      let completion = chat.requestIDs.dropFirst().sink { if $0 == nil { answered.fulfill() } }
       chat.submitAuto(prompt, cloud: nil)
       await fulfillment(of: [answered], timeout: 180)
       completion.cancel()
@@ -289,7 +311,7 @@ final class SelectionContextTests: XCTestCase {
     }
     chat.startTemporaryChat(context: ConversationContext(sourceName: "Test editor", text: "hey team, send me that report today cuz i need it for the meeting. thanks"))
     let done = expectation(description: "real Gemma revision")
-    let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+    let observation = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submitAuto("/edit make the text sound more professional", cloud: nil)
     await fulfillment(of: [done], timeout: 180)
     observation.cancel()
@@ -415,7 +437,7 @@ final class SelectionContextTests: XCTestCase {
     await chat.applySelectionRevision(messageID: latest.id)
     await chat.applySelectionRevision(messageID: latest.id)
     XCTAssertEqual(pastes, ["Hello team, please send the report today."])
-    XCTAssertEqual(chat.selectionRevisions[latest.id]?.status, .sent)
+    XCTAssertEqual(chat.selectionRevisions[latest.id]?.isSent, true)
     chat.newChat()
     XCTAssertTrue(chat.selectionRevisions.isEmpty)
   }
@@ -436,7 +458,7 @@ final class SelectionContextTests: XCTestCase {
     await fulfillment(of: [pasted], timeout: 3)
     let revision = try XCTUnwrap(chat.selectionRevisions.values.first)
     XCTAssertTrue(revision.automatic)
-    XCTAssertEqual(revision.status, .sent)
+    XCTAssertTrue(revision.isSent)
     XCTAssertTrue(provider.requests.last?.messages.last?.content.contains(SelectionRevisionResponse.instructions) == true)
   }
 
@@ -475,7 +497,7 @@ final class SelectionContextTests: XCTestCase {
       sessionStore: ChatSessionStore(applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     chat.startTemporaryChat(context: ConversationContext(sourceName: "Word", text: "original"))
     let streamed = expectation(description: "payload streamed")
-    let observation = chat.$hasReceivedResponse.dropFirst().sink { if $0 { streamed.fulfill() } }
+    let observation = chat.responseStarts.dropFirst().sink { if $0 { streamed.fulfill() } }
     chat.submit("/edit Rewrite this")
     await fulfillment(of: [streamed], timeout: 3)
     observation.cancel()
@@ -494,8 +516,8 @@ final class SelectionContextTests: XCTestCase {
     chat.startTemporaryChat(context: ConversationContext(sourceName: "Word", text: "original"))
     let streamed = expectation(description: "streaming before setting changes")
     let done = expectation(description: "completed after setting changes")
-    let observation = chat.$hasReceivedResponse.dropFirst().sink { if $0 { streamed.fulfill() } }
-    let completion = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+    let observation = chat.responseStarts.dropFirst().sink { if $0 { streamed.fulfill() } }
+    let completion = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submit("/edit Rewrite this")
     await fulfillment(of: [streamed], timeout: 3)
     settings.automaticallyReplace = true
@@ -514,8 +536,8 @@ final class SelectionContextTests: XCTestCase {
     chat.startTemporaryChat(context: context)
     let streamed = expectation(description: "stream before context removal")
     let done = expectation(description: "finish after context removal")
-    let observation = chat.$hasReceivedResponse.dropFirst().sink { if $0 { streamed.fulfill() } }
-    let completion = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+    let observation = chat.responseStarts.dropFirst().sink { if $0 { streamed.fulfill() } }
+    let completion = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submit("/edit Rewrite this")
     await fulfillment(of: [streamed], timeout: 3)
     chat.removeContext(id: context.id)
@@ -2135,7 +2157,7 @@ final class SelectionContextTests: XCTestCase {
     for prompt in ["Rewrite this professionally", "Make it shorter"] {
       let done = expectation(description: prompt)
       var observation: AnyCancellable?
-      observation = chat.$activeRequest.dropFirst().sink { active in if active == nil { done.fulfill() } }
+      observation = chat.requestIDs.dropFirst().sink { active in if active == nil { done.fulfill() } }
       chat.submit(prompt)
       await fulfillment(of: [done], timeout: 3)
       observation?.cancel()
@@ -2172,7 +2194,7 @@ final class SelectionContextTests: XCTestCase {
       // Each in a fresh selection chat: the selection goes with the first message.
       chat.startTemporaryChat(context: context)
       let done = expectation(description: "cloud completed")
-      let observation = chat.$activeRequest.dropFirst().sink { active in if active == nil { done.fulfill() } }
+      let observation = chat.requestIDs.dropFirst().sink { active in if active == nil { done.fulfill() } }
       chat.submitCloud("Verify these claims", provider: .chatGPT, modelID: "fixture", searchEnabled: enabled)
       await fulfillment(of: [done], timeout: 3)
       observation.cancel()
@@ -2185,7 +2207,7 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertTrue(provider.requests.contains { $0.messages.last?.content.contains("create a focused web search query") == true })
     chat.removeContext(id: context.id)
     let done = expectation(description: "removed context")
-    let observation = chat.$activeRequest.dropFirst().sink { active in if active == nil { done.fulfill() } }
+    let observation = chat.requestIDs.dropFirst().sink { active in if active == nil { done.fulfill() } }
     chat.submitCloud("Another question", provider: .chatGPT, modelID: "fixture")
     await fulfillment(of: [done], timeout: 3)
     observation.cancel()
@@ -2249,7 +2271,7 @@ final class SelectionContextTests: XCTestCase {
       chat.startTemporaryChat(context: context)
       func ask(_ prompt: String) async throws -> [ChatMessage] {
         let done = expectation(description: "\(route) \(prompt)")
-        let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+        let observation = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
         switch route {
         case "cloud": chat.submitCloud(prompt, provider: .chatGPT, modelID: "fixture")
         case "auto": chat.submitAuto(prompt, cloud: nil)
@@ -2406,7 +2428,7 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertTrue(chat.autoRoutingContextMessages.contains { $0.content.contains(passage) }, "The history Auto sizes")
     let cloud = AutoRouter.CloudConfiguration(provider: .chatGPT, modelID: "fixture")
     let done = expectation(description: "Auto follow-up")
-    let observation = chat.$activeRequest.dropFirst().sink { if $0 == nil { done.fulfill() } }
+    let observation = chat.requestIDs.dropFirst().sink { if $0 == nil { done.fulfill() } }
     chat.submitAuto("Thanks. Anything else?", cloud: cloud)
     await fulfillment(of: [done], timeout: 3)
     observation.cancel()

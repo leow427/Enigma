@@ -53,6 +53,18 @@ struct ReplyFailure: Equatable, Sendable {
     }
   }
 
+  /// Which message it was about.
+  enum Subject: Equatable, Sendable {
+    /// A question in the chat, to ask again, and its reply, which the card belongs to.
+    case question(UUID, reply: UUID?)
+    /// The message is still the composer's draft.
+    case draft
+    /// An edit or a queued message, which wait in their own places, or `/compact`: the draft is something else.
+    case elsewhere
+  }
+
+  /// The error in its own words, before they were made into the card's.
+  let message: String
   var sentence: String
   var trip: Trip?
   /// Who the message was for.
@@ -62,15 +74,13 @@ struct ReplyFailure: Equatable, Sendable {
   var answers: [Answer] = [.tryAgain]
   /// False for a rule, a limit or a missing setting: nothing broke.
   var isProblem = true
-  /// The question in the chat to ask again.
-  var questionID: UUID?
-  /// The message is still the composer's draft. False with no question either for an edit or a queued
-  /// message, which wait in their own places: the draft is something else.
-  var isDraft = false
-  /// The reply the card belongs to: the one to `questionID`.
-  var replyID: UUID?
+  var subject = Subject.elsewhere
   /// It failed on this Mac, so trying again stays here whatever the mode is.
   var ranHere = false
+
+  var questionID: UUID? { if case .question(let id, _) = subject { id } else { nil } }
+  var replyID: UUID? { if case .question(_, let reply) = subject { reply } else { nil } }
+  var isDraft: Bool { subject == .draft }
 
   /// What VoiceOver says when it happens.
   var spoken: String { [sentence, place?.text, note].compactMap(\.self).joined(separator: " ") }
@@ -78,6 +88,7 @@ struct ReplyFailure: Equatable, Sendable {
   /// A message with no kind: its first sentence, then the rest.
   init(message: String, isProblem: Bool = true) {
     let end = message.range(of: #"[.!?] (?=\p{Lu})"#, options: .regularExpression)
+    self.message = message
     sentence = end.map { String(message[..<message.index(after: $0.lowerBound)]) } ?? message
     note = end.map { String(message[$0.upperBound...]) }
     self.isProblem = isProblem

@@ -86,21 +86,19 @@ struct ConversationTranscript: Equatable {
   static let editKeepsActionsNote = "File Mode edits and sent iMessages after this message aren't undone."
 
   /// `messages` are the chat's presentation messages, `activity` the running
-  /// request's, and `isResponding` whether a request is running. `summarizedThrough` is the
-  /// last message the chat's summary covers.
-  init(messages: [ChatMessage], activity: AssistantActivity?, isResponding: Bool, summarizedThrough: UUID? = nil) {
+  /// request's, and `isResponding` whether a request is running.
+  init(messages: [ChatMessage], activity: AssistantActivity?, isResponding: Bool, summary: ChatSummary? = nil) {
     var rows: [Row] = []
     // A selection's bubble goes over the first message that carried it: /edit and a retried
     // first message send it again (B22).
     var shownContexts = Set<UUID>()
     var question: ChatMessage?
     // Turns the chat's summary covers can't be regenerated: replacing one would orphan it (F35).
-    // A summary whose last message is gone covers nothing, as `ChatCompactor.applying` treats it.
-    var inSummary = summarizedThrough.map { id in messages.contains { $0.id == id } } ?? false
+    let covered = summary?.covered(in: messages) ?? 0
     var questionInSummary = false
     var editable = Set<UUID>()
-    for message in messages {
-      defer { if message.id == summarizedThrough { inSummary = false } }
+    for (index, message) in messages.enumerated() {
+      let inSummary = index < covered
       switch message.role {
       case .user:
         question = message
@@ -133,7 +131,7 @@ struct ConversationTranscript: Equatable {
                                  isInProgress: running,
                                  regeneratesFrom: running ? nil : reply.regeneratesFrom))
     }
-    if let through = summarizedThrough, let index = rows.firstIndex(where: {
+    if let through = summary?.throughMessageID, let index = rows.firstIndex(where: {
       switch $0 {
       case .message(let message): message.id == through
       case .reply(let reply): reply.message?.id == through

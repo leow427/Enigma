@@ -448,8 +448,8 @@ model quotes real line breaks rather than copying JSON's `\n` escape.
 recognizes Messages requests and follow-up cues in the typed draft, and
 `ComposerIntent` (`Enigma/App/ComposerIntent.swift`) combines them with typed
 commands. `ChatViewModel.previousTurnUsedMessages` is the in-memory
-follow-up note, set when a Messages request is accepted and cleared by any other
-accepted request, a new chat, or switching chats.
+follow-up note, set when a Messages question joins its chat, on every route, and
+cleared by any other question, a new chat, or switching chats.
 `ComposerSubmission.plan` (`Enigma/App/ComposerSubmission.swift`) turns a
 resolved draft into a Messages request and rejects conflicting typed commands. `ComposerSender` asks for cloud
 consent, then `ChatViewModel.submitMessages`

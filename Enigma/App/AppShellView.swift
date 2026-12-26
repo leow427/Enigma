@@ -1571,7 +1571,7 @@ struct AppShellView: View {
     ConversationTranscript(messages: localChat.presentationMessages.map(localChat.selectionDisplayMessage),
                            activity: localChat.activity,
                            isResponding: localChat.activeRequest != nil && !localChat.isCompactRequest,
-                           summarizedThrough: localChat.selectedSession?.summary?.throughMessageID)
+                           summary: localChat.selectedSession?.summary)
   }
 
   private func activityExpansion(_ id: UUID) -> Binding<Bool> {

@@ -181,7 +181,7 @@ struct ChatSession: Codable, Sendable, Equatable, Identifiable {
 
   init(
     id: UUID = UUID(),
-    title: String = "New Chat",
+    title: String = Self.untitled,
     messages: [ChatMessage] = [],
     createdAt: Date = .now,
     lastActivityAt: Date = .now
@@ -197,16 +197,32 @@ struct ChatSession: Codable, Sendable, Equatable, Identifiable {
   var mayHoldLocalFileText: Bool { usedLocalFiles ?? messages.contains { $0.attachments?.isEmpty == false } }
 
   mutating func append(_ message: ChatMessage, at date: Date = .now) {
+    let takesTitle = titleStage == .none && message.role == .user
     messages.append(message)
     lastActivityAt = date
-    if title == "New Chat", message.role == .user {
-      title = Self.title(for: message.content)
-    }
+    if takesTitle { title = Self.title(for: message.content) }
+  }
+
+  static let untitled = "New Chat"
+
+  enum TitleStage {
+    /// No question yet.
+    case none
+    /// The start of its first question.
+    case placeholder
+    /// The model wrote it, or it came with the chat.
+    case final
+  }
+
+  /// Worked out, since saved chats hold only the title.
+  var titleStage: TitleStage {
+    if let question = messages.first(where: { $0.role == .user }), title == Self.title(for: question.content) { return .placeholder }
+    return title == Self.untitled ? .none : .final
   }
 
   static func title(for content: String) -> String {
     let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return "New Chat" }
+    guard !trimmed.isEmpty else { return untitled }
     return String(trimmed.prefix(48))
   }
 
@@ -214,8 +230,7 @@ struct ChatSession: Codable, Sendable, Equatable, Identifiable {
   /// or renamed, the chat isn't retitled. False when nothing changed.
   @discardableResult
   mutating func applyGeneratedTitle(_ generated: String) -> Bool {
-    guard let question = messages.first(where: { $0.role == .user }),
-          title == Self.title(for: question.content), generated != title else { return false }
+    guard titleStage == .placeholder, generated != title else { return false }
     title = generated
     return true
   }

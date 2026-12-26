@@ -883,7 +883,7 @@ final class ConcurrentModelInstallTests: XCTestCase {
       + [ModelDownloadProgress(receivedByteCount: 49_971, expectedByteCount: 1_000_000, phase: .verifying)])
     let chat = ChatViewModel(engine: engine, sessionStore: makeSessionStore())
     var shown: [ModelDownloadProgress] = []
-    let watch = chat.$modelOperation.sink { if case .downloading(let progress) = $0 { shown.append(progress) } }
+    let watch = chat.modelOperations.sink { if case .downloading(let progress) = $0 { shown.append(progress) } }
     defer { watch.cancel() }
     let model = LocalModelManifest.bundled.models[0]
     chat.downloadModel(model)

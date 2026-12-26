@@ -144,6 +144,15 @@ extension ToolAlwaysGrant {
   }
 }
 
+/// What private text a chat holds, as its lookups and its sends to a company follow it.
+struct PrivateContent: Equatable {
+  /// Text from Messages is in the chat. These are the companies all of it was allowed to go to, so it
+  /// never moves on without asking; this Mac is always allowed. Nil without any.
+  var messageText: Set<ToolDestination>?
+  /// A tool gave it people's names, numbers or addresses, but not always their messages.
+  var hasContactDetails = false
+}
+
 /// The user's answers to permission cards. Always grants are saved in settings; conversation grants
 /// and whether a chat holds message text live only in memory, per chat session.
 @MainActor
@@ -153,12 +162,8 @@ final class ToolGrantStore: ObservableObject {
 
   @Published private(set) var alwaysGrants: [ToolAlwaysGrant]
   private var conversationGrants: [UUID: Set<ToolAlwaysGrant.Key>] = [:]
-  private var sessionsWithMessageText: Set<UUID> = []
-  /// Sessions a tool gave people's names, numbers or addresses, but not always their messages.
-  private var sessionsWithContactDetails: Set<UUID> = []
-  /// The companies all of each session's message text was allowed to go to, so it never moves
-  /// on without asking. This Mac is always allowed.
-  private var messageTextDestinations: [UUID: Set<ToolDestination>] = [:]
+  /// By session. `ChatViewModel` saves each change with its chat, so no tool has to.
+  @Published private(set) var privateContent: [UUID: PrivateContent] = [:]
   let defaults: UserDefaults
 
   init(defaults: UserDefaults) {
@@ -177,7 +182,7 @@ final class ToolGrantStore: ObservableObject {
               destination: ToolDestination, session: UUID) {
     if case .shareMessageText = permission {
       // Asked per chat only: the card offers no Always.
-      if answer != .deny { messageTextDestinations[session, default: []].insert(destination) }
+      if answer != .deny { privateContent[session]?.messageText?.insert(destination) }
       return
     }
     let grant = ToolAlwaysGrant(permission, destination: destination)
@@ -200,9 +205,7 @@ final class ToolGrantStore: ObservableObject {
   /// Drops the session's conversation grants and its message-text mark. Always grants stay.
   func endSession(_ session: UUID) {
     conversationGrants[session] = nil
-    sessionsWithMessageText.remove(session)
-    sessionsWithContactDetails.remove(session)
-    messageTextDestinations[session] = nil
+    if privateContent[session] != nil { privateContent[session] = nil }
   }
 
   /// Message text entered the session, allowed for `destination`. The history may then go only
@@ -210,23 +213,21 @@ final class ToolGrantStore: ObservableObject {
   /// Only the share card adds one back.
   func markMessageText(session: UUID, destination: ToolDestination = .thisMac) {
     let allowed: Set<ToolDestination> = destination == .thisMac ? [] : [destination]
-    messageTextDestinations[session] = hasMessageText(session: session)
-      ? (messageTextDestinations[session] ?? []).intersection(allowed) : allowed
-    sessionsWithMessageText.insert(session)
+    let before = privateContent[session]?.messageText
+    privateContent[session, default: PrivateContent()].messageText = before?.intersection(allowed) ?? allowed
   }
 
   /// Whether the session's history may go to `destination`: this Mac, a session without message
   /// text, or a company all of its text was allowed for.
   func messageTextAllowed(session: UUID, destination: ToolDestination) -> Bool {
-    destination == .thisMac || !hasMessageText(session: session)
-      || messageTextDestinations[session]?.contains(destination) == true
+    destination == .thisMac || privateContent[session]?.messageText?.contains(destination) ?? true
   }
 
-  func hasMessageText(session: UUID) -> Bool { sessionsWithMessageText.contains(session) }
+  func hasMessageText(session: UUID) -> Bool { privateContent[session]?.messageText != nil }
 
   /// Contact details entered the session: later lookups ask first, but the chat may still go anywhere.
-  func markContactDetails(session: UUID) { sessionsWithContactDetails.insert(session) }
-  func hasContactDetails(session: UUID) -> Bool { sessionsWithContactDetails.contains(session) }
+  func markContactDetails(session: UUID) { privateContent[session, default: PrivateContent()].hasContactDetails = true }
+  func hasContactDetails(session: UUID) -> Bool { privateContent[session]?.hasContactDetails == true }
 
   private func save() {
     guard let data = try? JSONEncoder().encode(alwaysGrants) else { return }

@@ -208,14 +208,57 @@ struct SelectionRevisionResponse: Equatable, Sendable {
 }
 
 struct SelectionRevision: Equatable, Identifiable {
-  enum Status: Equatable { case ready, applying, sent, failed }
+  /// `byItself`: automatic replacing sent it, without a click and with its card hidden.
+  enum Status: Equatable {
+    case pastesByItself, ready
+    case applying(byItself: Bool)
+    case sent(byItself: Bool)
+    case failed
+  }
+
   let id: UUID
   let contextID: UUID
   var text: String
-  var automatic: Bool
-  var status: Status = .ready
-  /// Why it wasn't sent, when that is known.
-  var problem: String?
+  private(set) var status: Status
+  /// Why the last try wasn't sent, when that is known.
+  private(set) var problem: String?
+
+  init(id: UUID, contextID: UUID, text: String, automatic: Bool) {
+    self.id = id
+    self.contextID = contextID
+    self.text = text
+    status = automatic ? .pastesByItself : .ready
+  }
+
+  /// It pastes, or pasted, without a click, so it shows no card.
+  var automatic: Bool {
+    switch status {
+    case .pastesByItself, .applying(byItself: true), .sent(byItself: true): true
+    case .ready, .applying(byItself: false), .sent(byItself: false), .failed: false
+    }
+  }
+  var isApplying: Bool { if case .applying = status { true } else { false } }
+  var isSent: Bool { if case .sent = status { true } else { false } }
+  /// It can still be changed and put back.
+  var isWaiting: Bool { !isApplying && !isSent }
+
+  mutating func apply() { status = .applying(byItself: automatic) }
+
+  /// Automatic replacing was turned off, or its paste couldn't start: its card shows instead.
+  mutating func showCard() {
+    switch status {
+    case .pastesByItself: status = .ready
+    case .applying: status = .applying(byItself: false)
+    case .ready, .sent, .failed: break
+    }
+  }
+
+  /// The paste ended. An automatic one that wasn't sent gets a fresh card, not a failed one: often the
+  /// person only moved on.
+  mutating func applied(sent: Bool, problem: String?, startedByItself: Bool) {
+    self.problem = sent ? nil : problem
+    status = sent ? .sent(byItself: automatic) : startedByItself ? .ready : .failed
+  }
 }
 
 @MainActor

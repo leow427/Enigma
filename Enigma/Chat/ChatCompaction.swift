@@ -14,6 +14,12 @@ struct ChatSummary: Codable, Sendable, Equatable {
   var attached: [ConversationContext]? = nil
 
   private enum CodingKeys: String, CodingKey { case text, throughMessageID, createdAt, recentMessages }
+
+  /// How many of `messages` it covers. Nil when the last one it covered isn't among them: then it
+  /// counts for nothing.
+  func covered(in messages: [ChatMessage]) -> Int? {
+    messages.firstIndex { $0.id == throughMessageID }.map { $0 + 1 }
+  }
 }
 
 /// Compacts a chat as Codex and Claude Code do (owner, 2026-11-03): every turn is summarized into
@@ -77,8 +83,8 @@ struct ChatCompactor: Sendable {
     var turns = ChatContextPreparer.turnRanges(messages.map(ConversationContextPrompt.expand)).map { Array(history[$0]) }
     var existing = existing
     if let summary = existing {
-      if let covered = turns.firstIndex(where: { $0.last?.id == summary.throughMessageID }) {
-        turns.removeFirst(covered + 1)
+      if let covered = summary.covered(in: turns.compactMap(\.last)) {
+        turns.removeFirst(covered)
       } else {
         existing = nil
       }
@@ -136,7 +142,7 @@ struct ChatCompactor: Sendable {
       newSummary = folded
     }
     if var summary = newSummary {
-      let through = history.firstIndex { $0.id == summary.throughMessageID }.map { Array(history[...$0]) } ?? []
+      let through = Array(history.prefix(summary.covered(in: history) ?? 0))
       let users = ChatContextPreparer.turnRanges(through.map(ConversationContextPrompt.expand) + [current]).map { through[$0.lowerBound] }
       summary.recentMessages = Self.recentMessages(users)
       summary.attached = Self.attached(through, budget: prepared.budget.availableInputTokens)
@@ -209,8 +215,8 @@ struct ChatCompactor: Sendable {
     guard let summary, let current = messages.last else { return messages }
     let history = Array(messages.dropLast())
     let turns = ChatContextPreparer.turnRanges(messages.map(ConversationContextPrompt.expand)).map { Array(history[$0]) }
-    guard let covered = turns.firstIndex(where: { $0.last?.id == summary.throughMessageID }) else { return messages }
-    return summaryTurn(rendered(summary)) + turns[(covered + 1)...].joined() + [current]
+    guard let covered = summary.covered(in: turns.compactMap(\.last)) else { return messages }
+    return summaryTurn(rendered(summary)) + turns[covered...].joined() + [current]
   }
 
   /// The summary as the model reads it: the notes, then the user's latest messages and the
@@ -268,13 +274,12 @@ struct ChatCompactor: Sendable {
   static func canSummarize(_ history: [ChatMessage], existing: ChatSummary?) -> Bool {
     let stand = history + [ChatMessage(role: .user, content: ".")]
     let turns = ChatContextPreparer.turnRanges(stand.map(ConversationContextPrompt.expand)).map { history[$0.upperBound - 1] }
-    let covered = existing.flatMap { summary in turns.firstIndex { $0.id == summary.throughMessageID } }.map { $0 + 1 } ?? 0
-    return turns.count > covered
+    return turns.count > existing?.covered(in: turns) ?? 0
   }
 
-  /// Whether compaction could change this request: a summary applies, or there are turns to summarize.
-  static func canCompact(_ messages: [ChatMessage], existing: ChatSummary?) -> Bool {
-    existing != nil || !ChatContextPreparer.turnRanges(messages.map(ConversationContextPrompt.expand)).isEmpty
+  /// Whether a request without a summary has turns to summarize.
+  static func canCompact(_ messages: [ChatMessage]) -> Bool {
+    !ChatContextPreparer.turnRanges(messages.map(ConversationContextPrompt.expand)).isEmpty
   }
 
   /// No complete turn of `messages` was left out.

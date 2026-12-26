@@ -20,7 +20,7 @@ final class RequestTraceTests: XCTestCase {
 
   func testTheLineHasFixedWordsAndTimesOnly() {
     var now = ContinuousClock.now
-    let trace = RequestTrace(requestID: UUID(), now: { now })
+    let trace = RequestTrace(now: { now })
     trace.mark(.waited)
     now += .milliseconds(38)
     trace.mark(.prepared)
@@ -34,9 +34,9 @@ final class RequestTraceTests: XCTestCase {
       "Request finished: route=cloud-\(CloudProviderID.openAI.rawValue) end=failed error=requestFailed-429 "
         + "waited=0 prepared=38 firstText=2210 total=9120 messages=12")
     let local = Route(mode: .local, providerID: "MARKER", modelID: "MARKER", usesNetwork: false)
-    XCTAssertEqual(RequestTrace(requestID: UUID(), now: { now }).finish(.ok, route: local, messageCount: 2),
+    XCTAssertEqual(RequestTrace(now: { now }).finish(.ok, route: local, messageCount: 2),
                    "Request finished: route=local end=ok total=0 messages=2")
-    XCTAssertEqual(RequestTrace(requestID: UUID(), now: { now })
+    XCTAssertEqual(RequestTrace(now: { now })
       .finish(.failed, error: URLError(.timedOut), route: local, messageCount: 0),
       "Request finished: route=local end=failed error=NSURLErrorDomain--1001 total=0 messages=0")
   }

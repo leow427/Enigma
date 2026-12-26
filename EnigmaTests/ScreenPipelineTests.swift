@@ -104,7 +104,7 @@ final class ScreenPipelineTests: XCTestCase {
     await fulfillment(of: [entered], timeout: 3)
     XCTAssertEqual(fixture.chat.pendingUserMessage?.content, prompt)
     let firstText = expectation(description: "Response text received")
-    let token = fixture.chat.$hasReceivedResponse.filter { $0 }.prefix(1).sink { _ in firstText.fulfill() }
+    let token = fixture.chat.responseStarts.filter { $0 }.prefix(1).sink { _ in firstText.fulfill() }
     stream.continuation.yield("The answer")
     await fulfillment(of: [firstText], timeout: 3)
     token.cancel()
@@ -251,7 +251,7 @@ final class ScreenPipelineTests: XCTestCase {
       ocr: .empty, mode: .local, localText: fixture.visual.screenModel))
     XCTAssertEqual(decision, .vision(fixture.visual.screenModel))
     var stages: [ChatViewModel.State] = []
-    let phaseToken = fixture.chat.$state.sink { stages.append($0) }
+    let phaseToken = fixture.chat.states.sink { stages.append($0) }
     let done = finished(fixture.chat)
     fixture.chat.submitScreen(prompt, attachment: screenshot, decision: decision, selectedMode: .local,
       searchEnabled: true, cloudUploadAllowed: { false }) {
@@ -861,7 +861,7 @@ final class ScreenPipelineTests: XCTestCase {
     await fulfillment(of: [secondStarted], timeout: 3)
     XCTAssertEqual(draft, "second diagram")
     XCTAssertEqual(pending?.id, secondAttachment.id)
-    XCTAssertEqual(fixture.chat.activeRequest, replacement)
+    XCTAssertEqual(fixture.chat.activeRequest?.id, replacement?.id)
     XCTAssertTrue(fixture.chat.isBusy)
     XCTAssertTrue(fixture.chat.messages.isEmpty)
     let done = finished(fixture.chat)
@@ -880,7 +880,7 @@ final class ScreenPipelineTests: XCTestCase {
 
   private func finished(_ chat: ChatViewModel) -> (expectation: XCTestExpectation, token: AnyCancellable) {
     let expectation = expectation(description: "Generation finished")
-    let token = chat.$state.dropFirst().filter { state in
+    let token = chat.states.dropFirst().filter { state in
       if case .failed = state { return true }; return state == .idle
     }.prefix(1).sink { _ in expectation.fulfill() }
     return (expectation, token)

@@ -438,6 +438,7 @@ final class NativeToolRequestTests: XCTestCase {
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertEqual(chat.messages.map(\.content), ["Hi there", "Again."])
     try await send("/messages who texted me?", to: chat)
+    XCTAssertTrue(chat.previousTurnUsedMessages, "A follow-up carries Messages over, as on a model without tools")
     XCTAssertEqual(chat.messages.dropLast().last?.turnKind, .messages)
     XCTAssertEqual(inference.temperatures.withLock { $0 }, [0, 0.7, 0, 0.7, 0],
                    "Greedy would repeat the reply being regenerated; an edit is a new question")
@@ -2280,7 +2281,7 @@ final class NativeToolRequestTests: XCTestCase {
   func testRestartIsNotShownAsStop() async throws {
     let (chat, _) = try restartChat(second: [.token("Alice says hi.")])
     var phases: [AssistantActivity.Phase] = []
-    let token = chat.$activity.compactMap { $0?.phase }.sink { phases.append($0) }
+    let token = chat.activities.compactMap { $0?.phase }.sink { phases.append($0) }
     try await send("What did Alice say?", to: chat, route: Self.cloudRoute, answers: [.conversation])
     token.cancel()
     XCTAssertEqual(chat.state, .idle)

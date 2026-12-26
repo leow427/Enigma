@@ -196,7 +196,7 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(ConversationTranscript(messages: messages, activity: nil, isResponding: false).editableMessageIDs,
                    [first.id, last.id], "Plain chat turns, including one with no reply yet")
     XCTAssertEqual(ConversationTranscript(messages: messages, activity: nil, isResponding: false,
-                                          summarizedThrough: messages[1].id).editableMessageIDs,
+                                          summary: ChatSummary(text: "", throughMessageID: messages[1].id, createdAt: .now)).editableMessageIDs,
                    [last.id], "Not a message the chat's summary covers")
     XCTAssertTrue(ConversationTranscript(messages: messages, activity: nil, isResponding: false)
       .editableMessageIDs.allSatisfy { id in messages.contains { $0.id == id && $0.role == .user } })
@@ -249,12 +249,12 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(regenerates(turn(selection)), [nil], "A message that carried a selection")
     let summarized = turn(kind(.chat)) + turn(kind(.chat))
     XCTAssertEqual(ConversationTranscript(messages: summarized, activity: nil, isResponding: false,
-                                          summarizedThrough: summarized[1].id).rows.compactMap { row -> UUID?? in
+                                          summary: ChatSummary(text: "", throughMessageID: summarized[1].id, createdAt: .now)).rows.compactMap { row -> UUID?? in
       if case .reply(let reply) = row { return .some(reply.regeneratesFrom) }
       return nil
     }, [nil, summarized[2].id], "Not a turn the chat's summary covers")
     XCTAssertEqual(ConversationTranscript(messages: summarized, activity: nil, isResponding: false,
-                                          summarizedThrough: UUID()).rows.compactMap { row -> UUID?? in
+                                          summary: ChatSummary(text: "", throughMessageID: UUID(), createdAt: .now)).rows.compactMap { row -> UUID?? in
       if case .reply(let reply) = row { return .some(reply.regeneratesFrom) }
       return nil
     }, [summarized[0].id, summarized[2].id], "A summary whose message is gone covers nothing")
@@ -1260,7 +1260,8 @@ final class EnigmaConversationTests: XCTestCase {
     XCTAssertEqual(base, EnigmaMessageRowKey(row: reply()))
     let revision = SelectionRevision(id: message.id, contextID: UUID(), text: "New", automatic: false)
     var sent = revision
-    sent.status = .sent
+    sent.apply()
+    sent.applied(sent: true, problem: nil, startedByItself: false)
     let card = EnigmaMessageRowKey(row: reply(), revision: .init(revision: revision, isDisabled: false))
     let different = [
       EnigmaMessageRowKey(row: reply("Hi there")), EnigmaMessageRowKey(row: reply(latest: false)),
@@ -1343,7 +1344,8 @@ final class EnigmaConversationTests: XCTestCase {
     // ⌘↩ is the same press, and what wasn't sent can be tried again.
     var tried = 0
     var failed = ready
-    failed.status = .failed
+    failed.apply()
+    failed.applied(sent: false, problem: nil, startedByItself: false)
     let again = CardHost(SelectionRevisionCard(revision: failed, disabled: false, takesKey: true, update: { _ in },
                                                replace: { tried += 1 }), test: self)
     try await waitForUI("Try again", in: again.view) { again.shows("Replace text") }
@@ -1352,7 +1354,8 @@ final class EnigmaConversationTests: XCTestCase {
 
     // A sent card has nothing left to replace, and a disabled one waits.
     var sent = ready
-    sent.status = .sent
+    sent.apply()
+    sent.applied(sent: true, problem: nil, startedByItself: false)
     let done = CardHost(SelectionRevisionCard(revision: sent, disabled: false, update: { _ in }, replace: {}), test: self)
     try await waitForUI("the replaced card", in: done.view) { done.shows("Copy revised text") }
     XCTAssertFalse(done.shows("Replace text") || done.shows("Edit revised text"))
