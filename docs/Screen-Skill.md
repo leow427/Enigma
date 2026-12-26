@@ -253,8 +253,8 @@ The capture flow runs from the composer to the request:
    permission or a vision-capable model before anything is sent.
 
 Consent lives in `ScreenSettings` and `ScreenUploadConsent`
-(`Enigma/Screen/ScreenSettings.swift`): `allowCloudScreenshots` and
-`hasExplainedCloudPermission`, stored in `UserDefaults`. The cards and sheet are in
+(`Enigma/Screen/ScreenSettings.swift`): `cloudPictures`
+(`notAsked`, `allowed` or `declined`), stored in `UserDefaults`. The cards and sheet are in
 `Enigma/Screen/ScreenCards.swift`; `ScreenConsentWindowPrivacy`
 (`Enigma/Screen/ScreenControls.swift`) sets the sheet window's sharing type.
 `ScreenConnectivity` reports offline state to the router. `MacPermissionRows`

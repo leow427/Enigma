@@ -77,7 +77,8 @@ Below the models:
   bandwidth again.
 
 **Delete** asks first and removes the model and its support files. Deleting the
-selected model selects another installed one, if any.
+selected model selects another installed one, if any. While the selected model's file is missing,
+Enigma uses another installed one too, and goes back to it once the file is there again.
 
 ### Installing and updating
 
@@ -95,7 +96,8 @@ bytes already on disk, so a brief Wi-Fi drop late in a 6 GB download costs
 seconds, not the whole transfer. Without a network Enigma shows **waiting to
 try again…** and keeps trying for about 27 minutes. If it gives up, or if you
 quit Enigma, what has been downloaded stays for 7 days and installing the same
-model again goes on from there. **Cancel** deletes it.
+model again goes on from there. **Cancel** deletes it. A part that fails its checksum is
+downloaded once more from the start before the install fails.
 
 An update downloads only what changed. A model or projector file that is already
 installed, in the same package or another one, is copied and checked instead, so
@@ -514,7 +516,7 @@ CDN, not by the offline tests.
 - The first request must answer 200. A resumed request must answer 206 with a
   `Content-Range` that starts at the bytes on disk, runs to the last byte and
   totals the expected size; anything else, including a range that stops short,
-  fails; for a model, that answer or a 416 empties the file and starts it over once. A server that answers 200 instead restarts the file from zero, and
+  fails; for a model, that answer, a 416 or a checksum that doesn't match empties the file and starts it over once. A server that answers 200 instead restarts the file from zero, and
   progress moves back to zero each time that happens. A web page, or a 200 that is
   shorter than the file, such as a network's sign-in page, is never written. An
   answer that gives no length and ends early is taken out of the file again.
@@ -522,8 +524,8 @@ CDN, not by the offline tests.
   that can't be found or reached, a DNS failure, a blocked data connection, a
   secure connection or an answer cut short, a body that ends early, and
   HTTP 408, 429, 500, 502, 503 and 504 (waiting as long as `Retry-After` asks, up
-  to 5 minutes). Other errors, such as 401, 403, 404, a body that is too long, a
-  checksum mismatch or a non-HTTPS response, fail at once.
+  to 5 minutes). Other errors, such as 401, 403, 404, a body that is too long or
+  a non-HTTPS response, fail at once.
 - A model's transfer gives up after 60 failed connections in a row that bring no
   new bytes, or five such answers from a server; the Codex and engine
   installs after five of either. It reports the last network error. Only an attempt that takes the file past
@@ -550,6 +552,7 @@ CDN, not by the offline tests.
   or an interrupted copy or delete left over a day ago. A delete that was cut
   short is undone if the library still names the file. Installed files
   (`model-*`, `mmproj-*`, `vision-runtime-*`) are never removed this way.
+  `LocalModelLeftover` names each kind and says how long it's kept.
 - Progress goes through a stream that keeps only its newest update, and the
   transfer sends at most about ten updates a second plus the final byte count.
   The main actor never works through a backlog of stale updates, and
@@ -683,8 +686,8 @@ which is in `Enigma/Files/`.
 | Fit, speed and roles | `LocalModelSelector`, `LocalModelAssessment`, `LocalModelRecommendations`, `LocalModelRole`, `LocalModelCompatibility` | `LocalModelSelection.swift` |
 | Hardware, budget and bandwidth | `LocalHardwareProfile`, `LocalBandwidthProbe` | `LocalHardwareProfile.swift`, `LocalBandwidthProbe.swift` |
 | State and benchmarks | `LocalModelAdvisor`, `LocalModelBenchmark` | `LocalModelAdvisor.swift`, `LocalModelBenchmark.swift` |
-| Model library on disk | `LocalModelInstallationStore`, `LocalModelLibrary` | `LocalModelInstallationStore.swift`, `LocalModelLibrary.swift` |
-| Runtime | `LlamaServerVisionEngine`, `LocalVisionRuntime`, `LocalFileRuntimeSetup` | `LlamaServerVisionEngine.swift`, `LocalFileRuntimeSetup.swift` |
+| Model library on disk | `LocalModelInstallationStore`, `LocalModelLibrary`, `LocalModelLeftover` | `LocalModelInstallationStore.swift`, `LocalModelLibrary.swift`, `LocalModelLeftover.swift` |
+| Runtime | `LlamaServerVisionEngine`, `LocalServerState`, `LocalVisionRuntime`, `LocalFileRuntimeSetup` | `LlamaServerVisionEngine.swift`, `LocalServerState.swift`, `LocalFileRuntimeSetup.swift` |
 | Settings UI and the model sheet | `LocalModelManagerSection`, `LocalModelSettingsLogic`, `LocalModelOnboardingView` | `LocalModelManagerSection.swift`, `LocalModelSettingsLogic.swift`, `LocalModelViews.swift` |
 
 Download orchestration and idle unloading live in `ChatViewModel.swift`.

@@ -158,10 +158,12 @@ struct CodexRuntime: Sendable {
   /// A usable built-in Codex newer than the pin (another build's) means no
   /// upgrade: fallback already uses it, and that build's cleanup would remove
   /// this pin again, so the two would keep re-downloading each other's copy.
-  static func launchStep(pinnedInstalled: Bool, olderFolders: [String], hasUsableOther: Bool,
-                         hasUsableNewer: Bool = false) -> LaunchStep {
-    if pinnedInstalled { return olderFolders.isEmpty ? .nothing : .cleanUp(olderFolders) }
-    return hasUsableOther && !hasUsableNewer ? .upgrade : .nothing
+  static func launchStep(for builtIn: BuiltInCodex) -> LaunchStep {
+    switch builtIn {
+    case .whole(let olderFolders): olderFolders.isEmpty ? .nothing : .cleanUp(olderFolders)
+    case .older, .damaged: .upgrade
+    case .missing, .newer: .nothing
+    }
   }
 
   /// Whether a usable built-in Codex newer than the pin is installed.
@@ -180,9 +182,37 @@ struct CodexRuntime: Sendable {
 
   static let upgradeRetryInterval: TimeInterval = 24 * 60 * 60
 
-  /// One quiet install at a time in this process: the launch upgrade may still be
-  /// downloading when the first daily check runs, and that check then skips.
-  static let quietInstall = Mutex(false)
+  /// How far the install running in this process is, or nil when none is. There is one at a time: the launch
+  /// upgrade may still be downloading when the first daily check runs, which then skips, or when the person
+  /// signs in, which then waits for it.
+  static let runningInstall = Mutex<ModelDownloadProgress?>(nil)
+
+  private static func claimInstall() -> Bool {
+    runningInstall.withLock { running in
+      guard running == nil else { return false }
+      running = ModelDownloadProgress(receivedByteCount: 0, expectedByteCount: pinned.archive.expectedByteCount)
+      return true
+    }
+  }
+
+  /// `install` for the person signing in: one already running is waited for, its progress passed on, and
+  /// used when it succeeds.
+  static func installForSignIn(into directory: URL = directory,
+                               progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws {
+    while !claimInstall() {
+      if let running = runningInstall.withLock({ $0 }) { await progress(running) }
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    defer { runningInstall.withLock { $0 = nil } }
+    _ = try await install(into: directory, progress: progress)
+  }
+
+  private static let installQuietly: @Sendable (URL) async throws -> Void = {
+    _ = try await install(into: $0, activity: .background) { update in
+      // A late report must not look like another install.
+      runningInstall.withLock { if $0 != nil { $0 = update } }
+    }
+  }
 
   /// A quiet upgrade of the same version that failed less than a day ago waits,
   /// so a persistent failure doesn't download the package (about 136 MB) every time.
@@ -199,15 +229,10 @@ struct CodexRuntime: Sendable {
   @discardableResult
   static func maintainAtLaunch(
     in directory: URL = directory, defaults: UserDefaults = EnigmaStorage.defaults, now: Date = Date(),
-    upgrade: @Sendable (URL) async throws -> Void = {
-      _ = try await install(into: $0, activity: .background, progress: { _ in })
-    }
+    upgrade: @Sendable (URL) async throws -> Void = installQuietly
   ) async -> LaunchStep {
     removeStaleStaging(in: directory, now: now)
-    let step = launchStep(pinnedInstalled: installedExecutable(in: directory) != nil,
-                          olderFolders: olderVersionFolders(in: directory),
-                          hasUsableOther: !fallbackExecutables(in: directory).isEmpty || isPinnedDamaged(in: directory),
-                          hasUsableNewer: hasUsableNewerVersion(in: directory))
+    let step = launchStep(for: BuiltInCodex(in: directory))
     switch step {
     case .nothing: break
     case .cleanUp(let folders):
@@ -218,18 +243,15 @@ struct CodexRuntime: Sendable {
     return step
   }
 
-  /// Installs the pinned Codex, unless that failed less than a day ago or another quiet install is
+  /// Installs the pinned Codex, unless that failed less than a day ago or another install is
   /// running. Returns whether it succeeded.
   @discardableResult
   private static func quietUpgrade(in directory: URL, defaults: UserDefaults, now: Date,
                                    upgrade: @Sendable (URL) async throws -> Void) async -> Bool {
     guard shouldRetryUpgrade(lastFailedVersion: defaults.string(forKey: FailureKey.version),
                              lastFailedAt: defaults.object(forKey: FailureKey.date) as? Date, now: now),
-          quietInstall.withLock({ isRunning in
-            defer { isRunning = true }
-            return !isRunning
-          }) else { return false }
-    defer { quietInstall.withLock { $0 = false } }
+          claimInstall() else { return false }
+    defer { runningInstall.withLock { $0 = nil } }
     do {
       try await upgrade(directory)
       defaults.removeObject(forKey: FailureKey.version)
@@ -258,10 +280,13 @@ struct CodexRuntime: Sendable {
   /// OpenAI's Developer ID like the pinned package. Codex keeps the sign-in in the Keychain,
   /// where access follows the code identity of the binary that created the item, so only
   /// a switch between OpenAI-signed binaries stays silent.
-  static func dailyStep(pinnedInstalled: Bool, hasUsableOther: Bool, hasUsableNewer: Bool,
-                        usesChatGPT: Bool, systemVersion: [Int]?, systemSignedByOpenAI: Bool) -> DailyStep {
-    if pinnedInstalled { return .nothing }
-    if hasUsableOther { return hasUsableNewer ? .nothing : .upgrade }
+  static func dailyStep(for builtIn: BuiltInCodex, usesChatGPT: Bool, systemVersion: [Int]?,
+                        systemSignedByOpenAI: Bool) -> DailyStep {
+    switch builtIn {
+    case .whole, .newer: return .nothing
+    case .older, .damaged: return .upgrade
+    case .missing: break
+    }
     guard usesChatGPT, systemSignedByOpenAI, let systemVersion, let pinnedNumbers = versionNumbers(ofFolder: folderName),
           isOlder(systemVersion, than: pinnedNumbers) else { return .nothing }
     return .replaceOlderSystemCodex
@@ -359,25 +384,20 @@ struct CodexRuntime: Sendable {
     usesChatGPT: Bool, systemExecutable: URL?,
     systemVersion: @Sendable (URL) async -> [Int]? = { await reportedVersion(of: nativeExecutable(for: $0)) },
     systemSignedByOpenAI: @Sendable (URL) -> Bool = { isSignedByOpenAI(nativeExecutable(for: $0)) },
-    upgrade: @Sendable (URL) async throws -> Void = {
-      _ = try await install(into: $0, activity: .background, progress: { _ in })
-    }
+    upgrade: @Sendable (URL) async throws -> Void = installQuietly
   ) async -> (step: DailyStep, installed: Bool) {
-    let pinnedInstalled = installedExecutable(in: directory) != nil
-    let hasUsableOther = !fallbackExecutables(in: directory).isEmpty || isPinnedDamaged(in: directory)
+    let builtIn = BuiltInCodex(in: directory)
     // Only ask the system Codex when the answer matters; the signature only when it is older.
     var systemNumbers: [Int]?
     var signed = false
-    if !pinnedInstalled, !hasUsableOther, usesChatGPT, let systemExecutable {
+    if builtIn == .missing, usesChatGPT, let systemExecutable {
       systemNumbers = await systemVersion(systemExecutable)
       if let systemNumbers, let pinnedNumbers = versionNumbers(ofFolder: folderName),
          isOlder(systemNumbers, than: pinnedNumbers) {
         signed = systemSignedByOpenAI(systemExecutable)
       }
     }
-    let step = dailyStep(pinnedInstalled: pinnedInstalled, hasUsableOther: hasUsableOther,
-                         hasUsableNewer: hasUsableNewerVersion(in: directory),
-                         usesChatGPT: usesChatGPT, systemVersion: systemNumbers, systemSignedByOpenAI: signed)
+    let step = dailyStep(for: builtIn, usesChatGPT: usesChatGPT, systemVersion: systemNumbers, systemSignedByOpenAI: signed)
     guard step != .nothing else { return (step, false) }
     return (step, await quietUpgrade(in: directory, defaults: defaults, now: now, upgrade: upgrade))
   }

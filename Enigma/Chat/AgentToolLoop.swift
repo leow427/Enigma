@@ -165,9 +165,8 @@ extension LocalToolAgent {
     return false
   }
 
-  /// Reads `runStreaming`'s first step for `messages` into the runtime's prompt cache. False when
-  /// the model failed to load or read it.
-  func warm(messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox) async -> Bool {
+  /// Reads `runStreaming`'s first step for `messages` into the runtime's prompt cache.
+  func warm(messages: [ChatMessage], model: LocalModel, toolbox: any AgentToolbox) async -> LocalWarmUpResult {
     await inference.warmTools(messages: Self.history(messages, toolbox: toolbox), tools: toolbox.definitions, model: model)
   }
 

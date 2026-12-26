@@ -48,11 +48,11 @@ struct MessagesRecipientChoice: Identifiable, Sendable, Equatable {
 /// What became of one send, for the reply's card.
 struct MessagesReceipt: Identifiable, Sendable, Equatable {
   enum Outcome: Sendable, Equatable {
-    case sending, sent(Date), handedOver, uncertain, failed(isUnreachable: Bool), declined, duplicate
+    case sending, sent(Date), handedOver, uncertain, failed(isUnreachable: Bool), declined, unanswered, duplicate
     var mayBeSent: Bool {
       switch self {
       case .sending, .sent, .handedOver, .uncertain: true
-      case .failed, .declined, .duplicate: false
+      case .failed, .declined, .unanswered, .duplicate: false
       }
     }
   }
@@ -126,7 +126,11 @@ struct MessagesTools: AgentToolbox {
   var stepBudget: ToolStepBudget?
 
   static let maximumTextLength = 4_000
-  static let declinedResult = "The user declined. Don't ask for this again in this reply: answer without it."
+  /// What the model reads when a card got no yes.
+  static var declinedResult: String {
+    ToolDeadline.hasPassed ? "The user didn't answer in time, so this wasn't done. Say so, and answer without it."
+      : "The user declined. Don't ask for this again in this reply: answer without it."
+  }
   static let noRoom = "No room is left in this conversation for more from Messages. Answer from what you already have."
   /// With a gate, as every chat has (F32 CP5): every model tried searched all chats for a question about one
   /// person's chat, which asks the user for more than the question needs.
@@ -508,7 +512,8 @@ struct MessagesTools: AgentToolbox {
     }
     guard await confirmSend(approval) else {
       // Stop closes the card too, and isn't an answer.
-      if !Task.isCancelled { await report(.declined) }
+      if !Task.isCancelled { await report(ToolDeadline.hasPassed ? .unanswered : .declined) }
+      if ToolDeadline.hasPassed { throw AccessDeclined() }
       throw MessagesError.sendDeclined
     }
     guard await ledger.claim(approval) else {
@@ -626,8 +631,9 @@ struct MessagesTools: AgentToolbox {
       .init(id: $0.offset, name: $0.element.option.name, detail: $0.element.option.detail, lastContact: $0.element.option.lastContact)
     }, more: max(0, sorted.count - Self.maximumChoices))
     let picked = await chooseRecipient(choice)
-    // Stop closes the card too, and isn't an answer.
+    // Stop and running out of time close the card too, and aren't an answer.
     try Task.checkCancellation()
+    if picked == nil, ToolDeadline.hasPassed { throw AccessDeclined() }
     let index = picked.flatMap { picked in choice.options.contains { $0.id == picked } ? picked : nil }
     await ledger.remember(index.map { candidates[$0].key }, to: asked)
     return index
@@ -775,7 +781,7 @@ struct MessagesTools: AgentToolbox {
     return .object(fields)
   }
 
-  /// The user answered Don't allow on a permission card.
+  /// The user answered Don't allow on a permission card, or a card wasn't answered in time.
   private struct AccessDeclined: Error {}
 
   private func bounded(_ value: CodexValue, default fallback: Int, maximum: Int, name: String) throws -> Int {

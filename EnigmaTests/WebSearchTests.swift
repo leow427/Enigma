@@ -229,9 +229,9 @@ final class WebSearchTests: XCTestCase {
       manager.status = .denied
       let service = LocationService(defaults: scratchDefaults(), makeManager: { manager })
       _ = try? await service.currentLocation()
-      XCTAssertEqual(service.status, LocationError.unavailable.localizedDescription)
+      XCTAssertEqual(service.status, LocationService.deniedStatus)
       service.refreshAuthorization()
-      XCTAssertEqual(service.status, LocationError.unavailable.localizedDescription, "Still denied")
+      XCTAssertEqual(service.status, LocationService.deniedStatus, "Still denied")
       turnOn(service, manager)
       XCTAssertEqual(service.status, usual, name)
     }
@@ -246,6 +246,36 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(service.status, LocationError.unavailable.localizedDescription)
     service.isEnabled = true
     XCTAssertEqual(service.status, usual)
+  }
+
+  /// F9-07: the switch can be on while macOS says no, and then the line says so, before any question.
+  func testTheLineSaysWhenMacOSDoesNotAllowLocation() {
+    for status in [CLAuthorizationStatus.denied, .restricted] {
+      let manager = FakeLocationManager()
+      manager.status = status
+      let service = LocationService(defaults: scratchDefaults(), makeManager: { manager })
+      let usual = service.status
+      service.refreshAuthorization()
+      XCTAssertTrue(service.isEnabled)
+      XCTAssertEqual(service.status,
+        "macOS doesn’t let Enigma use your location. Choose Turn on… for Location in Settings → Privacy.")
+      service.isEnabled = false
+      XCTAssertEqual(service.status, usual, "Off in Enigma, macOS's answer doesn't matter")
+    }
+  }
+
+  /// An error while a better fix is awaited, as at the time limit, leaves the coarse one.
+  func testAnErrorAfterACoarseFixUsesIt() async throws {
+    for (code, isUsed) in [(CLError.Code.network, true), (.locationUnknown, true), (.denied, false)] {
+      let manager = FakeLocationManager()
+      let service = locationService(manager, settle: code == .locationUnknown ? .milliseconds(100) : .seconds(60))
+      let request = Task { try await service.currentLocation() }
+      try await waitUntil { manager.locationRequests == 1 }
+      service.locationManager(manager, didUpdateLocations: [fix(41.2, accuracy: 500)])
+      service.locationManager(manager, didFailWithError: CLError(code))
+      let found = try? await request.value
+      XCTAssertEqual(found?.exactCoordinate.latitude, isUsed ? 41.2 : nil, "\(code)")
+    }
   }
 
   func testNearbySearchUsesLocationAcrossRoutesWithoutPersistingIt() async throws {
@@ -1528,6 +1558,30 @@ final class WebSearchTests: XCTestCase {
     XCTAssertFalse(settings.hasAPIKey)
   }
 
+  /// A Keychain that can't be read doesn't say there is no key, and a refused Remove leaves its key.
+  func testAKeychainProblemIsNotAMissingKey() throws {
+    let credentials = StubbornSearchCredentials()
+    credentials.fails.update { $0 = true }
+    let settings = WebSearchSettings(credentials: credentials, defaults: scratchDefaults())
+    let problem = StubbornSearchCredentials.Failure().localizedDescription
+    XCTAssertEqual(settings.apiKeyState, .unreadable(problem))
+    XCTAssertEqual(settings.apiKeyState.problem, problem)
+    credentials.fails.update { $0 = false }
+    settings.refreshKeyState()
+    XCTAssertEqual(settings.apiKeyState, .saved())
+
+    credentials.fails.update { $0 = true }
+    settings.refreshKeyState()
+    XCTAssertTrue(settings.hasAPIKey)
+    var field = "typed"
+    XCTAssertEqual(settings.removeAPIKey(clearing: &field), problem)
+    XCTAssertEqual(settings.apiKeyState, .saved(removeProblem: problem))
+    // What Replace… does: the problem was the old try's.
+    credentials.fails.update { $0 = false }
+    settings.refreshKeyState()
+    XCTAssertEqual(settings.apiKeyState, .saved())
+  }
+
   func testGroundingFitsBudgetPreservesQuestionAndTreatsEvidenceAsData() async throws {
     let original = ChatMessage(role: .user, content: "What is the current answer?")
     let results = (1...5).map { index in
@@ -2419,7 +2473,7 @@ final class WebSearchTests: XCTestCase {
     return ComposerSender(localChat: model, screen: ScreenComposerCoordinator(), files: model.files, messages: model.appleMessages,
       cloudSettings: cloud, screenSettings: ScreenSettings(defaults: defaults), searchSettings: settings, connectivity: .shared,
       shell: .constant(ShellPresentation(mode: mode, showsSidebar: true)), lastAttempt: .constant(nil),
-      screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
+      composerCanType: { true }, submitAgain: { _ in })
   }
 
   private func finish(_ model: ChatViewModel) async {
@@ -2598,6 +2652,16 @@ private final class SearchLocation: LocationProviding {
 }
 
 /// Stands in for Core Location: records what's asked and reports `status`.
+/// Holds a key, and refuses everything while `fails`.
+private final class StubbornSearchCredentials: WebSearchCredentialStore {
+  struct Failure: LocalizedError { var errorDescription: String? { "The Keychain is locked." } }
+  let fails = LockedBox(false)
+  private func check() throws { if fails.value { throw Failure() } }
+  func apiKey() throws -> String? { try check(); return "key" }
+  func setAPIKey(_ value: String) throws { try check() }
+  func removeAPIKey() throws { try check() }
+}
+
 private final class FakeLocationManager: CLLocationManager {
   var status = CLAuthorizationStatus.notDetermined
   var authorizationRequests = 0

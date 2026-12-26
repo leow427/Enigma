@@ -314,6 +314,47 @@ final class WorkspaceTests: XCTestCase {
     return lstat(file.path, &info) == 0 && info.st_flags & UInt32(UF_HIDDEN) != 0
   }
 
+  /// What the user changes while a card asks is theirs: the edit keeps it, and so does Undo.
+  func testAChangeToAFilesTagsWhileACardAsksSurvivesTheEdit() async throws {
+    func url(_ name: String) -> URL { project.appendingPathComponent(name) }
+    let edits: [(change: WorkspaceMutation, result: String)] = [
+      (.write(path: ".envrc", content: "B=2"), ".envrc"), (.move(from: ".envrc", to: "moved.txt"), "moved.txt")]
+    for edit in edits {
+      try Data("A=1".utf8).write(to: url(".envrc"))
+      let workspace = try service(), file = url(".envrc")
+      try await workspace.apply([edit.change], confirm: { _ in
+        setxattr(file.path, "com.ai-spotlight.tag", "x", 1, 0, 0) == 0
+          && chflags(file.path, UInt32(UF_HIDDEN)) == 0 && chmod(file.path, 0o600) == 0
+      })
+      XCTAssertTrue(isTagged(url(edit.result)), edit.result)
+      XCTAssertTrue(isHidden(url(edit.result)), edit.result)
+      var info = stat()
+      XCTAssertEqual(lstat(url(edit.result).path, &info), 0)
+      XCTAssertEqual(info.st_mode & 0o777, 0o600, edit.result)
+      _ = try await workspace.undo(workspace.changeSet())
+      XCTAssertTrue(isTagged(file), "after Undo of \(edit.result)")
+      XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "A=1")
+      try FileManager.default.removeItem(at: file)
+    }
+  }
+
+  /// The words changed while a card asks still stop the edit.
+  func testAChangeToAFilesTextWhileACardAsksStopsTheEdit() async throws {
+    let file = project.appendingPathComponent(".envrc")
+    try Data("A=1".utf8).write(to: file)
+    let workspace = try service()
+    do {
+      try await workspace.apply([.write(path: ".envrc", content: "B=2")], confirm: { _ in
+        try? Data("A=3".utf8).write(to: file)
+        return true
+      })
+      XCTFail("The newer text must stay")
+    } catch { XCTAssertEqual(error as? FileModeError, .conflict) }
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "A=3")
+    let changes = await workspace.changeSet()
+    XCTAssertEqual(changes.count, 0)
+  }
+
   /// What the user did to a moved file comes back with it, wherever in the chain of moves it was done.
   func testUndoOfAMoveKeepsTheUsersMetadata() async throws {
     let file = project.appendingPathComponent("notes.txt")

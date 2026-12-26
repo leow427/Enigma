@@ -18,18 +18,32 @@ final class ScreenComposerCoordinator: ObservableObject {
   /// What was set aside. The last is offered first.
   @Published private var heldDrafts: [HeldDraft] = []
   var heldDraft: HeldDraft? { heldDrafts.last }
-  @Published private(set) var attachment: ScreenAttachment?
-  var isEnabled: Bool { attachment != nil }
-  @Published private(set) var isCapturing = false
-  @Published private(set) var isReading = false
-  var isBusy: Bool { isCapturing || isReading }
-  @Published var error: String? {
-    didSet { permissionProblem = nil }
+  @Published private(set) var attachment: ScreenAttachment? {
+    didSet { if uploadConsent != nil, attachment?.id != uploadConsent?.attachment.id { uploadConsent = nil } }
   }
-  /// `error` is about Screen Recording, which the last capture lacked or can't use until Enigma reopens.
-  @Published private(set) var permissionProblem: ScreenCaptureError?
+  /// The sheet that asks before a cloud model sees the attached picture. It goes when the picture does.
+  @Published var uploadConsent: ScreenUploadConsent?
+  var isEnabled: Bool { attachment != nil }
+  private enum Work {
+    case idle, capturing
+    /// A picture is being loaded, or its text read.
+    case reading
+  }
+  @Published private var work = Work.idle
+  var isCapturing: Bool { work == .capturing }
+  var isReading: Bool { work == .reading }
+  var isBusy: Bool { work != .idle }
+  @Published var problem: ScreenProblem?
+  var error: String? {
+    get { problem?.text }
+    set { problem = newValue.map(ScreenProblem.other) }
+  }
+  var permissionProblem: ScreenCaptureError? {
+    if case .permission(let error) = problem { error } else { nil }
+  }
   private let captureService: any ScreenCapturing
   private let ocrService: any ScreenOCRReading
+  /// The work whose outcome is still wanted. Removing the picture or emptying the composer gives it up.
   private var revision = UUID()
   private var lastCaptureWasDesktop = false
   private let ocrTimeout: Duration
@@ -54,9 +68,9 @@ final class ScreenComposerCoordinator: ObservableObject {
       ? SlashCommand.removing([.screen, .snapshot], from: draft) : nil
     let operation = UUID()
     revision = operation
-    isCapturing = true
-    error = nil
-    defer { isCapturing = false; isReading = false }
+    work = .capturing
+    problem = nil
+    defer { work = .idle }
     do {
       guard let image = try await captureRegion(desktop: desktop) else { return nil }
       try Task.checkCancellation()
@@ -65,21 +79,19 @@ final class ScreenComposerCoordinator: ObservableObject {
       guard revision == operation else { return nil }
       place(captured)
       lastCaptureWasDesktop = desktop
-      isCapturing = false
-      isReading = true
+      work = .reading
       guard await readText(of: image, operation: operation) else { return nil }
       guard draft == originalDraft else { return nil }
       if let remainder { draft = remainder }
       return remainder.flatMap { ComposerCommands($0).hasPrompt ? $0 : nil }
-    } catch is CancellationError {
-      return nil
     } catch {
-      self.error = error.localizedDescription
-      if let captureError = error as? ScreenCaptureError, [.permissionDenied, .restartRequired].contains(captureError) {
-        permissionProblem = captureError
-      }
+      report(error, from: operation)
       return nil
     }
+  }
+
+  private func report(_ error: any Error, from operation: UUID) {
+    if revision == operation, !(error is CancellationError) { problem = ScreenProblem(error) }
   }
 
   /// Attach a dropped image file (F4) like a screenshot, replacing any image.
@@ -96,9 +108,9 @@ final class ScreenComposerCoordinator: ObservableObject {
     guard !isBusy else { return }
     let operation = UUID()
     revision = operation
-    error = nil
-    isReading = true
-    defer { isReading = false }
+    problem = nil
+    work = .reading
+    defer { work = .idle }
     do {
       let image = try await Task.detached(priority: .userInitiated, operation: load).value
       let attached = try await ScreenAttachment.make(image: image, source: .attachedImage)
@@ -106,8 +118,7 @@ final class ScreenComposerCoordinator: ObservableObject {
       place(attached)
       _ = await readText(of: image, operation: operation)
     } catch {
-      guard revision == operation else { return }
-      self.error = error.localizedDescription
+      report(error, from: operation)
     }
   }
 
@@ -180,7 +191,7 @@ final class ScreenComposerCoordinator: ObservableObject {
   func removeAttachment() {
     revision = UUID()
     attachment = nil
-    error = nil
+    problem = nil
   }
 
   // MARK: A message on its way
@@ -276,9 +287,9 @@ final class ScreenComposerCoordinator: ObservableObject {
     guard let held = held.attachment, held.status == .reading else { return }
     let operation = UUID()
     revision = operation
-    isReading = true
+    work = .reading
     Task {
-      defer { isReading = false }
+      defer { work = .idle }
       _ = await readText(of: held.originalImage, operation: operation)
     }
   }

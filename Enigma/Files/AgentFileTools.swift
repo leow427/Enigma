@@ -285,10 +285,9 @@ protocol LocalToolInference: Sendable {
   /// temperature 0 a step is greedy, so it always answers alike.
   func streamTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel,
                    requiredTool: String?, temperature: Double) -> AsyncThrowingStream<LocalToolStreamEvent, Error>
-  /// Loads the model and reads this prefix into the prompt cache ahead of a turn (F32). False when
-  /// the model failed to load or read it; a warm-up that was stopped or skipped isn't a failure.
+  /// Loads the model and reads this prefix into the prompt cache ahead of a turn (F32).
   @discardableResult
-  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool
+  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> LocalWarmUpResult
 }
 
 /// Inference stays behind a protocol. Only this controller interprets function calls and dispatches
@@ -323,7 +322,8 @@ struct LocalFileAgent: Sendable {
     if ThinkCommand.enabled(in: messages) { history[0].extendedThinking = true }
     let definitions = AgentFileTools.definitions(access: level)
     let mutationNames: Set<String> = ["apply_patch", "write_file", "append_file", "create_file", "move_file", "delete_file"]
-    var successfulMutations = Set<Data>()
+    /// The last edit of each file that worked. Asked for again with nothing in between, it isn't run twice.
+    var lastEdits: [String: Data] = [:]
     var repeatedResults: [Data: Int] = [:]
     var unresolvedWrites = Set<String>()
     var recoveries = 0
@@ -382,7 +382,10 @@ struct LocalFileAgent: Sendable {
         "name": .string(call.function.name), "arguments": arguments ?? .string(call.function.arguments)
       ]) as CodexValue)))
       let result: AgentToolResult
-      let duplicate = mutating && successfulMutations.contains(signature)
+      // The files the call changes, named as `unresolvedWrites` does.
+      let edited = [call.function.name == "create_file" ? WorkspaceDocument.newFilePath(path) : path, arguments?["to"].string]
+        .compactMap { $0?.lowercased() }
+      let duplicate = mutating && edited.allSatisfy { lastEdits[$0] == signature }
       if duplicate {
         // Never replay append-like patches. Verify through the shared workspace before acknowledging
         // a duplicate; concurrent changes must produce a conflict instead of a cached success.
@@ -391,7 +394,7 @@ struct LocalFileAgent: Sendable {
       } else if let arguments {
         result = await tools.execute(name: call.function.name, arguments: arguments, requireObservedPatch: true)
         if mutating, result.success {
-          successfulMutations.insert(signature)
+          for file in edited { lastEdits[file] = signature }
           repeatedResults.removeAll()
         }
       } else {

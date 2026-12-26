@@ -806,7 +806,7 @@ final class AppCommandTests: XCTestCase {
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}])
     hotKeys.start()
     defer { hotKeys.stop() }
-    try await waitUntil("the default to be in use") { hotKeys.registered[.summon] == original }
+    try await waitUntil("the default to be in use") { store.registrations[ShortcutAction.summon.id]?.working == original }
     store.set(.keys("j", [.control, .option, .command], keyCode: 38), for: .summon)
     // The kept shortcut registers again after the failure, which must not clear the note.
     try await Task.sleep(for: .milliseconds(200))
@@ -814,7 +814,8 @@ final class AppCommandTests: XCTestCase {
     XCTAssertTrue(store.failedActions.contains(ShortcutAction.summon.id))
     store.reset(.summon)
     XCTAssertFalse(store.failedActions.contains(ShortcutAction.summon.id), "Reset clears the note")
-    store.failedActions.insert(ShortcutAction.selection.id)
+    store.tried(.keys("j", .command), for: ShortcutAction.selection.id, worked: false)
+    XCTAssertTrue(store.failedActions.contains(ShortcutAction.selection.id))
     store.resetAll()
     XCTAssertTrue(store.failedActions.isEmpty, "Restore Defaults clears every note")
   }
@@ -835,12 +836,12 @@ final class AppCommandTests: XCTestCase {
     let hotKeys = ShortcutHotKeys(store: store, handlers: [.summon: {}])
     hotKeys.start()
     defer { hotKeys.stop() }
-    try await waitUntil("the free shortcut to register") { hotKeys.registered[.summon] == free }
+    try await waitUntil("the free shortcut to register") { store.registrations[ShortcutAction.summon.id]?.working == free }
     XCTAssertFalse(store.failedActions.contains(ShortcutAction.summon.id))
     store.set(taken, for: .summon)
     try await waitUntil("the taken shortcut to fail") { store.failedActions.contains(ShortcutAction.summon.id) }
     XCTAssertTrue(store.failedActions.contains(ShortcutAction.summon.id))
-    XCTAssertEqual(hotKeys.registered[.summon], free, "The shortcut before it stays registered")
+    XCTAssertEqual(store.registrations[ShortcutAction.summon.id]?.working, free, "The shortcut before it stays registered")
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertEqual(store.binding(.summon), free, "What's saved is what works, so the next launch has it too")
     XCTAssertTrue(store.failedActions.contains(ShortcutAction.summon.id), "The row still says the new one failed")

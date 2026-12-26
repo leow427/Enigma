@@ -611,7 +611,7 @@ final class LocalVisionTests: XCTestCase {
       names.withLock { $0 = found }
     }) { update in phases.withLock { $0.append(update.phase) } }
     let found = names.withLock { $0 }
-    XCTAssertTrue(found.contains { $0.hasPrefix(LocalModelInstallationStore.stagingPrefix) }, "\(found)")
+    XCTAssertTrue(found.contains { if case .staging? = LocalModelLeftover(name: $0) { true } else { false } }, "\(found)")
     XCTAssertFalse(found.contains { $0.hasPrefix("vision-runtime-") }, "\(found)")
     XCTAssertTrue(phases.withLock { $0 }.contains(.verifying))
   }
@@ -777,7 +777,7 @@ final class LocalVisionTests: XCTestCase {
     return try JSONDecoder().decode(LocalModelDescriptor.self, from: JSONSerialization.data(withJSONObject: json))
   }
 
-  private static func partial(_ artifact: VerifiedModelArtifact) -> String { PartialDownload.prefix + artifact.checksumSHA256 }
+  private static func partial(_ artifact: VerifiedModelArtifact) -> String { LocalModelLeftover.partial(checksum: artifact.checksumSHA256).name }
 
   func testAProblemWithTheRuntimeShowsBeforeTheModelIsDownloaded() async throws {
     for launches in [true, false] {

@@ -256,7 +256,7 @@ struct ReplySourceList: View {
           .overlay(alignment: .bottom) { EnigmaHairline() }
         }
         ForEach(activity.sources) { source in
-          ActivitySourceRow(source: source, detail: sourceDetail(source))
+          ActivitySourceRow(source: source)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -268,12 +268,6 @@ struct ReplySourceList: View {
     .accessibilityLabel("Web sources")
     .enigmaTestMarker("Activity sources")
   }
-
-  /// Said only of a source the answer was written without.
-  private func sourceDetail(_ source: WebSearchSource) -> String? {
-    guard let selected = activity.selectedSourceIDs, !selected.contains(source.id) else { return nil }
-    return "not used in the answer"
-  }
 }
 
 extension EnvironmentValues {
@@ -284,16 +278,15 @@ extension EnvironmentValues {
 /// A web source as a plain row that opens the page, with "Never use this site" where that's offered.
 private struct ActivitySourceRow: View {
   let source: WebSearchSource
-  let detail: String?
   @Environment(\.sourceBlocking) private var blocking
 
   var body: some View {
     Group {
       // None for Apple Maps, Open-Meteo, or without the environment.
       if source.allowsBlocking, let blocking {
-        BlockableSourceRow(source: source, detail: detail, blocking: blocking, settings: blocking.settings)
+        BlockableSourceRow(source: source, blocking: blocking, settings: blocking.settings)
       } else {
-        SourceLink(source: source, detail: detail)
+        SourceLink(source: source, detail: nil)
       }
     }
     .overlay(alignment: .bottom) { EnigmaHairline() }
@@ -303,7 +296,6 @@ private struct ActivitySourceRow: View {
 /// Says "blocked" while Settings does, whoever blocked the site.
 private struct BlockableSourceRow: View {
   let source: WebSearchSource
-  let detail: String?
   let blocking: SourceBlocking
   @ObservedObject var settings: WebSearchSettings
   /// The domain this row blocked, which its Undo takes back. A block from elsewhere is Settings' to remove.
@@ -312,7 +304,7 @@ private struct BlockableSourceRow: View {
   var body: some View {
     let isBlocked = settings.isBlocked(source.url)
     HStack(alignment: .center, spacing: 6) {
-      SourceLink(source: source, detail: isBlocked ? "blocked" : detail)
+      SourceLink(source: source, detail: isBlocked ? "blocked" : nil)
         .contextMenu { if !isBlocked { neverUse } }
         .accessibilityActions { if !isBlocked { neverUse } }
       if isBlocked, let ownBlock {

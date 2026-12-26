@@ -127,15 +127,35 @@ enum LocalContextWindowChoice {
     return !fitsComfortably(memory, hardware: hardware)
   }
 
-  /// The size a package runs at: the preference, or Automatic when the preference is ruled out
-  /// for it or its warning hasn't been answered Use It for this package.
+  /// What a preference comes to for one model on this Mac. Anything but `applies` runs at Automatic.
+  enum Status: Equatable {
+    case applies(Int)
+    /// It may not fit comfortably, and Use It hasn't been pressed for this model.
+    case needsAnswer
+    /// The model or this Mac's memory can't take it.
+    case ruledOut
+  }
+
+  static func status(of preference: LocalContextWindowPreference, model: LocalModel, accepted: String,
+                     hardware: LocalHardwareProfile) -> Status {
+    guard let descriptor = model.catalogDescriptor else {
+      return size(for: preference, model: model, hardware: hardware).map(Status.applies) ?? .ruledOut
+    }
+    return status(of: preference, descriptor: descriptor, accepted: accepted, hardware: hardware)
+  }
+
+  static func status(of preference: LocalContextWindowPreference, descriptor: LocalModelDescriptor, accepted: String,
+                     hardware: LocalHardwareProfile) -> Status {
+    guard let size = size(for: preference, descriptor: descriptor, hardware: hardware) else { return .ruledOut }
+    return needsWarning(preference, descriptor: descriptor, hardware: hardware)
+      && !LocalContextWindowPreference.isAccepted(preference, modelID: descriptor.id, in: accepted) ? .needsAnswer : .applies(size)
+  }
+
+  /// The size a package runs at.
   static func runtimeSize(for descriptor: LocalModelDescriptor, preference: LocalContextWindowPreference,
                           accepted: String, hardware: LocalHardwareProfile) -> Int {
-    if needsWarning(preference, descriptor: descriptor, hardware: hardware),
-       !LocalContextWindowPreference.isAccepted(preference, modelID: descriptor.id, in: accepted) {
-      return automatic(for: descriptor, hardware: hardware)
-    }
-    return size(for: preference, descriptor: descriptor, hardware: hardware) ?? automatic(for: descriptor, hardware: hardware)
+    if case .applies(let size) = status(of: preference, descriptor: descriptor, accepted: accepted, hardware: hardware) { return size }
+    return automatic(for: descriptor, hardware: hardware)
   }
 
   /// The app's choice: the preference in standard defaults and this Mac's memory. Inert under

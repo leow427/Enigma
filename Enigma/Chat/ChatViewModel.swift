@@ -434,7 +434,7 @@ final class ChatViewModel: ObservableObject {
     let asks = [appleMessages.$pendingSend.map { $0 != nil }.eraseToAnyPublisher(),
                 appleMessages.$pendingChoice.map { $0 != nil }.eraseToAnyPublisher(),
                 toolPermissions.$pending.map { $0 != nil }.eraseToAnyPublisher(),
-                files.$confirmation.map { $0 != nil }.eraseToAnyPublisher(),
+                files.$question.map { $0 != nil }.eraseToAnyPublisher(),
                 saves.$approval.map { $0 != nil }.eraseToAnyPublisher()]
     return Publishers.MergeMany(asks).filter { $0 }.map { _ in }.merge(with: ended).eraseToAnyPublisher()
   }
@@ -511,7 +511,7 @@ final class ChatViewModel: ObservableObject {
     allowsDownload: @escaping AllowsDownload = { name, bytes in
       TestHost.isActive ? true : await MeteredDownloadPrompt.allows(name, bytes: bytes)
     },
-    installEngine: @escaping LocalFileToolsInstallation.Install = { try await LocalFileRuntimeSetup.install(progress: $0) },
+    installEngine: @escaping LocalFileToolsInstallation.Install = { try await LocalFileToolsInstallation.shared.run(progress: $0) },
     log: EnigmaLog = .shared
   ) {
     self.log = log
@@ -1100,13 +1100,13 @@ final class ChatViewModel: ObservableObject {
     return true
   }
 
-  private func startWarmUp(model: LocalModel, commands: Set<SlashCommand>, _ warm: @escaping @MainActor () async -> Bool) {
+  private func startWarmUp(model: LocalModel, commands: Set<SlashCommand>, _ warm: @escaping @MainActor () async -> LocalWarmUpResult) {
     warmUp.start(modelID: model.id, commands: commands)
     Task { [weak self] in
-      let isReady = await warm()
+      let result = await warm()
       guard let self else { return }
       // The user may have typed a command meanwhile, which needs another prefix.
-      if let later = warmUp.end(modelID: model.id, isReady: isReady) {
+      if let later = warmUp.end(modelID: model.id, with: result) {
         warmNativeTurn(draft: later.text, mode: later.mode, hasScreenshot: later.hasScreenshot)
       }
     }

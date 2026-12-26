@@ -384,7 +384,7 @@ extension NativeToolRequestTests {
     try await chat.ask("Write calc.py")
     let change = try XCTUnwrap(folders.files.changes.first)
     var words: [String?] = [], losses: [String?] = []
-    let token = folders.files.$isWorking.filter { $0 }.receive(on: ImmediateScheduler.shared).sink { [model = chat.model] _ in
+    let token = folders.files.$activity.map(\.isWorking).filter { $0 }.receive(on: ImmediateScheduler.shared).sink { [model = chat.model] _ in
       // After the change is made, and before the work ends: it is waiting for the disk.
       Task { @MainActor in
         guard folders.files.isWorking else { return }

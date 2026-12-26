@@ -167,7 +167,7 @@ final class HelperProcessTests: XCTestCase {
           process.executableURL = URL(fileURLWithPath: "/bin/sh")
           process.arguments = ["-c", "exit \(index)"]
           return try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus ?? -1) }
             do { try process.run() } catch { continuation.resume(throwing: error) }
           }
         }

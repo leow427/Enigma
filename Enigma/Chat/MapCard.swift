@@ -156,8 +156,8 @@ enum MapCardOpener {
 /// MapKit's items aren't `Sendable`; this moves them between main-actor tasks only.
 private struct MapItemBox: @unchecked Sendable { let item: MKMapItem }
 
-/// One Open in Maps at a time: clicks while one is looking places up are ignored.
-@MainActor final class MapCardOpening {
+/// One Open in Maps at a time: while one is looking places up, the button is dimmed and clicks are ignored.
+@MainActor @Observable final class MapCardOpening {
   private(set) var isRunning = false
 
   func run(_ work: @MainActor () async -> Void) async {
@@ -215,6 +215,7 @@ struct MapCardView: View {
       .enigmaTestMarker("Map card")
       Button("Open in Maps") { Task { await actions.openAll() } }
         .enigmaButtonStyle(.text)
+        .disabled(opening.isRunning)
         .accessibilityLabel("Open in Maps")
         .enigmaTestMarker("Open in Maps")
     }

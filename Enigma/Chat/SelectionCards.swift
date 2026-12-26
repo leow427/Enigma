@@ -19,8 +19,10 @@ struct SelectionRevisionCard: View {
   var takesKey = false
   let update: (String) -> Void
   let replace: () -> Void
-  @State private var editing = false
-  @State private var showsOriginal = false
+  private enum Shown {
+    case proposal, original, editor
+  }
+  @State private var chosen = Shown.proposal
   @State private var marks = SelectionChangeMarks()
   @State private var copied = 0
   @Environment(\.enigmaPalette) private var palette
@@ -33,6 +35,10 @@ struct SelectionRevisionCard: View {
     let isEditing: Bool
   }
 
+  /// The original is gone once its selection is removed from the chat.
+  private var shown: Shown { chosen == .original && original == nil ? .proposal : chosen }
+  private var editing: Bool { shown == .editor }
+  private var showsOriginal: Bool { shown == .original }
   private var place: String { appName ?? "the app you came from" }
   /// What to do about a replacement that wasn't sent.
   private var problem: String {
@@ -62,7 +68,7 @@ struct SelectionRevisionCard: View {
     .accessibilityLabel("Revised text")
     .preference(key: EditsRevision.self, value: editing ? [revision.id] : [])
     .onChange(of: revision.status) { _, status in
-      if case .sent = status { editing = false }
+      if case .sent = status, editing { chosen = .proposal }
       // ⌘↩ works from anywhere in the window, so VoiceOver may not be on the card.
       switch status {
       case .sent: SpokenStatus.announce("Replaced in \(place).")
@@ -132,7 +138,7 @@ struct SelectionRevisionCard: View {
 
   @ViewBuilder private var quietButtons: some View {
     if !isDone {
-      Button(editing ? "Done" : "Edit") { showsOriginal = false; editing.toggle() }
+      Button(editing ? "Done" : "Edit") { chosen = editing ? .proposal : .editor }
         .enigmaButtonStyle(.text)
         .disabled(disabled || revision.isApplying)
         .accessibilityLabel(editing ? "Done editing" : "Edit revised text")
@@ -149,14 +155,14 @@ struct SelectionRevisionCard: View {
     .enigmaTestMarker(copied > 0 ? "Copied revised text" : "Copy revised text")
     .padding(.leading, isDone ? -8 : 0)
     if original != nil, !editing {
-      Button(showsOriginal ? "Show edit" : "Show original") { showsOriginal.toggle() }
+      Button(showsOriginal ? "Show edit" : "Show original") { chosen = showsOriginal ? .proposal : .original }
         .enigmaButtonStyle(.text)
         .enigmaTestMarker(showsOriginal ? "Show edit" : "Show original")
     }
   }
 
   private var replaceButton: some View {
-    Button { editing = false; showsOriginal = false; replace() } label: {
+    Button { chosen = .proposal; replace() } label: {
       HStack(spacing: 6) {
         Text(revision.status == .failed ? "Try again" : "Replace text")
         if takesKey { Text("⌘↩").font(EnigmaTypography.mono(11)) }

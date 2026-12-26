@@ -319,7 +319,7 @@ final class NativeToolRequestTests: XCTestCase {
     var model = Self.unflaggedModel
     model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
                                                          serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    let chat = makeChat(model: model, vision: WarmingVision(succeeds: false))
+    let chat = makeChat(model: model, vision: WarmingVision(result: .failed))
     await chat.refreshInstalledModel()
     XCTAssertTrue(chat.warmNativeTurn(draft: "Hi", mode: .local, hasScreenshot: false))
     try await waitUntil { !chat.isWarmingUp }
@@ -328,6 +328,20 @@ final class NativeToolRequestTests: XCTestCase {
     chat.submit("Hi")
     try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
     XCTAssertTrue(chat.warmNativeTurn(draft: "/think Hi", mode: .local, hasScreenshot: false), "Sending tries the model again")
+  }
+
+  /// F8-14: while a summary has the server nothing is read, so the next keystroke tries again.
+  func testAWarmUpThatFoundTheServerBusyDoesNotCount() async throws {
+    let vision = WarmingVision(result: .busy)
+    var model = Self.unflaggedModel
+    model.visionConfiguration = LocalVisionConfiguration(projectorURL: URL(fileURLWithPath: "/tmp/mmproj.gguf"),
+                                                         serverExecutableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    let chat = makeChat(model: model, vision: vision)
+    await chat.refreshInstalledModel()
+    for draft in ["Hi", "Hi t"] {
+      XCTAssertTrue(chat.warmNativeTurn(draft: draft, mode: .local, hasScreenshot: false), draft)
+      try await waitUntil { !chat.isWarmingUp }
+    }
   }
 
   func testNoWarmUpWhereTheTurnWouldNotRunLocalTools() async throws {
@@ -2964,8 +2978,8 @@ actor NativeScriptedInference: LocalToolInference {
   private(set) var completeCalls = 0
   private(set) var unloads = 0
   private(set) var warms: [Request] = []
-  /// What each warm-up reports: false as for a model that can't load.
-  var warmSucceeds = true
+  /// What each warm-up reports.
+  private var warmUpResult = LocalWarmUpResult.ready
 
   init(steps: [Step] = []) { self.steps = steps }
 
@@ -2974,13 +2988,13 @@ actor NativeScriptedInference: LocalToolInference {
   private var holdsWarmUps = false
   private var heldWarmUp: CheckedContinuation<Void, Never>?
 
-  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool {
+  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> LocalWarmUpResult {
     warms.append(Request(messages: messages, tools: tools.map(\.name)))
     if holdsWarmUps { await withCheckedContinuation { heldWarmUp = $0 } }
-    return warmSucceeds
+    return warmUpResult
   }
 
-  func failWarmUps() { warmSucceeds = false }
+  func failWarmUps() { warmUpResult = .failed }
   /// Warm-ups wait until `releaseWarmUp`, as a model loading for seconds does.
   func holdWarmUps() { holdsWarmUps = true }
   func releaseWarmUp() {
@@ -3186,9 +3200,9 @@ private actor SilentCodexTransport: CodexRPCTransport {
 /// Records what each warm-up reads.
 private actor WarmingVision: LocalVisionServing {
   private(set) var warms: [[ChatMessage]] = []
-  private let succeeds: Bool
-  init(succeeds: Bool = true) { self.succeeds = succeeds }
-  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool { warms.append(messages); return succeeds }
+  private let result: LocalWarmUpResult
+  init(result: LocalWarmUpResult = .ready) { self.result = result }
+  func warm(messages: [ChatMessage], model: LocalModel) async -> LocalWarmUpResult { warms.append(messages); return result }
   nonisolated func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
                           onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream { $0.yield("Hello."); $0.finish() }

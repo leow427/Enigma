@@ -31,17 +31,35 @@ struct ConversationTranscript: Equatable {
     /// The request's id while it prepares and once its reply is written, so
     /// the row and the character's slot carry over when the reply arrives.
     let id: UUID
-    /// Nil while the request prepares, before any reply is written.
-    let message: ChatMessage?
-    /// The request's activity, or the sources a saved reply used.
-    let activity: AssistantActivity?
+    var stage: Stage
     /// The newest reply, which the character sits beside.
-    let isLatest: Bool
-    /// The running request's reply, which has no meta line yet.
-    let isInProgress: Bool
+    var isLatest = false
     /// The question a finished reply can be regenerated from (F3); nil when it can't. Regenerating
     /// an earlier reply drops every message after it.
     var regeneratesFrom: UUID? = nil
+
+    enum Stage: Equatable {
+      /// The request is running, and nothing of its reply is written yet.
+      case preparing(AssistantActivity)
+      case streaming(ChatMessage, AssistantActivity?)
+      /// Its activity is only the sources it used, in a saved chat.
+      case finished(ChatMessage, AssistantActivity?)
+    }
+
+    var message: ChatMessage? {
+      switch stage {
+      case .preparing: nil
+      case .streaming(let message, _), .finished(let message, _): message
+      }
+    }
+    var activity: AssistantActivity? {
+      switch stage {
+      case .preparing(let activity): activity
+      case .streaming(_, let activity), .finished(_, let activity): activity
+      }
+    }
+    /// It has no meta line yet.
+    var isInProgress: Bool { if case .finished = stage { false } else { true } }
 
     /// Only a plain chat turn, with or without /search or /think, is replayed. A reopened chat
     /// has no turn kind, so its saved text decides: no attachments and no /edit or /translate.
@@ -113,23 +131,24 @@ struct ConversationTranscript: Equatable {
           sources.isEmpty ? nil : AssistantActivity.savedSources(sources, messageID: message.id)
         }
         let regeneratesFrom = question.flatMap { Reply.canRegenerate(from: $0) && !questionInSummary ? $0.id : nil }
-        rows.append(.reply(Reply(id: message.activity?.id ?? message.id, message: message, activity: activity,
-                                 isLatest: false, isInProgress: false, regeneratesFrom: regeneratesFrom)))
+        rows.append(.reply(Reply(id: message.activity?.id ?? message.id, stage: .finished(message, activity),
+                                 regeneratesFrom: regeneratesFrom)))
         question = nil
       }
     }
     // A request that's preparing has no reply yet: its activity stands in,
     // after the last message.
-    if let activity, messages.last?.role != .assistant {
-      rows.append(.reply(Reply(id: activity.id, message: nil, activity: activity, isLatest: false,
-                               isInProgress: false)))
+    if let activity = Self.preparing(messages: messages, activity: activity) {
+      rows.append(.reply(Reply(id: activity.id, stage: .preparing(activity))))
     }
     if let index = rows.lastIndex(where: { if case .reply = $0 { return true }; return false }),
-       case .reply(let reply) = rows[index] {
-      let running = isResponding && index == rows.count - 1
-      rows[index] = .reply(Reply(id: reply.id, message: reply.message, activity: reply.activity, isLatest: true,
-                                 isInProgress: running,
-                                 regeneratesFrom: running ? nil : reply.regeneratesFrom))
+       case .reply(var reply) = rows[index] {
+      reply.isLatest = true
+      if isResponding, index == rows.count - 1, case .finished(let message, let activity) = reply.stage {
+        reply.stage = .streaming(message, activity)
+        reply.regeneratesFrom = nil
+      }
+      rows[index] = .reply(reply)
     }
     if let through = summary?.throughMessageID, let index = rows.firstIndex(where: {
       switch $0 {
@@ -154,10 +173,15 @@ struct ConversationTranscript: Equatable {
     editsKeepActions = keepsActions
   }
 
+  /// The running request's activity, while there is none of its reply to show yet.
+  private static func preparing(messages: [ChatMessage], activity: AssistantActivity?) -> AssistantActivity? {
+    messages.last?.role == .assistant ? nil : activity
+  }
+
   /// The slot of the reply the character sits beside, if the chat has one. It is found without
   /// building the rows, for the window to check on every update.
   static func latestReplySlot(messages: [ChatMessage], activity: AssistantActivity?) -> EnigmaCharacterSlotID? {
-    if let activity, messages.last?.role != .assistant { return slot(forReply: activity.id) }
+    if let activity = preparing(messages: messages, activity: activity) { return slot(forReply: activity.id) }
     guard let reply = messages.last(where: { $0.role == .assistant }) else { return nil }
     return slot(forReply: reply.activity?.id ?? reply.id)
   }
@@ -165,7 +189,7 @@ struct ConversationTranscript: Equatable {
   /// What the character wears beside the latest reply: a costume for its first weather card, while
   /// that reply is the latest (F36). A newer request's reply, with no card yet, takes it off.
   static func costume(messages: [ChatMessage], activity: AssistantActivity?) -> EnigmaCharacterCostume? {
-    if activity != nil, messages.last?.role != .assistant { return nil }
+    if preparing(messages: messages, activity: activity) != nil { return nil }
     guard let card = messages.last(where: { $0.role == .assistant })?.weatherCards?.first else { return nil }
     return EnigmaCharacterCostume.forWeather(card)
   }

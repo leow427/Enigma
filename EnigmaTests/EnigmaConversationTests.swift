@@ -1455,7 +1455,7 @@ final class EnigmaConversationTests: XCTestCase {
     for (pane, title) in titles {
       var panes: [MessagesPrivacyPane] = []
       var dismissed = 0
-      let issue = CardHost(MessagesIssueCard(issue: MessagesIssue(message: "Allow access.", pane: pane),
+      let issue = CardHost(MessagesIssueCard(issue: .permission(pane, "Allow access."),
                                                    openSettings: { panes.append($0) }, dismiss: { dismissed += 1 }), test: self)
       try await clickTestControl(title, in: issue.view)
       try await clickTestControl("Dismiss", in: issue.view)
@@ -1536,6 +1536,7 @@ final class EnigmaConversationTests: XCTestCase {
       (.failed(isUnreachable: true), "Not sent. Messages couldn't reach Alex Kim over iMessage.", true),
       (.failed(isUnreachable: false), "Not sent. Messages couldn't send it.", true),
       (.declined, "You chose not to send this.", false),
+      (.unanswered, "Not sent. You didn't answer in time.", false),
       (.duplicate, "Already tried in this request, so it wasn't sent again.", false),
     ]
     for (outcome, words, offers) in cases {
@@ -2045,8 +2046,7 @@ final class EnigmaConversationTests: XCTestCase {
           original: "We're moving launch to the 24th so the guide ships too.", takesKey: true, update: { _ in }, replace: {})
         AccessibilityNeededCard(appName: "Enigma") {}
         MessagesSendApprovalCard(approval: approval) { _ in }
-        MessagesIssueCard(issue: MessagesIssue(message: "Enigma needs Full Disk Access to read Messages.",
-                                                     pane: .fullDiskAccess), openSettings: { _ in }, dismiss: {})
+        MessagesIssueCard(issue: .permission(.fullDiskAccess, "Enigma needs Full Disk Access to read Messages."), openSettings: { _ in }, dismiss: {})
       }
       .padding(24)
       .frame(width: 600, alignment: .topLeading)

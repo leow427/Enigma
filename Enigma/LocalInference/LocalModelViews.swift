@@ -195,12 +195,12 @@ struct LocalModelOperationView: View {
   }
 
   static func text(for progress: ModelDownloadProgress) -> String {
-    if progress.fractionCompleted >= 1 { return "verifying and installing package…" }
     let percent = "\(Int(progress.fractionCompleted * 100))%"
-    return switch progress.phase {
+    return switch progress.shownPhase {
     case .downloading: "downloading \(percent)"
     case .waitingForNetwork: "\(percent) · waiting to try again…"
     case .verifying: "\(percent) · verifying…"
+    case .installing: "verifying and installing package…"
     }
   }
 
@@ -223,11 +223,11 @@ struct ModelDownloadLine: View {
   static func text(for progress: ModelDownloadProgress) -> String {
     let size = ByteCountFormatter.string(fromByteCount: progress.expectedByteCount, countStyle: .file)
     let done = "\(Int(progress.fractionCompleted * 100))% of \(size)"
-    if progress.fractionCompleted >= 1 { return "verifying and installing…" }
-    return switch progress.phase {
+    return switch progress.shownPhase {
     case .downloading: done
     case .waitingForNetwork: "\(done), waiting to try again…"
     case .verifying: "\(done), verifying…"
+    case .installing: "verifying and installing…"
     }
   }
 

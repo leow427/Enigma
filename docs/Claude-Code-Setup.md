@@ -17,12 +17,12 @@ route falls back to the other.
    it succeeds, the new `claude auth login --claudeai` in the same window, so
    one click covers install and sign-in. The row reads **installing** with
    **Cancel**; Enigma checks every two seconds for up to 15 minutes and, once
-   signed in, selects Claude and loads its models. The opened row in Settings, and
+   signed in, selects Claude and loads its models, unless you chose another provider meanwhile. The opened row in Settings, and
    **Having trouble?** in setup, which opens by itself after a failed check, has (except while Enigma waits) the command with **Copy** and
    three steps for doing it yourself: open Terminal, paste the command and
    press Return, then come back and choose **Check again**, then **Sign in**. If Claude Code is installed somewhere
-   Enigma doesn't look, **Choose Claude Code…** picks the `claude` file; Enigma
-   saves that path and uses it while it is still an executable file.
+   Enigma doesn't look, **Choose Claude Code…** picks the `claude` file; once the file has
+   answered as Claude Code does, Enigma saves that path and uses it while it is still an executable file.
 
    Anthropic's officially supported way to use Claude in third-party apps is an
    Anthropic API key (**API keys** on the same Settings page); the opened row
@@ -38,7 +38,8 @@ route falls back to the other.
    opens Terminal, which runs `claude auth login --claudeai`, and you finish in
    the browser. Enigma checks the sign-in every two seconds for up to five
    minutes; **Cancel** stops waiting. Once signed in, Claude becomes the
-   preferred cloud provider and its models load.
+   preferred cloud provider and its models load. If you chose another provider while it
+   waited, that one stays, and Claude is in the model menu.
 4. If another provider is selected, choose **Use** (**Use Claude** in setup).
    The row then reads **✓ in use** in Settings, or **connected · selected for
    cloud** in setup.
@@ -98,7 +99,8 @@ cloud model until you choose **Use** again or connect another. Running
   and Enigma only runs the CLI. Enigma saves the path chosen with **Choose
   Claude Code…**, and whether the last check that got an answer said you were
   signed in, so a check that fails (offline, or a slow start) doesn't sign you
-  out of Enigma.
+  out of Enigma. When Claude Code answers a message by saying it isn't logged in,
+  the row offers **Sign in** again.
 - The account check runs `claude auth status` and accepts only a `claude.ai`
   subscription sign-in. If Claude Code is signed in with Anthropic Console
   billing, Enigma shows an error and sends nothing.
@@ -130,7 +132,9 @@ cloud model until you choose **Use** again or connect another. Running
 With `/messages`, the process instead gets an in-process MCP server that Enigma
 answers over Claude Code's stream-json control protocol, so no helper process
 or network listener is involved. Built-in tools stay off and only Enigma's
-Messages tools are allowed. See [Messages.md](Messages.md).
+Messages tools are allowed. Claude Code gives a tool call up after 15 minutes
+(`MCP_TOOL_TIMEOUT`), so Enigma's cards close after 12 as not answered, and Enigma
+always answers first. See [Messages.md](Messages.md).
 
 When a model that chooses its own tools may search (automatic search on, or
 `/search` typed), and, once the chat holds message text or you've typed

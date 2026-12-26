@@ -7,7 +7,6 @@ struct WebSearchSettingsSection: View {
   /// Adds the location switch, which nearby places and the weather use.
   var location: LocationService?
   @State private var isAddingKey = false
-  @State private var error: String?
 
   static let automaticTitle = "Search without being asked"
   static let automaticSubtitle = "When a question needs fresh information. Off, only /search does."
@@ -40,23 +39,29 @@ struct WebSearchSettingsSection: View {
       brave
       if !settings.hasAPIKey { SettingsNote(Self.sitesNote) }
     }
+    // The key may have come or gone since launch, or the Keychain couldn't be read then.
+    .onAppear { settings.refreshKeyState() }
   }
 
   private var brave: some View {
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow(Self.braveTitle, subtitle: Self.braveSubtitle) {
-        if let error { EnigmaStatusLine(.problem, error).padding(.top, 4) }
+        if let problem = settings.apiKeyState.problem { EnigmaStatusLine(.problem, problem).padding(.top, 4) }
       } trailing: {
         HStack(spacing: 8) {
           if settings.hasAPIKey {
             EnigmaStatusLine(.on, "key saved")
             RemoveKeyButton("Remove", key: "Brave key") {
               var none = ""
-              error = settings.removeAPIKey(clearing: &none)
+              _ = settings.removeAPIKey(clearing: &none)
             }
           }
           if !isAddingKey {
-            Button(settings.hasAPIKey ? "Replace…" : "Add key…") { isAddingKey = true }
+            Button(settings.hasAPIKey ? "Replace…" : "Add key…") {
+              // Reads it again, so an earlier Remove's problem isn't shown beside the new key.
+              settings.refreshKeyState()
+              isAddingKey = true
+            }
               .enigmaButtonStyle(.secondary)
               .accessibilityLabel(settings.hasAPIKey ? "Replace the Brave key" : "Add a Brave key")
               .enigmaTestMarker("Add Brave key")
@@ -70,7 +75,7 @@ struct WebSearchSettingsSection: View {
   }
 }
 
-/// Whether nearby questions may use this Mac's location, and what macOS last said about it.
+/// Whether nearby questions may use this Mac's location, and whether macOS lets them.
 private struct LocationSwitchRow: View {
   @ObservedObject var location: LocationService
 
@@ -78,5 +83,6 @@ private struct LocationSwitchRow: View {
     EnigmaRow(WebSearchSettingsSection.locationTitle, subtitle: location.status) {
       EnigmaSwitch(WebSearchSettingsSection.locationTitle, isOn: $location.isEnabled)
     }
+    .onAppear { location.refreshAuthorization() }
   }
 }

@@ -10,7 +10,7 @@ final class LocalModelAdvisor: ObservableObject {
   let manifest = LocalModelManifest.bundled
   @Published private(set) var measurements: [LocalModelBenchmark] = []
   @Published private(set) var notice: String?
-  @Published private(set) var isDetecting = false
+  @Published private var check = Check.idle
   @Published var isOnboardingPresented = false
   private let directory: URL
   private let modelsDirectory: URL
@@ -18,9 +18,16 @@ final class LocalModelAdvisor: ObservableObject {
   private let detect: @Sendable (URL) -> LocalHardwareProfile
   private let measureBandwidth: (@Sendable () -> Double?)?
   private var initialized = false
-  private var detectsAgain = false
-  /// Whether a request that arrived during the running check asked to measure the bandwidth again.
-  private var remeasuresAgain = false
+
+  private enum Check {
+    case idle
+    /// `next`: another was asked for meanwhile, since what this one read may have changed.
+    case running(Task<Void, Never>, next: Request?)
+  }
+  /// `remeasures` runs the bandwidth test again.
+  private struct Request { var remeasures: Bool }
+
+  var isDetecting: Bool { if case .running = check { true } else { false } }
   /// What installing each model wouldn't download, as of the last hardware check.
   private var keptBytes: [String: Int64] = [:]
   /// Fingerprint and power mode of Macs whose bandwidth test failed this
@@ -51,7 +58,7 @@ final class LocalModelAdvisor: ObservableObject {
   func start(installedModels: [LocalModel], presentOnboarding: Bool = true) async -> Bool {
     guard !initialized else { return false }
     initialized = true
-    await detectHardware()
+    await finishDetecting()
     if presentOnboarding && installedModels.isEmpty && !defaults.bool(forKey: Self.onboardingDismissedKey) {
       isOnboardingPresented = true
     }
@@ -61,15 +68,31 @@ final class LocalModelAdvisor: ObservableObject {
   /// The bandwidth test runs at most once per hardware fingerprint and Low
   /// Power Mode state; `remeasureBandwidth` (Check this Mac) runs it again.
   /// A failed test leaves the core-count prior in use and isn't retried until
-  /// the next launch or Check this Mac.
+  /// the next launch or Check this Mac. During another check it returns at once, and one more follows.
   func detectHardware(remeasureBandwidth: Bool = false) async {
-    guard !isDetecting else {
-      // What the running check read may have changed since, as when a model was just deleted.
-      detectsAgain = true
-      if remeasureBandwidth { remeasuresAgain = true }
+    if case .running(let task, let next) = check {
+      check = .running(task, next: Request(remeasures: remeasureBandwidth || next?.remeasures == true))
       return
     }
-    isDetecting = true
+    let task = Task {
+      await measure(remeasureBandwidth: remeasureBandwidth)
+      while case .running(let task, let next?) = check {
+        check = .running(task, next: nil)
+        await measure(remeasureBandwidth: next.remeasures)
+      }
+      check = .idle
+    }
+    check = .running(task, next: nil)
+    await task.value
+  }
+
+  /// Checks this Mac and waits until that's done, whatever else is being checked: `hardware` is fresh then.
+  private func finishDetecting() async {
+    await detectHardware()
+    if case .running(let task, _) = check { await task.value }
+  }
+
+  private func measure(remeasureBandwidth: Bool) async {
     let directory = modelsDirectory
     let report = self.directory.appending(path: "hardware.json")
     let detect = detect
@@ -101,13 +124,6 @@ final class LocalModelAdvisor: ObservableObject {
     do {
       try save(profile, name: "hardware.json")
     } catch { notice = "Could not save the Mac capability report: \(error.localizedDescription)" }
-    isDetecting = false
-    if detectsAgain {
-      let remeasures = remeasuresAgain
-      detectsAgain = false
-      remeasuresAgain = false
-      await detectHardware(remeasureBandwidth: remeasures)
-    }
   }
 
   nonisolated private static func bandwidthKey(_ profile: LocalHardwareProfile) -> String {
@@ -131,7 +147,7 @@ final class LocalModelAdvisor: ObservableObject {
   }
 
   func confirmDownload(_ model: LocalModelDescriptor, installedModels: [LocalModel]) async throws -> LocalModelAssessment {
-    await detectHardware()
+    await finishDetecting()
     guard let assessment = recommendations(installedModels: installedModels).assessments.first(where: { $0.model == model }),
           assessment.canInstall else {
       throw LocalInferenceError.bridgeFailure("This model no longer fits the available resources. Refresh the model choices.")
@@ -183,7 +199,7 @@ final class LocalModelAdvisor: ObservableObject {
   }
 
   func replayOnboarding() async {
-    await detectHardware()
+    await finishDetecting()
     isOnboardingPresented = true
   }
 

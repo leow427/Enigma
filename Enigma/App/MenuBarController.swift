@@ -3,7 +3,8 @@ import Carbon
 import Combine
 
 /// Whether something waits in the hidden window: a reply that ended there, a failure or a question.
-/// It lasts until Enigma is next shown, and says only that something waits.
+/// It lasts until Enigma is next shown, and says only that something waits. While it does, opening Enigma goes
+/// back to that chat (`ChatReturnState.hasWaitingReply`).
 @MainActor
 final class WaitingReply: ObservableObject {
   @Published private(set) var isWaiting = false
@@ -61,8 +62,8 @@ final class MenuBarController: NSObject {
   /// The icon carries a dot while an update waits (F33), and another while a reply or a question
   /// waits in the hidden window (U7).
   func followStatus(on button: NSButton) {
-    statusObservation = updater.$pendingUpdate.combineLatest(waitingReply.$isWaiting).sink { [weak button] pending, waiting in
-      if let button { Self.showStatus(on: button, updateAvailable: pending != nil, replyReady: waiting) }
+    statusObservation = updater.$offer.combineLatest(waitingReply.$isWaiting).sink { [weak button] offer, waiting in
+      if let button { Self.showStatus(on: button, updateAvailable: offer.pending != nil, replyReady: waiting) }
     }
   }
 

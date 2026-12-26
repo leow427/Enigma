@@ -1381,10 +1381,8 @@ final class EnigmaMenuPresenter: ObservableObject {
   @Published private(set) var presentation: Presentation?
   /// Counts the times the open list was asked to take keyboard focus again.
   @Published private(set) var listFocusRequest = 0
-  /// Counts the times Escape asked the open picker to clear what was typed.
-  @Published private(set) var clearRequest = 0
-  /// Something is typed in the open picker.
-  private var isFiltering = false
+  /// What is typed in the open model picker. Escape clears it before it closes the picker.
+  @Published private(set) var query = ""
   /// The open menu's rows, measured, for placing it where they fit.
   @Published private(set) var contentHeight: CGFloat?
   /// The window the host is in, so a window's Escape can close its own menu.
@@ -1400,13 +1398,13 @@ final class EnigmaMenuPresenter: ObservableObject {
   func present(_ presentation: Presentation) {
     let replaced = self.presentation
     contentHeight = nil
-    isFiltering = false
+    if !query.isEmpty { query = "" }
     self.presentation = presentation
     if let replaced, replaced.id != presentation.id { replaced.onDismiss?() }
   }
 
-  func reportFiltering(_ filtering: Bool, for id: UUID) {
-    if presentation?.id == id { isFiltering = filtering }
+  func setQuery(_ text: String, for id: UUID) {
+    if presentation?.id == id { query = text }
   }
 
   func reportContentHeight(_ height: CGFloat, for id: UUID) {
@@ -1414,15 +1412,13 @@ final class EnigmaMenuPresenter: ObservableObject {
     contentHeight = height
   }
 
-  /// Closes the menu open in `window`, handing focus back as any close does. The model picker first
-  /// clears what was typed.
-  /// Returns false when none is open there. A window that takes Escape as a
-  /// key equivalent, like the chat panel, asks this first.
-  static func dismissOpenMenu(in window: NSWindow) -> Bool {
-    guard let presenter = live.allObjects.first(where: { $0.window === window && $0.presentation != nil })
-    else { return false }
-    if presenter.isFiltering { presenter.clearRequest += 1 } else { presenter.dismiss() }
-    return true
+  static func open(in window: NSWindow) -> EnigmaMenuPresenter? {
+    live.allObjects.first { $0.window === window && $0.presentation != nil }
+  }
+
+  /// Closes the menu, handing focus back as any close does. The model picker first clears what was typed.
+  func escape() {
+    if query.isEmpty { dismiss() } else { query = "" }
   }
 
   /// While menu `id` is open, its trigger keeps it in step: where the trigger
@@ -1536,12 +1532,8 @@ private struct EnigmaMenuHostModifier: ViewModifier {
                                                   contentHeight: presenter.contentHeight)
               Group {
                 if let picker = presentation.picker {
-                  EnigmaPickerList(header: picker, presentation: presentation, maximumHeight: placement.maximumHeight,
-                                   focusRequest: presenter.listFocusRequest, clearRequest: presenter.clearRequest,
-                                   reportHeight: { presenter.reportContentHeight($0, for: presentation.id) },
-                                   reportFiltering: { presenter.reportFiltering($0, for: presentation.id) }) {
-                    presenter.dismiss(presentation.id)
-                  }
+                  EnigmaPickerList(presenter: presenter, header: picker, presentation: presentation,
+                                   maximumHeight: placement.maximumHeight)
                 } else {
                   EnigmaMenuList(presentation: presentation, maximumHeight: placement.maximumHeight,
                                  focusRequest: presenter.listFocusRequest,
@@ -1580,48 +1572,55 @@ final class EnigmaEscapeDismissal {
   private static var opened = 0
   weak var window: NSWindow?
   private var dismiss: (() -> Void)?
+  /// For something that can reopen while it still fades out, which SwiftUI doesn't report as appearing.
+  private var isOpen: (() -> Bool)?
   private var isQuestion = false
   private var order = 0
 
   init() { Self.live.add(self) }
 
-  func open(isQuestion: Bool, dismiss: @escaping () -> Void) {
+  func open(isQuestion: Bool, isOpen: (() -> Bool)? = nil, dismiss: @escaping () -> Void) {
     Self.opened += 1
     order = Self.opened
     self.isQuestion = isQuestion
+    self.isOpen = isOpen
     self.dismiss = dismiss
   }
 
   func close() { dismiss = nil }
 
-  /// Closes the latest open thing in `window`, a question before anything it is shown in. Returns
-  /// false when there's none.
-  static func dismiss(in window: NSWindow) -> Bool {
-    let open = live.allObjects.filter { $0.window === window && $0.dismiss != nil }
-    guard let item = open.max(by: { ($0.isQuestion ? 1 : 0, $0.order) < ($1.isQuestion ? 1 : 0, $1.order) }),
-          let dismiss = item.dismiss else { return false }
-    item.dismiss = nil
-    dismiss()
-    return true
+  /// The latest open thing in `window`, a question before anything it is shown in.
+  static func latest(in window: NSWindow) -> EnigmaEscapeDismissal? {
+    live.allObjects.filter { $0.window === window && $0.dismiss != nil && $0.isOpen?() != false }
+      .max { ($0.isQuestion ? 1 : 0, $0.order) < ($1.isQuestion ? 1 : 0, $1.order) }
+  }
+
+  func escape() {
+    let action = dismiss
+    // A question is answered once, however long its card takes to fade.
+    if isOpen == nil { dismiss = nil }
+    action?()
   }
 }
 
 extension View {
-  /// While this view is shown, Escape in its window runs `dismiss` first.
-  func enigmaDismissesOnEscape(isQuestion: Bool = false, _ dismiss: @escaping () -> Void) -> some View {
-    modifier(EnigmaEscapeDismissalModifier(isQuestion: isQuestion, dismiss: dismiss))
+  /// While this view is shown, Escape in its window runs `dismiss` first: once, or whenever `isOpen`
+  /// says it's open.
+  func enigmaDismissesOnEscape(isQuestion: Bool = false, isOpen: (() -> Bool)? = nil, _ dismiss: @escaping () -> Void) -> some View {
+    modifier(EnigmaEscapeDismissalModifier(isQuestion: isQuestion, isOpen: isOpen, dismiss: dismiss))
   }
 }
 
 private struct EnigmaEscapeDismissalModifier: ViewModifier {
   let isQuestion: Bool
+  let isOpen: (() -> Bool)?
   let dismiss: () -> Void
   @State private var dismissal = EnigmaEscapeDismissal()
 
   func body(content: Content) -> some View {
     content
       .background(EnigmaMenuWindowReader { [dismissal] in dismissal.window = $0 })
-      .onAppear { dismissal.open(isQuestion: isQuestion, dismiss: dismiss) }
+      .onAppear { dismissal.open(isQuestion: isQuestion, isOpen: isOpen, dismiss: dismiss) }
       .onDisappear { dismissal.close() }
   }
 }
@@ -1659,7 +1658,7 @@ private struct EnigmaMenuList: View {
   var reportHeight: (CGFloat) -> Void = { _ in }
   let dismiss: () -> Void
   @Environment(\.enigmaPalette) private var palette
-  @State private var highlighted: AnyHashable?
+  @State private var highlight = ListHighlight<AnyHashable>()
   @State private var contentHeight: CGFloat?
   /// Rows are hidden below the visible part, so the menu says there's more.
   @State private var hasMoreBelow = false
@@ -1687,7 +1686,7 @@ private struct EnigmaMenuList: View {
         }
       }
       // The highlighted row stays in view as the arrow keys move it.
-      .onChange(of: highlighted) { _, row in
+      .onChange(of: highlight.row) { _, row in
         if let row { scroller.scrollTo(row) }
       }
     }
@@ -1714,7 +1713,7 @@ private struct EnigmaMenuList: View {
     .focused($isFocused)
     .focusEffectDisabled()
     .onAppear {
-      highlighted = enabledItems.first(where: \.isSelected)?.id ?? enabledItems.first?.id
+      highlight.move(to: enabledItems.first(where: \.isSelected)?.id ?? enabledItems.first?.id)
       isFocused = true
       announceHighlighted()
     }
@@ -1774,7 +1773,7 @@ private struct EnigmaMenuList: View {
       .padding(.horizontal, 8)
       .padding(.vertical, 5)
       .background {
-        if highlighted == item.id && item.isEnabled {
+        if highlight.row == item.id {
           RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.hover.color)
         }
       }
@@ -1784,29 +1783,29 @@ private struct EnigmaMenuList: View {
     .enigmaTestMarker("Menu item \(item.title)")
     .disabled(!item.isEnabled)
     .opacity(item.isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
-    .onHover { if $0 { highlighted = item.id } }
+    .onHover { if $0, item.isEnabled { highlight.hover(item.id) } }
     .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
   }
 
   private func move(by step: Int) {
     let items = enabledItems
     guard !items.isEmpty else { return }
-    let current = items.firstIndex { $0.id == highlighted }
+    let current = items.firstIndex { $0.id == highlight.row }
     let next = current.map { min(max($0 + step, 0), items.count - 1) } ?? (step > 0 ? 0 : items.count - 1)
-    highlighted = items[next].id
+    highlight.move(to: items[next].id)
     announceHighlighted()
   }
 
   /// The list keeps the focus while the highlight moves, so VoiceOver is told what Return would pick.
   private func announceHighlighted() {
     let items = enabledItems
-    guard let index = items.firstIndex(where: { $0.id == highlighted }) else { return }
+    guard let index = items.firstIndex(where: { $0.id == highlight.row }) else { return }
     SpokenStatus.announce(SpokenStatus.row(items[index].title, detail: items[index].detail,
                                            isCurrent: items[index].isSelected, index: index, count: items.count))
   }
 
   private func activateHighlighted() {
-    guard let item = enabledItems.first(where: { $0.id == highlighted }) else { return }
+    guard let item = enabledItems.first(where: { $0.id == highlight.row }) else { return }
     item.action()
     dismiss()
   }

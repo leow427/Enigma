@@ -75,35 +75,44 @@ struct CloudPreferencesStore: @unchecked Sendable {
     }
   }
 
-  /// The model the person chose for `provider`, or nil when none is saved.
-  func chosenModel(for provider: CloudProviderID) -> String? {
-    let model = defaults.string(forKey: Key.preferredModel(provider)) ?? ""
-    return model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : model
+  /// The saved model for `provider` and how it was chosen.
+  func modelChoice(for provider: CloudProviderID) -> CloudModelChoice {
+    let id = defaults.string(forKey: Key.preferredModel(provider)) ?? ""
+    guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .automatic }
+    if defaults.string(forKey: Key.typedModel(provider)) == id { return .typed(id) }
+    let move = defaults.data(forKey: Key.modelMove(provider)).flatMap { try? JSONDecoder().decode(CloudModelMove.self, from: $0) }
+    return .picked(id, move: move?.to == id ? move : nil)
   }
 
-  /// A different model ends what was known about the last one, and choosing a refused one tries it again.
-  func setPreferredModel(_ modelID: String, for provider: CloudProviderID) {
-    if modelID != defaults.string(forKey: Key.preferredModel(provider)) {
-      defaults.removeObject(forKey: Key.typedModel(provider))
-      defaults.removeObject(forKey: Key.modelMove(provider))
-      save(refused: refusedMoves(for: provider).filter { $0.to != modelID }, for: provider)
-    }
-    defaults.set(modelID, forKey: Key.preferredModel(provider))
+  private func save(_ choice: CloudModelChoice, for provider: CloudProviderID) {
+    // Once said and answered, there is nothing left to remember.
+    let move = choice.move.flatMap { $0.isAnnounced && $0.isConfirmed ? nil : $0 }
+    let isTyped = if case .typed = choice { true } else { false }
+    defaults.set(choice.modelID, forKey: Key.preferredModel(provider))
+    defaults.set(isTyped ? choice.modelID : nil, forKey: Key.typedModel(provider))
+    defaults.set(move.flatMap { try? JSONEncoder().encode($0) }, forKey: Key.modelMove(provider))
+  }
+
+  /// The model the person chose for `provider`, or nil when none is saved.
+  func chosenModel(for provider: CloudProviderID) -> String? { modelChoice(for: provider).modelID }
+
+  /// Uses `modelID`, or the provider's default when it's empty. A different model ends what was known about
+  /// the last one, and choosing a refused one tries it again. `isTyped` when it was typed by hand.
+  func setPreferredModel(_ modelID: String, for provider: CloudProviderID, isTyped: Bool = false) {
+    let id = modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : modelID
+    let before = modelChoice(for: provider)
+    if id != before.modelID { save(refused: refusedMoves(for: provider).filter { $0.to != modelID }, for: provider) }
+    guard let id else { return save(.automatic, for: provider) }
+    save(isTyped ? .typed(id) : .picked(id, move: before.modelID == id ? before.move : nil), for: provider)
   }
 
   // MARK: Following the newest version
-
-  /// A model ID typed by hand stays exactly as typed; one picked from the list follows its line.
-  func setIsTyped(_ isTyped: Bool, for provider: CloudProviderID) {
-    if isTyped { defaults.set(chosenModel(for: provider), forKey: Key.typedModel(provider)) }
-    else { defaults.removeObject(forKey: Key.typedModel(provider)) }
-  }
 
   /// Moves the chosen model to the newest version of its line in `models`. Requests already running keep
   /// their own model. True when it moved.
   @discardableResult
   func followNewest(for provider: CloudProviderID, in models: [CloudModel], isAnnounced: Bool = false) -> Bool {
-    guard let chosen = chosenModel(for: provider), chosen != defaults.string(forKey: Key.typedModel(provider)) else { return false }
+    guard case .picked(let chosen, _) = modelChoice(for: provider) else { return false }
     let refused = refusedMoves(for: provider).map(\.to)
     let ids = models.map(\.id).filter { !refused.contains($0) }
     guard let newest = CloudModelLine.newest(of: chosen, provider: provider, in: ids) else { return false }
@@ -111,21 +120,17 @@ struct CloudPreferencesStore: @unchecked Sendable {
       provider == .free ? FreeModelCatalog.displayName(id) : models.first { $0.id == id }?.displayName ?? id
     }
     // Until the newer model has answered, the one before it is the one known to work.
-    let earlier = modelMove(for: provider).flatMap { $0.to == chosen && !$0.isConfirmed ? $0 : nil }
-    setPreferredModel(newest, for: provider)
-    save(CloudModelMove(from: earlier?.from ?? chosen, fromName: earlier?.fromName ?? name(chosen),
-                        to: newest, toName: name(newest), isAnnounced: isAnnounced), for: provider)
+    let earlier = moveOnTrial(for: provider, to: chosen)
+    save(.picked(newest, move: CloudModelMove(from: earlier?.from ?? chosen, fromName: earlier?.fromName ?? name(chosen),
+                                              to: newest, toName: name(newest), isAnnounced: isAnnounced)), for: provider)
     return true
   }
 
-  func modelMove(for provider: CloudProviderID) -> CloudModelMove? {
-    defaults.data(forKey: Key.modelMove(provider)).flatMap { try? JSONDecoder().decode(CloudModelMove.self, from: $0) }
-  }
+  func modelMove(for provider: CloudProviderID) -> CloudModelMove? { modelChoice(for: provider).move }
 
-  private func save(_ move: CloudModelMove, for provider: CloudProviderID) {
-    // Once said and answered, there is nothing left to remember.
-    let data = move.isAnnounced && move.isConfirmed ? nil : try? JSONEncoder().encode(move)
-    defaults.set(data, forKey: Key.modelMove(provider))
+  /// The move to `modelID` while that model hasn't answered yet. Once it has, a failure doesn't undo it.
+  func moveOnTrial(for provider: CloudProviderID, to modelID: String) -> CloudModelMove? {
+    modelMove(for: provider).flatMap { $0.to == modelID && !$0.isConfirmed ? $0 : nil }
   }
 
   /// The one line about a move, for the first reply on the newer model; nil once a reply has said it.
@@ -136,9 +141,10 @@ struct CloudPreferencesStore: @unchecked Sendable {
   /// The same line, which then counts as said.
   @discardableResult
   func takeMoveNotice(for route: Route) -> String? {
-    guard let notice = moveNotice(for: route), var (provider, move) = unsaidMove(for: route) else { return nil }
+    guard let notice = moveNotice(for: route), let unsaid = unsaidMove(for: route) else { return nil }
+    var move = unsaid.move
     move.isAnnounced = true
-    save(move, for: provider)
+    save(.picked(move.to, move: move), for: unsaid.provider)
     return notice
   }
 
@@ -149,16 +155,16 @@ struct CloudPreferencesStore: @unchecked Sendable {
   }
 
   func confirmMove(for provider: CloudProviderID, to modelID: String) {
-    guard var move = modelMove(for: provider), move.to == modelID, !move.isConfirmed else { return }
+    guard var move = moveOnTrial(for: provider, to: modelID) else { return }
     move.isConfirmed = true
-    save(move, for: provider)
+    save(.picked(move.to, move: move), for: provider)
   }
 
   /// Goes back to the version before `modelID`, which isn't tried again until the next daily refresh.
   func undoMove(for provider: CloudProviderID, to modelID: String) {
     guard let move = modelMove(for: provider), move.to == modelID else { return }
     save(refused: refusedMoves(for: provider) + [move], for: provider)
-    if chosenModel(for: provider) == modelID { setPreferredModel(move.from, for: provider) }
+    setPreferredModel(move.from, for: provider)
   }
 
   /// The moves undone since the last daily refresh.
@@ -196,6 +202,12 @@ struct CloudPreferencesStore: @unchecked Sendable {
   func isSignedIn(to provider: CloudProviderID) -> Bool { defaults.bool(forKey: Key.signedIn(provider)) }
 
   func setIsSignedIn(_ isSignedIn: Bool, to provider: CloudProviderID) { defaults.set(isSignedIn, forKey: Key.signedIn(provider)) }
+
+  /// Whether the plan refused the sign-in its program has saved. Kept in the same place, as a word that
+  /// older versions read as not signed in.
+  func isSignInRefused(by provider: CloudProviderID) -> Bool { defaults.string(forKey: Key.signedIn(provider)) == "refused" }
+
+  func setSignInRefused(by provider: CloudProviderID) { defaults.set("refused", forKey: Key.signedIn(provider)) }
 
   /// Nil uses each model's own default.
   func preferredCodexThinkingCapacity() -> CodexThinkingCapacity? {

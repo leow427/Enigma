@@ -142,12 +142,15 @@ struct LocalModelManifest: Codable, Sendable, Equatable {
 }
 
 struct ModelDownloadProgress: Sendable, Equatable {
-  enum Phase: Sendable, Equatable { case downloading, waitingForNetwork, verifying }
+  enum Phase: Sendable, Equatable { case downloading, waitingForNetwork, verifying, installing }
 
   let receivedByteCount: Int64
   let expectedByteCount: Int64
   /// In every update, because a slow reader sees only the newest.
   var phase = Phase.downloading
+
+  /// The phase to show for an install: with every byte here, what's left is the last check and the install.
+  var shownPhase: Phase { fractionCompleted >= 1 ? .installing : phase }
 
   var fractionCompleted: Double {
     guard expectedByteCount > 0 else { return 0 }
@@ -238,7 +241,7 @@ struct LocalModelCatalog: Sendable {
     let endActivity = activity.begin("Downloading the local model \(descriptor.displayName)")
     defer { endActivity() }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let staging = directory.appending(path: LocalModelInstallationStore.stagingPrefix + UUID().uuidString, directoryHint: .isDirectory)
+    let staging = directory.appending(path: LocalModelLeftover.staging(UUID()).name, directoryHint: .isDirectory)
     let runtimeDirectory = directory.appending(path: "vision-runtime-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
     // Held until this returns; the system drops it if Enigma quits or crashes, and the next
@@ -377,9 +380,6 @@ final class FileLock: @unchecked Sendable {
 /// A model file while it downloads. It stays for a week if the network or Enigma stops first, so
 /// installing the same model again goes on from there; its name is the checksum it must have.
 struct PartialDownload: Sendable {
-  static let prefix = ".partial-"
-  static let lifetime: TimeInterval = 7 * 24 * 60 * 60
-
   let artifact: VerifiedModelArtifact
   private let url: URL
   private let destination: URL
@@ -398,7 +398,7 @@ struct PartialDownload: Sendable {
   }
 
   private static func url(of artifact: VerifiedModelArtifact, in directory: URL) -> URL {
-    directory.appending(path: prefix + artifact.checksumSHA256)
+    directory.appending(path: LocalModelLeftover.partial(checksum: artifact.checksumSHA256).name)
   }
 
   static func byteCount(of artifact: VerifiedModelArtifact, in directory: URL) -> Int64 {
@@ -419,15 +419,14 @@ struct PartialDownload: Sendable {
 
   func download(part: String, session: URLSession, policy: ArtifactTransferPolicy,
                 progress: @escaping @Sendable (ModelDownloadProgress) async -> Void) async throws {
-    let hadBytes = FileManager.default.byteCount(atPath: url.path) > 0
     func transfer() async throws {
       try await artifact.download(to: url, part: part, resumesFile: true, session: session, policy: policy, progress: progress)
     }
     do {
       do { try await transfer() }
-      catch let error as LocalModelCatalogError where error == .resumeRefused || error == .checksumMismatch && hadBytes {
-        // It can't go on, or was damaged when Enigma stopped: once from the start before that's a
-        // failure, or every install after it would meet the same.
+      catch let error as LocalModelCatalogError where error == .resumeRefused || error == .checksumMismatch {
+        // It can't go on, was damaged when Enigma stopped, or has something else in it, such as a page a
+        // network sent in between: once from the start before that's a failure.
         try empty()
         try await transfer()
       }

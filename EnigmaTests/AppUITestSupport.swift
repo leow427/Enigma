@@ -418,9 +418,42 @@ extension ToolPermissionCoordinator {
   }
 }
 
+extension FileModeCoordinator {
+  /// Answers whatever question is open, as a click on its card does.
+  func answerConfirmation(_ approved: Bool) {
+    if let question { answerConfirmation(approved, to: question.id) }
+  }
+}
+
 extension MessagesCoordinator {
   /// Answers whatever send card is open, as a click on it does.
   func answer(_ approved: Bool) {
     if let pendingSend { answer(approved, to: pendingSend.id) }
+  }
+}
+
+extension EnigmaMenuPresenter {
+  /// Escape in `window`, when a menu is open there.
+  static func dismissOpenMenu(in window: NSWindow) -> Bool {
+    let menu = open(in: window)
+    menu?.escape()
+    return menu != nil
+  }
+}
+
+extension EnigmaEscapeDismissal {
+  /// Escape in `window`, when something it closes is open there.
+  static func dismiss(in window: NSWindow) -> Bool {
+    let item = latest(in: window)
+    item?.escape()
+    return item != nil
+  }
+}
+
+extension ConversationTranscript.Reply {
+  /// A written reply, for the tests that draw one by itself.
+  init(id: UUID, message: ChatMessage, activity: AssistantActivity?, isLatest: Bool, isInProgress: Bool, regeneratesFrom: UUID? = nil) {
+    self.init(id: id, stage: isInProgress ? .streaming(message, activity) : .finished(message, activity), isLatest: isLatest,
+              regeneratesFrom: regeneratesFrom)
   }
 }

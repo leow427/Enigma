@@ -44,7 +44,7 @@ struct AbilitiesSettingsPage: View {
     let missing = ability.missing(permissions)
     return SettingsOpenRow(title, id: ability.row, subtitle: subtitle(ability, missing: missing), lead: lead) {
       if let missing {
-        MacPermissionRows.turnOnButton(missing, needsAttention: true) { permissions.hasAsked(missing) }
+        MacPermissionRows.button(for: missing, in: permissions)
       } else {
         EnigmaStatusLine(.on, "ready")
       }

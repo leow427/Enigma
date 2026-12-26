@@ -47,16 +47,12 @@ struct SearchSiteRunner: Sendable {
                          onSent: @escaping SentSearchSink) async -> EngineOutcome {
     // Both skips are reported as rate limited, so the user hears "limiting requests" rather than to
     // check their connection, and nothing is recorded.
-    if await health.isCoolingDown(id) { return .rateLimited }
-    // A query the site just challenged isn't sent again for a minute (D45).
     let fingerprint = query.text.hashValue
-    if await health.isSkipped(id, query: fingerprint) { return .rateLimited }
-    let delay = await health.reservePacingSlot(id)
+    guard let delay = await health.admit(id, query: fingerprint) else { return .rateLimited }
     if delay > .zero {
       do { try await clock.sleep(for: delay) } catch { return .failed }
       // Another search may have hit a block, or challenged this query, while this one waited.
-      if await health.isCoolingDown(id) { return .rateLimited }
-      if await health.isSkipped(id, query: fingerprint) { return .rateLimited }
+      if await health.sitsOut(id, query: fingerprint) { return .rateLimited }
     }
     guard !Task.isCancelled else { return .failed }
 

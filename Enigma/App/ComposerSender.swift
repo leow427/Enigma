@@ -18,7 +18,6 @@ struct ComposerSender {
   let connectivity: ScreenConnectivity
   @Binding var shell: ShellPresentation
   @Binding var lastAttempt: DraftAttempt?
-  @Binding var screenUploadConsent: ScreenUploadConsent?
   /// Whether the window's field takes typing now.
   let composerCanType: @MainActor () -> Bool
   /// The window's own Send, given whether commands are recognized: it first checks what holds Send, such
@@ -64,8 +63,7 @@ struct ComposerSender {
     lastAttempt = currentAttempt
     let submission = ComposerSubmission.plan(composerIntent(recognizesCommands: recognizesCommands), hasFileSelection: files.selection != nil,
                                              hasScreenshot: screen.isEnabled, canSubmit: canSubmit)
-    messages.withdraw([ComposerSubmission.needsPromptMessage, ComposerSubmission.nothingToFindMessage,
-                       ComposerSubmission.attachWhileBusyMessage])
+    messages.withdraw([.needsPrompt, .nothingToFind, .attachWhileBusy])
     switch submission {
     case .none:
       return
@@ -79,9 +77,9 @@ struct ComposerSender {
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .nothingToFind:
-      messages.report(ComposerSubmission.nothingToFindMessage)
+      messages.report(.nothingToFind)
     case .needsPrompt:
-      messages.report(ComposerSubmission.needsPromptMessage)
+      messages.report(.needsPrompt)
     case .mapsConflict:
       messages.report(ComposerSubmission.mapsConflictMessage)
     case .messages(let prompt):
@@ -216,20 +214,19 @@ struct ComposerSender {
       prompt: prompt, searchEnabled: searchEnabled,
       ocr: ScreenOCRResult(text: attachment.ocrText, confidence: attachment.ocrConfidence),
       contextMessages: localChat.autoRoutingContextMessages, summary: localChat.appliedSummary.map(ChatCompactor.rendered),
-      allowsCloudScreenshots: screenSettings.allowCloudScreenshots,
-      hasExplainedCloudPermission: screenSettings.hasExplainedCloudPermission,
+      cloudPictures: screenSettings.cloudPictures,
       autoMayUse: localChat.autoMayUse, filesStay: localChat.localFilesStay))
     guard case .send(let decision, let mode, let notice) = plan else {
       if case .refused(let reason) = plan { screen.error = reason }
       return
     }
     screen.updateDecision(decision)
-    screen.error = nil
+    screen.problem = nil
     switch decision {
     case .needsCloudPermission:
       reviewScreenPermission(recognizesCommands: recognizesCommands)
     case .blocked(let reason):
-      screen.error = reason
+      screen.problem = decision == .uploadsOff ? .uploadsOff(reason) : .other(reason)
     case .text, .vision:
       sendDraft { accepted in
         localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
@@ -254,7 +251,7 @@ struct ComposerSender {
       NotificationCenter.default.post(name: .selectionChatOpenInWindowRequested, object: nil)
       return
     }
-    guard screenUploadConsent == nil else { return }
+    guard screen.uploadConsent == nil else { return }
     if messages.cloudDisclosure != nil { shell.revealSelectionProblem(); return }
     var failed = false
     if case .failed = localChat.state { failed = true }
@@ -350,12 +347,12 @@ struct ComposerSender {
   func reviewScreenPermission(recognizesCommands: Bool = true) {
     guard shell.selectedMode != .local, let attachment = screen.attachment else { return }
     shell.isSelectionDetailsPresented = false
-    screenUploadConsent = ScreenUploadConsent(attachment: attachment, provider: cloudSettings.preferredProvider,
-                                              recognizesCommands: recognizesCommands)
+    screen.uploadConsent = ScreenUploadConsent(attachment: attachment, provider: cloudSettings.preferredProvider,
+                                               recognizesCommands: recognizesCommands)
   }
 
   func answerScreenPermission(_ consent: ScreenUploadConsent, allow: Bool) {
-    screenUploadConsent = nil
+    screen.uploadConsent = nil
     // A replaced draft or destination must not inherit an unseen image's approval.
     guard screen.attachment?.id == consent.attachment.id,
           cloudSettings.preferredProvider == consent.provider, shell.selectedMode != .local else { return }
@@ -364,7 +361,7 @@ struct ComposerSender {
       // Recheck the current route and permission before sending pixels.
       submitAgain(consent.recognizesCommands)
     } else {
-      screen.error = Self.screenshotKeptMessage
+      screen.problem = .uploadsOff(Self.screenshotKeptMessage)
     }
   }
 }

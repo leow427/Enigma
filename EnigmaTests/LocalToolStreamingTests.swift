@@ -432,7 +432,7 @@ final class LocalToolStreamingTests: XCTestCase {
     let runtime = LlamaServerVisionEngine(idleSleep: { try await deadline.sleep($0) })
     addTeardownBlock { await runtime.unload(); await deadline.close() }
     let ready = await runtime.warmTools(messages: messages(""), tools: [weather], model: model)
-    XCTAssertTrue(ready)
+    XCTAssertEqual(ready, .ready)
     let warmed = await runtime.runtimeProcessIdentifier()
     XCTAssertNotNil(warmed)
     await fulfillment(of: [deadline.armed[0]], timeout: 2)
@@ -460,7 +460,7 @@ final class LocalToolStreamingTests: XCTestCase {
     func typed(_ text: String) -> [ChatMessage] { history + [ChatMessage(role: .user, content: text)] }
     for _ in 0..<2 {
       let ready = await runtime.warm(messages: typed("."), model: model)
-      XCTAssertTrue(ready)
+      XCTAssertEqual(ready, .ready)
     }
     let warmed = await runtime.runtimeProcessIdentifier()
     XCTAssertNotNil(warmed)
@@ -477,7 +477,7 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(warm["messages"].array?.dropLast(), turn["messages"].array?.dropLast(), "The same prompt up to the draft")
 
     let tooLong = await runtime.warm(messages: typed(String(repeating: "word ", count: 40_000)), model: model)
-    XCTAssertTrue(tooLong, "A chat that doesn't fit says nothing about the model")
+    XCTAssertEqual(tooLong, .stopped, "A chat that doesn't fit says nothing about the model")
     let kept = await runtime.runtimeProcessIdentifier()
     XCTAssertEqual(kept, pid)
   }
@@ -741,6 +741,46 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertTrue(try requestLog().filter { $0["body"]["max_tokens"] == .number(1) }.isEmpty, "The cache still starts with this prefix")
   }
 
+  /// F8-14: a turn stopped while the server reads its prompt leaves the prompt unread, so the next
+  /// warm-up reads it. While the turn has the server, a warm-up does nothing.
+  func testATurnStoppedWhileItsPromptIsReadIsNotTakenForRead() async throws {
+    let model = try stubModel(serving: "text")
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    let mode = directory.appending(path: "mode"), started = directory.appending(path: "request-started")
+    try Data("hold".utf8).write(to: mode)
+    let turn = Task { try await collectToolEvents(runtime.streamTools(messages: heldMessages, tools: [heldTool], model: model, requiredTool: nil)) }
+    try await waitFor { FileManager.default.fileExists(atPath: started.path) }
+    let pid = await runtime.runtimeProcessIdentifier()
+    let during = await runtime.warmTools(messages: heldMessages, tools: [heldTool], model: model)
+    XCTAssertEqual(during, .busy)
+    try Data().write(to: mode)
+    turn.cancel()
+    _ = try? await turn.value
+    try await waitFor { await runtime.warmTools(messages: heldMessages, tools: [heldTool], model: model) == .ready }
+    XCTAssertEqual(try requestLog().filter { $0["body"]["max_tokens"] == .number(1) }.count, 1)
+    let after = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(after, pid, "Stopping it kept the server")
+  }
+
+  /// A performance check replaces what the cache starts with.
+  func testAPerformanceCheckLeavesNoPrefixRead() async throws {
+    let model = try stubModel(serving: "text")
+    try Data("timings".utf8).write(to: directory.appending(path: "mode"))
+    let runtime = LlamaServerVisionEngine()
+    addTeardownBlock { await runtime.unload() }
+    func warms() throws -> Int { try requestLog().filter { $0["body"]["max_tokens"] == .number(1) }.count }
+    await runtime.warmTools(messages: messages(""), tools: [weather], model: model)
+    XCTAssertEqual(try warms(), 1)
+    let pid = await runtime.runtimeProcessIdentifier()
+    _ = try await runtime.benchmark(model: model)
+    let result = await runtime.warmTools(messages: messages(""), tools: [weather], model: model)
+    XCTAssertEqual(result, .ready)
+    XCTAssertEqual(try warms(), 2)
+    let after = await runtime.runtimeProcessIdentifier()
+    XCTAssertEqual(after, pid)
+  }
+
   // MARK: What each of the chat's requests asks for
 
   /// The real chat on the real engine, so what is checked is what the server receives: a setting
@@ -952,7 +992,7 @@ final class LocalToolStreamingTests: XCTestCase {
     let runtime = LlamaServerVisionEngine()
     addTeardownBlock { await runtime.unload() }
     let ready = await runtime.warmTools(messages: heldMessages, tools: [heldTool], model: model)
-    XCTAssertFalse(ready)
+    XCTAssertEqual(ready, .failed)
     let pid = await runtime.runtimeProcessIdentifier()
     XCTAssertNil(pid)
   }
@@ -1036,7 +1076,8 @@ final class LocalToolStreamingTests: XCTestCase {
             self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
             if 'tools' not in body and mode() != 'hold':
                 reason = b'length' if mode() == 'length' else b'stop'
-                self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"' + reason + b'"}]}\n\ndata: [DONE]\n\n')
+                timings = b',"timings":{"prompt_n":40,"predicted_n":32,"prompt_per_second":100,"predicted_per_second":20}' if mode() == 'timings' else b''
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"fixture answer"},"finish_reason":"' + reason + b'"}]' + timings + b'}\n\ndata: [DONE]\n\n')
                 return
             if mode() == 'hold':
                 (root / 'request-started').write_text('ready')

@@ -99,8 +99,13 @@ final class LoginShellToolLookup: @unchecked Sendable {
   private let runner: Runner
   private let isEnabled: Bool
   private let lock = NSLock()
-  private var answers: [String: String?] = [:]
-  private var lookups: [String: (id: UUID, task: Task<String??, Never>)] = [:]
+  /// One per tool asked about. Nothing is kept for a shell that failed or took too long.
+  private enum Answer {
+    case asking(UUID, Task<String??, Never>)
+    case notFound
+    case found(String)
+  }
+  private var answers: [String: Answer] = [:]
 
   init(shell: String? = ProcessInfo.processInfo.environment["SHELL"], timeout: Duration = .seconds(5),
        isEnabled: Bool = true, runner: @escaping Runner = LoginShellToolLookup.run) {
@@ -113,19 +118,25 @@ final class LoginShellToolLookup: @unchecked Sendable {
 
   /// The cached answer, or nil when there is none yet or the shell found nothing.
   func cachedPath(for tool: String) -> String? {
-    lock.withLock { answers[tool] ?? nil }
+    lock.withLock { if case .found(let path) = answers[tool] { path } else { nil } }
   }
 
   /// Whether the shell gave a definite answer, "not found" included, instead of timing out or failing.
   func hasAnswered(_ tool: String) -> Bool {
-    !isEnabled || lock.withLock { answers[tool] != nil }
+    !isEnabled || lock.withLock {
+      switch answers[tool] {
+      case .found, .notFound: true
+      case .asking, nil: false
+      }
+    }
   }
 
-  /// Forgets a cached "not found", so an explicit check asks the shell again,
-  /// for example after the person installed the tool. A found path is kept.
+  /// Forgets a cached "not found", and a question still open, which may have looked before the person
+  /// installed the tool: an explicit check asks the shell again. A found path is kept.
   func forgetNotFound(_ tool: String) {
     lock.withLock {
-      if case .some(.none) = answers[tool] { answers[tool] = nil }
+      if case .found = answers[tool] { return }
+      answers[tool] = nil
     }
   }
 
@@ -134,22 +145,26 @@ final class LoginShellToolLookup: @unchecked Sendable {
   @discardableResult
   func resolve(_ tool: String) async -> String? {
     guard isEnabled, tool.range(of: "^[a-z][a-z0-9-]*$", options: .regularExpression) != nil else { return nil }
-    let (id, task): (UUID?, Task<String??, Never>) = lock.withLock {
-      if let answer = answers[tool] { return (nil, Task { .some(answer) }) }
-      if let running = lookups[tool] { return (running.id, running.task) }
+    let (id, task): (UUID, Task<String??, Never>) = lock.withLock {
+      switch answers[tool] {
+      case .found(let path): return (UUID(), Task { path })
+      case .notFound: return (UUID(), Task { .some(nil) })
+      case .asking(let id, let running): return (id, running)
+      case nil: break
+      }
       let running = Task.detached { [shell, timeout, runner] () -> String?? in
         guard let output = await runner(shell, ["-ilc", "command -v \(tool)"], timeout) else { return .none }
         return .some(Self.parse(output, tool: tool))
       }
       let id = UUID()
-      lookups[tool] = (id, running)
+      answers[tool] = .asking(id, running)
       return (id, running)
     }
     let answer = await task.value
     lock.withLock {
-      if let answer { answers.updateValue(answer, forKey: tool) }
-      // A late waiter must not drop a newer lookup's entry.
-      if let id, lookups[tool]?.id == id { lookups[tool] = nil }
+      // Only the question still being asked is answered.
+      guard case .asking(let current, _) = answers[tool], current == id else { return }
+      answers[tool] = answer.map { $0.map(Answer.found) ?? .notFound }
     }
     return answer ?? nil
   }
@@ -191,7 +206,7 @@ final class LoginShellToolLookup: @unchecked Sendable {
     }
     // `command -v` exits 1 when the tool isn't found (127 in fish): a definite answer too.
     guard finished, process.terminationReason == .exit,
-          [0, 1, 127].contains(process.terminationStatus) else { return nil }
+          let status = process.terminationStatus, [0, 1, 127].contains(status) else { return nil }
     return (try? String(contentsOf: output, encoding: .utf8)) ?? ""
   }
 }

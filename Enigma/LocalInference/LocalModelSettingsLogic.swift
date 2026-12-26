@@ -25,6 +25,11 @@ enum LocalModelSettingsLogic {
     return "\(model.quantization), \(size) token context, \(model.performanceClass)"
   }
 
+  /// Whether this Mac was checked and nothing fits. Before the check nobody knows.
+  static func hasNoSuitableModel(_ recommendations: LocalModelRecommendations, hardware: LocalHardwareProfile?) -> Bool {
+    hardware != nil && recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate
+  }
+
   /// One model on Models: its place in the catalogue, the installed copy, or both.
   struct ListedModel: Identifiable {
     let id: String

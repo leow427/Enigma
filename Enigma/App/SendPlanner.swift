@@ -85,8 +85,7 @@ struct SendPlanner {
     var ocr: ScreenOCRResult
     var contextMessages: [ChatMessage] = []
     var summary: String?
-    var allowsCloudScreenshots = false
-    var hasExplainedCloudPermission = false
+    var cloudPictures = CloudPicturePermission.notAsked
     /// Whether Auto may send this chat on a route, and whether it's the files it used that keep it here.
     var autoMayUse: (Route) -> Bool = { _ in true }
     var filesStay: (Route) -> Bool = { _ in false }
@@ -115,8 +114,8 @@ struct SendPlanner {
     func decide(_ mode: ChatMode, cloud: ScreenModel?) -> ScreenRoutingPolicy.Decision {
       ScreenRoutingPolicy.decide(ScreenRoutingPolicy.Request(
         prompt: screenshot.prompt, ocr: screenshot.ocr, mode: mode, localText: localModel?.screenModel, cloudText: cloud,
-        autoRoute: staysLocal ? nil : automatic?.route, allowCloudScreenshots: screenshot.allowsCloudScreenshots,
-        hasExplainedCloudPermission: screenshot.hasExplainedCloudPermission, isOffline: isOffline))
+        autoRoute: staysLocal ? nil : automatic?.route, cloudPictures: screenshot.cloudPictures,
+        isOffline: isOffline))
     }
     let (answering, outNotice) = answeringMode()
     if let outNotice {

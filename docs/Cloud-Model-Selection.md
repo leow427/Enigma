@@ -128,7 +128,8 @@ See the [report](history/2026-10-29-native-search-evaluation.md).
 | **Gemini** | Your Gemini API key | The account's models that support `generateContent`, in Google's order | The newest version of the first model listed |
 
 ChatGPT via Codex is the preferred provider until you choose another. Signing in
-to ChatGPT or Claude makes that provider preferred and refreshes its models.
+to ChatGPT or Claude makes that provider preferred and refreshes its models, unless you
+chose another provider while the sign-in was under way.
 
 While Enigma runs, it refreshes the ChatGPT and Claude model lists, and those of
 every provider with a saved API key, about two minutes after launch and then once
@@ -178,15 +179,16 @@ its line. The line of the account in use opens into its sign-in and:
 
 Under **API keys**, each of **OpenAI API**, **Anthropic API** and **Gemini API**
 has **Add key…**, which opens a secure field with **Save** (or Return). A provider with a key has
-**Use**, **Test**, **Replace…** and **Remove** (which asks first). A stored key reads **API key stored in Keychain**. A successful
+**Use**, **Test**, **Replace…** and **Remove** (which asks first). A new key for the provider in use lists its
+models at once. A stored key reads **API key stored in Keychain**. A successful
 test reads **API reachable · Compatible chat models: *N*** with the note
 **Model-list check only. Sending and billing were not tested.** OpenAI API usage
 is billed separately; a ChatGPT plan doesn't include it.
 
 Your choice is saved per provider. Enigma fills in a default only when the
 preference is empty; a saved or typed choice survives refreshes, provider
-switches, connection tests and a later list that omits it. For ChatGPT the
-default isn't saved: until you choose a model, Enigma uses Codex's current
+switches, connection tests and a later list that omits it. For ChatGPT and Claude the
+default isn't saved. For ChatGPT, until you choose a model, Enigma uses Codex's current
 default, so it follows Codex when the list changes. Earlier versions saved
 `gpt-5.6-luna` (or, before that, the first listed model `gpt-5.6-sol`) when
 nobody had chosen; that saved value is cleared once, so it follows Codex too.

@@ -507,6 +507,19 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertFalse(view.hasLoaded)
   }
 
+  /// F9-04: WebKit could still ask about a blank page that was cut off, and use up the next page's one permission.
+  func testABlankPageCutOffTakesItsViewAlong() async throws {
+    let page = #"{"title":"Next","publishedTimes":[],"modifiedTimes":[],"readerable":true,"blocks":[]}"#
+    let extractor = ArticleExtractor(timeout: .seconds(10), script: "return '\(page)';", warmLoadLimit: .zero)
+    extractor.warmUp()
+    try await waitUntil { extractor.warmLoads == 1 && !extractor.isBusy }
+    XCTAssertFalse(extractor.hasWebView)
+    let article = try await extractor.extract(html: "<p>next</p>", url: pageURL)
+    XCTAssertEqual(article.title, "Next")
+    XCTAssertEqual(extractor.viewsCreated, 2)
+    XCTAssertEqual(extractor.warmLoads, 1, "It isn't tried again by itself")
+  }
+
   func testNoStopFollowsACompletedWarmUp() async throws {
     let extractor = Self.patient()
     extractor.warmUp()

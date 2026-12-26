@@ -67,12 +67,32 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     var isSearching: Bool { self == .searching || self == .findingPlaces || self == .checkingWeather }
   }
 
+  private enum Stage: Equatable {
+    case running(Phase)
+    /// Reading this many sources, once they have arrived.
+    case reading(Int)
+    case ended(Phase, during: Phase)
+    /// A saved reply, which keeps its sources but not the steps that found them.
+    case saved
+  }
+
   let id: UUID
-  private(set) var phase: Phase = .analyzing
-  private(set) var phases: [Phase] = [.analyzing]
+  private var stage = Stage.running(.analyzing)
+  private var steps: [Phase] = [.analyzing]
+  var phase: Phase {
+    switch stage {
+    case .running(let phase), .ended(let phase, _): phase
+    case .reading: .readingSources
+    case .saved: .completed
+    }
+  }
+  /// Each step once, in the order they first ran.
+  var phases: [Phase] { stage == .saved ? [] : steps }
   /// The step running now, or the one the request ended in. `phases` lists each step once, so after
   /// a tool call this is often not its last.
-  private(set) var currentStep: Phase = .analyzing
+  var currentStep: Phase {
+    if case .ended(_, let step) = stage { step } else { phase }
+  }
   private(set) var sources: [WebSearchSource] = []
   private(set) var selectedSourceIDs: Set<URL>?
   private(set) var line: ReplyNotice?
@@ -113,7 +133,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
 
   var status: String {
     if phase == .completed, let toolsUsed { return toolsUsed }
-    if phase == .readingSources { return sources.isEmpty ? "Reading sources…" : "Reading sources (\(sources.count))…" }
+    if case .reading(let count) = stage { return "Reading sources (\(count))…" }
     if phase.isTerminal && !sources.isEmpty { return "\(phase.label) · \(sourceSummary)" }
     return phase.label
   }
@@ -131,15 +151,17 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     switch event {
     case .phase(let next):
       guard phase != next else { return }
-      phase = next
-      if !next.isTerminal { currentStep = next }
-      if !phases.contains(next) { phases.append(next) }
+      stage = next.isTerminal ? .ended(next, during: currentStep) : .running(next)
+      if !steps.contains(next) { steps.append(next) }
     case .sourcesDiscovered(let found):
       for source in found where source.isSafeWebLink && (selectedSourceIDs?.contains(source.id) ?? true) {
         if let index = sources.firstIndex(where: { $0.id == source.id }) { sources[index] = source }
         else { sources.append(source) }
       }
-      if !sources.isEmpty && phase != .generating { apply(.phase(.readingSources)) }
+      if !sources.isEmpty && phase != .generating {
+        apply(.phase(.readingSources))
+        stage = .reading(sources.count)
+      }
     case .sourcesSelected(let selected):
       sources = []
       selectedSourceIDs = Set(selected.filter(\.isSafeWebLink).map(\.id))
@@ -169,9 +191,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   static func savedSources(_ sources: [WebSearchSource], messageID: UUID) -> Self {
     var activity = Self(id: messageID)
     activity.apply(.sourcesSelected(sources))
-    activity.apply(.phase(.completed))
-    // Older history stores source references, not a timeline of processing events.
-    activity.phases = []
+    activity.stage = .saved
     return activity
   }
 }

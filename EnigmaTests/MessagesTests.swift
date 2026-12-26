@@ -1484,6 +1484,36 @@ final class MessagesCoordinatorTests: XCTestCase {
     XCTAssertNil(none)
   }
 
+  /// One card at a time: a name asked about while a send waits gets no card and no answer from it.
+  func testOnlyOneMessagesQuestionIsOpen() async {
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
+    let pending = Task { await coordinator.confirm(approval()) }
+    while coordinator.pendingSend == nil { await Task.yield() }
+    let picked = await coordinator.choose(choice())
+    XCTAssertNil(picked)
+    XCTAssertNil(coordinator.pendingChoice)
+    XCTAssertNotNil(coordinator.pendingSend, "The send still waits")
+    coordinator.answer(true)
+    let sent = await pending.value
+    XCTAssertTrue(sent)
+  }
+
+  func testOnlyAHintIsTakenBack() {
+    let coordinator = MessagesCoordinator(defaults: scratchDefaults())
+    coordinator.report(.needsPrompt)
+    coordinator.withdraw([.attachWhileBusy])
+    XCTAssertEqual(coordinator.issue, .hint(.needsPrompt))
+    coordinator.withdraw([.needsPrompt, .attachWhileBusy])
+    XCTAssertNil(coordinator.issue)
+    coordinator.report(ComposerSubmission.needsPromptMessage)
+    coordinator.withdraw([.needsPrompt])
+    XCTAssertEqual(coordinator.issue, .problem(ComposerSubmission.needsPromptMessage), "Its words don't make it a hint")
+    coordinator.report(MessagesError.fullDiskAccessRequired)
+    XCTAssertEqual(coordinator.issue?.pane, .fullDiskAccess)
+    coordinator.report(MessagesError.sendDeclined)
+    XCTAssertNil(coordinator.issue?.pane)
+  }
+
   func testStopAndNewChatsCloseTheChoice() async {
     let coordinator = MessagesCoordinator(defaults: scratchDefaults())
     let stopped = Task { await coordinator.choose(choice()) }

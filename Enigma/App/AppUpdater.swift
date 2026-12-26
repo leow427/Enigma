@@ -73,18 +73,33 @@ struct UnfinishedWork: Equatable {
   func checkForUpdates()
 }
 
+/// The update Enigma offers, with what installs it once it's downloaded.
+enum UpdateOffer {
+  case none
+  case available(version: String)
+  case ready(version: String, install: @MainActor () -> Void)
+
+  var pending: PendingUpdate? {
+    switch self {
+    case .none: nil
+    case .available(let version): PendingUpdate(version: version, stage: .available)
+    case .ready(let version, _): PendingUpdate(version: version, stage: .readyToInstall)
+    }
+  }
+}
+
 /// The update state the menu bar and Settings read and drive. It holds no Sparkle types.
 @MainActor final class AppUpdater: ObservableObject {
   /// The app's updater. Sparkle starts only when the app calls `start()` after launch.
   static let shared = AppUpdater(backend: SparkleUpdaterBackend())
 
   @Published private(set) var canCheckForUpdates = false
-  @Published private(set) var pendingUpdate: PendingUpdate?
+  @Published private(set) var offer = UpdateOffer.none
+  var pendingUpdate: PendingUpdate? { offer.pending }
   @Published private(set) var lastUpdateCheckDate: Date?
 
   private let backend: any AppUpdaterBackend
   private var hasStarted = false
-  private var installPendingUpdate: (@MainActor () -> Void)?
   /// Asks before a restart that would lose work. Set at launch.
   var confirmsRestart: @MainActor () -> Bool = { true }
 
@@ -122,16 +137,14 @@ struct UnfinishedWork: Equatable {
   /// Installs a downloaded update now (once), or hands an available one back to Sparkle.
   /// `asks` is false where the user has just agreed to a restart.
   func performPendingUpdate(asks: Bool = true) {
-    switch pendingUpdate?.stage {
-    case .readyToInstall:
+    switch offer {
+    case .ready(_, let install):
       if asks, !confirmsRestart() { return }
-      let install = installPendingUpdate
-      installPendingUpdate = nil
-      pendingUpdate = nil
-      install?()
+      offer = .none
+      install()
     case .available:
       backend.checkForUpdates()
-    case nil:
+    case .none:
       break
     }
   }
@@ -143,21 +156,18 @@ struct UnfinishedWork: Equatable {
   }
 
   func backendUpdateReady(version: String, install: @escaping @MainActor () -> Void) {
-    installPendingUpdate = install
-    pendingUpdate = PendingUpdate(version: version, stage: .readyToInstall)
+    offer = .ready(version: version, install: install)
   }
 
   func backendUpdateAvailable(version: String) {
     // A downloaded update waiting to install is the stronger offer; keep it.
-    guard pendingUpdate?.stage != .readyToInstall else { return }
-    pendingUpdate = PendingUpdate(version: version, stage: .available)
+    if case .ready = offer { return }
+    offer = .available(version: version)
   }
 
   /// Sparkle's update session ended: an available update goes, a downloaded one stays until it installs.
   func backendSessionEnded() {
-    if pendingUpdate?.stage == .available {
-      pendingUpdate = nil
-    }
+    if case .available = offer { offer = .none }
   }
 
   /// Sparkle changed a setting itself, e.g. from its update alert's checkbox; redraw what reads it.

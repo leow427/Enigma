@@ -34,9 +34,14 @@ enum SelectionModifier: String, CaseIterable {
 struct OptionDoubleTap {
   var modifier: SelectionModifier = .option
   var interval: TimeInterval = 0.35
-  private var pressedAt: TimeInterval?
-  private var releasedAt: TimeInterval?
-  private var pressedKey: UInt16?
+  private enum Phase {
+    case idle
+    /// `tappedAt` is when a first tap ended, if this press may complete a double tap.
+    case down(at: TimeInterval, key: UInt16, tappedAt: TimeInterval?)
+    case tapped(at: TimeInterval)
+  }
+
+  private var phase = Phase.idle
   /// A count of key presses, clicks and scrolls: a change since the first press means the taps weren't alone.
   private let inputCounter: () -> UInt32
   private var startCounter: UInt32 = 0
@@ -48,7 +53,7 @@ struct OptionDoubleTap {
   /// `.first` marks a complete solo tap that could start a double tap; the tests use it to pin where taps begin and end.
   enum Tap: Equatable { case none, first, double }
 
-  mutating func reset() { pressedAt = nil; releasedAt = nil; pressedKey = nil }
+  mutating func reset() { phase = .idle }
 
   mutating func flagsChanged(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, timestamp: TimeInterval) -> Bool {
     tap(keyCode: keyCode, modifiers: modifiers, timestamp: timestamp) == .double
@@ -61,20 +66,20 @@ struct OptionDoubleTap {
     let counter = inputCounter()
     if counter != startCounter { reset(); startCounter = counter }
     if flags == modifier.flags {
-      guard pressedAt == nil else { reset(); return .none }
-      pressedAt = timestamp
-      pressedKey = keyCode
+      switch phase {
+      case .idle: phase = .down(at: timestamp, key: keyCode, tappedAt: nil)
+      case .tapped(let end): phase = .down(at: timestamp, key: keyCode, tappedAt: end)
+      case .down: reset()
+      }
       return .none
     }
-    guard let down = pressedAt, pressedKey == keyCode, timestamp >= down, timestamp - down <= 0.25 else {
+    guard case .down(let down, let key, let tappedAt) = phase, key == keyCode, timestamp >= down, timestamp - down <= 0.25 else {
       reset(); return .none
     }
-    pressedAt = nil
-    pressedKey = nil
-    if let previous = releasedAt, down >= previous, timestamp - previous <= interval {
+    if let tappedAt, down >= tappedAt, timestamp - tappedAt <= interval {
       reset(); return .double
     }
-    releasedAt = timestamp
+    phase = .tapped(at: timestamp)
     return .first
   }
 }

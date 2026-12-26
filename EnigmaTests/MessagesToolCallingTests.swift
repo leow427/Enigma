@@ -375,6 +375,26 @@ final class CloudToolLoopTests: XCTestCase {
     XCTAssertEqual(toolbox.counts.withLock { $0.most }, 1, "Only one card can be open")
   }
 
+  /// Two deletes asked for at once in File Mode: each gets its own card, one after the other.
+  func testCodexFileCallsSentTogetherEachAsk() async throws {
+    let root = try scratchFolder(), project = root.appending(path: "Project")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    for name in ["a.txt", "b.txt"] { try Data(name.utf8).write(to: project.appending(path: name)) }
+    let workspace = try WorkspaceService(selection: WorkspaceSelection(attachments: [.select(project)]), accessLevel: .readWrite,
+                                         journalDirectory: root.appending(path: "Recovery"))
+    let asked = LockedStrings()
+    let tools = AgentFileTools(workspace: workspace, confirm: { question in
+      asked.append(question.path)
+      try? await Task.sleep(for: .milliseconds(50))
+      return true
+    })
+    let deletes = ["a.txt", "b.txt"].map { ("delete_file", CodexValue.object(["path": .string($0)])) }
+    _ = try await collect(CodexSubscriptionClient(transport: ToolCallingCodexTransport(together: true, calls: deletes))
+      .stream(request(.chatGPT, model: "gpt-5.6-luna"), fileTools: tools))
+    XCTAssertEqual(asked.values.sorted(), ["a.txt", "b.txt"])
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project.path), [])
+  }
+
   func testCodexDoesNotRecordACancelledCall() async {
     let stop = CodexToolMode.Stop()
     let call = CodexValue.object(["tool": .string("lookup"), "turnId": .string("turn"), "callId": .string("call"),
@@ -484,7 +504,11 @@ private final class CountingToolbox: AgentToolbox, Sendable {
 private actor ToolCallingCodexTransport: CodexRPCTransport {
   /// Sends both calls at once instead.
   private let together: Bool
-  init(together: Bool = false) { self.together = together }
+  private let calls: [(tool: String, arguments: CodexValue)]
+  init(together: Bool = false, calls: [(String, CodexValue)] = Array(repeating: ("lookup", .object(["query": .string("x")])), count: 2)) {
+    self.together = together
+    self.calls = calls
+  }
   private var handler: CodexServerRequestHandler?
   private var observers: [UUID: AsyncThrowingStream<CodexNotification, Error>.Continuation] = [:]
   private var interrupted = false
@@ -519,14 +543,16 @@ private actor ToolCallingCodexTransport: CodexRPCTransport {
   }
 
   private func runTurn() async {
-    let call = CodexValue.object(["threadId": .string("thread-one"), "turnId": .string("turn-one"),
-      "callId": .string("call"), "tool": .string("lookup"), "arguments": .object(["query": .string("x")])])
+    let calls = calls.map { call in
+      CodexValue.object(["threadId": .string("thread-one"), "turnId": .string("turn-one"),
+        "callId": .string("call"), "tool": .string(call.tool), "arguments": call.arguments])
+    }
     if together, let handler {
-      async let one = handler("item/tool/call", call)
-      async let two = handler("item/tool/call", call)
+      async let one = handler("item/tool/call", calls[0])
+      async let two = handler("item/tool/call", calls[1])
       _ = await (one, two)
     } else {
-      for _ in 0..<2 {
+      for call in calls {
         guard !interrupted, let handler else { return }
         _ = await handler("item/tool/call", call)
       }

@@ -337,7 +337,7 @@ final class CodexSubscriptionTests: XCTestCase {
     let changed = expectation(description: "File Mode authentication invalidated")
     changed.expectedFulfillmentCount = 2
     let client = CodexSubscriptionClient(transport: MockCodexTransport(loginSuccess: true),
-      authenticationChanged: { changed.fulfill() })
+      authenticationChanged: { _ in changed.fulfill() })
     _ = try await client.signIn { _ in true }
     try await client.signOut()
     await fulfillment(of: [changed], timeout: 1)
@@ -839,7 +839,7 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
     await settings.refreshChatGPTAccount()
     XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT))
-    XCTAssertFalse(settings.models.isEmpty)
+    try await waitForUI("its models") { !settings.models.isEmpty }
     center.post(name: .chatGPTSignInEnded, object: refused)
     XCTAssertTrue(settings.hasCloudAccess(for: .chatGPT), "That request began with the sign-in before")
     center.post(name: .chatGPTSignInEnded, object: ContinuousClock.now)
@@ -974,6 +974,9 @@ final class CodexSubscriptionTests: XCTestCase {
     }
     XCTAssertFalse(settings.isCodexAvailable)
     let opened = InstallState()
+    var steps: [ChatGPTSignIn] = []
+    let watching = settings.$chatGPTSignIn.sink { steps.append($0) }
+    defer { watching.cancel() }
     settings.signInWithChatGPT { url in opened.record(url.host ?? ""); return true }
     XCTAssertTrue(settings.isSigningIn)
     try await waitUntil { !settings.isSigningIn }
@@ -981,8 +984,7 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertEqual(opened.events, ["auth.openai.com"], "Sign-in continues without a second click")
     XCTAssertEqual(settings.chatGPTAccount?.email, "person@example.com")
     XCTAssertTrue(settings.isCodexAvailable)
-    XCTAssertFalse(settings.isDownloadingCodex)
-    XCTAssertEqual(settings.codexDownloadProgress, 1)
+    XCTAssertEqual(steps, [.idle, .findingCodex, .downloadingCodex(0), .downloadingCodex(0.5), .installingCodex, .inBrowser, .idle])
     XCTAssertNil(settings.accountError)
   }
 
@@ -1004,10 +1006,10 @@ final class CodexSubscriptionTests: XCTestCase {
       }
     }
     settings.signInWithChatGPT { _ in true }
-    try await waitUntil { settings.isDownloadingCodex && settings.codexDownloadProgress > 0 }
+    try await waitUntil { settings.chatGPTSignIn == .downloadingCodex(0.1) }
     settings.cancelSignIn()
     try await waitUntil { !settings.isSigningIn }
-    XCTAssertFalse(settings.isDownloadingCodex)
+    XCTAssertFalse(settings.chatGPTSignIn.isDownloading)
     XCTAssertNil(settings.accountError, "Cancelling is not an error")
 
     settings.signInWithChatGPT { _ in true }

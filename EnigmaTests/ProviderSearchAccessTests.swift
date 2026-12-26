@@ -58,7 +58,7 @@ final class ProviderSearchAccessTests: XCTestCase {
                               asks: [ToolPermission], line: UInt = #line) async throws {
     let route = route ?? self.route()
     permissions.startTurn()
-    var found: (location: ProviderSearchLocation?, declined: Bool)?
+    var found: ProviderSearchLocationAnswer?
     let shown = try await cards(answers) {
       found = try await access.providerSearchLocation(for: prompt, route: route, destination: destination(route), sessionID: chat)
     }

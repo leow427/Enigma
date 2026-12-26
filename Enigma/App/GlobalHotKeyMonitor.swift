@@ -127,25 +127,29 @@ struct PanelShortcutChord {
   private enum Phase {
     /// Nothing is held.
     case idle
-    /// Only Option or only Control is held.
-    case partial
-    /// Both are held, with nothing else.
-    case armed
+    /// Some of the chord is held, since the count of other input was `count`.
+    case partial(count: UInt32)
+    /// All of it is held, with nothing else.
+    case armed(count: UInt32)
     /// Spoiled or already fired; ignored until every modifier is released.
     case cancelled
   }
 
   private var phase = Phase.idle
-  private var startCounter: UInt32 = 0
+  /// Whether every modifier was up at the last event.
+  var isIdle: Bool { if case .idle = phase { true } else { false } }
   /// The modifiers pressed together, ⌥⌃ unless chosen in Settings.
-  var chord: NSEvent.ModifierFlags = [.option, .control]
+  let chord: NSEvent.ModifierFlags
   /// A count of key and mouse-button presses system-wide. Global monitors never
   /// see a key another app consumes as a hot key (like Control-Option-Right in
   /// a window manager), but this count does, so a change since the first modifier
   /// went down means something else was pressed.
   private let inputCounter: () -> UInt32
 
-  init(inputCounter: @escaping () -> UInt32 = { 0 }) { self.inputCounter = inputCounter }
+  init(chord: NSEvent.ModifierFlags = [.option, .control], inputCounter: @escaping () -> UInt32 = { 0 }) {
+    self.chord = chord
+    self.inputCounter = inputCounter
+  }
 
   /// Adopts the current modifiers without firing, for when events were missed.
   mutating func synchronize(modifiers: NSEvent.ModifierFlags) {
@@ -157,27 +161,32 @@ struct PanelShortcutChord {
     let flags = modifiers.intersection(Self.tracked)
     if flags.isEmpty {
       defer { phase = .idle }
-      return phase == .armed && completes()
+      if case .armed(let count) = phase { return inputCounter() == count }
+      return false
     }
     guard flags.subtracting(chord).isEmpty else {
       phase = .cancelled
       return false
     }
     switch phase {
-    case .idle, .partial:
-      if phase == .idle { startCounter = inputCounter() }
-      phase = flags == chord ? .armed : .partial
+    case .idle:
+      press(flags, count: inputCounter())
       return false
-    case .armed:
+    case .partial(let count):
+      press(flags, count: count)
+      return false
+    case .armed(let count):
       if flags == chord { return false }
       phase = .cancelled
-      return completes()
+      return inputCounter() == count
     case .cancelled:
       return false
     }
   }
 
-  private func completes() -> Bool { inputCounter() == startCounter }
+  private mutating func press(_ flags: NSEvent.ModifierFlags, count: UInt32) {
+    phase = flags == chord ? .armed(count: count) : .partial(count: count)
+  }
 
   private static let tracked: NSEvent.ModifierFlags = [.option, .control, .command, .shift, .function]
 }
@@ -191,9 +200,6 @@ final class ShortcutHotKeys {
   private let handlers: [ShortcutAction: @MainActor () -> Void]
   private(set) var monitors: [GlobalHotKeyMonitor] = []
   private var observation: AnyCancellable?
-  /// The last shortcut that worked for each action, of any kind: modifiers
-  /// together and double taps are watched elsewhere and always work.
-  private(set) var registered: [ShortcutAction: KeyBinding] = [:]
 
   init(store: ShortcutStore = .shared, handlers: [ShortcutAction: @MainActor () -> Void]) {
     self.store = store
@@ -217,26 +223,19 @@ final class ShortcutHotKeys {
     monitors = []
     guard !store.isRecording else { return }
     if let handler = handlers[.selection] {
-      if register(ShortcutStore.selectionBackup, identifier: 3, handler: handler) {
-        store.failedActions.remove(ShortcutStore.selectionBackupID)
-      } else {
-        store.failedActions.insert(ShortcutStore.selectionBackupID)
-      }
+      let backup = ShortcutStore.selectionBackup
+      store.tried(backup, for: ShortcutStore.selectionBackupID, worked: register(backup, identifier: 3, handler: handler))
     }
     for (index, action) in ShortcutAction.global.enumerated() {
-      guard let binding = store.binding(action) else { registered[action] = nil; continue }
-      guard binding.kind == .keys, let handler = handlers[action] else { registered[action] = binding; continue }
-      if register(binding, identifier: UInt32(10 + index), handler: handler) {
-        registered[action] = binding
-      } else {
-        store.failedActions.insert(action.id)
-        // Save the shortcut that works, so the next launch has it too; this registers it again.
-        if let previous = registered[action], previous != binding {
-          store.keep(previous, for: action)
-        } else {
-          registered[action] = nil
-        }
+      guard let binding = store.binding(action) else { store.hasNoShortcut(action); continue }
+      // Modifiers together and double taps are watched elsewhere and always work.
+      var worked = true
+      if binding.kind == .keys, let handler = handlers[action] {
+        worked = register(binding, identifier: UInt32(10 + index), handler: handler)
       }
+      store.tried(binding, for: action.id, worked: worked)
+      // Save the shortcut that works, so the next launch has it too; this registers it again.
+      if !worked, case .kept(let previous) = store.registrations[action.id] { store.keep(previous, for: action) }
     }
   }
 

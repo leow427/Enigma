@@ -446,6 +446,21 @@ final class LocalContextWindowTests: XCTestCase {
     XCTAssertFalse(LocalContextWindowPreference.isAccepted(.larger, modelID: ministral.id, in: accepted))
   }
 
+  /// The runtime and Settings read a preset the same way.
+  func testAPresetAppliesNeedsAnAnswerOrIsRuledOut() throws {
+    let descriptor = try package("ministral-3-8b-q4_k_m")
+    let accepted = LocalContextWindowPreference.accepting(.maximum, modelID: descriptor.id, in: "")
+    let cases: [(LocalContextWindowPreference, String, Int64, LocalContextWindowChoice.Status)] = [
+      (.maximum, "", 24, .needsAnswer), (.maximum, accepted, 24, .applies(32_768)), (.maximum, "", 36, .applies(32_768)),
+      (.maximum, accepted, 16, .ruledOut), (.automatic, "", 24, .applies(16_384)),
+    ]
+    for (preference, accepted, memory, expected) in cases {
+      let name = "\(preference) on \(memory) GB"
+      XCTAssertEqual(LocalContextWindowChoice.status(of: preference, descriptor: descriptor, accepted: accepted, hardware: mac(memory)), expected, name)
+      XCTAssertEqual(LocalContextWindowChoice.status(of: preference, model: installed(descriptor), accepted: accepted, hardware: mac(memory)), expected, name)
+    }
+  }
+
   func testWarningWhenPresetIsOverComfortableMemory() throws {
     // On 24 GB: 32K needs 12.23 GB, over the 12.20 comfortable line but within the 15.3 budget.
     let ministral = installed(try package("ministral-3-8b-q4_k_m"))

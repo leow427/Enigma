@@ -37,19 +37,31 @@ enum CodeHighlighter {
     let kind: CodeTokenKind?
   }
 
+  /// What the last line left unfinished.
+  enum Carry {
+    case none
+    /// A block comment or string, up to its closing delimiter.
+    case open(close: String, kind: CodeTokenKind)
+    /// A shell here-document, up to the line that is only this word.
+    case hereDocument(end: String)
+    /// A shell command, ended in a `\` continuation where this would have come next.
+    case continued(ShellWord)
+  }
+
+  /// What the next word of a shell command is.
+  enum ShellWord {
+    case command
+    /// After `export` or `local`: `NAME=value` sets a variable, and any other word is an argument.
+    case assignment
+    case argument
+  }
+
   /// What a line's colours depend on from the lines before it.
   struct State {
     let language: CodeLanguage
     /// A terminal session: lines that don't start with a prompt are output.
     let hasPrompts: Bool
-    /// The closing delimiter of an unfinished block comment or string.
-    var open: (close: String, kind: CodeTokenKind)?
-    /// The last shell line ended in a `\` continuation.
-    var continuesCommand = false
-    /// Whether that line's next word would have been a command, as after `&& \`.
-    var continuedExpectsCommand = false
-    /// The word that ends an unfinished shell here-document.
-    var hereDocument: String?
+    fileprivate(set) var carry = Carry.none
     /// Inside an HTML tag, where quotes and `name=` are attributes.
     var insideTag = false
     /// How many CSS `{` are open: `name:` is a property inside one, a pseudo-class outside.
@@ -164,9 +176,9 @@ enum CodeHighlighter {
   }
 
   private static func code(_ s: inout Scanner, spec: Spec, state: inout State) {
-    if let open = state.open {
-      state.open = s.through(open.close) ? nil : open
-      s.emit(open.kind)
+    if case .open(let close, let kind) = state.carry {
+      if s.through(close) { state.carry = .none }
+      s.emit(kind)
     }
     // The name before this point, if only spaces separate them.
     var previousWord: Substring?
@@ -177,11 +189,11 @@ enum CodeHighlighter {
         s.emit(.comment)
       } else if let comment = spec.blockComments.first(where: { s.rest.hasPrefix($0.open) }) {
         s.skip(comment.open.count)
-        if !s.through(comment.close) { state.open = (comment.close, .comment) }
+        if !s.through(comment.close) { state.carry = .open(close: comment.close, kind: .comment) }
         s.emit(.comment)
       } else if let long = spec.longStrings.first(where: { s.rest.hasPrefix($0) }) {
         s.skip(long.count)
-        if !s.through(long) { state.open = (long, .string) }
+        if !s.through(long) { state.carry = .open(close: long, kind: .string) }
         s.emit(.string)
       } else if spec.quotes.contains(c), inMarkup {
         s.quoted(c)
@@ -237,34 +249,35 @@ enum CodeHighlighter {
   fileprivate static let shellOperators: Set<Character> = ["|", "&", ";", "(", ")", "<", ">", "`"]
 
   private static func shell(_ s: inout Scanner, state: inout State) {
-    var expectsCommand = true
-    // The next word is a redirect's target, or with `<<` a here-document's end word.
-    var expectsTarget = false
-    var opensHereDocument = false
-    /// After `export` or `local`, `NAME=value` sets a variable.
-    var assigns = false
-    /// What `expectsCommand` was before each open `$(`, to restore at its `)`.
-    var substitutions: [Bool] = []
+    var next = ShellWord.command
+    /// The next word belongs to a redirect.
+    enum Redirect { case target, hereDocumentEnd }
+    var redirect: Redirect?
+    /// What came next before each open `$(`, to restore at its `)`.
+    var substitutions: [ShellWord] = []
+    func tookWord() { if next == .command { next = .argument } }
     /// A quoted string from `s`'s quote; one left open carries to the next line.
     func quoted(_ quote: Character, opening: Bool = true) {
       if !s.quoted(quote, opening: opening, escapes: quote == "\""), !state.hasPrompts {
-        state.open = (String(quote), .string)
+        state.carry = .open(close: String(quote), kind: .string)
       }
     }
-    if let open = state.open, let quote = open.close.first {
-      state.open = nil
-      quoted(quote, opening: false)
+    let carried = state.carry
+    state.carry = .none
+    switch carried {
+    case .open(let close, _):
+      quoted(Character(close), opening: false)
       s.emit(.string)
-      if state.open != nil { return }
-      expectsCommand = false
-    } else if let end = state.hereDocument {
-      if s.rest.drop(while: { $0 == "\t" }) == end { state.hereDocument = nil }
+      if case .open = state.carry { return }
+      next = .argument
+    case .hereDocument(let end):
+      if s.rest.drop(while: { $0 == "\t" }) != end { state.carry = carried }
       s.toEnd()
       s.emit(nil)
       return
-    } else if state.continuesCommand {
-      expectsCommand = state.continuedExpectsCommand
-    } else if state.hasPrompts {
+    case .continued(let word):
+      next = word
+    case .none where state.hasPrompts:
       guard s.rest.hasPrefix("$ ") || s.rest.hasPrefix("% ") else {
         s.toEnd()
         s.emit(.output)
@@ -272,53 +285,57 @@ enum CodeHighlighter {
       }
       s.skip(2)
       s.emit(.output)
+    case .none: break
     }
-    state.continuesCommand = ChatCopy.continuesOnNextLine(s.rest)
+    // A comment has no continuation.
+    var continues = ChatCopy.continuesOnNextLine(s.rest)
     while let c = s.current {
       if c.isWhitespace {
         s.skip(1)
         s.emit(nil)
       } else if c == "#" {
+        continues = false
         s.toEnd()
         s.emit(.comment)
-      } else if c == "\"" || c == "'", !expectsTarget {
+      } else if c == "\"" || c == "'", redirect == nil {
         quoted(c)
         s.emit(.string)
-        expectsCommand = false
+        tookWord()
       } else if c == "$" {
         s.skip(1)
         if s.current == "(" {
           // `$(` runs a command; `$((` is arithmetic.
           let arithmetic = s.rest.hasPrefix("((")
-          substitutions += Array(repeating: expectsCommand, count: arithmetic ? 2 : 1)
+          redirect = nil
+          substitutions += Array(repeating: next, count: arithmetic ? 2 : 1)
           s.skip(arithmetic ? 2 : 1)
           s.emit(nil)
-          expectsCommand = !arithmetic
+          next = arithmetic ? .argument : .command
           continue
         }
         if s.current == "{" {
           _ = s.through("}")
-        } else if let next = s.current, next.isNumber || "?#@*!$-".contains(next) {
+        } else if let c = s.current, c.isNumber || "?#@*!$-".contains(c) {
           s.skip(1)
         } else {
           s.word()
         }
         s.emit(.variable)
-        expectsCommand = false
+        // The target can go on after it, as in `$DIR/log`.
+        if s.current.map({ $0.isWhitespace }) ?? true { redirect = nil }
+        tookWord()
       } else if c == "<" || c == ">" {
         // `>>`, `2>&1`, `<<EOF`: the word after a redirect isn't a command.
         let hereDocument = s.rest.hasPrefix("<<") && !s.rest.hasPrefix("<<<")
-        while let next = s.current, "<>&|-".contains(next) { s.skip(1) }
+        while let c = s.current, "<>&|-".contains(c) { s.skip(1) }
         if s.previous == "&" { while s.current?.isNumber == true { s.skip(1) } }
         s.emit(nil)
-        expectsTarget = true
-        opensHereDocument = hereDocument
+        redirect = hereDocument ? .hereDocumentEnd : .target
       } else if shellOperators.contains(c) {
         s.skip(1)
         s.emit(nil)
-        expectsCommand = c == ")" ? substitutions.popLast() ?? true : true
-        expectsTarget = false
-        assigns = false
+        next = c == ")" ? substitutions.popLast() ?? .command : .command
+        redirect = nil
       } else {
         s.shellWord()
         while let quote = s.current, quote == "\"" || quote == "'" {
@@ -331,17 +348,17 @@ enum CodeHighlighter {
           s.emit(nil)
           continue
         }
-        if expectsTarget {
-          expectsTarget = false
+        if let taken = redirect {
+          redirect = nil
           let end = word.filter { !"'\"\\".contains($0) }
           // `1 << 4` in arithmetic is a shift, not a here-document.
-          if opensHereDocument, !state.hasPrompts, !end.isEmpty, !end.allSatisfy(\.isNumber) {
-            state.hereDocument = end
+          if taken == .hereDocumentEnd, !state.hasPrompts, !end.isEmpty, !end.allSatisfy(\.isNumber) {
+            state.carry = .hereDocument(end: end)
           }
           s.emit(.path)
           continue
         }
-        if expectsCommand || assigns, let equals = word.firstIndex(of: "="), word.startIndex < equals,
+        if next != .argument, let equals = word.firstIndex(of: "="), word.startIndex < equals,
            word[..<equals].allSatisfy({ isWordCharacter($0) }) {
           // `NAME=value` before a command sets a variable for it.
           s.rewind(to: equals)
@@ -355,13 +372,12 @@ enum CodeHighlighter {
           continue
         }
         let text = String(word)
-        if expectsCommand, shellKeywords.contains(text) {
+        if next == .command, shellKeywords.contains(text) {
           s.emit(.keyword)
-          expectsCommand = !shellNamers.contains(text)
-          assigns = text == "export" || text == "local"
-        } else if expectsCommand {
+          next = text == "export" || text == "local" ? .assignment : shellNamers.contains(text) ? .argument : .command
+        } else if next == .command {
           s.emit(.command)
-          expectsCommand = false
+          next = .argument
         } else if word.hasPrefix("-") {
           s.emit(.flag)
         } else if word.contains("/") || word.hasPrefix("~") {
@@ -371,7 +387,7 @@ enum CodeHighlighter {
         }
       }
     }
-    state.continuedExpectsCommand = expectsCommand
+    if continues, case .none = state.carry { state.carry = .continued(next) }
   }
 
   private static func isWordCharacter(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }

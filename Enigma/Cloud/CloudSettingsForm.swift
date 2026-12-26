@@ -11,13 +11,14 @@ enum CloudSettingsForm {
     !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// Saves `apiKey` to the Keychain and clears it. On failure the typed key is
+  /// Saves `apiKey` to the Keychain and clears it, and lists its models when it's for the provider in use. On failure the typed key is
   /// kept and the error's message is returned.
   static func saveAPIKey(_ apiKey: inout String, for provider: CloudProviderID,
                          in settings: CloudSettingsModel) -> String? {
     do {
       try settings.saveAPIKey(apiKey, for: provider)
       apiKey = ""
+      if provider == settings.preferredProvider { Task { await settings.discoverModels(forceRefresh: true) } }
       return nil
     } catch {
       return error.localizedDescription
@@ -36,7 +37,7 @@ enum CloudSettingsForm {
 
   /// A test needs a stored key and no test already running.
   static func canTestConnection(to provider: CloudProviderID, in settings: CloudSettingsModel) -> Bool {
-    settings.hasAPIKey(for: provider) && settings.connectionState(for: provider) != .testing
+    settings.hasAPIKey(for: provider) && !settings.connectionState(for: provider).isTesting
   }
 
   // MARK: Connection status

@@ -908,6 +908,9 @@ final class ConcurrentModelInstallTests: XCTestCase {
     XCTAssertEqual(text(42, .waitingForNetwork), "42% · waiting to try again…")
     XCTAssertEqual(text(42, .verifying), "42% · verifying…")
     XCTAssertEqual(text(100, .verifying), "verifying and installing package…")
+    let whole = ModelDownloadProgress(receivedByteCount: 100, expectedByteCount: 100, phase: .waitingForNetwork)
+    XCTAssertEqual(whole.shownPhase, .installing, "Nothing is left to download, whatever the last update said")
+    XCTAssertEqual(ModelDownloadProgress(receivedByteCount: 99, expectedByteCount: 100, phase: .verifying).shownPhase, .verifying)
   }
 
   func testModelChangesAreRefusedWhileAnInstallRuns() async throws {
@@ -1108,6 +1111,38 @@ final class ConcurrentModelInstallTests: XCTestCase {
     await first
     XCTAssertEqual(advisor.hardware?.availableDiskBytes, 7 << 30)
     XCTAssertEqual(mac.measurements, 1)
+  }
+
+  /// An install decides by the numbers of a finished check, not by those from before the running one.
+  func testAnInstallWaitsForTheRunningCheck() async throws {
+    let (advisor, mac) = try await roomyAdvisor()
+    let model = try XCTUnwrap(advisor.recommendations(installedModels: []).recommended?.model)
+    mac.hold()
+    async let first: Void = advisor.detectHardware()
+    try await until { mac.isWaiting }
+    mac.disk = 0
+    let checks = mac.checks
+    let install = Task { try await advisor.confirmDownload(model, installedModels: []) }
+    try await Task.sleep(for: .milliseconds(50))
+    mac.letGo()
+    await first
+    do {
+      _ = try await install.value
+      XCTFail("The disk is full")
+    } catch { XCTAssertFalse(error is CancellationError) }
+    XCTAssertEqual(mac.checks, checks + 1)
+    XCTAssertFalse(advisor.isDetecting)
+  }
+
+  func testNothingFitsIsSaidOnlyOnceThisMacIsKnown() async throws {
+    let root = try scratchFolder()
+    let unchecked = LocalModelAdvisor(directory: root, modelsDirectory: root, detect: { _ in fatalError("Never asked") })
+    let nothing = unchecked.recommendations(installedModels: [])
+    XCTAssertTrue(nothing.roles.isEmpty)
+    XCTAssertFalse(LocalModelSettingsLogic.hasNoSuitableModel(nothing, hardware: unchecked.hardware))
+    let (advisor, _) = try await roomyAdvisor()
+    XCTAssertTrue(LocalModelSettingsLogic.hasNoSuitableModel(nothing, hardware: advisor.hardware))
+    XCTAssertFalse(LocalModelSettingsLogic.hasNoSuitableModel(advisor.recommendations(installedModels: []), hardware: advisor.hardware))
   }
 
   /// Check again can be pressed just as another check starts. One more check answers every request, and measures.

@@ -13,43 +13,50 @@ final class ProviderSearchAccess {
   private var declinedLocations: Set<String> = []
   private let toolPermissions: ToolPermissionCoordinator
   private let locationProvider: (any LocationProviding)?
+  private var accountObserver: NSObjectProtocol?
 
   init(enabledProviders: Set<CloudProviderID>, toolPermissions: ToolPermissionCoordinator,
-       locationProvider: (any LocationProviding)?) {
+       locationProvider: (any LocationProviding)?, notificationCenter: NotificationCenter = .default) {
     self.enabledProviders = enabledProviders
     self.toolPermissions = toolPermissions
     self.locationProvider = locationProvider
+    accountObserver = notificationCenter.addObserver(
+      forName: .cloudAccountChanged, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let provider = (note.object as? String).flatMap(CloudProviderID.init(rawValue:)) else { return }
+      MainActor.assumeIsolated { self?.nativeWebSearchAvailability.forget(provider) }
+    }
   }
 
   /// The area a provider-search turn may send, looked up on the Mac (F30, spec §2a): only for a nearby
   /// question in the user's own words, with Location on and an area found, once this provider is
-  /// allowed on its card. Nil otherwise, and the instruction says to ask which city. Stop ends the turn.
-  /// `declined` is true when the user answered Don't allow on the card.
+  /// allowed on its card. Without it the instruction says to ask which city. Stop ends the turn.
   func providerSearchLocation(for prompt: String, route: Route, destination: ToolDestination,
-                              sessionID: UUID) async throws -> (location: ProviderSearchLocation?, declined: Bool) {
+                              sessionID: UUID) async throws -> ProviderSearchLocationAnswer {
+    let before = isLocationDeclined(route: route, sessionID: sessionID) ? ProviderSearchLocationAnswer.declined : .notShared
     guard let provider = CloudProviderID(rawValue: route.providerID), let locationProvider,
-          LocationIntent.needsLocation(ScreenSearchContext.question(prompt)) else {
-      return (nil, isLocationDeclined(route: route, sessionID: sessionID))
-    }
-    let declinedBefore = isLocationDeclined(route: route, sessionID: sessionID)
+          LocationIntent.needsLocation(ScreenSearchContext.question(prompt)) else { return before }
     let found: ApproximateLocation
     do {
       found = try await locationProvider.currentLocation()
     } catch is CancellationError {
       throw CancellationError()
     } catch {
-      return (nil, declinedBefore)
+      return before
     }
     try Task.checkCancellation()
     let location = found.providerSearchLocation
-    guard !location.displayName.isEmpty else { return (nil, declinedBefore) }
+    guard !location.displayName.isEmpty else { return before }
+    // Another question on screen is answered no for this one, which the user then never saw.
+    let isAsking = toolPermissions.pending != nil
     let allowed = await toolPermissions.authorize(.shareLocation(provider: provider, area: location.displayName),
                                                   destination: destination, session: sessionID)
     try Task.checkCancellation()
+    if !allowed, isAsking { return before }
     // Remembered for this chat and provider until a later Allow (D89).
     let key = Self.locationDeclineKey(provider: provider, sessionID: sessionID)
     if allowed { declinedLocations.remove(key) } else { declinedLocations.insert(key) }
-    return allowed ? (location, false) : (nil, true)
+    return allowed ? .shared(location) : .declined
   }
 
   private static func locationDeclineKey(provider: CloudProviderID, sessionID: UUID) -> String {

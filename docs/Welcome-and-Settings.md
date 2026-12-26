@@ -243,7 +243,8 @@ Automation's only when it says no),
 then asks macOS directly: its own dialog for Contacts, and for Automation
 with Messages opened hidden for the question; Accessibility and Screen
 Recording add Enigma to their list and open it, with the next step in the
-row; Full Disk Access opens its list and shows Enigma in Finder to drag in.
+row. Screen Recording's row then offers **Reopen Enigma** instead, because macOS says no until Enigma
+reopens and Turn on… again would clear the switch. Full Disk Access opens its list and shows Enigma in Finder to drag in.
 Location shows macOS's own prompt until it's answered, and after a denial
 opens Location Services (macOS lists Enigma there only once it has asked,
 and that list has no + button). The tour's permissions stop uses the same
@@ -271,6 +272,8 @@ part of a search, places lookup or weather check.
   sent, or when you choose **Turn on…** for Location in Settings → Privacy
   or the tour. The question waits for your answer, then requests the location;
   the answer is kept even if you take longer than the question waits.
+- While macOS denies it, the line under **Use my location for nearby
+  questions** in Settings → Abilities says so and where to change that.
 - Enigma requests one precise location. It rounds the coordinates to two
   decimal places, about 1 km, before looking up the area name with Apple MapKit
   or sending them to Apple Maps or Open-Meteo. Search sites get only your city.

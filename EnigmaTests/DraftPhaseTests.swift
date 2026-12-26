@@ -256,7 +256,7 @@ extension ComposerSenderTests {
     let sender = ComposerSender(localChat: fixture.chat, screen: fixture.screen, files: fixture.files, messages: fixture.chat.appleMessages,
       cloudSettings: fixture.cloud, screenSettings: setup.settings, searchSettings: fixture.search, connectivity: .shared,
       shell: .constant(ShellPresentation(mode: .cloud, showsSidebar: true)), lastAttempt: .constant(nil),
-      screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
+      composerCanType: { true }, submitAgain: { _ in })
     fixture.screen.draft = Self.thoughtful
     sender.sendDraftHere()
     try await answer(setup, requests: 1, messages: 2)

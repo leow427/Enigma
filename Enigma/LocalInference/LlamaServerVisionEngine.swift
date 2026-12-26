@@ -1,4 +1,3 @@
-import AppKit
 import Darwin
 import Foundation
 import Synchronization
@@ -10,9 +9,8 @@ protocol LocalVisionServing: Sendable {
   /// `onCutOff` runs before the stream ends when the reply reached its length limit.
   func stream(messages: [ChatMessage], image: PreparedScreenImage?, model: LocalModel, maximumTokens: Int?, temperature: Float,
               onCutOff: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<String, Error>
-  /// Loads `model` and reads `messages` as a plain turn would send them, so that turn starts
-  /// quickly. False when the model failed to load or read them.
-  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool
+  /// Loads `model` and reads `messages` as a plain turn would send them, so that turn starts quickly.
+  func warm(messages: [ChatMessage], model: LocalModel) async -> LocalWarmUpResult
   func unload() async
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics?
 }
@@ -74,31 +72,14 @@ enum LocalVisionModelValidation {
 /// One resident main model, the catalogue's or an imported one, serves text, images, planning and
 /// answers. The child owns no conversation state: every call supplies the complete prepared messages.
 actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
-  private var runtime: LocalModelRuntimeSession?
-  private var activeID: UUID?
-  /// The request whose reply is streaming, so stopping it can keep the server.
-  private var streamingID: UUID?
-  private var tokenizerUnavailable = false
-  private var idleTask: Task<Void, Never>?
-  private var idleID: UUID?
-  private var warmUp: Task<Bool, Never>?
-  /// What the prompt cache starts with, once a tool turn or a warm-up read it; nil after
-  /// anything that replaced it, or a new server.
-  private var cachedPrefix: CachedPrefix?
-
-  private enum CachedPrefix: Equatable {
-    /// A tool turn's system message and tools.
-    case tools(system: AgentInferenceMessage?, [CodexValue])
-    /// A plain turn's messages, by what the model reads of them.
-    case plain([[String]], thinking: Bool)
-  }
+  private var server = LocalServerState.off
 
   /// What a warm-up reads into the prompt cache.
   private enum WarmUp {
     case tools([AgentInferenceMessage], [AgentToolDefinition])
     case plain([ChatMessage])
 
-    var prefix: CachedPrefix {
+    var prefix: LocalPromptPrefix {
       switch self {
       case .tools(let messages, let tools): .tools(system: messages.first, tools.map(\.llama))
       case .plain(let messages):
@@ -116,8 +97,6 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private let plainTimings: (@Sendable ([String: Double]) -> Void)?
   private let benchmarkLimit: Duration
   private let silenceLimit: TimeInterval
-  /// The performance check that was stopped for taking too long, not by the person.
-  private var timedOutID: UUID?
   init(idleDelay: Duration = LocalModelIdlePolicy.unloadDelay, benchmarkLimit: Duration = .seconds(60),
        silenceLimit: TimeInterval = 180, fileMaximumTokens: Int = 1_024, fileContextOverride: Int? = nil, fileDiagnostics: (@Sendable (CodexValue) async -> Void)? = nil,
        plainTimings: (@Sendable ([String: Double]) -> Void)? = nil,
@@ -133,63 +112,58 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   }
 
   func runtimeProcessIdentifier() -> Int32? {
-    guard let runtime, runtime.process.isRunning else { return nil }
-    return runtime.process.processIdentifier
+    guard let process = server.session?.process, process.isRunning else { return nil }
+    return process.processIdentifier
   }
 
-  func unload() async {
-    idleTask?.cancel()
-    idleTask = nil
-    idleID = nil
-    activeID = nil
-    streamingID = nil
-    cachedPrefix = nil
-    runtime?.close()
-    runtime = nil
+  func unload() async { stopServer() }
+
+  private func stopServer() {
+    if case .idle(_, let countdown, _) = server { countdown.cancel() }
+    server.session?.close()
+    server = .off
   }
 
-  private func unloadIfIdle(id: UUID) async {
-    guard activeID == nil, idleID == id else { return }
-    await unload()
+  /// `countdown`: one that was replaced meanwhile unloads nothing.
+  private func unloadIfIdle(countdown: UUID) {
+    guard case .idle(countdown, _, _) = server else { return }
+    stopServer()
   }
 
-  private func cancel(id: UUID) async {
-    guard activeID == id else { return }
-    await unload()
+  private func cancel(id: UUID) {
+    guard server.owner == id else { return }
+    stopServer()
   }
 
   /// Ends a request whose server is still healthy: the model stays loaded for the next one.
-  private func release(id: UUID) async {
-    guard activeID == id else { return }
-    guard runtime?.process.isRunning == true else { return await unload() }
-    activeID = nil
-    streamingID = nil
-    scheduleIdleUnload(id: id)
+  private func release(id: UUID) {
+    guard server.owner == id else { return }
+    guard let session = server.session, session.process.isRunning else { return stopServer() }
+    keepLoaded(session)
   }
 
   /// A stopped request keeps a server that is already streaming its reply: closing the request ends
   /// its generation, and the next turn reuses the loaded model and its prompt cache. One stopped
   /// while the server loads or checks the budget unloads it.
-  private func stop(id: UUID) async {
-    guard activeID == id else { return }
-    if streamingID == id { await release(id: id) } else { await unload() }
+  private func stop(id: UUID) {
+    if case .streaming(id, _) = server { release(id: id) } else { cancel(id: id) }
   }
 
   /// Ends a request that threw. A stop, a message that is too long and a step cut off by its length
   /// limit say nothing bad about the server; after anything else a new one starts.
-  private func fail(id: UUID, _ error: Error) async {
-    if Task.isCancelled { return await stop(id: id) }
+  private func fail(id: UUID, _ error: Error) {
+    if Task.isCancelled { return stop(id: id) }
     let keepsServer = switch error {
     case is ChatContextError, FileModeError.incompleteResponse, FileModeError.contextExhausted: true
     default: false
     }
-    if keepsServer { await release(id: id) } else { await cancel(id: id) }
+    if keepsServer { release(id: id) } else { cancel(id: id) }
   }
 
-  private func timeOut(id: UUID) async {
-    guard activeID == id else { return }
-    timedOutID = id
-    await unload()
+  /// Asked after every wait: the request may have been stopped, or lost the server to another.
+  private func checkHasServer(id: UUID) throws {
+    try Task.checkCancellation()
+    guard server.owner == id else { throw CancellationError() }
   }
 
   /// What a request's failure is called. The server is on this Mac, so a broken or silent connection
@@ -198,7 +172,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     let error = normalizedCloudError(error)
     let isConnection = error is URLError
       || [.offline, .connectionLost, .timedOut, .streamEndedUnexpectedly, .invalidResponse].contains(error as? CloudProviderError)
-    guard isConnection, activeID == id, let process = runtime?.process else { return error }
+    guard isConnection, server.owner == id, let process = server.session?.process else { return error }
     if error as? CloudProviderError == .timedOut {
       EnigmaLog.event("The local model's server took too long to answer")
       return LocalInferenceError.bridgeFailure("The local model took too long to answer. Try again, or choose a smaller model in Settings → Models.")
@@ -206,7 +180,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     // The connection breaks a moment before the exit is reported.
     for _ in 0..<10 where process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
     // Stopped meanwhile: the exit is Enigma's own doing.
-    guard !Task.isCancelled, activeID == id else { return CancellationError() }
+    guard !Task.isCancelled, server.owner == id else { return CancellationError() }
     guard !process.isRunning else {
       EnigmaLog.event("The local model's server broke off a reply")
       return LocalInferenceError.bridgeFailure("The local model stopped before finishing its reply. Try again.")
@@ -216,7 +190,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   }
 
   private static func ending(_ process: HelperProcess) -> String {
-    "\(process.terminationReason == .exit ? "status" : "signal") \(process.terminationStatus)"
+    "\(process.terminationReason == .exit ? "status" : "signal") \(process.terminationStatus ?? -1)"
   }
 
   static func arguments(model: LocalModel, port: UInt16, alias: String) throws -> [String] {
@@ -296,14 +270,12 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
       do {
         let session = try await load(model, requestID: id)
         let prepared = try await prepare(messages: messages, image: image, model: model, session: session, outputTokens: maximumTokens)
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
-        activeID = nil
-        scheduleIdleUnload(id: id)
+        try checkHasServer(id: id)
+        release(id: id)
         return prepared
       } catch {
         let failure = await localError(error, id: id)
-        await fail(id: id, error)
+        fail(id: id, error)
         throw failure
       }
     } onCancel: { Task { await self.cancel(id: id) } }
@@ -315,7 +287,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
                                             outputTokens: outputTokens)
     let client = session.client
     let runtimeModel = Self.runtimeModel(model, session: session)
-    if !tokenizerUnavailable {
+    if !session.tokenizerUnavailable {
       do {
         return try await ChatContextPreparer.prepareAsync(messages, budget: budget) {
           try await client.countChatTokens(messages: $0, model: runtimeModel) + (image == nil ? 0 : Self.imageTokens(for: model))
@@ -324,7 +296,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         try Task.checkCancellation()
         if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
         if error is ChatContextError { throw error }
-        guard runtime === session else { throw CancellationError() }
+        guard server.session === session else { throw CancellationError() }
         // One that was slow or failed this time is asked again next time; this once, an estimate will do.
         var isPassing = error is URLError
         if case CloudProviderError.requestFailed(let status, _) = error { isPassing = status != 404 && status != 501 }
@@ -334,7 +306,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         }
         // Older servers may lack these endpoints. Keep one counting policy per preparation
         // and avoid retrying an unavailable tokenizer for every evidence candidate.
-        tokenizerUnavailable = true
+        session.tokenizerUnavailable = true
       }
     }
     return try Self.prepare(messages: messages, image: image, model: model, window: session.contextWindow, outputTokens: outputTokens)
@@ -360,29 +332,25 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         _ = try Self.preparationBudget(messages: messages, image: image, model: model)
         let session = try await load(model, requestID: id)
         let prepared = try await prepare(messages: messages, image: image, model: model, session: session, outputTokens: outputTokens)
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
+        try startStreaming(session, id: id)
         let runtimeModel = Self.runtimeModel(model, session: session)
         let client = session.client
-        streamingID = id
         let wasCutOff = Mutex(false)
         // The next turn repeats this one, so only what's new is read. Images are read afresh.
         for try await text in client.stream(messages: prepared.messages, image: image, model: runtimeModel,
                                             maximumTokens: prepared.budget.outputTokens, temperature: temperature,
                                             cachePrompt: image == nil, timings: plainTimings,
                                             onCutOff: { wasCutOff.withLock { $0 = true } }) {
-          try Task.checkCancellation()
-          guard activeID == id else { throw CancellationError() }
+          try checkHasServer(id: id)
           continuation.yield(text)
         }
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
-        await release(id: id)
+        try checkHasServer(id: id)
+        release(id: id)
         if wasCutOff.withLock({ $0 }) { await onCutOff() }
         continuation.finish()
       } catch {
         let failure = await localError(error, id: id)
-        await fail(id: id, error)
+        fail(id: id, error)
         continuation.finish(throwing: failure)
       }
     } onCancel: { Task { await self.stop(id: id) } }
@@ -390,12 +358,10 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
 
   func benchmark(model: LocalModel) async throws -> LocalBenchmarkMetrics? {
     let id = UUID()
+    let tookTooLong = Mutex(false)
     // It measures loading, so it takes the server from a warm-up as from any request.
-    if activeID != nil { await unload() }
-    idleTask?.cancel()
-    idleID = nil
-    activeID = id
-    cachedPrefix = nil
+    take(for: id)
+    server.session?.cachedPrefix = nil
     return try await withTaskCancellationHandler {
       do {
         let loadStart = ProcessInfo.processInfo.systemUptime
@@ -411,10 +377,9 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         }
         let limit = benchmarkLimit
         let deadline = Task { [weak self] in
-          do {
-            try await Task.sleep(for: limit)
-            await self?.timeOut(id: id)
-          } catch { }
+          do { try await Task.sleep(for: limit) } catch { return }
+          tookTooLong.withLock { $0 = true }
+          await self?.cancel(id: id)
         }
         defer { sampler.cancel(); deadline.cancel() }
         let prompt = "Write a detailed numbered list of twenty practical ways to organize a home office. Explain each suggestion in a full sentence, covering the desk, lighting, documents, cables, storage and daily routines."
@@ -424,24 +389,20 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         var firstTokenSeconds: Double?
         for try await fragment in client.stream(messages: [ChatMessage(role: .user, content: prompt)], image: nil,
           model: runtimeModel, maximumTokens: 64, temperature: 0, timings: { probe.record($0) }) {
-          try Task.checkCancellation()
-          guard activeID == id else { throw CancellationError() }
+          try checkHasServer(id: id)
           if !fragment.isEmpty && firstTokenSeconds == nil { firstTokenSeconds = ProcessInfo.processInfo.systemUptime - start }
         }
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
+        try checkHasServer(id: id)
         probe.sample(pid: pid)
         let metrics = try probe.metrics(firstToken: firstTokenSeconds, loadSeconds: loadSeconds)
-        activeID = nil
-        scheduleIdleUnload(id: id)
+        release(id: id)
         return metrics
       } catch {
-        if timedOutID == id {
-          timedOutID = nil
+        if tookTooLong.withLock({ $0 }), !Task.isCancelled {
           throw LocalInferenceError.bridgeFailure("The performance check took too long, so it was stopped. This model may be too large for this Mac.")
         }
         let error = await localError(error, id: id)
-        await cancel(id: id)
+        cancel(id: id)
         throw error
       }
     } onCancel: { Task { await self.cancel(id: id) } }
@@ -474,8 +435,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         diagnostic["rendered_prompt_tokens"] = .number(Double(count))
         try LocalFileRuntime.validateBudget(promptTokens: count, maximumTokens: fileMaximumTokens,
           contextWindow: fileContextOverride ?? session.contextWindow)
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
+        try checkHasServer(id: id)
         // Not streamed, so nothing arrives until the whole step is written.
         let response = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session, timeout: 600)
         diagnostic["usage"] = response["usage"]
@@ -486,10 +446,8 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           diagnostic["response_preview"] = .string(String(String(decoding: try JSONEncoder().encode(response), as: UTF8.self).prefix(8_000)))
         }
         let message = try LocalFileRuntime.response(JSONEncoder().encode(response))
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
-        activeID = nil
-        scheduleIdleUnload(id: id)
+        try checkHasServer(id: id)
+        release(id: id)
         diagnostic["seconds"] = .number(ProcessInfo.processInfo.systemUptime - started)
         await fileDiagnostics?(.object(diagnostic))
         return message
@@ -498,7 +456,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
         diagnostic["error"] = .string(error.localizedDescription)
         diagnostic["seconds"] = .number(ProcessInfo.processInfo.systemUptime - started)
         await fileDiagnostics?(.object(diagnostic))
-        await fail(id: id, error)
+        fail(id: id, error)
         throw error
       }
     } onCancel: { Task { await self.cancel(id: id) } }
@@ -551,22 +509,21 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
           // A chat turn says what plain turns say, not File Mode's wording.
           throw ChatContextError.oversizedPrompt(inputLimit: contextWindow - maximumTokens - 64)
         }
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
-        streamingID = id
-        cachedPrefix = prefix
+        try startStreaming(session, id: id)
+        session.cachedPrefix = nil
         var parser = ServerSentEventParser()
         var assembler = LocalToolStreamAssembler()
         var status: Int?
         func consume(_ events: [ServerSentEvent]) throws {
           for event in events {
             if let text = try assembler.consume(event.data) { continuation.yield(.text(text)) }
+            // The reply has begun, so the prompt is read. A stop before this leaves part of it unread.
+            session.cachedPrefix = prefix
           }
         }
         let request = try toolRequest(path: "v1/chat/completions", payload: payload, session: session)
         for try await event in session.transport.stream(for: request) {
-          try Task.checkCancellation()
-          guard activeID == id else { throw CancellationError() }
+          try checkHasServer(id: id)
           switch event {
           case .response(let code, _, _): status = code
           case .data(let data):
@@ -576,26 +533,21 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
             try consume(parser.append(data))
           }
         }
-        try Task.checkCancellation()
-        guard activeID == id else { throw CancellationError() }
+        try checkHasServer(id: id)
         guard status == 200 else {
           throw LocalInferenceError.serverError()
         }
         try consume(parser.finish())
         // A server that finished its reply is healthy even when the reply is unusable,
         // so it stays loaded; only a request that broke off unloads it.
-        if assembler.isComplete {
-          activeID = nil
-          streamingID = nil
-          scheduleIdleUnload(id: id)
-        }
+        if assembler.isComplete { release(id: id) }
         let message = try assembler.finish()
         if assembler.wasCutOff { continuation.yield(.cutOff) }
         continuation.yield(.message(message))
         continuation.finish()
       } catch {
         let failure = Task.isCancelled ? normalizedCloudError(error) : await localError(error, id: id)
-        await fail(id: id, error)
+        fail(id: id, error)
         continuation.finish(throwing: failure)
       }
     } onCancel: { Task { await self.stop(id: id) } }
@@ -605,98 +557,95 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   /// that follows, starting with the same prefix, answers without reading it (F32). It never
   /// takes the server from a request. A loaded server whose cache already starts with this system
   /// message and these tools only restarts its idle timer, which keeps it while the user types;
-  /// one whose cache holds something else reads the prefix again. False when the model failed to
-  /// load or read it.
+  /// one whose cache holds something else reads the prefix again.
   @discardableResult
-  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> Bool {
+  func warmTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async -> LocalWarmUpResult {
     await warm(.tools(messages, tools), model: model)
   }
 
   /// `warmTools` for a plain turn: its system prompt and messages, with a stand-in for the draft.
   @discardableResult
-  func warm(messages: [ChatMessage], model: LocalModel) async -> Bool {
+  func warm(messages: [ChatMessage], model: LocalModel) async -> LocalWarmUpResult {
     await warm(.plain(messages), model: model)
   }
 
-  private func warm(_ request: WarmUp, model: LocalModel) async -> Bool {
-    guard activeID == nil, warmUp == nil else { return true }
-    if let runtime, runtime.model == model, runtime.process.isRunning, cachedPrefix == request.prefix {
-      if let idleID {
-        idleTask?.cancel()
-        scheduleIdleUnload(id: idleID)
-      }
-      return true
+  private func warm(_ request: WarmUp, model: LocalModel) async -> LocalWarmUpResult {
+    if server.owner != nil { return .busy }
+    if case .idle(_, let countdown, let session) = server, session.model == model, session.process.isRunning,
+       session.cachedPrefix == request.prefix {
+      countdown.cancel()
+      keepLoaded(session)
+      return .ready
     }
     let id = UUID()
-    idleTask?.cancel()
-    idleID = nil
-    activeID = id
     let task = Task { await self.read(request, id: id, model: model) }
-    warmUp = task
-    let ready = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-    if warmUp == task { warmUp = nil }
-    return ready
+    take(for: id, warmUp: task)
+    return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
   }
 
   /// One token: the prompt is read into the cache, and the answer is thrown away.
-  private func read(_ request: WarmUp, id: UUID, model: LocalModel) async -> Bool {
+  private func read(_ request: WarmUp, id: UUID, model: LocalModel) async -> LocalWarmUpResult {
     do {
       let session = try await load(model, requestID: id)
       switch request {
       case .tools(let messages, let tools):
         let payload = try LocalFileRuntime.payload(messages: messages, tools: tools, alias: session.alias, mayAlwaysThink: model.catalogDescriptor == nil,
                                                    maximumTokens: 1, cachePrompt: true)
-        try beginReading(id: id)
+        try checkHasServer(id: id)
+        session.cachedPrefix = nil
         _ = try await toolJSON(path: "v1/chat/completions", payload: payload, session: session, task: "warm-up")
       case .plain(let messages):
         let prepared = try await prepare(messages: messages, image: nil, model: model, session: session, outputTokens: nil)
-        try beginReading(id: id)
+        try checkHasServer(id: id)
+        session.cachedPrefix = nil
         let client = session.client
         let runtimeModel = Self.runtimeModel(model, session: session)
         for try await _ in client.stream(messages: prepared.messages, image: nil, model: runtimeModel,
                                          maximumTokens: 1, cachePrompt: true) { }
         try Task.checkCancellation()
       }
-      guard activeID == id else { return true }
-      cachedPrefix = request.prefix
-      await release(id: id)
-      return true
+      guard server.owner == id else { return .stopped }
+      session.cachedPrefix = request.prefix
+      release(id: id)
+      return .ready
     } catch {
-      // Stopped, too long, or the server was taken or unloaded: that says nothing about the model.
-      let saysNothing = Task.isCancelled || error is CancellationError || error is ChatContextError || activeID != id
-      await fail(id: id, error)
-      return saysNothing
+      let wasStopped = Task.isCancelled || error is CancellationError || error is ChatContextError || server.owner != id
+      fail(id: id, error)
+      return wasStopped ? .stopped : .failed
     }
   }
 
-  private func beginReading(id: UUID) throws {
-    try Task.checkCancellation()
-    guard activeID == id else { throw CancellationError() }
-    cachedPrefix = nil
+  private func startStreaming(_ session: LocalModelRuntimeSession, id: UUID) throws {
+    try checkHasServer(id: id)
+    server = .streaming(for: id, session)
   }
 
   /// Takes the server for a request and returns the request's ID, or throws if it was stopped while it
   /// waited for a warm-up: it must not take the server from the one after it. No new `await` may come
-  /// between that check and `activeID = id`, which decides whose the server is. `keepsPrefix` is for a
+  /// between that check and `take`, which decides whose the server is. `keepsPrefix` is for a
   /// tool turn, which says itself what the prompt cache starts with once it's about to be read.
   private func takeServer(keepsPrefix: Bool = false) async throws -> UUID {
     let id = UUID()
     await finishWarmUp()
     try Task.checkCancellation()
-    // Replacing a cancelled consumer cannot race its cleanup into the new child.
-    if activeID != nil { await unload() }
-    idleTask?.cancel()
-    idleID = nil
-    activeID = id
-    if !keepsPrefix { cachedPrefix = nil }
+    take(for: id)
+    if !keepsPrefix { server.session?.cachedPrefix = nil }
     return id
+  }
+
+  /// Gives `id` the server, with the model an earlier request left loaded.
+  private func take(for id: UUID, warmUp: Task<LocalWarmUpResult, Never>? = nil) {
+    // Replacing a cancelled consumer cannot race its cleanup into the new child.
+    if server.owner != nil { stopServer() }
+    if case .idle(_, let countdown, _) = server { countdown.cancel() }
+    server = .taken(by: id, server.session, warmUp: warmUp)
   }
 
   /// A request waits for a warm-up rather than restarting the server under it: the warm-up loads
   /// the server the request needs and reads the prefix it starts with. Stopping the request
   /// stops the warm-up.
   private func finishWarmUp() async {
-    guard let warmUp else { return }
+    guard case .taken(_, _, let warmUp?) = server else { return }
     _ = await withTaskCancellationHandler { await warmUp.value } onCancel: { warmUp.cancel() }
   }
 
@@ -741,22 +690,23 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     return try JSONDecoder().decode(CodexValue.self, from: result.data)
   }
 
-  private func scheduleIdleUnload(id: UUID) {
-    idleID = id
-    idleTask = Task { [weak self, idleDelay, idleSleep] in
+  /// No request has the server now: it unloads unless another takes it before the countdown ends.
+  private func keepLoaded(_ session: LocalModelRuntimeSession) {
+    let id = UUID()
+    server = .idle(countdown: id, Task { [weak self, idleDelay, idleSleep] in
       do {
         try await idleSleep(idleDelay)
         try Task.checkCancellation()
-        await self?.unloadIfIdle(id: id)
+        await self?.unloadIfIdle(countdown: id)
       } catch { }
-    }
+    }, session)
   }
 
   private func load(_ model: LocalModel, requestID: UUID) async throws -> LocalModelRuntimeSession {
     // A request replaced before it got here, such as a warm-up unloaded before its task ran,
     // must not start a server nothing owns.
-    guard activeID == requestID else { throw CancellationError() }
-    if let runtime, runtime.model == model, runtime.process.isRunning { return runtime }
+    guard server.owner == requestID else { throw CancellationError() }
+    if let session = server.session, session.model == model, session.process.isRunning { return session }
     do { return try await start(model, requestID: requestID) } catch is ExitedWhileLoading {}
     // Once more on another port: something else may have taken the first one.
     do { return try await start(model, requestID: requestID) } catch is ExitedWhileLoading {
@@ -767,11 +717,9 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
   private struct ExitedWhileLoading: Error {}
 
   private func start(_ model: LocalModel, requestID: UUID) async throws -> LocalModelRuntimeSession {
-    guard activeID == requestID else { throw CancellationError() }
-    runtime?.close()
-    runtime = nil
-    cachedPrefix = nil
-    tokenizerUnavailable = false
+    guard case .taken(requestID, let old, let warmUp) = server else { throw CancellationError() }
+    old?.close()
+    server = .taken(by: requestID, nil, warmUp: warmUp)
     if let descriptor = model.catalogDescriptor, descriptor.supportsVision {
       let hardware = LocalHardwareProfile.detect(modelsDirectory: model.fileURL.deletingLastPathComponent())
       let assessment = LocalModelSelector.assess(descriptor, hardware: hardware, installed: true)
@@ -794,11 +742,10 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
     try Task.checkCancellation()
     let started = ContinuousClock.now
     try session.process.run()
-    runtime = session
+    server = .taken(by: requestID, session, warmUp: warmUp)
     let deadline = ContinuousClock.now.advanced(by: .seconds(180))
     while ContinuousClock.now < deadline {
-      try Task.checkCancellation()
-      guard activeID == requestID else { throw CancellationError() }
+      try checkHasServer(id: requestID)
       guard session.process.isRunning else {
         let process = session.process
         EnigmaLog.event("The local model's server ended while loading (\(Self.ending(process)))")
@@ -817,7 +764,7 @@ actor LlamaServerVisionEngine: LocalVisionServing, LocalToolInference {
             if model.catalogDescriptor == nil, let window = await Self.window(of: session) {
               session.contextWindow = min(session.contextWindow, window)
             }
-            guard activeID == requestID else { throw CancellationError() }
+            guard server.owner == requestID else { throw CancellationError() }
             EnigmaLog.event("Local model loaded in \(Int(started.duration(to: .now) / .milliseconds(1))) ms")
             return session
           }
@@ -887,42 +834,6 @@ private final class LocalRuntimeBenchmarkProbe: @unchecked Sendable {
     let size = Int32(MemoryLayout<proc_taskinfo>.size)
     let read = withUnsafeMutablePointer(to: &info) { proc_pidinfo(pid, PROC_PIDTASKINFO, 0, $0, size) }
     return read == size ? Int64(clamping: info.pti_resident_size) : 0
-  }
-}
-
-private final class LocalModelRuntimeSession: @unchecked Sendable {
-  let model: LocalModel
-  let process = HelperProcess()
-  let transport: URLSessionCloudTransport
-  let key = UUID().uuidString
-  let alias = "local-" + UUID().uuidString
-  let base: URL
-  /// What requests may fill; only the engine's actor changes it, before the first request.
-  var contextWindow: Int
-  var client: LocalMultimodalClient {
-    LocalMultimodalClient(endpoint: base.appendingPathComponent("v1/chat/completions"), transport: transport, apiKey: key)
-  }
-  private var terminationObserver: NSObjectProtocol?
-  init(model: LocalModel, port: UInt16, silenceLimit: TimeInterval) {
-    self.model = model
-    contextWindow = model.contextWindow
-    transport = URLSessionCloudTransport(session: LocalOnlyNetworking.makeSession(silenceLimit: silenceLimit), ownsSession: true)
-    base = URL(string: "http://127.0.0.1:\(port)")!
-    terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-      object: nil, queue: nil) { [process, transport] _ in
-        // Async actor cleanup is too late once AppKit is terminating. Kill only
-        // this owned child so a large model cannot outlive the app.
-        transport.close()
-        process.signal(SIGKILL)
-      }
-  }
-  func close() {
-    transport.close()
-    process.terminateThenKill()
-  }
-  deinit {
-    if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
-    close()
   }
 }
 

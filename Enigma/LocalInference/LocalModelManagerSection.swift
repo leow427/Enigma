@@ -59,7 +59,9 @@ struct LocalModelManagerSection: View {
       if LocalModelSettingsLogic.suggestsCloud(roles: recommendations.roles, cloudConnected: cloud.hasAnyCloudAccess) {
         EnigmaNote(LocalModelSettingsLogic.smallModelsCloudNote).enigmaTestMarker("Small model cloud note")
       }
-      if recommendations.roles.isEmpty && !recommendations.needsDiskForUpdate {
+      if advisor.hardware == nil {
+        EnigmaStatusLine(.busy, "checking this Mac…").enigmaTestMarker("Checking this Mac")
+      } else if LocalModelSettingsLogic.hasNoSuitableModel(recommendations, hardware: advisor.hardware) {
         EnigmaStatusLine(.attention, "No suitable model found")
         EnigmaNote("No supported text-and-image model fits this Mac’s memory or disk budget. Each one below says why. A cloud account works too.")
       }
@@ -245,7 +247,8 @@ struct LocalContextSizeRow: View {
   }
 
   var body: some View {
-    let asking = pending ?? unanswered
+    let status = status(of: preference)
+    let asking = pending ?? (status == .needsAnswer ? preference : nil)
     VStack(alignment: .leading, spacing: 0) {
       EnigmaRow(Self.title, subtitle: Self.detail) {
         EnigmaMenu("Chat memory size", selection: Binding(get: { pending ?? preference }, set: { choose($0) }),
@@ -264,8 +267,7 @@ struct LocalContextSizeRow: View {
           }
         }
         .padding(.bottom, 10)
-      } else if let model = chat.installedModel, let hardware = advisor.hardware,
-                LocalContextWindowChoice.size(for: preference, model: model, hardware: hardware) == nil {
+      } else if status == .ruledOut {
         EnigmaNote(Self.ruledOutNote(preference)).padding(.bottom, 10).enigmaTestMarker("Chat memory ruled out")
       }
     }
@@ -278,12 +280,10 @@ struct LocalContextSizeRow: View {
     .onChange(of: chat.installedModel?.id) { pending = nil }
   }
 
-  /// The saved preset is over the line for the selected model, which hasn't been answered yet.
-  private var unanswered: LocalContextWindowPreference? {
-    guard let model = chat.installedModel, let hardware = advisor.hardware,
-          LocalContextWindowChoice.needsWarning(preference, model: model, hardware: hardware),
-          !LocalContextWindowPreference.isAccepted(preference, modelID: model.id, in: accepted) else { return nil }
-    return preference
+  /// What a preset comes to for the model in use; nil without one, or before this Mac is known.
+  private func status(of choice: LocalContextWindowPreference) -> LocalContextWindowChoice.Status? {
+    guard let model = chat.installedModel, let hardware = advisor.hardware else { return nil }
+    return LocalContextWindowChoice.status(of: choice, model: model, accepted: accepted, hardware: hardware)
   }
 
   /// Without a selected model or this Mac's hardware, nothing is ruled out yet.
@@ -297,15 +297,12 @@ struct LocalContextSizeRow: View {
   }
 
   private func choose(_ choice: LocalContextWindowPreference) {
-    guard choice != preference || unanswered != nil else { pending = nil; return }
-    guard Self.options(model: chat.installedModel, hardware: advisor.hardware).contains(where: { $0.value == choice && $0.isEnabled })
-    else { return }
-    if let model = chat.installedModel, let hardware = advisor.hardware,
-       LocalContextWindowChoice.needsWarning(choice, model: model, hardware: hardware),
-       !LocalContextWindowPreference.isAccepted(choice, modelID: model.id, in: accepted) {
-      pending = choice
-    } else {
-      apply(choice)
+    let status = status(of: choice)
+    guard choice != preference || status == .needsAnswer else { pending = nil; return }
+    switch status {
+    case .needsAnswer: pending = choice
+    case .ruledOut: break
+    case .applies, nil: apply(choice)
     }
   }
 
@@ -313,8 +310,7 @@ struct LocalContextSizeRow: View {
   /// size this model hasn't been measured at gets the performance check, as after an install.
   private func apply(_ choice: LocalContextWindowPreference) {
     pending = nil
-    if let model = chat.installedModel, let hardware = advisor.hardware,
-       LocalContextWindowChoice.needsWarning(choice, model: model, hardware: hardware) {
+    if let model = chat.installedModel, status(of: choice) == .needsAnswer {
       accepted = LocalContextWindowPreference.accepting(choice, modelID: model.id, in: accepted)
     }
     preference = choice

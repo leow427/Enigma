@@ -7,31 +7,39 @@ struct LocalFileToolsRow: View {
   @ObservedObject var installation: LocalFileToolsInstallation = .shared
 
   var body: some View {
-    let checked = installation.isReady(for: model), ready = checked == true
-    EnigmaRow("Engine for imported models",
-              subtitle: checked != false ? LocalFileToolsInstallation.readyText : LocalFileToolsInstallation.installText) {
-      VStack(alignment: .leading, spacing: 6) {
-        if !ready && installation.isInstalling {
-          EnigmaProgressBar(fraction: installation.progress, width: nil, label: "Engine download progress")
+    let status = installation.status(for: model)
+    EnigmaRow("Engine for imported models", subtitle: subtitle(status)) {
+      Group {
+        switch status {
+        case .installing(let progress): EnigmaProgressBar(fraction: progress, width: nil, label: "Engine download progress")
+        case .failed(let reason): EnigmaStatusLine(.problem, reason)
+        case .unknown, .missing, .ready: EmptyView()
         }
-        if let error = installation.error { EnigmaStatusLine(.problem, error) }
       }
       .padding(.top, 4)
     } trailing: {
-      if ready {
-        EnigmaStatusLine(.on, "ready")
-      } else if installation.isInstalling {
+      switch status {
+      case .ready: EnigmaStatusLine(.on, "ready")
+      case .installing:
         Button("Cancel") { installation.cancel() }
           .enigmaButtonStyle(.text)
           .accessibilityLabel("Cancel engine install")
           .settingsTrailingText()
-      } else if checked == false {
+      case .missing, .failed:
         Button("Install · 13 MB") { installation.start() }
           .enigmaButtonStyle(.secondary)
           .accessibilityLabel("Install the engine for imported models (13 MB)")
+      case .unknown: EmptyView()
       }
     }
     .task(id: model) { await installation.check(model) }
+  }
+
+  private func subtitle(_ status: LocalFileToolsInstallation.Status) -> String {
+    switch status {
+    case .unknown, .ready: LocalFileToolsInstallation.readyText
+    case .missing, .installing, .failed: LocalFileToolsInstallation.installText
+    }
   }
 }
 

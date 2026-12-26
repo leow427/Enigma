@@ -110,6 +110,13 @@ final class ModifierShortcutMonitorTests: XCTestCase {
     XCTAssertEqual(mac.together(.leftOption, .leftControl), [.selection])
   }
 
+  func testANewChordFiresOnItsFirstPress() throws {
+    let mac = try start(summon: optionControl, selection: nil)
+    XCTAssertEqual(mac.together(.leftOption, .leftControl), [.summon])
+    mac.store.set(.together([.command, .shift]), for: .summon)
+    XCTAssertEqual(mac.together(.leftCommand, .leftShift), [.summon])
+  }
+
   func testAChordChangedInTheMiddleOfAPressWaitsUntilEverythingIsReleased() throws {
     let mac = try start(summon: .together([.command, .shift]), selection: nil)
     _ = mac.press(.leftOption)
@@ -333,11 +340,10 @@ final class ModifierShortcutMonitorTests: XCTestCase {
     XCTAssertEqual(others.tap(.leftOption), [])
   }
 
-  /// Each start begins with ⌥⌃, so any other chord is taken up on the first event, too late for that press.
-  func testAChordOtherThanTheDefaultMissesItsFirstPressAfterStarting() throws {
+  func testAChordOtherThanTheDefaultFiresOnItsFirstPressAfterStarting() throws {
     let mac = try start(summon: .together([.command, .shift]), selection: optionControl)
     for _ in 0..<2 {
-      XCTAssertEqual(mac.together(.leftCommand, .leftShift), [])
+      XCTAssertEqual(mac.together(.leftCommand, .leftShift), [.summon])
       XCTAssertEqual(mac.together(.leftCommand, .leftShift), [.summon])
       XCTAssertEqual(mac.together(.leftOption, .leftControl), [.selection])
       mac.stop(); mac.start()
@@ -388,6 +394,19 @@ final class ModifierShortcutMonitorTests: XCTestCase {
     mac.isTrusted = true
     mac.switchApps()
     XCTAssertEqual(mac.monitorsRunning, 0, "Stopped, it no longer follows the permission")
+  }
+
+  /// Any refresh counts, such as the permission card's, while System Settings is still in front.
+  func testAllowingAccessibilityStartsOverWithoutSwitchingApps() throws {
+    let mac = try start(summon: optionControl, selection: optionOption)
+    let added = mac.monitorsAdded
+    mac.isTrusted = true
+    mac.access.refresh()
+    XCTAssertEqual(mac.monitorsAdded, added + 2)
+    XCTAssertEqual(mac.monitorsRunning, 2, "The old ones are gone")
+    XCTAssertEqual(mac.together(.leftOption, .leftControl), [.summon])
+    mac.access.refresh()
+    XCTAssertEqual(mac.monitorsAdded, added + 2, "Only once for each change")
   }
 
   // MARK: Handlers
@@ -455,6 +474,8 @@ final class PretendMac {
   /// Called as a shortcut fires, after it's noted.
   var onFire: ((ShortcutAction) -> Void)?
   private(set) var accessChecks = 0
+  private(set) lazy var access = SelectionAccessibilityAccess(
+    checkTrust: { [unowned self] in accessChecks += 1; return isTrusted }, prompt: {}, openSettings: { _ in })
   private(set) var monitorsAdded = 0
   private var held: Set<Key> = []
   private var counts: [UInt32: UInt32] = [:]
@@ -467,6 +488,8 @@ final class PretendMac {
     defaults = test.scratchDefaults()
     store = ShortcutStore(defaults: defaults)
     makeMonitor()
+    // Not the one it's made with.
+    accessChecks = 0
   }
 
   // MARK: The app delegate's part
@@ -495,8 +518,7 @@ final class PretendMac {
       isSecureInputOn: { [unowned self] in isSecureInputOn },
       inputCount: { [unowned self] types in types.reduce(0) { $0 &+ counts[$1.rawValue, default: 0] } },
       heldModifiers: { [unowned self] in flags },
-      isTrusted: { [unowned self] in isTrusted },
-      refreshAccess: { [unowned self] in accessChecks += 1 },
+      access: access,
       activations: activations,
       addGlobalMonitor: { [unowned self] in monitorsAdded += 1; globalMonitors.append((monitorsAdded, $0)); return monitorsAdded },
       addLocalMonitor: { [unowned self] in monitorsAdded += 1; localMonitors.append((monitorsAdded, $0)); return monitorsAdded },

@@ -26,14 +26,19 @@ can happen, which were ruled out and why, today's tests, and a suggested shape.
 ## What was fixed
 
 The rest of this report describes `f8eeca8`, before any fix. All 41 bugs below are fixed since, each with a
-test; the feature pages in [docs](../../../README.md) say how Enigma behaves now. Not done, on purpose:
+test, and so are the 118 fragile and tidy ones: each has one value that says its state. The 62 rated "leave"
+are as they were. The feature pages in [docs](../../../README.md) say how Enigma behaves now. Not done, on purpose:
 
 - **X1-03**, one of its three cases: a ChatGPT or Claude Code reply that restarts and is then stopped can
   still leave a blank reply. Holding the old answer back until the restart is through would lose a
   half-written reply when Enigma quits, which is worse.
 - **F8-02**: a Codex started through a version manager's script (asdf, Volta) still looks unchanged after
   an upgrade, because that script stays the same.
-- **F9-07**, its second case: Settings can show location as on while macOS denies it.
+- **F3-23**: the message field gets the keyboard back because something ended, which no value can say. Working it
+  out from "nothing holds the field" would miss a hold that begins and ends at once, such as a picker closed with Cancel.
+- Three small values stay beside their machine, because nothing else depends on them: the last speed check's result and the
+  name on the download line (**F1-04**), and the untitled temporary chat (**F1-08**). The running summaries (**F1-15**)
+  are still a list by chat, because more than one can run.
 
 ## Bugs that lose something
 

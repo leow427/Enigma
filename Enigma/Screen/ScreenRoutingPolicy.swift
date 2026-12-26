@@ -80,8 +80,7 @@ enum ScreenRoutingPolicy {
     var localText: ScreenModel? = nil
     var cloudText: ScreenModel? = nil
     var autoRoute: Route? = nil
-    var allowCloudScreenshots = false
-    var hasExplainedCloudPermission = false
+    var cloudPictures = CloudPicturePermission.notAsked
     var isOffline = false
   }
 
@@ -90,6 +89,8 @@ enum ScreenRoutingPolicy {
     case vision(ScreenModel)
     case needsCloudPermission
     case blocked(String)
+    /// Cloud models may not see pictures.
+    static let uploadsOff = Self.blocked(screenshotUploadDisabledMessage)
 
     var model: ScreenModel? {
       switch self { case .text(let model), .vision(let model): model; default: nil }
@@ -148,14 +149,14 @@ enum ScreenRoutingPolicy {
       if selected.canUseVision { return .vision(selected) }
       return .blocked("The selected local model is text-only. Install and select a recommended text-and-image package in Settings → Models. Your screenshot and draft have been kept.")
     }
-    if selected.canUseVision && request.allowCloudScreenshots && request.hasExplainedCloudPermission {
+    if selected.canUseVision && request.cloudPictures == .allowed {
       return .vision(selected)
     }
     // Consent is a constraint on normal Auto routing. Its only local fallback is
     // the ordinary selected model, never another installed vision package.
     if request.mode == .auto, let local, local.canUseVision { return .vision(local) }
-    if selected.canUseVision && !request.hasExplainedCloudPermission { return .needsCloudPermission }
+    if selected.canUseVision && request.cloudPictures == .notAsked { return .needsCloudPermission }
     if !selected.canUseVision { return .blocked("The selected cloud model cannot receive images. Choose a model with image support in the normal model picker. Your draft has been kept.") }
-    return .blocked(screenshotUploadDisabledMessage)
+    return .uploadsOff
   }
 }

@@ -240,6 +240,8 @@ chat (**to ‹n› people?** for a group). It shows:
 
 Choose **Send** to send it, or **Don't Send** (Escape) to decline. Send has no
 keyboard shortcut. Stopping the request or starting a new chat also declines.
+With Claude Code, which waits 15 minutes for a tool, the cards of one tool
+call close after 12 as not answered: nothing is sent, and the receipt says **Not sent.** You didn't answer in time.
 There is no "always allow": every send needs its own approval, and one approval
 sends one message. If the model tries to send the same text to the same
 recipient twice in one request, the second send is refused, also when Messages
@@ -406,7 +408,7 @@ The capability lives in `Enigma/Messages/`:
 | `MessagesContacts.swift` | Resolves handles to names with the Contacts framework, once per request, keeping each card's company and handle labels. `MessagesHandle.key` compares phone numbers in international form, reading local ones as numbers of this Mac's region. Without Contacts access, raw handles are used. |
 | `MessagesSender.swift` | Runs `/usr/bin/osascript` with a constant AppleScript. The target and text go only on standard input, never into the script or the arguments, which every account on the Mac can read; the arguments hold their sizes, so a cut-off message is never sent. |
 | `MessagesTools.swift` | The tool definitions, instructions, argument validation, recipient resolution, and the send ledger. Shared by every model route. |
-| `MessagesCoordinator.swift` | Holds the pending send approval, the problem shown in chat, and the per-provider cloud consent. |
+| `MessagesCoordinator.swift` | Holds the open question (which person, or whether to send), the problem shown in chat, and the per-provider cloud consent. `MessagesQuestion.swift` and `MessagesIssue.swift` name their kinds. |
 | `MessagesCards.swift`, `MessagesControls.swift` | The approval and problem cards, the cloud consent card, and the permission status text. |
 | `MessagesSettingsSection.swift` | The list under **What you always allow** in Settings → Privacy. |
 | `MessagesAccessGate.swift` | `MessagesAccessGate`, which `MessagesTools` asks before returning message text on flagged routes, and `CoordinatorMessagesGate`, which answers it with the permission cards. |
@@ -415,7 +417,9 @@ The permission cards live in `Enigma/Chat/`: `ToolPermissions.swift`
 (`ToolDestination`, `ToolPermission`, `ToolGrantStore`, which keeps conversation
 grants in memory, Always grants under `tools.alwaysGrants`, and each chat's
 message-text mark), `ToolPermissionCoordinator.swift` (one open card at a time;
-a second request is answered Don't allow) and `ToolPermissionCard.swift`.
+a second request is answered Don't allow) and `ToolPermissionCard.swift`. `PendingAsk.swift`
+holds one open question and the tool waiting for it, for these cards, the Messages cards,
+the file questions and protected new files: each wait ends once, answered or not.
 
 ### Tools
 

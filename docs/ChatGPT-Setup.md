@@ -29,7 +29,8 @@ alternative; neither route falls back to the other.
 4. Once you're signed in, ChatGPT becomes the preferred cloud provider and its
    model list loads. The row in Settings then reads **✓ in use**, and opening it
    shows your account email; in setup it reads **connected · selected for
-   cloud**. If you later choose another provider, **Use** (**Use ChatGPT** in
+   cloud**. If you chose another provider while signing in, that one stays, and ChatGPT is in
+   the model menu. If you later choose another provider, **Use** (**Use ChatGPT** in
    setup) switches back.
 5. Choose **Cloud** in the mode and model menu (**⌘K**). Auto can also send
    requests to the preferred cloud provider; see
@@ -124,7 +125,7 @@ models. Enigma quietly installs its pinned Codex the same way, with the same
   pinned package. For an npm or Homebrew install, where `codex` is a Node
   script, Enigma checks the native binary it runs from the platform package.
 
-Only one quiet install runs at a time, so a launch upgrade still downloading
+Only one install runs at a time, and **Sign in** waits for a quiet one and shows its progress. So a launch upgrade still downloading
 makes the check skip. From then on the built-in Codex comes first in the lookup
 order. People who don't use ChatGPT in Enigma never get this download.
 
@@ -183,13 +184,15 @@ next refresh.
 the most the model offers.
 
 **Sign out**, beside your account under the ChatGPT row, signs Enigma out. Cloud sending then stays off
-until you sign in again or choose another provider.
+until you sign in again or choose another provider. A ChatGPT reply still running ends there and says
+**You signed out of ChatGPT.**
 
 If ChatGPT ends the sign-in itself, for example because you signed out of all
 devices, the next message shows **Sign in to ChatGPT to use your plan** with
 **Open Settings**, and the ChatGPT row offers **Sign in** again. A lost
 connection or a usage limit doesn't sign you out, and neither does a request
-that began before you last signed in.
+that began before you last signed in. Enigma remembers this after a relaunch,
+although Codex goes on naming the account.
 
 ## Privacy and data handling
 
@@ -227,7 +230,7 @@ that began before you last signed in.
   chats or account details. Nothing new is saved besides the package itself
   and, after a failed quiet upgrade, the failed version and time (so it waits
   a day before retrying).
-- Enigma remembers only that you were signed in, so ChatGPT stays selected
+- Enigma remembers only that you were signed in, or that ChatGPT ended the sign-in, so ChatGPT stays selected
   while a new launch checks. The sign-in itself stays in the Keychain. Codex's
   own analytics are turned off.
 - The daily refresh asks only for the sign-in status and the model list; it
@@ -255,6 +258,9 @@ Two features use Codex differently, each with its own consent:
 | `Enigma/Cloud/CodexSubscriptionClient.swift` | `CodexSubscriptionClient`: account status, browser sign-in and cancel, sign-out, paginated model discovery (input types and default), the default model, and streaming a response (`thread/start`, `turn/start` with text and any screenshot, text deltas, `turn/interrupt`, `thread/unsubscribe`). |
 | `Enigma/Cloud/CloudConnectionControls.swift` | `ChatGPTConnectionControls`, the row shared by Settings and welcome setup. |
 | `Enigma/Cloud/CloudSettingsModel.swift` | Sign-in state, the Codex download before a first sign-in, the preferred provider and model (Codex's default until you choose), the quiet daily list refresh, and thinking capacity. |
+| `Enigma/Cloud/PlanAccount.swift`, `PlanSignIn.swift` | The states of a plan's account and of signing in, for ChatGPT and Claude. |
+| `Enigma/Cloud/PlanReply.swift` | What Codex or Claude Code has written of one reply. |
+| `Enigma/Cloud/BuiltInCodex.swift` | Which built-in copies of Codex are on disk. |
 | `Enigma/Cloud/CloudPreferencesStore.swift` | The saved choices, and the one-time clearing of older saved defaults. |
 | `Enigma/Cloud/CloudDomain.swift` | `CodexThinkingCapacity`, and `CodexListedModels`, Codex's last list for checks that know only a model ID. |
 | `Enigma/Chat/ChatContext.swift` | The Codex context budget and transcript format. |

@@ -74,8 +74,7 @@ struct LocationPermissionRow: View {
   @ObservedObject var location: LocationService
 
   var body: some View {
-    let denied = location.authorization == .denied || location.authorization == .restricted
-    EnigmaRow("Location", subtitle: denied ? "Switch on Enigma in the list, then come back." : "For nearby places and weather.") {
+    EnigmaRow("Location", subtitle: location.isDenied ? "Switch on Enigma in the list, then come back." : "For nearby places and weather.") {
       if location.isAllowed {
         EnigmaStatusLine(.on, "on")
       } else {

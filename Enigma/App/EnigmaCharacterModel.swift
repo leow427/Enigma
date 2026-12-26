@@ -328,6 +328,18 @@ struct EnigmaCharacterModel: Sendable {
     var distance: Double = 0
   }
 
+  private enum Motion: Sendable {
+    /// At its slot, or gliding there.
+    case resting
+    case falling(Fall)
+    case held(Drag)
+    /// Let go, springing back for this many more seconds.
+    case thrown(left: Double)
+
+    var isResting: Bool { if case .resting = self { true } else { false } }
+    var isThrown: Bool { if case .thrown = self { true } else { false } }
+  }
+
   private struct Ripple: Sendable {
     var angle: Double
     var strength: Double
@@ -352,7 +364,12 @@ struct EnigmaCharacterModel: Sendable {
   }
   /// Turns everything into instant moves and a still outline.
   var reduceMotion: Bool {
-    didSet { if reduceMotion { fall = nil } }
+    didSet {
+      guard reduceMotion, !oldValue else { return }
+      stopFalling()
+      // The stage takes the drag's gesture away, so its end may never come.
+      cancelDrag()
+    }
   }
   /// A point the character pays attention to, like the composer while typing.
   var attention: CGPoint? {
@@ -394,9 +411,15 @@ struct EnigmaCharacterModel: Sendable {
   private var ripples: [Ripple] = []
   private var puffs: [Puff] = []
   private var impact: Impact?
-  private var fall: Fall?
-  private var drag: Drag?
-  private var throwTimer: Double = 0
+  private var motion = Motion.resting {
+    didSet {
+      guard motion.isThrown != oldValue.isThrown else { return }
+      // Bouncier while it springs back.
+      let spring = motion.isThrown ? EnigmaCharacterTuning.throwRelease : EnigmaMotion.characterFollow
+      x.spring = spring
+      y.spring = spring
+    }
+  }
   private var errorTint: Double = 0
   private var lastTokenTime = -Double.infinity
   private var quietTime: Double = 0
@@ -417,9 +440,9 @@ struct EnigmaCharacterModel: Sendable {
   var velocity: CGVector { CGVector(dx: x.velocity, dy: y.velocity) }
   /// The body radius in points.
   var bodyRadius: Double { radius.value }
-  var isFalling: Bool { fall != nil }
-  var fallPhase: FallPhase? { fall?.phase }
-  var isDragging: Bool { drag != nil }
+  var isFalling: Bool { fallPhase != nil }
+  var fallPhase: FallPhase? { if case .falling(let fall) = motion { fall.phase } else { nil } }
+  var isDragging: Bool { if case .held = motion { true } else { false } }
   /// How far the lobes have morphed from `lobes` to `nextLobes`, from 0 to 1.
   var lobeMorph: Double { morph.value }
   var holeSplit: Double { split.value }
@@ -435,7 +458,7 @@ struct EnigmaCharacterModel: Sendable {
   /// ripples, landing effects, thinking, or the settling after an event.
   var needsEveryFrame: Bool {
     if reduceMotion { return false }
-    if fall != nil || drag != nil || throwTimer > 0 || !ripples.isEmpty || !puffs.isEmpty || impact != nil {
+    if !motion.isResting || !ripples.isEmpty || !puffs.isEmpty || impact != nil {
       return true
     }
     if state == .thinking || morph.target != 0 || quietTime < EnigmaCharacterTuning.settleTime { return true }
@@ -445,14 +468,14 @@ struct EnigmaCharacterModel: Sendable {
 
   /// True while thinking is all that needs more than the idle loop. It looks the same at 60 fps.
   var isOnlyThinking: Bool {
-    state == .thinking && fall == nil && drag == nil && throwTimer <= 0 && ripples.isEmpty && puffs.isEmpty
+    state == .thinking && motion.isResting && ripples.isEmpty && puffs.isEmpty
       && impact == nil && quietTime >= EnigmaCharacterTuning.settleTime
   }
 
   /// True when nothing moves at all: under Reduce Motion, or once the idle loop (the slow turn, the
   /// bob, and the hand-drawn outline) has eased to a stop.
   var isAtRest: Bool {
-    guard fall == nil, drag == nil else { return false }
+    guard !isFalling, !isDragging else { return false }
     return reduceMotion || (idleMotion == 0 && !needsEveryFrame && tipX.isSettled && tipY.isSettled)
   }
 
@@ -467,7 +490,7 @@ struct EnigmaCharacterModel: Sendable {
   /// Puts the character on `slot`. Without `instantly`, it glides there.
   mutating func place(at slot: Slot, instantly: Bool) {
     self.slot = slot
-    fall = nil
+    stopFalling()
     quietTime = 0
     guard instantly || reduceMotion else { return }
     x.snap(to: slot.center.x)
@@ -476,20 +499,23 @@ struct EnigmaCharacterModel: Sendable {
     settleAntenna()
   }
 
+  private mutating func stopFalling() {
+    if isFalling { motion = .resting }
+  }
+
   /// Moves to a new slot: a crouch, hop, and fall if it is lower, or a glide if it is higher.
   /// While it is being dragged, only the slot changes: letting go springs it there.
   mutating func fall(to slot: Slot) {
     let start = y.value
     self.slot = slot
     quietTime = 0
-    if drag != nil {
-      fall = nil
-    } else if reduceMotion {
+    if isDragging { return }
+    if reduceMotion {
       place(at: slot, instantly: true)
     } else if slot.center.y < start - EnigmaCharacterTuning.glideThreshold {
-      fall = nil
+      stopFalling()
     } else {
-      fall = Fall(y: start)
+      motion = .falling(Fall(y: start))
     }
   }
 
@@ -499,14 +525,13 @@ struct EnigmaCharacterModel: Sendable {
     let start = y.value
     self.slot = slot
     quietTime = 0
-    if drag != nil {
-      fall = nil
-    } else if reduceMotion {
+    if isDragging { return }
+    if reduceMotion {
       place(at: slot, instantly: true)
     } else {
       let clearance = max(70, radius.value * 3)
       let rise = start - (min(start, slot.center.y) - clearance)
-      fall = Fall(y: start, launchSpeed: -(2 * EnigmaMotion.characterGravity * rise).squareRoot())
+      motion = .falling(Fall(y: start, launchSpeed: -(2 * EnigmaMotion.characterGravity * rise).squareRoot()))
     }
   }
 
@@ -516,7 +541,7 @@ struct EnigmaCharacterModel: Sendable {
   /// on its own.
   mutating func updateSlot(_ slot: Slot) {
     guard slot != self.slot else { return }
-    if slot.movesWithContent, let previous = self.slot, fall == nil, drag == nil {
+    if slot.movesWithContent, let previous = self.slot, !isFalling, !isDragging {
       let dx = slot.center.x - previous.center.x, dy = slot.center.y - previous.center.y
       x.value += dx
       y.value += dy
@@ -591,9 +616,9 @@ struct EnigmaCharacterModel: Sendable {
       puffs.append(Puff(origin: CGPoint(x: center.x + cos(angle) * size * reach, y: center.y + sin(angle) * size * reach),
                         angle: angle, speed: size * (ring ? 1.1 : 0.4), radius: size * (ring ? 0.62 : 0.7)))
     }
-    if fall == nil, drag == nil {
+    if !isFalling, !isDragging {
       let rise = size * EnigmaCharacterTuning.outfitHopHeight
-      fall = Fall(y: y.value, launchSpeed: -(2 * EnigmaMotion.characterGravity * rise).squareRoot())
+      motion = .falling(Fall(y: y.value, launchSpeed: -(2 * EnigmaMotion.characterGravity * rise).squareRoot()))
     }
     quietTime = 0
     return true
@@ -613,16 +638,15 @@ struct EnigmaCharacterModel: Sendable {
   }
 
   mutating func beginDrag(at point: CGPoint) {
-    drag = Drag(offset: CGVector(dx: x.value - point.x, dy: y.value - point.y))
-    fall = nil
+    motion = .held(Drag(offset: CGVector(dx: x.value - point.x, dy: y.value - point.y)))
     quietTime = 0
   }
 
   mutating func moveDrag(to point: CGPoint) {
-    guard var drag else { return }
+    guard case .held(var drag) = motion else { return }
     let next = CGPoint(x: point.x + drag.offset.dx, y: point.y + drag.offset.dy)
     drag.distance += distance(from: position, to: next)
-    self.drag = drag
+    motion = .held(drag)
     x.snap(to: next.x)
     y.snap(to: next.y)
     quietTime = 0
@@ -631,8 +655,8 @@ struct EnigmaCharacterModel: Sendable {
   /// Lets go. A short drag is a click; otherwise it flies with `velocity`, in
   /// points per second, and springs back to its slot.
   mutating func endDrag(velocity: CGVector) {
-    guard let drag else { return }
-    self.drag = nil
+    guard case .held(let drag) = motion else { return }
+    motion = .resting
     quietTime = 0
     guard drag.distance >= EnigmaCharacterTuning.pokeDistance else {
       poke()
@@ -644,15 +668,13 @@ struct EnigmaCharacterModel: Sendable {
       x.target = slot.center.x
       y.target = slot.center.y
     }
-    x.spring = EnigmaCharacterTuning.throwRelease
-    y.spring = EnigmaCharacterTuning.throwRelease
-    throwTimer = EnigmaCharacterTuning.throwReleaseDuration
+    motion = .thrown(left: EnigmaCharacterTuning.throwReleaseDuration)
   }
 
   /// Forgets a drag whose end never came, as when the stage goes away in the middle of one.
   mutating func cancelDrag() {
-    guard drag != nil else { return }
-    drag = nil
+    guard isDragging else { return }
+    motion = .resting
     guard let slot else { return }
     x.snap(to: slot.center.x)
     y.snap(to: slot.center.y)
@@ -691,13 +713,8 @@ struct EnigmaCharacterModel: Sendable {
 
     stepSprings(dt)
 
-    if throwTimer > 0 {
-      throwTimer -= dt
-      if throwTimer <= 0 || reduceMotion {
-        throwTimer = 0
-        x.spring = EnigmaMotion.characterFollow
-        y.spring = EnigmaMotion.characterFollow
-      }
+    if case .thrown(let left) = motion {
+      motion = left <= dt || reduceMotion ? .resting : .thrown(left: left - dt)
     }
 
     let tintTarget: Double = error.value > 0.5 ? 1 : 0
@@ -765,7 +782,7 @@ struct EnigmaCharacterModel: Sendable {
   private var focus: CGPoint? { state == .asking ? nil : attention ?? (reduceMotion ? nil : pointer) }
 
   private mutating func stepAttention(_ dt: Double) {
-    guard let focus, drag == nil else {
+    guard let focus, !isDragging else {
       bump.target = 0
       gazeX.target = 0
       gazeY.target = 0
@@ -790,8 +807,8 @@ struct EnigmaCharacterModel: Sendable {
 
   private mutating func stepFall(_ dt: Double) {
     guard let slot else { return }
-    guard var fall, drag == nil else {
-      if drag == nil {
+    guard case .falling(var fall) = motion else {
+      if !isDragging {
         x.target = slot.center.x
         y.target = slot.center.y
         radius.target = slot.size * EnigmaCharacterTuning.bodyScale
@@ -824,7 +841,7 @@ struct EnigmaCharacterModel: Sendable {
       }
     }
     y.snap(to: fall.y)
-    self.fall = fall
+    motion = .falling(fall)
   }
 
   private mutating func land(on slot: Slot, speed: Double) {
@@ -843,7 +860,7 @@ struct EnigmaCharacterModel: Sendable {
         radius: size * (0.18 + Double(index % 3) * 0.06)
       ))
     }
-    fall = nil
+    motion = .resting
     y.snap(to: slot.center.y)
   }
 
@@ -866,7 +883,7 @@ struct EnigmaCharacterModel: Sendable {
 
   private func antennaAngle(centerX: Double) -> Double {
     var lean = 0.0
-    if let focus, drag == nil {
+    if let focus, !isDragging {
       let offset = focus.x - centerX
       lean = clampUnit(abs(offset) / EnigmaCharacterTuning.leanRange) * (offset < 0 ? -1 : 1) * 0.45
     }
@@ -926,8 +943,8 @@ struct EnigmaCharacterModel: Sendable {
     frame.impactLineWidth = max(1.4 * pose.thinning, s * 0.06)
     frame.errorTint = errorTint
 
-    let airborne = fall?.phase == .air || drag != nil
-    let landing = fall?.phase == .air ? slot : nil
+    let airborne = fallPhase == .air || isDragging
+    let landing = fallPhase == .air ? slot : nil
     let groundY = landing.map { $0.center.y + radius.target * 1.18 } ?? (y.value + s * 1.18)
     for (index, side) in [-1.0, 0, 1].enumerated() {
       let hipAngle = Double.pi / 2 + side * 0.62
@@ -965,7 +982,7 @@ struct EnigmaCharacterModel: Sendable {
     let shadowHeight = s * 0.16 * shadowScale
     frame.shadow = CGRect(x: shadowCenter.x - shadowWidth, y: shadowCenter.y - shadowHeight,
                           width: shadowWidth * 2, height: shadowHeight * 2)
-    frame.shadowOpacity = drag != nil ? 0.05 / 0.13 : (landing != nil ? shadowFade : 1)
+    frame.shadowOpacity = isDragging ? 0.05 / 0.13 : (landing != nil ? shadowFade : 1)
 
     for puff in puffs {
       let progress = clampUnit(puff.age / EnigmaCharacterTuning.puffLifetime)
@@ -1131,7 +1148,7 @@ struct EnigmaCharacterModel: Sendable {
       let s = model.radius.value
       let error = model.error.value
       let breathing = model.reduceMotion ? 0 : sin(model.time * 1.7) * s * 0.05 * (1 - error)
-      bob = model.fall != nil || model.drag != nil ? 0 : breathing - error * s * 0.06
+      bob = model.isFalling || model.isDragging ? 0 : breathing - error * s * 0.06
       // Limit the squash so stacked pokes can't turn the body inside out.
       squash = min(max(model.squash.value, -0.6), 0.75)
       centerX = model.x.value

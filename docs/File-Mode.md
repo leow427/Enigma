@@ -229,6 +229,8 @@ flowchart TD
 - `Enigma/Files/FileModeCoordinator.swift`: `FileModeCoordinator` runs the picker
   (`FinderWorkspacePicker`), holds the attachments, starts and finishes a task,
   asks before a delete or a settings change, records protected-write notices, and runs Undo.
+- `Enigma/Files/FileModeState.swift`: what File Mode is doing, and a protected edit offered to Codex.
+- `Enigma/Files/WorkspaceObservation.swift`: what a task has seen of one file, so that it may write it.
 - `Enigma/Files/FileProblem.swift`: a file problem's text and the one place that shows it.
 - `Enigma/Files/FileCards.swift` and `FileModeControls.swift`: the attachment card,
   the changed-files line, the review sheet, and the Codex, delete and settings alerts.
@@ -290,8 +292,8 @@ reads that file back to confirm it reached disk.
 Edits keep a file's byte order mark, Windows line breaks, creation date, tags,
 permissions and hidden flag. Only a file's contents count as a change: opening it
 in Finder or tagging it doesn't block Undo, which keeps the new tags, also on a
-file the task moved. An edit or delete is refused when another app saves the file
-at the same moment. Undo is
+file the task moved, and an edit keeps those you change while its card asks. An edit or
+delete is refused when another app saves the file at the same moment. Undo is
 refused once the contents have changed. Saved changes are listed newest first,
 with their date.
 

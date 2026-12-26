@@ -247,47 +247,123 @@ struct OnDeviceSearchProvider: WebSearchProvider {
 
   // MARK: The web route
 
+  /// One question for the web, with what every step needs to know about it.
+  private struct WebQuestion: Sendable {
+    let request: WebSearchRequest
+    let plan: SearchQueryPlan
+    let quality: SourceQuality
+    let languages: [String]
+    let region: SearchRegion
+    let lemmas: Set<String>
+    let onActivity: AssistantActivitySink
+
+    var onSent: SentSearchSink { { [onActivity] in await onActivity(.sent($0)) } }
+
+    /// The article, when it isn't blocked and shares a content word with the question.
+    func usable(_ outcome: WikipediaOutcome) -> WikipediaArticle? {
+      guard case .article(let article) = outcome, !quality.isBlocked(article.url),
+            OnDeviceSearchProvider.shares(article, lemmas) else { return nil }
+      return article
+    }
+  }
+
+  /// What the search sites answered, ranked.
+  private struct FoundPages {
+    let runs: [[SearchEngineID: EngineOutcome]]
+    /// Nil once the search was widened to any date.
+    let dateFilter: SearchRecency?
+    let isEmpty: Bool
+    let merged: [RankedCandidate]
+    let selection: ResultRanking.Selection
+  }
+
   private func searchWeb(_ request: WebSearchRequest, assistant: (any SearchModelAssistant)?,
                          onActivity: @escaping AssistantActivitySink) async throws -> [WebSearchResult] {
-    let onSent: SentSearchSink = { await onActivity(.sent($0)) }
+    let question = try await prepare(request, assistant: assistant, onActivity: onActivity)
+    var siteOutcomes: [String: String] = [:]
+    let side = startSideLookups(for: question)
+    defer { side.cancel() }
+    let found = try await askSites(question, siteOutcomes: &siteOutcomes)
+
+    // 5. Report.
+    let toRead = found.selection.readQueue
+    if !toRead.isEmpty {
+      await onActivity(.sourcesDiscovered(toRead.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)))
+    }
+    try Task.checkCancellation()
+
+    // 6. Read within the window.
+    let allowed = Self.allowedLanguages(question: request.query, preferred: question.languages)
+    let outcomes = await read(toRead, allowedLanguages: allowed, window: OnDeviceSearchTiming.readingWindow)
+    try Task.checkCancellation()
+
+    let (sources, excerpts) = try await collect(side, for: question, found: found, allowedLanguages: allowed,
+                                                articles: Self.articles(toRead, outcomes: outcomes), siteOutcomes: &siteOutcomes)
+
+    // 7–9. Near-duplicates, passages, the off-topic check, the order and the snippet fallback.
+    func assembled(_ sources: [Source]) -> (ordered: [(source: Source, passages: [Passage])], deduplicated: Set<String>) {
+      assemble(sources, toRead: toRead, outcomes: outcomes, snippetOnly: found.selection.snippetOnly,
+               request: request, questionLemmas: question.lemmas, quality: question.quality)
+    }
+    var evidence = assembled(sources)
+    // The "enough?" check and its one retry, on the small-model path only (D108).
+    if let assistant, request.isTypedQuestion,
+       let missing = await check(request.query, ordered: evidence.ordered, excerpts: excerpts, assistant: assistant) {
+      let added = try await retry(question, missing: missing, found: found, allowedLanguages: allowed, siteOutcomes: &siteOutcomes)
+      if !added.isEmpty { evidence = assembled(sources + added) }
+    }
+    let ordered = evidence.ordered
+
+    // Nothing left: when the sites themselves failed, say so rather than "no results" (D77).
+    guard !ordered.isEmpty || !excerpts.isEmpty else { throw found.isEmpty ? Self.failure(found.runs) : WebSearchError.noResults }
+    if !excerpts.isEmpty { await onActivity(.sourcesDiscovered(excerpts.map(\.source))) }
+
+    // 10. Results within the budget; Wikidata's facts and the headlines first.
+    if let trace {
+      func keys(_ kind: EvidenceKind) -> Set<String> {
+        Set(ordered.compactMap { entry in
+          entry.source.kind == kind ? entry.source.candidate.map { URLNormalizer.key($0.url) } : nil
+        })
+      }
+      Self.record(trace, merged: found.merged, quality: question.quality, selection: found.selection, toRead: toRead,
+                  outcomes: outcomes, deduplicated: evidence.deduplicated, kept: keys(.article), snippets: keys(.snippet))
+    }
+    return excerpts + Self.collect(ordered, maximumTokens: request.maximumTokens)
+  }
+
+  /// 0. The queries: the typed question as keywords, by the model or the clean-up (D107).
+  private func prepare(_ request: WebSearchRequest, assistant: (any SearchModelAssistant)?,
+                       onActivity: @escaping AssistantActivitySink) async throws -> WebQuestion {
     await extractor.warmUp()
     let quality = try await self.quality()
     let languages = preferredLanguages()
     let text = Self.siteQuery(SearchRouting.webQuery(request.query, city: request.city))
     guard !text.isEmpty else { throw WebSearchError.emptyQuery }
-
-    // 0. The queries: the typed question as keywords, by the model or the clean-up (D107).
     let plan = await queryPlan(request, siteText: text, assistant: assistant)
     // A stop during the rewrite sends nothing further (D124).
     try Task.checkCancellation()
-    let region = SearchRegion.current()
-    var siteOutcomes: [String: String] = [:]
+    return WebQuestion(request: request, plan: plan, quality: quality, languages: languages, region: SearchRegion.current(),
+                       lemmas: PassageRanker.contentLemmas(request.query), onActivity: onActivity)
+  }
 
-    let questionLemmas = PassageRanker.contentLemmas(request.query)
-
-    // Wikipedia, Wikidata and Google News run beside the sites and the reading, so pages never wait
-    // for them (D109, D110). Wikipedia gets the first query, and isn't asked for day or week
-    // questions. Wikidata starts now when the rewrite named an entity, or from Wikipedia's article.
+  /// Wikipedia gets the first query, and isn't asked for day or week questions. Wikidata starts now
+  /// when the rewrite named an entity, or from Wikipedia's article.
+  private func startSideLookups(for question: WebQuestion) -> SideLookups {
+    let request = question.request, plan = question.plan, onSent = question.onSent
     let asksWikipedia = request.recency != .day && request.recency != .week
     let wikipediaTask: Task<WikipediaOutcome, Never>? = asksWikipedia ? Task { [sites] in
-      await sites.lookUpWikipedia(plan.queries[0], preferredLanguages: languages, onSent: onSent)
+      await sites.lookUpWikipedia(plan.queries[0], preferredLanguages: question.languages, onSent: onSent)
     } : nil
-    /// The article, when it isn't blocked and shares a content word with the question.
-    @Sendable func usable(_ outcome: WikipediaOutcome) -> WikipediaArticle? {
-      guard case .article(let article) = outcome, !quality.isBlocked(article.url),
-            Self.shares(article, questionLemmas) else { return nil }
-      return article
-    }
     let factsTask: Task<WikidataEntityFacts?, Never>? = extras.flatMap { extras in
       guard plan.entity != nil || wikipediaTask != nil else { return nil }
       return Task { [clock] in
         var title: String?
         if plan.entity == nil {
-          guard let outcome = await wikipediaTask?.value, let article = usable(outcome), !Task.isCancelled else { return nil }
+          guard let outcome = await wikipediaTask?.value, let article = question.usable(outcome), !Task.isCancelled else { return nil }
           title = article.title
         }
         return await LookupTimeLimit.value(within: extras.factsTimeout, clock: clock) { [title] in
-          await extras.facts.lookup(entity: plan.entity, wikipediaTitle: title, preferredLanguages: languages,
+          await extras.facts.lookup(entity: plan.entity, wikipediaTitle: title, preferredLanguages: question.languages,
                                     using: ReportingSearchClient.reading(["search", "titles"], in: extras.client,
                                                                          service: .searchSites, onSent: onSent))
         } ?? nil
@@ -296,26 +372,25 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let newsTask: Task<[NewsHeadline]?, Never>? = extras.flatMap { extras in
       // Google never receives a location: a request with a city skips the headlines (D122).
       // A user who blocked Google News never has it asked (D125).
-      guard request.city == nil, !quality.isBlocked(GoogleNewsSearch.homeURL),
+      guard request.city == nil, !question.quality.isBlocked(GoogleNewsSearch.homeURL),
             GoogleNewsSearch.applies(question: request.query, recency: request.recency) else {
         return nil
       }
       let query = plan.queries[0]
       return Task { [clock] in
         await LookupTimeLimit.value(within: extras.newsTimeout, clock: clock) {
-          await extras.news.search(query, region: region,
+          await extras.news.search(query, region: question.region,
                                    using: ReportingSearchClient.searchSites(extras.client, sending: query, onSent: onSent))
         } ?? nil
       }
     }
-    defer {
-      wikipediaTask?.cancel()
-      factsTask?.cancel()
-      newsTask?.cancel()
-    }
+    return SideLookups(wikipedia: wikipediaTask, facts: factsTask, news: newsTask)
+  }
 
-    // 1–2. The sites, one run per query at once (the sites pace themselves).
-    var dateFilter = request.dateFilter
+  /// 1–4. The sites, one run per query at once (the sites pace themselves), and the ranking.
+  private func askSites(_ question: WebQuestion, siteOutcomes: inout [String: String]) async throws -> FoundPages {
+    let plan = question.plan, region = question.region, onSent = question.onSent
+    var dateFilter = question.request.dateFilter
     var runs = await withTaskGroup(of: (Int, [SearchEngineID: EngineOutcome]).self) { [dateFilter] group in
       for (index, query) in plan.queries.enumerated() {
         group.addTask { [sites] in
@@ -343,123 +418,86 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       runs.append(anyDate)
     }
     trace?.recordSites(siteOutcomes)
-    let foundLists = runs.map { $0.values.flatMap(Self.results) }
-    let found = foundLists.flatMap { $0 }
 
-    // 3–4. Ranking.
-    let merged = Self.fuse(foundLists.map { ResultRanking.merge($0, weights: RankingTuning.engineWeights, quality: quality) })
-    let selection = ResultRanking.select(merged, quality: quality, cutoff: OnDeviceSearchTiming.rankingCutoff)
+    let lists = runs.map { $0.values.flatMap(Self.results) }
+    let merged = Self.fuse(lists.map { ResultRanking.merge($0, weights: RankingTuning.engineWeights, quality: question.quality) })
+    return FoundPages(runs: runs, dateFilter: dateFilter, isEmpty: lists.allSatisfy(\.isEmpty), merged: merged,
+                      selection: ResultRanking.select(merged, quality: question.quality, cutoff: OnDeviceSearchTiming.rankingCutoff))
+  }
 
-    // 5. Report.
-    let toRead = selection.readQueue
-    if !toRead.isEmpty {
-      await onActivity(.sourcesDiscovered(toRead.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)))
-    }
-    try Task.checkCancellation()
-
-    // 6. Read within the window.
-    let allowed = Self.allowedLanguages(question: request.query, preferred: languages)
-    let outcomes = await read(toRead, allowedLanguages: allowed, window: OnDeviceSearchTiming.readingWindow)
-    try Task.checkCancellation()
-
-    var sources = Self.articles(toRead, outcomes: outcomes)
-
+  /// The read pages with Wikipedia's article, and the facts and headlines. Throws when every site
+  /// failed and nothing else can help.
+  private func collect(_ side: SideLookups, for question: WebQuestion, found: FoundPages, allowedLanguages: Set<String>,
+                       articles: [Source], siteOutcomes: inout [String: String]) async throws
+    -> (sources: [Source], excerpts: [WebSearchResult]) {
+    var sources = articles
     // Wikipedia's lane, when it shares a content word with the question.
     var wikipedia: WikipediaArticle?
-    if let wikipediaTask {
-      let outcome = await Self.value(of: wikipediaTask)
+    if let task = side.wikipedia {
+      let outcome = await Self.value(of: task)
       switch outcome {
       case .article: siteOutcomes["wikipedia"] = "results:1"
       case .none: siteOutcomes["wikipedia"] = "noResults"
       case .failed: siteOutcomes["wikipedia"] = "failed"
       }
-      wikipedia = usable(outcome)
+      wikipedia = question.usable(outcome)
     } else {
       siteOutcomes["wikipedia"] = "skipped"
     }
     trace?.recordSites(siteOutcomes)
     try Task.checkCancellation()
-    if found.isEmpty, wikipedia == nil, plan.entity == nil || factsTask == nil, newsTask == nil { throw Self.failure(runs) }
+    if found.isEmpty, wikipedia == nil, question.plan.entity == nil || side.facts == nil, side.news == nil {
+      throw Self.failure(found.runs)
+    }
     if let article = wikipedia {
-      await onActivity(.sourcesDiscovered([WebSearchSource(title: article.title, url: article.url)]))
-      if let page = Self.wikipediaPage(article, allowedLanguages: allowed) {
+      await question.onActivity(.sourcesDiscovered([WebSearchSource(title: article.title, url: article.url)]))
+      if let page = Self.wikipediaPage(article, allowedLanguages: allowedLanguages) {
         sources.append(Source(kind: .wikipedia, candidate: nil, page: page))
       }
     }
 
     // Wikidata's facts when the entity shares a content word with the question; the headlines.
     var excerpts: [WebSearchResult] = []
-    if let factsTask {
+    if let task = side.facts {
       // With no page read, the facts matter more and get their whole time.
-      let facts = !sources.contains(where: { $0.kind == .article }) ? await Self.value(of: factsTask)
-        : await LookupTimeLimit.value(within: OnDeviceSearchTiming.factsGrace, clock: clock) { await Self.value(of: factsTask) } ?? nil
+      let facts = articles.isEmpty ? await Self.value(of: task)
+        : await LookupTimeLimit.value(within: OnDeviceSearchTiming.factsGrace, clock: clock) { await Self.value(of: task) } ?? nil
       siteOutcomes["wikidata"] = facts.map { "results:\($0.facts.count)" } ?? "noResults"
-      if let facts, !quality.isBlocked(facts.url),
-         !PassageRanker.contentLemmas(facts.label).isDisjoint(with: questionLemmas) {
+      if let facts, !question.quality.isBlocked(facts.url),
+         !PassageRanker.contentLemmas(facts.label).isDisjoint(with: question.lemmas) {
         excerpts.append(WikidataFacts.excerpt(facts))
       }
     }
-    if let newsTask {
-      let headlines = await Self.value(of: newsTask)
+    if let task = side.news {
+      let headlines = await Self.value(of: task)
       siteOutcomes["googleNews"] = headlines.map { $0.isEmpty ? "noResults" : "results:\($0.count)" } ?? "failed"
       // Headlines from a blocked or unsafe publisher are dropped (D125).
-      let kept = (headlines ?? []).filter { headline in headline.publisherURL.map { !quality.isBlocked($0) } ?? true }
+      let kept = (headlines ?? []).filter { headline in headline.publisherURL.map { !question.quality.isBlocked($0) } ?? true }
       if !kept.isEmpty { excerpts.append(GoogleNewsSearch.excerpt(kept)) }
     }
     trace?.recordSites(siteOutcomes)
     try Task.checkCancellation()
+    return (sources, excerpts)
+  }
 
-    // 7–9. Near-duplicates, passages, the off-topic check, the order and the snippet fallback.
-    var assembled = assemble(sources, toRead: toRead, outcomes: outcomes, snippetOnly: selection.snippetOnly,
-                             request: request, questionLemmas: questionLemmas, quality: quality)
-
-    // The "enough?" check and its one retry, on the small-model path only (D108).
-    if let assistant, request.isTypedQuestion {
-      if let missing = await check(request.query, ordered: assembled.ordered, excerpts: excerpts, assistant: assistant) {
-        let retryQuery = Self.siteQuery(plan.queries[0] + " " + missing)
-        let retryRun = await sites.run(EngineQuery(text: retryQuery, region: region, recency: dateFilter), onSent: onSent)
-        try Task.checkCancellation()
-        for outcome in retryRun.values { siteOutcomes["retry"] = Self.outcomeName(outcome) }
-        trace?.recordSites(siteOutcomes)
-        let retryFound = retryRun.values.flatMap(Self.results)
-        let seen = Set(merged.map { URLNormalizer.key($0.url) })
-        let fresh = ResultRanking.select(ResultRanking.merge(retryFound, weights: RankingTuning.engineWeights,
-                                                             quality: quality),
-                                         quality: quality, cutoff: OnDeviceSearchTiming.rankingCutoff)
-          .readQueue.filter { !seen.contains(URLNormalizer.key($0.url)) }
-        if !fresh.isEmpty {
-          await onActivity(.sourcesDiscovered(fresh.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)))
-          let freshOutcomes = await read(fresh, allowedLanguages: allowed, window: SearchAssistTuning.retryReadingWindow)
-          try Task.checkCancellation()
-          let added = Self.articles(fresh, outcomes: freshOutcomes)
-          if !added.isEmpty {
-            assembled = assemble(sources + added, toRead: toRead, outcomes: outcomes,
-                                 snippetOnly: selection.snippetOnly, request: request, questionLemmas: questionLemmas,
-                                 quality: quality)
-          }
-        }
-      }
-    }
-    let ordered = assembled.ordered
-
-    // Nothing left: when the sites themselves failed, say so rather than "no results" (D77).
-    guard !ordered.isEmpty || !excerpts.isEmpty else { throw found.isEmpty ? Self.failure(runs) : WebSearchError.noResults }
-    if !excerpts.isEmpty { await onActivity(.sourcesDiscovered(excerpts.map(\.source))) }
-
-    // 10. Results within the budget; Wikidata's facts and the headlines first.
-    if let trace {
-      let kept = Set(ordered.compactMap { entry -> String? in
-        guard entry.source.kind == .article, let candidate = entry.source.candidate else { return nil }
-        return URLNormalizer.key(candidate.url)
-      })
-      let snippets = Set(ordered.compactMap { entry -> String? in
-        guard entry.source.kind == .snippet, let candidate = entry.source.candidate else { return nil }
-        return URLNormalizer.key(candidate.url)
-      })
-      Self.record(trace, merged: merged, quality: quality, selection: selection, toRead: toRead, outcomes: outcomes,
-                  deduplicated: assembled.deduplicated, kept: kept, snippets: snippets)
-    }
-    return excerpts + Self.collect(ordered, maximumTokens: request.maximumTokens)
+  /// One more search with the missing words: the new pages it read.
+  private func retry(_ question: WebQuestion, missing: String, found: FoundPages, allowedLanguages: Set<String>,
+                     siteOutcomes: inout [String: String]) async throws -> [Source] {
+    let query = Self.siteQuery(question.plan.queries[0] + " " + missing)
+    let run = await sites.run(EngineQuery(text: query, region: question.region, recency: found.dateFilter), onSent: question.onSent)
+    try Task.checkCancellation()
+    for outcome in run.values { siteOutcomes["retry"] = Self.outcomeName(outcome) }
+    trace?.recordSites(siteOutcomes)
+    let seen = Set(found.merged.map { URLNormalizer.key($0.url) })
+    let fresh = ResultRanking.select(ResultRanking.merge(run.values.flatMap(Self.results), weights: RankingTuning.engineWeights,
+                                                         quality: question.quality),
+                                     quality: question.quality, cutoff: OnDeviceSearchTiming.rankingCutoff)
+      .readQueue.filter { !seen.contains(URLNormalizer.key($0.url)) }
+    guard !fresh.isEmpty else { return [] }
+    await question.onActivity(.sourcesDiscovered(fresh.prefix(OnDeviceSearchTiming.readLimit).map(Self.source)))
+    let outcomes = await read(fresh, allowedLanguages: allowedLanguages, window: SearchAssistTuning.retryReadingWindow)
+    try Task.checkCancellation()
+    return Self.articles(fresh, outcomes: outcomes)
   }
 
   // MARK: The helper calls (D107, D108)

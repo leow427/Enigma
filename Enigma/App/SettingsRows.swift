@@ -37,6 +37,26 @@ struct SettingsLanding: Equatable {
   static func == (one: Self, other: Self) -> Bool { one.id == other.id }
 }
 
+/// Where a landing is. None is under way once it has shown, or once its line hasn't turned up.
+enum SettingsLandingPhase: Equatable {
+  /// The page has opened, and the line isn't on it yet.
+  case looking(SettingsLanding)
+  /// The line is on the page and lit.
+  case lit(SettingsLanding)
+
+  var landing: SettingsLanding {
+    switch self { case .looking(let landing), .lit(let landing): landing }
+  }
+
+  /// After this it's over, so opening a row by hand later doesn't go back to it.
+  var lasts: Duration {
+    switch self {
+    case .looking: .seconds(1)
+    case .lit: SettingsLandingFill.hold + .seconds(SettingsLandingFill.fade * 2)
+    }
+  }
+}
+
 extension Notification.Name {
   /// The line a search landed on is on the page now; the object is its `SettingsLanding.id`.
   static let settingsRowLanded = Notification.Name("settingsRowLanded")

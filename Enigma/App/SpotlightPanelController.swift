@@ -134,9 +134,11 @@ struct ChatReturnState: Equatable {
   var hasSelection = false
   /// A new chat set a draft aside, which only the window offers to restore.
   var holdsDraft = false
+  /// The menu bar's dot is on: a reply or a question waits here.
+  var hasWaitingReply = false
 
   /// Nothing to come back to: Enigma can open on a new question.
-  var isEmpty: Bool { lastUsedAt == nil && !hasUnsentWork && !isBusy && !hasSelection && !holdsDraft }
+  var isEmpty: Bool { lastUsedAt == nil && !hasUnsentWork && !isBusy && !hasSelection && !holdsDraft && !hasWaitingReply }
 }
 
 extension ChatReturnState {
@@ -170,8 +172,8 @@ extension ChatReturnState {
 /// When summoning Enigma opens a new chat instead of the one the user left:
 /// once it has been neither shown nor used for more than `awayLimit`. Only
 /// time hidden counts, so a window left open behind other apps comes back to
-/// the same chat. A chat with nothing in it, unsent work, or a running reply
-/// is never left.
+/// the same chat. A chat with nothing in it, unsent work, a running reply, or
+/// one that waits to be read is never left.
 enum ChatReturnPolicy {
   static let awayLimit: TimeInterval = 5 * 60
 
@@ -179,7 +181,8 @@ enum ChatReturnPolicy {
   static func startsNewChat(hiddenAt: Date?, now: Date, chat: @autoclosure () -> ChatReturnState) -> Bool {
     guard let hiddenAt, now.timeIntervalSince(hiddenAt) > awayLimit else { return false }
     let chat = chat()
-    guard let lastUsedAt = chat.lastUsedAt, !chat.hasUnsentWork, !chat.isBusy else { return false }
+    guard let lastUsedAt = chat.lastUsedAt, !chat.hasUnsentWork, !chat.isBusy,
+          !chat.hasWaitingReply else { return false }
     return now.timeIntervalSince(max(hiddenAt, lastUsedAt)) > awayLimit
   }
 }
@@ -193,44 +196,27 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// The visible part of the screen the panel is on. Tests set their own geometry.
   private let visibleFrame: @MainActor (NSWindow) -> NSRect?
   private var welcomeObservation: AnyCancellable?
+  /// The window's own size, while setup or the tour has it at another.
   private var normalSize: NSSize?
-  /// The window's frame from before it became the compact panel, while it is one.
-  private var selectionNormalFrame: NSRect?
-  var isSelectionComposer: Bool { selectionNormalFrame != nil }
-  /// The compact panel holds a new question of its own, not one about a selection.
-  private(set) var isQuestionPanel = false
+  /// Set while the window is the compact panel.
+  private var compact: CompactPanel?
+  var isSelectionComposer: Bool { compact != nil }
+  var isQuestionPanel: Bool { compact?.kind == .question }
   private let opensPanel: @MainActor () -> Bool
-  /// The latest composer the content reported.
+  /// The latest composer the content reported, also for the next panel's first size.
   private(set) var selectionComposer: SelectionComposerReport?
-  /// The panel's top edge at rest, where it was placed: an open list, menu,
-  /// or details grows the panel from here, and closing it returns here.
-  private var selectionRestingTop: CGFloat?
-  /// The frame the latest report set, to tell when someone has moved the panel.
-  private var selectionAppliedFrame: NSRect?
-  /// A move on the window's spring, stepped on the display's refresh so
-  /// each frame lands on time.
-  private var moveLink: CADisplayLink?
-  /// Ends a move on time when the display isn't refreshing, asleep or locked.
-  private var moveDeadline: Task<Void, Never>?
-  private var moveStart = NSRect.zero
-  /// When the move's first frame was drawn: a slow first tick starts the spring there, not partway in.
-  private var moveBegan: CFTimeInterval?
-  private var moveDuration: Double = 0
-  private var moveTarget: NSRect?
-  /// Runs once the current move reaches its target.
-  private var moveCompletion: (() -> Void)?
-  /// Counts the tour's fades, so a finished fade-out can't hide a window shown again since.
-  private var fadeGeneration = 0
-
-  private(set) var isCapturingScreen = false
-  private var captureHiddenWindows: [NSWindow] = []
+  private var currentMove: PanelMove?
+  private var presence = PanelPresence.unopened
+  var isCapturingScreen: Bool { presence.isCapturing }
   private let now: @MainActor () -> Date
   private let chatState: @MainActor () -> ChatReturnState
+  /// Whether the menu bar's dot is on. Set at launch.
+  var hasWaitingReply: @MainActor () -> Bool = { false }
   let unfinishedWork: @MainActor () -> UnfinishedWork
   private let captureSelection: @MainActor (_ isSummon: Bool) async -> SelectionCapture
   private let activeVisibleFrame: @MainActor () -> NSRect?
   /// When the user last hid the panel, for `ChatReturnPolicy`; nil while it's shown.
-  private(set) var hiddenAt: Date?
+  var hiddenAt: Date? { presence.hiddenSince }
   var isVisible: Bool { panel.isVisible && !isCapturingScreen }
   /// Shown and not left behind System Settings (`SystemSettingsWindowOrder`): the summon shortcut brings a
   /// covered panel forward instead of hiding it.
@@ -330,8 +316,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
         // The page keeps the window's width from the moment the tour starts,
         // so its rail never squeezes it before the window has grown.
         .handleEvents(receiveOutput: { [weak self] sizing in
-          guard let self, sizing == .tour, GuidedTour.shared.pageWidth == nil else { return }
-          GuidedTour.shared.pageWidth = self.panel.frame.width
+          guard let self, sizing == .tour, GuidedTour.shared.layout == .page else { return }
+          GuidedTour.shared.layout = .pageAndCard(pageWidth: self.panel.frame.width)
         })
         // @Published emits before storing the new value. Resizing synchronously
         // can lay out the hosting view with stale welcome/disabled state.
@@ -350,25 +336,30 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     finishMove()
     // The tour's pretend paste needs no focus handed back, so the
     // window fades aside for it.
-    if GuidedTour.shared.stop == .selection { fadeOut(); return }
+    if GuidedTour.shared.stop == .selection {
+      presence.stepAside(for: .tour)
+      fadeOut()
+      return
+    }
+    presence.stepAside(for: .paste)
     // A nonactivating panel can own keyboard focus while the source is already
     // frontmost. Activating that app alone does not release the panel's focus.
     panel.orderOut(nil)
   }
 
   @objc private func endSelectionReplacement(_ notification: Notification) {
+    let staysHidden = (notification.object as? SelectionReplacementEnd)?.keepsWindowHidden == true
+    switch presence {
     // The tour's pretend paste always comes back, to its card.
-    if GuidedTour.shared.stop == .selection {
-      fadeIn()
-    } else if (notification.object as? SelectionReplacementEnd)?.keepsWindowHidden == true {
-      // After a paste the window stays hidden, the same as Escape hides it:
-      // summoning Enigma again shows the same chat. The start of the paste
-      // ordered it out, so a visible window here was summoned again during
-      // the paste, and stays.
-      if !panel.isVisible { hide() }
-      return
-    } else {
-      bringForward()
+    case .aside(.tour, _): fadeIn()
+    // The capture's end brings the window back.
+    case .aside(.capture, _): return
+    // After a paste the window stays hidden, the same as Escape hides it:
+    // summoning Enigma again shows the same chat.
+    case .aside(.paste, _) where staysHidden: hide(); return
+    // Summoned again during the paste, it stays.
+    case _ where staysHidden: return
+    default: bringForward()
     }
     NotificationCenter.default.post(name: .panelPresented, object: nil)
   }
@@ -392,12 +383,14 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// Settings says so; otherwise the window.
   private func openForSummon() {
     guard !isCapturingScreen else { return }
+    // The tour's document has the screen: the shortcut takes the tour's step, if it's the next one.
+    if presence.isAsideForTour { GuidedTour.shared.shortcutPressed(); return }
     // Back as it was left, with whatever was typed: in the window, if Settings says so now.
     if isQuestionPanel { opensPanel() ? presentQuestionPanel(startsNewChat: nil) : show(); return }
     let leavesChat = returnsToANewChat
-    guard opensPanel(), !panel.isVisible, selectionNormalFrame == nil || leavesChat, normalSize == nil,
+    guard opensPanel(), !panel.isVisible, compact == nil || leavesChat, normalSize == nil,
           panel.attachedSheet == nil, !GuidedTour.shared.isActive else { show(); return }
-    let chat = chatState()
+    let chat = chatToReturnTo
     guard chat.isEmpty || leavesChat && !chat.holdsDraft else { show(); return }
     presentQuestionPanel(startsNewChat: leavesChat)
   }
@@ -406,8 +399,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// `startsNewChat` is whether it leaves a chat for that, or nil to keep the question already there.
   private func presentQuestionPanel(startsNewChat: Bool?) {
     let visible = activeVisibleFrame() ?? panel.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    isQuestionPanel = true
-    presentCompactPanel(at: SelectionPanelPlacement.questionFrame(size: composerSize, visible: visible), visible: visible) {
+    presentCompactPanel(.question, at: SelectionPanelPlacement.questionFrame(size: composerSize, visible: visible),
+                        visible: visible) {
       if let startsNewChat { NotificationCenter.default.post(name: .questionPanelRequested, object: startsNewChat) }
     }
   }
@@ -418,6 +411,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // During the tour's selection stop, ⌥⌥ takes its step instead of reading another app.
     if GuidedTour.shared.stop == .selection { GuidedTour.shared.shortcutPressed(); return }
     guard !isCapturingScreen, selectionInvocation == nil else { return }
+    // Setup and the tour have the window at another size, so the small panel couldn't show what was captured.
+    guard normalSize == nil else { orElse?(); return }
     // The window can't become the small panel under a sheet, as in `openForSummon`. Nothing is captured,
     // so the open chat keeps its own selection.
     guard panel.attachedSheet == nil else { show(); return }
@@ -458,26 +453,32 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // The tour's selection stop opens it while the tour has the window enlarged.
     guard normalSize == nil || GuidedTour.shared.stop == .selection else { return }
     let visible = visible ?? panel.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    isQuestionPanel = false
-    presentCompactPanel(at: SelectionPanelPlacement.frame(size: composerSize, cursor: cursor, selection: selection, visible: visible),
-                        visible: visible) {
+    presentCompactPanel(.selection, at: SelectionPanelPlacement.frame(size: composerSize, cursor: cursor, selection: selection,
+                                                                      visible: visible), visible: visible) {
       NotificationCenter.default.post(name: .selectionContextRequested, object: context)
     }
   }
 
   /// Opens the compact panel at `frame`; `prepare` sets up its chat before it's shown.
-  private func presentCompactPanel(at frame: NSRect, visible: NSRect, prepare: () -> Void) {
+  private func presentCompactPanel(_ kind: CompactPanel.Kind, at frame: NSRect, visible: NSRect, prepare: () -> Void) {
     finishMove()
-    if selectionNormalFrame == nil { selectionNormalFrame = panel.frame }
+    compact = CompactPanel(kind: kind, windowFrame: compact?.windowFrame ?? panel.frame, restingTop: frame.maxY, placedFrame: frame)
     panel.minSize = NSSize(width: 640, height: 72)
     panel.setFrame(frame, display: true)
-    selectionRestingTop = panel.frame.maxY
-    selectionAppliedFrame = panel.frame
-    NotificationCenter.default.post(name: .selectionPanelPlaced, object: panel.frame.minY - visible.minY)
+    restCompactPanel(in: visible)
     prepare()
     cancelFade()
     bringForward()
     NotificationCenter.default.post(name: .panelPresented, object: nil)
+  }
+
+  /// Where the compact panel is now is its resting place, so later resizing grows from here, and lists open
+  /// above or below for the room it has here. `roomAbove` is the part of its height that an open list takes.
+  private func restCompactPanel(in visible: NSRect?, roomAbove: CGFloat = 0) {
+    compact?.restingTop = panel.frame.maxY - roomAbove
+    compact?.placedFrame = panel.frame
+    guard let visible else { return }
+    NotificationCenter.default.post(name: .selectionPanelPlaced, object: panel.frame.minY - visible.minY)
   }
 
   /// The panel opens at its last reported resting height, so it doesn't jump
@@ -492,34 +493,35 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// The content reports its composer's height.
   @objc private func resizeSelectionComposer(_ notification: Notification) {
     guard let report = notification.object as? SelectionComposerReport,
-          isSelectionComposer, report.height.isFinite else { return }
+          let placed = compact?.placedFrame, report.height.isFinite else { return }
     let previous = selectionComposer
     selectionComposer = report
     guard let visible = visibleFrame(panel) else { return }
     var frame = panel.frame
     frame.size.height = min(max(72, report.height), visible.height)
     // Someone moved the panel: where it is now is its new resting place.
-    if let applied = selectionAppliedFrame, panel.frame != applied {
-      selectionRestingTop = panel.frame.maxY - (previous?.roomAbove ?? 0)
-    }
+    if panel.frame != placed { compact?.restingTop = panel.frame.maxY - (previous?.roomAbove ?? 0) }
     // The input stays in place: the panel grows down from its resting top, or
     // up by the room a list or menu needs above the input. Pushed up
     // to fit the screen, it comes back once the list closes. Wherever the
     // user has moved it, it stays on the visible screen.
-    let top = (selectionRestingTop ?? panel.frame.maxY) + report.roomAbove
+    let top = (compact?.restingTop ?? panel.frame.maxY) + report.roomAbove
     frame.origin.y = min(max(top - frame.height, visible.minY), visible.maxY - frame.height)
     frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
     if abs(frame.height - panel.frame.height) > 1 || abs(frame.minY - panel.frame.minY) > 1
         || abs(frame.minX - panel.frame.minX) > 1 {
       panel.setFrame(frame, display: true)
     }
-    selectionAppliedFrame = panel.frame
+    compact?.placedFrame = panel.frame
   }
 
   /// Moves the panel to `target`: on the spring while it's on screen, or at
   /// once with Reduce Motion. The window's minimum size applies once it's
   /// there, and the content hears that it has settled.
   private func move(to target: NSRect, completion: (() -> Void)? = nil) {
+    // A new move starts from wherever the last one had reached.
+    currentMove?.cancel()
+    currentMove = nil
     guard !reduceMotion(), panel.isVisible else {
       panel.setFrame(target, display: true)
       panel.minSize = PanelSizeStore.minimumSize
@@ -527,49 +529,38 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       completion?()
       return
     }
-    // A new move starts from wherever the last one had reached.
-    moveLink?.invalidate()
-    moveDeadline?.cancel()
-    moveCompletion = completion
-    moveStart = panel.frame
-    moveTarget = target
-    moveBegan = nil
-    moveDuration = SelectionPanelMotion.settlingDuration()
+    let duration = SelectionPanelMotion.settlingDuration()
     let link = panel.displayLink(target: self, selector: #selector(stepMove(_:)))
     link.add(to: .main, forMode: .common)
-    moveLink = link
-    moveDeadline = Task { [weak self, duration = moveDuration] in
+    let deadline = Task { [weak self] in
       try? await Task.sleep(for: .seconds(duration + 0.25))
       guard !Task.isCancelled else { return }
       self?.finishMove()
     }
+    currentMove = PanelMove(link: link, deadline: deadline, start: panel.frame, target: target, duration: duration,
+                            completion: completion)
   }
 
   /// One step of the move, at the time the frame will reach the screen.
   @objc private func stepMove(_ link: CADisplayLink) {
-    guard let target = moveTarget else { link.invalidate(); return }
-    let began = moveBegan ?? link.timestamp
-    moveBegan = began
+    guard let move = currentMove else { link.invalidate(); return }
+    let began = move.began ?? link.timestamp
+    currentMove?.began = began
     let seconds = link.targetTimestamp - began
-    guard seconds < moveDuration else { finishMove(); return }
+    guard seconds < move.duration else { finishMove(); return }
     let progress = SelectionPanelMotion.springProgress(at: seconds)
-    panel.setFrame(SelectionPanelMotion.frame(at: progress, from: moveStart, to: target), display: true)
+    panel.setFrame(SelectionPanelMotion.frame(at: progress, from: move.start, to: move.target), display: true)
   }
 
   /// A running move jumps to its end.
   private func finishMove() {
-    moveLink?.invalidate()
-    moveLink = nil
-    moveDeadline?.cancel()
-    moveDeadline = nil
-    guard let target = moveTarget else { return }
-    moveTarget = nil
-    panel.setFrame(target, display: true)
+    guard let move = currentMove else { return }
+    move.cancel()
+    currentMove = nil
+    panel.setFrame(move.target, display: true)
     panel.minSize = PanelSizeStore.minimumSize
     NotificationCenter.default.post(name: .selectionPanelSettled, object: nil)
-    let completion = moveCompletion
-    moveCompletion = nil
-    completion?()
+    move.completion?()
   }
 
   /// Sending a question, ⌘O, or the Open in window button, at any point in
@@ -577,11 +568,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// window's normal size, centered on the screen the panel is on.
   @objc func openSelectionChatInWindow() {
     finishMove()
-    guard let normal = selectionNormalFrame else { return }
-    selectionNormalFrame = nil
-    isQuestionPanel = false
-    selectionRestingTop = nil
-    selectionAppliedFrame = nil
+    guard let normal = compact?.windowFrame else { return }
+    compact = nil
     let frame = visibleFrame(panel).map { fittedFrame(for: normal.size, in: $0) } ?? normal
     NotificationCenter.default.post(name: .selectionChatOpenedInWindow, object: nil)
     move(to: frame)
@@ -597,34 +585,27 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     finishMove()
   }
 
-  /// The user moved the panel. Where it is now is its new resting place, so
-  /// later resizing grows from here, and lists open above or below for
-  /// the room it has here.
   @objc private func userDragEnded(_ notification: Notification) {
-    guard notification.object as? NSWindow === panel, selectionNormalFrame != nil else { return }
-    selectionRestingTop = panel.frame.maxY - (selectionComposer?.roomAbove ?? 0)
-    selectionAppliedFrame = panel.frame
-    guard let visible = visibleFrame(panel) else { return }
-    NotificationCenter.default.post(name: .selectionPanelPlaced, object: panel.frame.minY - visible.minY)
+    guard notification.object as? NSWindow === panel, compact != nil else { return }
+    restCompactPanel(in: visibleFrame(panel), roomAbove: selectionComposer?.roomAbove ?? 0)
   }
 
   /// The window fades aside for the tour's pretend document,
   /// which rises in its place.
   @objc private func tourStepAside() {
     finishMove()
+    presence.stepAside(for: .tour)
     fadeOut()
   }
 
   /// Back as the window, wherever the tour left it.
   @objc private func tourComeBack() {
-    if selectionNormalFrame != nil { restoreNormalPanel() }
+    if compact != nil { restoreNormalPanel() }
     fadeIn()
   }
 
   /// Fades the window out, then takes it off the screen.
   private func fadeOut(duration: Double = 0.22) {
-    fadeGeneration += 1
-    let generation = fadeGeneration
     guard !reduceMotion(), panel.isVisible else { orderOutQuietly(); return }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = duration
@@ -632,7 +613,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       panel.animator().alphaValue = 0
     } completionHandler: { [weak self] in
       MainActor.assumeIsolated {
-        guard let self, generation == self.fadeGeneration else { return }
+        // Shown again since, it stays.
+        guard let self else { return }
+        if case .shown = self.presence { return }
         self.orderOutQuietly()
       }
     }
@@ -640,7 +623,6 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
 
   /// Brings the window back, fading in if it was away.
   private func fadeIn(duration: Double = 0.28) {
-    fadeGeneration += 1
     let reduce = reduceMotion()
     if !panel.isVisible { panel.alphaValue = reduce ? 1 : 0 }
     bringForward()
@@ -653,14 +635,14 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
 
   /// Shows the window in front, with the keyboard, and no longer counts it as hidden.
   private func bringForward() {
-    hiddenAt = nil
+    guard !isCapturingScreen else { return }
+    presence = .shown
     panel.orderFrontRegardless()
     panel.makeKey()
   }
 
-  /// A fade-out still running can't take a window shown again away.
+  /// Fully there at once, also in the middle of a fade.
   private func cancelFade() {
-    fadeGeneration += 1
     guard panel.alphaValue < 1 else { return }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0
@@ -684,9 +666,8 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
 
   @objc private func restoreNormalPanel() {
     finishMove()
-    guard let frame = selectionNormalFrame else { return }
-    selectionNormalFrame = nil
-    isQuestionPanel = false
+    guard let frame = compact?.windowFrame else { return }
+    compact = nil
     panel.minSize = PanelSizeStore.minimumSize
     // The window stays on the display the panel is on; the one it came from may even be gone.
     let visible = visibleFrame(panel)
@@ -695,15 +676,23 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     NotificationCenter.default.post(name: .selectionPanelRestored, object: nil)
   }
 
+  private var chatToReturnTo: ChatReturnState {
+    var chat = chatState()
+    chat.hasWaitingReply = hasWaitingReply()
+    return chat
+  }
+
   /// Whether showing the panel now starts a new chat. Never during the tour, which a new chat ends:
   /// it waits while people are in System Settings.
   private var returnsToANewChat: Bool {
-    !panel.isVisible && !GuidedTour.shared.isActive && ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatState())
+    !panel.isVisible && !GuidedTour.shared.isActive && ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatToReturnTo)
   }
 
   /// The window, as the menu bar and reopening the app ask for it.
   func show() {
     guard !isCapturingScreen else { return }
+    // The window isn't opened over the tour's document. The tour brings it back.
+    if presence.isAsideForTour { TourDocumentWindow.shared.bringForward(); return }
     // A question left in the compact panel comes along.
     if isQuestionPanel {
       openSelectionChatInWindow()
@@ -726,9 +715,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   @objc private func beginScreenCapture() {
     guard !isCapturingScreen else { return }
     finishMove()
-    isCapturingScreen = true
-    captureHiddenWindows = NSApp.windows.filter { $0 !== panel && $0.isVisible }
-    captureHiddenWindows.forEach { $0.orderOut(nil) }
+    let others = NSApp.windows.filter { $0 !== panel && $0.isVisible }
+    presence.stepAside(for: .capture(others))
+    others.forEach { $0.orderOut(nil) }
     // Removing the panel from the window server avoids capturing it and gives
     // SwiftUI a fresh compositor surface when the panel is restored. Keeping an
     // ordered window at zero alpha can leave that surface transparent after the
@@ -737,10 +726,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   }
 
   @objc private func endScreenCapture() {
-    guard isCapturingScreen else { return }
-    captureHiddenWindows.forEach { $0.orderFrontRegardless() }
-    captureHiddenWindows = []
-    isCapturingScreen = false
+    guard case .aside(.capture(let others), _) = presence else { return }
+    others.forEach { $0.orderFrontRegardless() }
+    presence = .shown
     bringForward()
     panel.contentView?.needsLayout = true
     panel.contentView?.needsDisplay = true
@@ -759,8 +747,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // and a restart for Screen Recording still resumes it.
     if GuidedTour.shared.isActive, GuidedTour.shared.stop != .permissions { GuidedTour.shared.requestFinish() }
     finishMove()
-    // Hiding an already hidden panel keeps the time it was first hidden.
-    hiddenAt = hiddenAt ?? now()
+    presence.hide(at: now(), isOnScreen: panel.isVisible)
     panel.orderOut(nil)
     NotificationCenter.default.post(name: .panelHidden, object: nil)
     giveKeyboardBackSoon()
@@ -785,7 +772,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   }
 
   func windowDidEndLiveResize(_ notification: Notification) {
-    guard normalSize == nil, selectionNormalFrame == nil else { return }
+    guard normalSize == nil, compact == nil else { return }
     sizeStore.save(panel.frame.size)
   }
 
@@ -826,22 +813,20 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       // On a screen too narrow for the page and its rail, the page narrows
       // on the window's spring instead of at once.
       if animates, let current = tour.pageWidth, abs(current - page) > 0.5 {
-        withAnimation(EnigmaMotion.panelToWindow.animation) { tour.pageWidth = page }
+        withAnimation(EnigmaMotion.panelToWindow.animation) { tour.layout.setPageWidth(page) }
       } else {
-        tour.pageWidth = page
+        tour.layout.setPageWidth(page)
       }
-    case .normal: tour.pageWidth = tour.pageWidth.map { max($0, frame.width) }
-    case .welcome: tour.pageWidth = nil
-    // The page keeps the tour's width off the window's left edge, ready for the next stop.
-    case .rail:
-      tour.pageWidth = tour.pageWidth ?? centered.width - GuidedTourPlacement.railWidth
-      tour.showsOnlyRail = true
+    case .normal: if let page = tour.pageWidth { tour.layout.setPageWidth(max(page, frame.width)) }
+    // From the card alone, once the window has grown.
+    case .welcome: if !tour.showsOnlyRail { tour.layout = .page }
+    case .rail: tour.layout = .card(pageWidth: tour.pageWidth ?? centered.width - GuidedTourPlacement.railWidth)
     }
     let settled: (() -> Void)? = switch sizing {
-    case .normal: { GuidedTour.shared.pageWidth = nil; GuidedTour.shared.showsOnlyRail = false }
+    case .normal, .welcome: { GuidedTour.shared.layout = .page }
     // Resized by hand, the card's window can't be made narrower than the card.
     case .rail: { [weak self] in self?.panel.minSize = NSSize(width: GuidedTourPlacement.railWidth, height: 420) }
-    case .welcome, .tour: { GuidedTour.shared.showsOnlyRail = false }
+    case .tour: { GuidedTour.shared.layout.showPage() }
     }
     // Growing for the tour and settling back afterwards move on the window's
     // spring; the welcome opens at its size.
@@ -856,9 +841,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// Resized by hand during the tour, the page takes the new
   /// width beside its rail.
   func windowDidResize(_ notification: Notification) {
-    guard moveTarget == nil, !isSelectionComposer, GuidedTour.shared.isActive,
-          !GuidedTour.shared.showsOnlyRail, GuidedTour.shared.pageWidth != nil else { return }
-    GuidedTour.shared.pageWidth = panel.frame.width - GuidedTourPlacement.railWidth
+    guard currentMove == nil, !isSelectionComposer, GuidedTour.shared.isActive,
+          case .pageAndCard = GuidedTour.shared.layout else { return }
+    GuidedTour.shared.layout = .pageAndCard(pageWidth: panel.frame.width - GuidedTourPlacement.railWidth)
   }
 
   /// The window's size after it was cut to fit a small display.
@@ -870,7 +855,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     let chosen = size == cutSize ? sizeStore.load() : size
     let frame = PanelSizeStore.centeredFrame(size: chosen, in: visible)
     // Setup's, the tour's and the compact panel's sizes aren't the person's.
-    if normalSize == nil, selectionNormalFrame == nil { cutSize = frame.size == chosen ? nil : frame.size }
+    if normalSize == nil, compact == nil { cutSize = frame.size == chosen ? nil : frame.size }
     return frame
   }
 
@@ -881,6 +866,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // At the tour's permissions stop it stays the card at the right edge, clear of System Settings.
     panel.setFrame(GuidedTour.shared.showsOnlyRail
                    ? GuidedTourPlacement.railFrame(tour: centeredFrame, in: visibleFrame) : centeredFrame, display: true)
+    if compact != nil { restCompactPanel(in: visibleFrame, roomAbove: selectionComposer?.roomAbove ?? 0) }
   }
 
   /// Returns false for a shortcut that does nothing here, so it is not consumed.
@@ -890,14 +876,14 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     case .toggleSidebar:
       // The history belongs to the window; the selection panel has none, and
       // the shortcut is left unhandled there.
-      guard selectionNormalFrame == nil else { return false }
+      guard compact == nil else { return false }
       NotificationCenter.default.post(name: .sidebarToggleRequested, object: nil)
       return true
     case .openInWindow:
       // Only the selection panel's chat opens in the window; elsewhere the key
       // is left unhandled rather than swallowed.
       // The tour moves its chat into the window on its own send.
-      guard selectionNormalFrame != nil, !GuidedTour.shared.isActive else { return false }
+      guard compact != nil, !GuidedTour.shared.isActive else { return false }
       openSelectionChatInWindow()
       return true
     case .fileMode: name = .fileModeRequested
@@ -906,7 +892,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     case .stopStreaming: name = .stopStreamingRequested
     // Under a reply in the window; the selection panel has neither button's shortcut.
     case .copyReply, .regenerateReply:
-      guard selectionNormalFrame == nil else { return false }
+      guard compact == nil else { return false }
       name = shortcut == .copyReply ? .copyReplyRequested : .regenerateReplyRequested
     case .cycleRecentChat: name = .recentChatCycleRequested
     case .settings: name = .settingsRequested
@@ -925,7 +911,7 @@ private final class SpotlightPanel: NSPanel {
   override var canBecomeMain: Bool { false }
 
   override func keyDown(with event: NSEvent) {
-    guard event.keyCode != 53 else { return handleEscape() }
+    if event.keyCode == 53, handleEscape() { return }
     super.keyDown(with: event)
   }
 
@@ -933,25 +919,24 @@ private final class SpotlightPanel: NSPanel {
   /// Escape is handled here before it reaches anything but an editable text view
   /// (the composer, a field), which still gets it for its command list or marked text.
   override func sendEvent(_ event: NSEvent) {
-    if event.type == .keyDown, event.keyCode == 53, (firstResponder as? NSTextView)?.isEditable != true {
-      return handleEscape()
-    }
+    if event.type == .keyDown, event.keyCode == 53, (firstResponder as? NSTextView)?.isEditable != true, handleEscape() { return }
     super.sendEvent(event)
   }
 
-  private func handleEscape() {
-    // An open menu closes first, as the command list does; so do the compact panel's details.
-    if EnigmaMenuPresenter.dismissOpenMenu(in: self) { return }
-    if EnigmaEscapeDismissal.dismiss(in: self) { return }
-    onHide?()
+  /// False leaves the key to the input method that is composing.
+  private func handleEscape() -> Bool {
+    switch EscapeTarget.current(in: self) {
+    case .inputMethod: return false
+    case .commandList(let completion): completion.dismiss()
+    case .menu(let menu): menu.escape()
+    case .opened(let opened): opened.escape()
+    case .window: onHide?()
+    }
+    return true
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.keyCode == 53 {
-      if let editor = firstResponder as? SlashCommandTextView, editor.completion?.dismiss() == true { return true }
-      handleEscape()
-      return true
-    }
+    if event.keyCode == 53 { return handleEscape() }
     // The shortcuts chosen in Settings → Shortcuts.
     switch ShortcutStore.shared.action(for: event) {
     case .panel(let shortcut)?:

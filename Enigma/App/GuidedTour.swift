@@ -49,10 +49,13 @@ final class GuidedTour: ObservableObject {
   @Published var cardHeight: CGFloat = 220
   /// The tour picked up again after a restart, for the card's welcome back.
   @Published private(set) var resumed = false
-  /// The page's width while the window grows for the tour and shrinks back,
-  /// set by the window: the page keeps it, and the window's edge uncovers or
-  /// covers the rail beside it. Nil outside the tour.
-  @Published var pageWidth: CGFloat?
+  /// Set by the window, also while it grows for the tour and shrinks back.
+  @Published var layout = TourWindowLayout.page
+  var pageWidth: CGFloat? { layout.pageWidth }
+  var showsOnlyRail: Bool { layout.showsOnlyCard }
+  /// Which permissions are on, and which Turn on… was pressed for. Kept here, because the card is made again for
+  /// each stop. Contacts and Automation aren't the tour's, so they aren't checked.
+  private(set) lazy var permissions = MacPermissionState { [.contacts, .automation].contains($0) ? nil : $0.isGranted }
 
   private let defaults: UserDefaults
   /// Tests share the app's defaults, so their tours never save or resume progress.
@@ -84,12 +87,6 @@ final class GuidedTour: ObservableObject {
   }
 
   var isActive: Bool { stop != nil }
-
-  /// At the permissions stop the window shrinks to the card's rail at the
-  /// screen's right edge, so System Settings has the rest of the screen. Set
-  /// by the window, which clears it only once it has grown back, so the page
-  /// never squeezes into the narrow window on the way.
-  @Published var showsOnlyRail = false
 
   /// Where the rail starts in a window `width` wide: beside the page, which
   /// keeps its width while the window resizes for the tour, or at the
@@ -546,23 +543,30 @@ enum TourPermission: CaseIterable {
   /// and Full Disk Access work at once: both are checked on each use.
   var needsRestart: Bool { self == .screenRecording }
 
-  var isGranted: Bool {
+  /// The same permission in Settings → Privacy. Location has its own service.
+  var macPermission: MacPermission? {
     switch self {
-    case .accessibility: SelectionAccessibilityAccess.shared.isGranted
-    case .screenRecording: CGPreflightScreenCaptureAccess()
-    case .fullDiskAccess: MessagesPermissionStatus.fullDiskAccess() == true
-    case .location: LocationService.shared.isAllowed
+    case .accessibility: .accessibility
+    case .screenRecording: .screenRecording
+    case .fullDiskAccess: .fullDiskAccess
+    case .location: nil
     }
   }
 
+  /// What a row on the card shows.
+  enum Row { case off, waitsForRestart, on }
+
+  func row(_ permissions: MacPermissionState, locationIsAllowed: Bool) -> Row {
+    guard let macPermission else { return locationIsAllowed ? .on : .off }
+    if permissions.isGranted(macPermission) == true { return .on }
+    return needsRestart && permissions.nextStep(macPermission) != nil ? .waitsForRestart : .off
+  }
+
   /// The same Turn on… as Settings → Privacy.
-  func turnOn() {
-    switch self {
-    case .accessibility: MacPermission.accessibility.turnOn()
-    case .screenRecording: MacPermission.screenRecording.turnOn()
-    case .fullDiskAccess: MacPermission.fullDiskAccess.turnOn()
-    case .location: LocationService.shared.requestAccess()
-    }
+  func turnOn(_ permissions: MacPermissionState) {
+    guard let macPermission else { return LocationService.shared.requestAccess() }
+    permissions.hasAsked(macPermission)
+    macPermission.turnOn()
   }
 }
 
@@ -870,7 +874,7 @@ struct GuidedTourCard: View {
           }
         }
       }
-      if stop == .permissions { GuidedTourPermissions() }
+      if stop == .permissions { GuidedTourPermissions(permissions: tour.permissions) }
       if let footnote = stop.footnote {
         Text(footnote)
           .font(EnigmaTypography.ui(12.5))
@@ -1021,8 +1025,8 @@ struct GuidedTourPermissions: View {
   /// The rows name the shortcuts Accessibility is for.
   @ObservedObject private var shortcuts = ShortcutStore.shared
   @Environment(\.enigmaPalette) private var palette
-  @State private var granted: Set<TourPermission> = []
-  @State private var askedForScreen = false
+  @ObservedObject var permissions: MacPermissionState
+  @ObservedObject private var location = LocationService.shared
   @State private var isWindowVisible = true
   private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -1053,37 +1057,35 @@ struct GuidedTourPermissions: View {
   }
 
   private func row(_ permission: TourPermission) -> some View {
-    let waitsForRestart = permission.needsRestart && askedForScreen && !granted.contains(permission)
+    let state = permission.row(permissions, locationIsAllowed: location.isAllowed)
     return HStack(alignment: .center, spacing: 10) {
       VStack(alignment: .leading, spacing: 2) {
         Text(permission.title)
           .font(EnigmaTypography.ui(13.5, weight: .medium))
           .foregroundStyle(palette.textPrimary.color)
-        Text(waitsForRestart ? "Works next time Enigma opens." : permission.unlocks)
+        Text(state == .waitsForRestart ? "Works next time Enigma opens." : permission.unlocks)
           .font(EnigmaTypography.ui(12))
           .foregroundStyle(palette.textTertiary.color)
           .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 8)
-      if granted.contains(permission) {
+      switch state {
+      case .on:
         EnigmaStatusLine(.on, "on")
-      } else if waitsForRestart {
+      case .waitsForRestart:
         Button("Restart now") { AppRelaunch.askThenRestart() }
           .enigmaButtonStyle(.text)
-      } else {
-        Button("Turn on…") {
-          if permission.needsRestart { askedForScreen = true }
-          permission.turnOn()
-        }
-        .enigmaButtonStyle(.secondary)
-        .accessibilityLabel("Turn on \(permission.title)")
+      case .off:
+        Button("Turn on…") { permission.turnOn(permissions) }
+          .enigmaButtonStyle(.secondary)
+          .accessibilityLabel("Turn on \(permission.title)")
       }
     }
   }
 
   private func check() {
-    let now = Set(TourPermission.allCases.filter(\.isGranted))
-    if now != granted { granted = now }
+    SelectionAccessibilityAccess.shared.refresh()
+    permissions.refresh()
   }
 }
 

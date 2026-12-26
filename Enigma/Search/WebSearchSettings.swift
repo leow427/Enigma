@@ -20,10 +20,28 @@ struct KeychainSearchCredentialStore: WebSearchCredentialStore {
   func removeAPIKey() throws { try store.removeAPIKey(account: "brave") }
 }
 
+/// What the Keychain last said about the Brave key.
+enum SearchKeyState: Equatable {
+  case none
+  /// `removeProblem`: why the last try to remove it failed.
+  case saved(removeProblem: String? = nil)
+  /// Reading failed, which doesn't say there is no key.
+  case unreadable(String)
+
+  var problem: String? {
+    switch self {
+    case .none: nil
+    case .saved(let problem): problem
+    case .unreadable(let problem): problem
+    }
+  }
+}
+
 @MainActor
 final class WebSearchSettings: ObservableObject {
   static let shared = WebSearchSettings()
-  @Published private(set) var hasAPIKey = false
+  @Published private(set) var apiKeyState = SearchKeyState.none
+  var hasAPIKey: Bool { if case .saved = apiKeyState { true } else { false } }
   /// Search needs no setup (spec §8). A saved Brave key only changes who runs it (D128).
   @Published var automaticallySearch: Bool {
     didSet { defaults.set(automaticallySearch, forKey: Self.automaticSearchKey) }
@@ -44,8 +62,8 @@ final class WebSearchSettings: ObservableObject {
     self.defaults = defaults
     self.publicSuffixes = publicSuffixes
     automaticallySearch = defaults.object(forKey: Self.automaticSearchKey) as? Bool ?? true
-    hasAPIKey = (try? credentials.containsAPIKey()) ?? false
     blockedSites = Self.sanitizedBlockList(defaults.stringArray(forKey: Self.blockedSitesKey) ?? [])
+    refreshKeyState()
   }
 
   /// Stores the URL's registrable domain, never the URL or its path; without the Public Suffix
@@ -92,20 +110,25 @@ final class WebSearchSettings: ObservableObject {
   }
 
   /// Reads the Keychain again, as when Brave found no key that this setting still showed (D141).
+  /// One that can't be read leaves a saved key as it was: the next search finds out.
   func refreshKeyState() {
-    hasAPIKey = (try? credentials.containsAPIKey()) ?? false
+    do {
+      apiKeyState = try credentials.containsAPIKey() ? .saved() : .none
+    } catch {
+      if !hasAPIKey { apiKeyState = .unreadable(error.localizedDescription) }
+    }
   }
 
   func saveAPIKey(_ value: String) throws {
     let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !key.isEmpty else { throw WebSearchError.missingAPIKey }
     try credentials.setAPIKey(key)
-    hasAPIKey = true
+    apiKeyState = .saved()
   }
 
   func removeAPIKey() throws {
     try credentials.removeAPIKey()
-    hasAPIKey = false
+    apiKeyState = .none
   }
 }
 
@@ -135,6 +158,7 @@ extension WebSearchSettings {
       field = ""
       return nil
     } catch {
+      apiKeyState = .saved(removeProblem: error.localizedDescription)
       return error.localizedDescription
     }
   }

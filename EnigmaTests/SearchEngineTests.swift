@@ -445,6 +445,29 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertFalse(ended, "the ladder's first step, 60 s")
   }
 
+  /// Asking and booking are one step, and a query that sits out books nothing.
+  func testAdmittingAQueryBooksItsSlotUnlessItSitsOut() async {
+    let time = TestInstant()
+    let health = EngineHealth(now: { time.now })
+    let first = await health.admit(.duckDuckGo, query: 1)
+    let second = await health.admit(.duckDuckGo, query: 2)
+    XCTAssertEqual(first, .zero)
+    XCTAssertEqual(second, .seconds(1))
+    await health.recordRateLimited(.duckDuckGo, query: 1)
+    let challenged = await health.admit(.duckDuckGo, query: 1)
+    XCTAssertNil(challenged)
+    let third = await health.admit(.duckDuckGo, query: 3)
+    XCTAssertEqual(third, .seconds(2))
+    await health.recordFailure(.duckDuckGo)
+    let resting = await health.admit(.duckDuckGo, query: 4)
+    XCTAssertNil(resting)
+    await health.recordSuccess(.duckDuckGo)
+    let sitsOut = await health.sitsOut(.duckDuckGo, query: 1)
+    XCTAssertFalse(sitsOut)
+    let delay = await health.pacingDelay(.duckDuckGo)
+    XCTAssertEqual(delay, .seconds(3), "A success clears the rest, not the pacing")
+  }
+
   /// The challenged query alone sits out the first ladder step; other queries don't.
   func testChallengedQuerySitsOutAMinute() async {
     let time = TestInstant()

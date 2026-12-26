@@ -18,26 +18,17 @@ struct EnigmaPickerHeader: Equatable {
 /// The open model picker. The first section is a row of modes, the last stays at the bottom, and the
 /// models between them scroll. Any letter filters them, and `1` `2` `3` pick a mode before that.
 struct EnigmaPickerList: View {
+  @ObservedObject var presenter: EnigmaMenuPresenter
   let header: EnigmaPickerHeader
   let presentation: EnigmaMenuPresenter.Presentation
   let maximumHeight: CGFloat
-  /// Changes when the list should take keyboard focus again.
-  var focusRequest = 0
-  /// Changes when Escape should clear what was typed.
-  var clearRequest = 0
-  var reportHeight: (CGFloat) -> Void = { _ in }
-  var reportFiltering: (Bool) -> Void = { _ in }
-  let dismiss: () -> Void
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
-  @State private var query = ""
-  @State private var highlighted: AnyHashable?
+  @State private var highlight = ListHighlight<AnyHashable>()
   @State private var fixedHeight: CGFloat?
   @State private var modelsHeight: CGFloat?
   /// Models are hidden below the visible part, so the picker says there's more.
   @State private var hasMoreBelow = false
-  /// Where the pointer was when the rows last moved under it: resting there doesn't highlight a row.
-  @State private var restingPointer = CGPoint.zero
   @FocusState private var isFocused: Bool
 
   static let width: CGFloat = 340
@@ -46,6 +37,7 @@ struct EnigmaPickerList: View {
   private static let rowHeight: CGFloat = 28
   private static let padding: CGFloat = 5
 
+  private var query: String { presenter.query }
   private var modes: [EnigmaMenuItem] { presentation.sections.first?.items ?? [] }
   private var footer: [EnigmaMenuItem] { presentation.sections.dropFirst().last?.items ?? [] }
   private var groups: [EnigmaMenuSection] {
@@ -55,7 +47,7 @@ struct EnigmaPickerList: View {
 
   /// What the arrow keys go through: the modes count as one row, then the models, then the footer.
   private var stops: [EnigmaMenuItem] {
-    let mode = modes.first { $0.id == highlighted } ?? chosenMode
+    let mode = modes.first { $0.id == highlight.row } ?? chosenMode
     return ([mode].compactMap(\.self) + groups.flatMap(\.items) + footer).filter(\.isEnabled)
   }
 
@@ -94,7 +86,7 @@ struct EnigmaPickerList: View {
             report()
           }
         }
-        .onChange(of: highlighted) { _, row in
+        .onChange(of: highlight.row) { _, row in
           if let row { scroller.scrollTo(row) }
         }
       }
@@ -122,13 +114,13 @@ struct EnigmaPickerList: View {
     .focused($isFocused)
     .focusEffectDisabled()
     .onAppear {
-      highlighted = firstHighlight
-      restingPointer = NSEvent.mouseLocation
+      highlight.move(to: firstHighlight)
       isFocused = true
       announce(prefix: "\(header.question) \(place.text)")
     }
-    .onChange(of: focusRequest) { _, _ in isFocused = true }
-    .onChange(of: clearRequest) { _, _ in setQuery("") }
+    .onChange(of: presenter.listFocusRequest) { _, _ in isFocused = true }
+    // Escape can clear it from the window, so that is answered here. Typing is answered as it's typed.
+    .onChange(of: query) { _, text in if text.isEmpty { queryChanged() } }
     .onKeyPress(.downArrow) { move(by: 1); return .handled }
     .onKeyPress(.upArrow) { move(by: -1); return .handled }
     .onKeyPress(.leftArrow) { moveMode(by: -1) }
@@ -149,7 +141,7 @@ struct EnigmaPickerList: View {
   // MARK: Rows
 
   private var place: EnigmaPickerHeader.Place {
-    let index = modes.firstIndex { $0.id == highlighted } ?? modes.firstIndex { $0.id == chosenMode?.id } ?? 0
+    let index = modes.firstIndex { $0.id == highlight.row } ?? modes.firstIndex { $0.id == chosenMode?.id } ?? 0
     return header.places.indices.contains(index) ? header.places[index] : .init(staysHere: true, text: "")
   }
 
@@ -211,12 +203,12 @@ struct EnigmaPickerList: View {
           .padding(.horizontal, 11)
           .frame(height: Self.rowHeight)
           .background { if mode.isSelected { shape.fill(palette.userBubble.color) } }
-          .overlay { edge(shape, isHighlighted: highlighted == mode.id, isChosen: mode.isSelected) }
+          .overlay { edge(shape, isHighlighted: highlight.row == mode.id, isChosen: mode.isSelected) }
           .contentShape(shape)
         }
         .buttonStyle(.plain)
         .disabled(!mode.isEnabled)
-        .onHover { if $0 { hover(mode) } }
+        .onHover { if $0 { highlight.hover(mode.id) } }
         .accessibilityLabel(mode.title)
         .accessibilityValue(header.places.indices.contains(index) ? header.places[index].text : "")
         .accessibilityAddTraits(mode.isSelected ? [.isSelected] : [])
@@ -280,13 +272,13 @@ struct EnigmaPickerList: View {
       .padding(.horizontal, 9)
       .frame(height: Self.rowHeight)
       .background { if item.isSelected { shape.fill(palette.textPrimary.color.opacity(0.08)) } }
-      .overlay { edge(shape, isHighlighted: highlighted == item.id && item.isEnabled, isChosen: false) }
+      .overlay { edge(shape, isHighlighted: highlight.row == item.id && item.isEnabled, isChosen: false) }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(!item.isEnabled)
     .opacity(item.isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
-    .onHover { if $0 { hover(item) } }
+    .onHover { if $0 { highlight.hover(item.id) } }
     .accessibilityLabel(item.title)
     .accessibilityValue(detail(of: item) ?? "")
     .accessibilityAddTraits(item.isSelected ? [.isSelected] : [])
@@ -321,14 +313,12 @@ struct EnigmaPickerList: View {
 
   private func report() {
     guard let fixedHeight, let modelsHeight else { return }
-    reportHeight(min(fixedHeight + modelsHeight, Self.tallest))
+    presenter.reportContentHeight(min(fixedHeight + modelsHeight, Self.tallest), for: presentation.id)
   }
 
   // MARK: Keys
 
-  private func hover(_ item: EnigmaMenuItem) {
-    if NSEvent.mouseLocation != restingPointer { highlighted = item.id }
-  }
+  private func dismiss() { presenter.dismiss(presentation.id) }
 
   /// What VoiceOver hears after a model's name: whose it is, as the heading shows, and what's news about it.
   private func detail(of item: EnigmaMenuItem) -> String? {
@@ -344,11 +334,13 @@ struct EnigmaPickerList: View {
 
   private func setQuery(_ text: String) {
     guard text != query else { return }
-    query = text
-    restingPointer = NSEvent.mouseLocation
-    reportFiltering(!text.isEmpty)
-    highlighted = text.isEmpty ? firstHighlight : groups.flatMap(\.items).first(where: \.isEnabled)?.id
-    if text.isEmpty || highlighted != nil { return announce() }
+    presenter.setQuery(text, for: presentation.id)
+    if !text.isEmpty { queryChanged() }
+  }
+
+  private func queryChanged() {
+    highlight.move(to: query.isEmpty ? firstHighlight : groups.flatMap(\.items).first(where: \.isEnabled)?.id)
+    if query.isEmpty || highlight.row != nil { return announce() }
     // One that can't be used now is found, but not picked.
     let found = groups.first?.items.first
     SpokenStatus.announce(found.map { "\($0.title), \(detail(of: $0) ?? ""), not available" } ?? "No models match")
@@ -357,37 +349,49 @@ struct EnigmaPickerList: View {
   private func type(_ press: KeyPress) -> KeyPress.Result {
     guard press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
     if press.key == .delete || press.characters == "\u{7F}" {
-      let left = press.modifiers.contains(.option) ? "" : String(query.dropLast())
-      Task { setQuery(left) }
+      Task { setQuery(press.modifiers.contains(.option) ? "" : String(query.dropLast())) }
       return .handled
     }
     let text = press.characters
-    if query.isEmpty {
-      if text == " " { Task { pickHighlighted() }; return .handled }
-      if let number = Int(text), (1...max(1, modes.count)).contains(number), modes.indices.contains(number - 1) {
-        Task { pick(modes[number - 1]) }
-        return .handled
-      }
-    }
     guard !text.isEmpty, text.allSatisfy({ $0.isLetter || $0.isNumber || $0.isPunctuation || $0.isSymbol || $0 == " " }),
           !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .privateUse }) else { return .ignored }
-    Task { setQuery(query + text) }
+    // What a key means depends on what was typed before it, so it's settled in turn, not as it's pressed.
+    Task {
+      switch Self.typed(text, after: query, modeCount: modes.count) {
+      case .pickMode(let index): pick(modes[index])
+      case .pickHighlighted: pickHighlighted()
+      case .search(let text): setQuery(text)
+      }
+    }
     return .handled
+  }
+
+  enum Typed: Equatable {
+    case pickMode(Int)
+    case pickHighlighted
+    case search(String)
+  }
+
+  /// `1` `2` `3` pick a mode and Space picks the highlighted row only before anything is typed.
+  static func typed(_ text: String, after query: String, modeCount: Int) -> Typed {
+    guard query.isEmpty else { return .search(query + text) }
+    if text == " " { return .pickHighlighted }
+    if let number = Int(text), number >= 1, number <= modeCount { return .pickMode(number - 1) }
+    return .search(text)
   }
 
   /// Around and around: past the last comes the first.
   private func move(by step: Int) {
     let stops = stops
     guard !stops.isEmpty else { return }
-    let current = stops.firstIndex { $0.id == highlighted }
-    restingPointer = NSEvent.mouseLocation
-    highlighted = stops[current.map { ($0 + step + stops.count) % stops.count } ?? (step > 0 ? 0 : stops.count - 1)].id
+    let current = stops.firstIndex { $0.id == highlight.row }
+    highlight.move(to: stops[current.map { ($0 + step + stops.count) % stops.count } ?? (step > 0 ? 0 : stops.count - 1)].id)
     announce()
   }
 
   private func moveMode(by step: Int) -> KeyPress.Result {
-    guard let index = modes.firstIndex(where: { $0.id == highlighted }) else { return .ignored }
-    highlighted = modes[(index + step + modes.count) % modes.count].id
+    guard let index = modes.firstIndex(where: { $0.id == highlight.row }) else { return .ignored }
+    highlight.move(to: modes[(index + step + modes.count) % modes.count].id)
     announce()
     return .handled
   }
@@ -395,7 +399,7 @@ struct EnigmaPickerList: View {
   /// The picker keeps the focus while the highlight moves, so VoiceOver is told what Return would pick.
   private func announce(prefix: String? = nil) {
     let stops = stops
-    guard let index = stops.firstIndex(where: { $0.id == highlighted }) else { return }
+    guard let index = stops.firstIndex(where: { $0.id == highlight.row }) else { return }
     let item = stops[index]
     let isMode = modes.contains { $0.id == item.id }
     let row = SpokenStatus.row(item.title, detail: isMode ? (prefix == nil ? place.text : nil) : detail(of: item),
@@ -404,7 +408,7 @@ struct EnigmaPickerList: View {
   }
 
   private func pickHighlighted() {
-    if let item = stops.first(where: { $0.id == highlighted }) { pick(item) }
+    if let item = stops.first(where: { $0.id == highlight.row }) { pick(item) }
   }
 
   private func pick(_ item: EnigmaMenuItem) {

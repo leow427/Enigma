@@ -168,12 +168,13 @@ enum ArticleExtractorError: Error, Equatable {
   /// real page (a fresh process cost 0.4–0.9 s on the CI runner; D77).
   static let blankPage = "<html></html>"
   /// The most a blank load may hold the view.
-  static let warmLoadLimit: Duration = .seconds(2)
+  private let warmLoadLimit: Duration
 
   /// `script` stands in for the bundled ones in tests.
   init(timeout: Duration = ArticleExtractor.defaultTimeout, idleRelease: Duration = ArticleExtractor.defaultIdleRelease,
-       clock: any Clock<Duration> = ContinuousClock(), script: String? = nil) {
+       clock: any Clock<Duration> = ContinuousClock(), script: String? = nil, warmLoadLimit: Duration = .seconds(2)) {
     testScript = script
+    self.warmLoadLimit = warmLoadLimit
     self.timeout = timeout
     self.idleRelease = idleRelease
     self.clock = clock
@@ -223,18 +224,17 @@ enum ArticleExtractorError: Error, Equatable {
     guard self.view === view, !view.hasLoaded, let rules = await Self.ruleList() else { return }
     view.install(rules)
     blankLoads += 1
-    let once = WarmLoad()
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      once.continuation = continuation
       let limit = Task {
         // A finished blank load cancels this; it must not stop the view then (D79).
-        do { try await ContinuousClock().sleep(for: Self.warmLoadLimit) } catch { return }
-        view.stopLoading()
-        once.finish()
+        do { try await ContinuousClock().sleep(for: warmLoadLimit) } catch { return }
+        // As with every load cut off, the view goes: WebKit could still ask about the blank page and
+        // so use up the next page's one permission. Closing it ends the load.
+        discardView()
       }
       view.load(Self.blankPage) { _ in
         limit.cancel()
-        once.finish()
+        continuation.resume()
       }
     }
   }
@@ -453,15 +453,6 @@ enum ArticleExtractorError: Error, Equatable {
   }
 }
 
-/// The blank load's single continuation, resumed by the load or by `warmLoadLimit`.
-@MainActor private final class WarmLoad {
-  var continuation: CheckedContinuation<Void, Never>?
-  func finish() {
-    continuation?.resume()
-    continuation = nil
-  }
-}
-
 /// The navigation delegate's rule: only the main-frame load Enigma starts, once. Frames, meta
 /// refreshes, new windows and anything after the first load are cancelled.
 enum SealedNavigation {
@@ -474,10 +465,28 @@ enum SealedNavigation {
 @MainActor final class SealedWebView: NSObject, WKNavigationDelegate {
   private let webView: WKWebView
   private let contentController = WKUserContentController()
-  private var rulesInstalled = false
-  private var allowsNextNavigation = false
-  private var navigation: WKNavigation?
-  private var onLoad: ((Result<Void, ArticleExtractorError>) -> Void)?
+  private typealias Completion = (Result<Void, ArticleExtractorError>) -> Void
+
+  /// The view follows one navigation, the one Enigma starts, and WebKit's callbacks count for it alone.
+  private enum Load {
+    /// The rules that block everything come first.
+    case noRules
+    /// The finished navigation stays referenced until the next load replaces it or the view goes,
+    /// so WebKit never sees it released mid-callback (macOS 26 CI, D76).
+    case settled(WKNavigation?)
+    /// WebKit hasn't asked yet whether it may.
+    case asked(WKNavigation?, Completion)
+    case loading(WKNavigation?, Completion)
+
+    var navigation: WKNavigation? {
+      switch self {
+      case .noRules: nil
+      case .settled(let navigation), .asked(let navigation, _), .loading(let navigation, _): navigation
+      }
+    }
+  }
+
+  private var load = Load.noRules
   /// A load has finished in this view, so its WebContent process is running.
   private(set) var hasLoaded = false
   /// This view's warm-up, queued or running.
@@ -504,17 +513,15 @@ enum SealedNavigation {
   }
 
   func install(_ rules: WKContentRuleList) {
-    guard !rulesInstalled else { return }
+    guard case .noRules = load else { return }
     contentController.add(rules)
-    rulesInstalled = true
+    load = .settled(nil)
   }
 
   /// Loads the page with no base URL; only this one navigation is allowed.
   func load(_ html: String, completion: @escaping (Result<Void, ArticleExtractorError>) -> Void) {
-    precondition(rulesInstalled, "the block-all rule list must be installed before any page loads")
-    onLoad = completion
-    allowsNextNavigation = true
-    navigation = webView.loadHTMLString(html, baseURL: nil)
+    if case .noRules = load { preconditionFailure("the block-all rule list must be installed before any page loads") }
+    load = .asked(webView.loadHTMLString(html, baseURL: nil), completion)
   }
 
   func evaluate(_ script: String, arguments: [String: Any], world: WKContentWorld,
@@ -537,37 +544,38 @@ enum SealedNavigation {
   }
 
   private func finishLoad(_ result: Result<Void, ArticleExtractorError>) {
-    let callback = onLoad
-    onLoad = nil
-    // The finished navigation stays referenced until the next load replaces it or the view goes,
-    // so WebKit never sees it released mid-callback (macOS 26 CI, D76). Delegate calls for it
-    // after this find `onLoad` empty and do nothing.
-    callback?(result)
+    switch load {
+    case .noRules, .settled: return
+    case .asked(let navigation, let completion), .loading(let navigation, let completion):
+      load = .settled(navigation)
+      completion(result)
+    }
   }
 
   // MARK: WKNavigationDelegate
 
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-    let allowed = SealedNavigation.allows(expectingLoad: allowsNextNavigation,
-                                          isMainFrame: navigationAction.targetFrame?.isMainFrame == true)
-    if allowed { allowsNextNavigation = false }
-    decisionHandler(allowed ? .allow : .cancel)
+    guard case .asked(let navigation, let completion) = load,
+          SealedNavigation.allows(expectingLoad: true, isMainFrame: navigationAction.targetFrame?.isMainFrame == true)
+    else { return decisionHandler(.cancel) }
+    load = .loading(navigation, completion)
+    decisionHandler(.allow)
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard navigation === self.navigation else { return }
+    guard navigation === load.navigation else { return }
     hasLoaded = true
     finishLoad(.success(()))
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-    guard navigation === self.navigation else { return }
+    guard navigation === load.navigation else { return }
     finishLoad(.failure(.scriptFailed))
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-    guard navigation === self.navigation else { return }
+    guard navigation === load.navigation else { return }
     finishLoad(.failure(.scriptFailed))
   }
 
