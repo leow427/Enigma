@@ -446,6 +446,15 @@ final class SlashCommandTextView: NSTextView {
     return accepted
   }
 
+  /// Lets go of the keyboard because the app asked, so without reporting it: a report arrives a moment
+  /// later, and could undo a focus the app has asked for since.
+  func giveUpFocus() {
+    let report = focusChanged
+    focusChanged = nil
+    window?.makeFirstResponder(nil)
+    focusChanged = report
+  }
+
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     // Wrapping can change when the panel resizes without an edit.
@@ -587,7 +596,7 @@ private struct CommandTextEditor: NSViewRepresentable {
       // A click's focus is reported a turn later, so it may be on its way.
       DispatchQueue.main.async { [weak editor] in
         guard let editor, !context.coordinator.parent.isFocused, editor.window?.firstResponder === editor else { return }
-        editor.window?.makeFirstResponder(nil)
+        editor.giveUpFocus()
       }
     }
   }

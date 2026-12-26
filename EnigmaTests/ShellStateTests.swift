@@ -42,6 +42,24 @@ final class ShellStateTests: XCTestCase {
     try await waitForUI("let go when the app asks", in: window.view) { window.window.firstResponder !== editor }
   }
 
+  /// Setup closed as soon as it opened: the field gives up the keyboard for it a moment later, and saying so
+  /// must not undo that it was given back since.
+  func testClosingSetupRightAwayGivesTheFieldTheKeyboardBack() async throws {
+    let fixture = try await EnigmaMainWindowTests.Fixture(test: self)
+    let shell = try await makeShell(fixture)
+    let editor = try XCTUnwrap(composerEditor(in: shell.view))
+    shell.window.makeFirstResponder(editor)
+    try await letItSettle(shell)
+    fixture.setup.replay()
+    try await waitForUI("setup to hold the field", in: shell.view) { !editor.isEditable }
+    fixture.setup.finish(takeTour: false)
+    try await waitForUI("the keyboard back in the field", in: shell.view) {
+      editor.isEditable && shell.window.firstResponder === editor
+    }
+    try await letItSettle(shell)
+    XCTAssertTrue(shell.window.firstResponder === editor)
+  }
+
   // MARK: Escape (F4-07)
 
   private func escape(in window: NSWindow) throws -> NSEvent {

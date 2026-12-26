@@ -1208,12 +1208,14 @@ final class ScreenViewTests: XCTestCase {
       let staleSheet = try XCTUnwrap(replaced.window.attachedSheet?.contentView)
       await settleScreenshotView(staleSheet)
       if replaceImage {
+        // The question goes with its picture, so there is no answer left to give.
         _ = await replaced.screen.capture()
+        XCTAssertNil(replaced.screen.uploadConsent)
       } else {
         replaced.cloud.preferredProvider = .anthropic
         replaced.cloud.preferredModelID = "claude-sonnet-4-6"
+        try await pressScreenshotControl("Allow & Send", in: staleSheet)
       }
-      try await pressScreenshotControl("Allow & Send", in: staleSheet)
       try await waitForScreenshotState { replaced.window.attachedSheet == nil }
       XCTAssertFalse(replaced.settings.allowCloudScreenshots, "replaced image: \(replaceImage)")
       XCTAssertTrue(replaced.cloudProvider.requests.isEmpty)
