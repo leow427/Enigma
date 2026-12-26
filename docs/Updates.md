@@ -391,7 +391,7 @@ version each last passed on when you run it.
 
 | Check | How | Last passed on |
 | --- | --- | --- |
-| Search lists | `python3 -I scripts/update-search-lists.py --update-pins`, review the old and new commits it prints, then commit. See [Web Search](Web-Search.md#maintenance) | |
+| Search lists | `python3 -I scripts/update-search-lists.py --update-pins`, review the old and new commits it prints, then commit. See [Web Search](Web-Search.md#maintenance) | 2026-12-26, after 0.13.5 |
 | Web search | `TEST_RUNNER_ENIGMA_LIVE_SEARCH=1` with `WebSearchLiveTests`; see [Testing](Testing.md) | 0.13.5 |
 | ChatGPT and Claude Code | Send one message, and one that searches the web, with each | |
 | Local model | One message and one screenshot, on an installed model | |

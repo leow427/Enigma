@@ -47,7 +47,15 @@ def write_sources(folder, overrides=None):
             "ublacklist": fixture("ublacklist.txt"),
             "psl": fixture("public_suffix_list.dat"),
         }[source["format"]]
-        (folder / source["file"]).write_text(overrides.get(name, default), encoding="utf-8")
+        text = overrides.get(name, default)
+        if source.get("parts"):
+            # A list published in parts: the file at `path` names them.
+            lines = text.splitlines(keepends=True)
+            halves = ["".join(lines[:len(lines) // 2]), "".join(lines[len(lines) // 2:])]
+            for number, half in enumerate(halves, 1):
+                (folder / f"{name}-part{number}.txt").write_text(half, encoding="utf-8")
+            text = f"{name}-part1.txt\n{name}-part2.txt\n"
+        (folder / source["file"]).write_text(text, encoding="utf-8")
 
 
 def run_quietly(**kwargs):
@@ -277,6 +285,57 @@ class UpdateSearchListsTests(unittest.TestCase):
         self.assertIn("blocklistproject-scam", out)
         self.assertEqual((self.output / "unsafe.bin").read_bytes(), before)
 
+    def test_a_failed_list_is_named_when_the_folder_is_over_the_budget(self):
+        write_sources(self.sources)
+        self.assertEqual(run_quietly(output=self.output, sources=self.sources, today="2026-10-30")[0], 0)
+        before = {path.name: path.read_bytes() for path in self.output.iterdir()}
+        # unsafe.bin stays as it is without its phishing list, while another list grows past the budget.
+        broken = self.root / "broken"
+        write_sources(broken, {"public-suffix-list": fixture("public_suffix_list.dat") + "// more\n" * 500})
+        (broken / "phishing-database-active.txt").unlink()
+        budget = sum(map(len, before.values())) + 1000
+        status, out = run_quietly(output=self.output, sources=broken, today="2026-10-31", budget=budget)
+        self.assertEqual(status, 1)
+        self.assertIn("byte budget", out)
+        self.assertIn("phishing-database-active failed (no saved copy", out)
+        self.assertEqual({path.name: path.read_bytes() for path in self.output.iterdir()}, before)
+
+    # A list published in parts
+
+    PARTS_URL = "https://raw.githubusercontent.com/o/r/" + "a" * 40 + "/active/"
+
+    def load_in_parts(self, files):
+        """Loads a list whose parts file is `active/list.txt`, with `files` online. Returns what
+        `load_source` does and every address it asked for."""
+        source = lists.github("in-parts", "o/r", {"o/r": {"commit": "a" * 40, "committed": "2026-12-20"}},
+                              "active/list.txt", "domains", "unsafe", "MIT", parts=True)
+        asked = []
+
+        def answer(url):
+            asked.append(url)
+            if url.removeprefix(self.PARTS_URL) not in files:
+                raise OSError("HTTP Error 404: Not Found")
+            return files[url.removeprefix(self.PARTS_URL)].encode()
+        with mock.patch.object(lists, "fetch", answer):
+            return lists.load_source(source, None), asked
+
+    def test_a_list_in_parts_reads_each_part_once(self):
+        # Phishing.Database's own parts file names its first part twice.
+        files = {"list.txt": "one.txt\none.txt\ntwo.txt\n", "one.txt": "a.example\nb.example", "two.txt": "c.example\nbad\n"}
+        (domains, entries, skipped, version, digest), asked = self.load_in_parts(files)
+        self.assertEqual(domains, {"a.example", "b.example", "c.example"})
+        self.assertEqual((entries, skipped, version), (3, 1, "a" * 40))
+        self.assertEqual(asked, [self.PARTS_URL + name for name in ("list.txt", "one.txt", "two.txt")])
+        changed = self.load_in_parts(files | {"two.txt": "d.example\nbad\n"})[0]
+        self.assertNotEqual(changed[4], digest, "the hash covers the parts")
+
+    def test_a_list_in_parts_fails_without_all_of_them(self):
+        with self.assertRaises(OSError):
+            self.load_in_parts({"list.txt": "one.txt\ntwo.txt\n", "one.txt": "a.example\n"})
+        for names in ("", "\n", "../one.txt\n", "https://other.example/one.txt\n", "a.example\n"):
+            with self.assertRaises(lists.SourceError, msg=repr(names)):
+                self.load_in_parts({"list.txt": names, "one.txt": "a.example\n"})
+
     def test_headroom_is_left_free(self):
         write_sources(self.sources, {"phishing-database-active": "\n".join(f"p{n}.example" for n in range(200))})
         run_quietly(output=self.output, sources=self.sources, today="2026-10-30")
@@ -417,6 +476,7 @@ class UpdateSearchListsTests(unittest.TestCase):
         self.assertEqual(len(targets["spam"]), 7)  # popcar2, agsimmons, and quenhus's five files
         self.assertEqual(len(targets["unsafe"]), 5)
         self.assertEqual(targets["reliability"], ["wikipedia-perennial-sources"])
+        self.assertEqual([s["name"] for s in lists.SOURCES if s.get("parts")], ["phishing-database-active"])
 
 
 if __name__ == "__main__":

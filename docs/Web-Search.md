@@ -736,7 +736,10 @@ The files:
   Without the option it rebuilds from the commits already recorded, so the
   lists don't get newer. `scripts/release.sh` warns, and carries on, when the
   last check for newer commits was more than 60 days ago
-  (`scripts/check-search-lists-age.py`). Nothing downloads lists at runtime.
+  (`scripts/check-search-lists-age.py`). Nothing downloads lists at runtime. If a
+  list can't be downloaded, the script names it first and keeps the old pins:
+  open its project on GitHub to see whether its files moved. Phishing.Database
+  splits its list into parts, and the script reads the file that names them.
 - **The ddgs watch.** `.github/workflows/ddgs-watch.yml` runs every Monday and
   on demand. `scripts/check-ddgs-upstream.py` compares the files recorded in
   `Engines/UPSTREAM.json` with ddgs's latest release through GitHub's API (it

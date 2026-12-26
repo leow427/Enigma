@@ -54,12 +54,14 @@ RSP_API = ("https://en.wikipedia.org/w/api.php?action=parse&page={page}"
 RSP_PAGE = "Wikipedia:Reliable_sources/Perennial_sources"
 
 
-def github(name, repo, pins, path, fmt, target, licence):
+def github(name, repo, pins, path, fmt, target, licence, parts=False):
+    """One list on GitHub. With `parts`, `path` is a file that names the list's parts, beside it."""
     commit = pins[repo]["commit"]
     return {
         "name": name, "format": fmt, "target": target, "licence": licence,
         "repo": f"https://github.com/{repo}", "commit": commit, "committed": pins[repo]["committed"], "path": path,
         "url": f"{RAW}/{repo}/{commit}/{path}", "file": f"{name}.txt",
+        "parts": parts,
     }
 
 
@@ -73,8 +75,8 @@ QUENHUS = "quenhus/uBlock-Origin-dev-filter"
 def make_sources(pins):
     """Every list, with the GitHub ones at the commits in `pins`."""
     return [
-        github("phishing-database-active", PHISHING_DATABASE, pins, "phishing-domains-ACTIVE.txt",
-               "domains", "unsafe", "MIT"),
+        github("phishing-database-active", PHISHING_DATABASE, pins,
+               "phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt", "domains", "unsafe", "MIT", parts=True),
         *[github(f"blocklistproject-{kind}", BLOCK_LIST_PROJECT, pins, f"{kind}.txt", "hosts", "unsafe", "Unlicense")
           for kind in ("malware", "phishing", "scam", "fraud")],
         github("popcar2-badwebsiteblocklist", POPCAR2, pins, "uBlacklist.txt", "ublacklist", "spam", "CC0-1.0"),
@@ -352,10 +354,27 @@ def read_source(source, sources_dir):
     return fetch(source["url"])
 
 
+PART_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.txt")
+
+
+def read_parts(source, listing, sources_dir):
+    """The raw bytes of each file that `listing` names, one name a line. A name can come twice."""
+    names = list(dict.fromkeys(listing.decode("utf-8", errors="replace").split()))
+    if not names or not all(PART_NAME.fullmatch(name) for name in names):
+        raise SourceError("its parts file doesn't name its parts")
+    folder = source["url"].rsplit("/", 1)[0]
+    return [read_source({"file": name, "url": f"{folder}/{name}"}, sources_dir) for name in names]
+
+
 def load_source(source, sources_dir):
     """Returns (parsed, entries, skipped, version, sha256)."""
     raw = read_source(source, sources_dir)
     digest = hashlib.sha256(raw)
+    if source.get("parts"):
+        parts = read_parts(source, raw, sources_dir)
+        for part in parts:
+            digest.update(part)
+        raw = b"\n".join(parts)
     text = raw.decode("utf-8", errors="replace")
     fmt = source["format"]
     if fmt == "psl":
@@ -556,6 +575,9 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
         except (SourceError, OSError, ValueError) as error:
             failures[name] = str(error) or type(error).__name__
 
+    # First, since a list that couldn't be rebuilt can also be why the folder is over the budget.
+    for name, reason in failures.items():
+        print(f"error: {name} failed ({reason}); its list keeps its previous file")
     failed_targets = {source["target"] for source in source_list if source["name"] in failures}
     files = {}
 
@@ -636,8 +658,6 @@ def run(output=DEFAULT_OUTPUT, sources=None, budget=BUDGET_BYTES, today=None, he
         note = f", {entry['dropped']} dropped for the budget" if entry.get("dropped") else ""
         print(f"{entry['name']}: {entry['entries']} entries, {entry['skipped']} skipped{note}")
     print(f"total {total} bytes of {budget}")
-    for name, reason in failures.items():
-        print(f"error: {name} failed ({reason}); its list keeps its previous file")
     return 1 if failures else 0
 
 
