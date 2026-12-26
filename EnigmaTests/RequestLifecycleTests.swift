@@ -38,7 +38,7 @@ final class RequestLifecycleTests: XCTestCase {
 
       XCTAssertTrue(viewModel.isBusy)
       XCTAssertEqual(viewModel.state, .preparing)
-      XCTAssertEqual(viewModel.activeRequest, replacement)
+      XCTAssertEqual(viewModel.activeRequest?.id, replacement.id)
       XCTAssertEqual(replacement.route, Route(mode: .local, providerID: "local", modelID: "fixture", usesNetwork: false))
       XCTAssertEqual(replacement.displayName, "Local · Fixture")
       XCTAssertEqual(viewModel.sessions.first { $0.id == firstSession }?.messages.last?.content, "A partial")
@@ -79,7 +79,7 @@ final class RequestLifecycleTests: XCTestCase {
 
       XCTAssertTrue(viewModel.isBusy)
       XCTAssertEqual(viewModel.state, .preparing)
-      XCTAssertEqual(viewModel.activeRequest, replacement)
+      XCTAssertEqual(viewModel.activeRequest?.id, replacement.id)
       XCTAssertEqual(viewModel.selectedSessionID, sessionID)
       XCTAssertEqual(viewModel.messages.map(\.content), ["A", "A partial", "B", ""])
       XCTAssertEqual(provider.requests.last?.messages.map(\.content), ["A", "A partial", "B"])
@@ -126,7 +126,7 @@ final class RequestLifecycleTests: XCTestCase {
       XCTAssertEqual(viewModel.messages.map(\.content), ["B", ""])
       XCTAssertTrue(first.requests.isEmpty)
       XCTAssertTrue(viewModel.isBusy)
-      XCTAssertEqual(viewModel.activeRequest, active)
+      XCTAssertEqual(viewModel.activeRequest?.id, active?.id)
       await viewModel.stopStreaming()?.value
       await fulfillment(of: [cloud.cancelled], timeout: 2)
     }
@@ -253,7 +253,7 @@ final class RequestLifecycleTests: XCTestCase {
       let active = viewModel.activeRequest
       await oldTask.value
       await fulfillment(of: [first.cancelled, second.started], timeout: 2)
-      XCTAssertEqual(viewModel.activeRequest, active)
+      XCTAssertEqual(viewModel.activeRequest?.id, active?.id)
       XCTAssertTrue(viewModel.isBusy)
       second.continuation.yield(.response(statusCode: 200))
       await receive(apiToken("B partial", provider: provider), from: second, in: viewModel, expecting: "B partial")
@@ -274,7 +274,7 @@ final class RequestLifecycleTests: XCTestCase {
     viewModel.submitCloud("A", provider: .chatGPT, modelID: "first")
     await fulfillment(of: [first.started], timeout: 2)
     let completed = expectation(description: "Request completed")
-    let observation = viewModel.$state.sink { if $0 == .idle { completed.fulfill() } }
+    let observation = viewModel.states.sink { if $0 == .idle { completed.fulfill() } }
     first.continuation.yield(.token("Answer"))
     first.continuation.yield(.completed)
     first.continuation.finish()
@@ -315,7 +315,7 @@ final class RequestLifecycleTests: XCTestCase {
     viewModel.clearAutoRouteDecision()
     settings.preferredProvider = .anthropic
     settings.preferredModelID = "next-model"
-    XCTAssertEqual(viewModel.activeRequest, active)
+    XCTAssertEqual(viewModel.activeRequest?.id, active.id)
     XCTAssertEqual(viewModel.activeRequest?.displayName, "Cloud · ChatGPT via Codex · captured-model")
     XCTAssertEqual(provider.requests.first?.route, active.route)
     XCTAssertEqual(viewModel.state, .streaming)
@@ -334,7 +334,7 @@ final class RequestLifecycleTests: XCTestCase {
     await fulfillment(of: [stream.started], timeout: 2)
     await receive(.token("Partial"), from: stream, in: viewModel, expecting: "Partial")
     let failed = expectation(description: "Current failure is displayed")
-    let observation = viewModel.$state.sink { if case .failed = $0 { failed.fulfill() } }
+    let observation = viewModel.states.sink { if case .failed = $0 { failed.fulfill() } }
     stream.continuation.finish(throwing: LifecycleError.failed)
     await fulfillment(of: [failed], timeout: 2)
     observation.cancel()
@@ -364,7 +364,7 @@ final class RequestLifecycleTests: XCTestCase {
     await oldTask.value
     await fulfillment(of: [transport.firstUnsubscribed], timeout: 2)
     XCTAssertTrue(viewModel.isBusy)
-    XCTAssertEqual(viewModel.activeRequest, replacement)
+    XCTAssertEqual(viewModel.activeRequest?.id, replacement?.id)
     let received = expectation(description: "B receives its own Codex token")
     let observation = viewModel.$sessions.dropFirst().prefix(1).sink { _ in received.fulfill() }
     await transport.emitToken("B partial", thread: "thread-2")
@@ -394,7 +394,7 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertNil(viewModel.stopStreaming(), "Model selection is not a generation task")
     XCTAssertTrue(viewModel.isBusy)
     let selected = expectation(description: "Model selection completed")
-    let observation = viewModel.$state.sink { if $0 == .idle { selected.fulfill() } }
+    let observation = viewModel.states.sink { if $0 == .idle { selected.fulfill() } }
     await gate.release()
     await fulfillment(of: [selected], timeout: 2)
     observation.cancel()
@@ -537,7 +537,7 @@ final class RequestLifecycleTests: XCTestCase {
       await receive(.token("Partial"), from: stream, in: viewModel, expecting: "Partial")
       await fulfillment(of: [delay.started], timeout: 2)
       let ended = expectation(description: "Request ended without waiting for disk")
-      let observation = viewModel.$state.sink {
+      let observation = viewModel.states.sink {
         if $0 == .idle || $0 == .failed("Controlled failure") { ended.fulfill() }
       }
       if fails { stream.continuation.finish(throwing: LifecycleError.failed) }

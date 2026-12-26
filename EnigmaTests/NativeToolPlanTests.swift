@@ -52,7 +52,7 @@ final class NativeToolPlanTests: XCTestCase {
             let typed = ComposerCommands(command + "what's new")
             let plan = NativeToolPlan.make(.init(typed: typed, hasSelection: false, hasFiles: false, hasScreenshot: false,
               searchesAutomatically: searchesAutomatically,
-              providerSearch: providerSearch))
+              search: providerSearch ? .provider(approved: false) : .enigma))
             let label = "provider \(providerSearch) auto \(searchesAutomatically) \(command)"
             let wanted = searchesAutomatically || typed.search
             let expected: Set<NativeToolPart> = !wanted ? [.messages] : providerSearch ? [.search(.provider), .messages]
@@ -66,13 +66,13 @@ final class NativeToolPlanTests: XCTestCase {
     }
     XCTAssertEqual(checked, 8)
     let files = NativeToolPlan.make(.init(typed: ComposerCommands("/search hi"), hasSelection: false, hasFiles: true,
-      hasScreenshot: false, searchesAutomatically: true, providerSearch: true))
+      hasScreenshot: false, searchesAutomatically: true, search: .provider(approved: false)))
     XCTAssertEqual(files.parts, [], "Files keep today's path, with no provider search")
 
     // A typed /messages turn keeps provider search (owner, 2026-10-29): `submitNative` asks first.
     do {
       let messages = NativeToolPlan.make(.init(typed: ComposerCommands("/messages /search who texted?"), hasSelection: false,
-        hasFiles: false, hasScreenshot: false, searchesAutomatically: true, providerSearch: true))
+        hasFiles: false, hasScreenshot: false, searchesAutomatically: true, search: .provider(approved: false)))
       XCTAssertEqual(messages.parts, [.search(.provider), .messages])
       XCTAssertEqual(messages.requiredTool, "web_search")
     }
@@ -83,33 +83,50 @@ final class NativeToolPlanTests: XCTestCase {
   func testWithoutSearch() {
     let inputs = NativeToolPlan.Inputs(typed: ComposerCommands("/search /edit fix this"), hasSelection: true,
       hasFiles: false, hasScreenshot: false, searchesAutomatically: true,
-      providerSearch: true)
+      search: .provider(approved: false))
     let plan = NativeToolPlan.make(inputs)
     XCTAssertEqual(plan.requiredTool, "web_search")
-    let none = plan.withoutSearch()
+    let none = plan.remade(.declined)
     XCTAssertEqual(none.parts, [.messages, .selection])
     XCTAssertEqual(none.requiredTool, "propose_edit", "/edit no longer gives way to a search")
     XCTAssertNil(none.searchBackend)
-    XCTAssertEqual(none.remade(providerSearch: false).parts, [.messages, .selection], "Not Brave either")
-    XCTAssertEqual(NativeToolPlan.empty.withoutSearch(), .empty)
+    XCTAssertEqual(none.remade(.enigma).parts, [.messages, .selection], "Not Brave either")
+    XCTAssertEqual(NativeToolPlan.empty.remade(.declined), .empty)
   }
 
   /// The plan is made again for a fallback or a restart from the inputs it was made from.
   func testRemadeWithoutProviderSearch() {
     let inputs = NativeToolPlan.Inputs(typed: ComposerCommands("/search hi"), hasSelection: false, hasFiles: false,
-      hasScreenshot: false, searchesAutomatically: false, providerSearch: true)
+      hasScreenshot: false, searchesAutomatically: false, search: .provider(approved: false))
     let plan = NativeToolPlan.make(inputs)
     XCTAssertEqual(plan.parts, [.search(.provider), .messages])
-    let remade = plan.remade(providerSearch: false)
+    let remade = plan.remade(.enigma)
     XCTAssertEqual(remade.parts, [.search(.enigma), .messages])
     XCTAssertEqual(remade.requiredTool, "web_search")
     // Retargeted (CP8): with no key the fallback is still Enigma's own search, which needs none.
     var noAutomatic = inputs
     noAutomatic.typed = ComposerCommands("hi")
-    let none = NativeToolPlan.make(noAutomatic).remade(providerSearch: false)
+    let none = NativeToolPlan.make(noAutomatic).remade(.enigma)
     XCTAssertEqual(none.parts, [.messages], "Nothing asked for search: no search part")
     XCTAssertNil(none.requiredTool)
-    XCTAssertEqual(NativeToolPlan.empty.remade(providerSearch: true), .empty)
+    XCTAssertEqual(NativeToolPlan.empty.remade(.provider(approved: false)), .empty)
+  }
+
+  /// Each reason runs a turn again at most once, because the next plan can't ask for it.
+  func testATurnRunsAgainOncePerReason() {
+    let plan = plan("/search hi", provider: true)
+    let unavailable = CloudProviderError.webSearchUnavailable(.anthropic)
+    XCTAssertEqual(plan.rerun(after: unavailable, hasStarted: false), .withEnigmaSearch)
+    XCTAssertNil(plan.rerun(after: unavailable, hasStarted: true))
+    XCTAssertEqual(plan.rerun(after: ProviderSearchRestart(), hasStarted: true), .afterAsking)
+    XCTAssertNil(plan.rerun(after: URLError(.timedOut), hasStarted: false))
+    for next in [TurnSearch.enigma, .declined] {
+      XCTAssertNil(plan.remade(next).rerun(after: unavailable, hasStarted: false))
+      XCTAssertNil(plan.remade(next).rerun(after: ProviderSearchRestart(), hasStarted: false))
+    }
+    let approved = plan.remade(.provider(approved: true))
+    XCTAssertNil(approved.rerun(after: ProviderSearchRestart(), hasStarted: false))
+    XCTAssertEqual(approved.rerun(after: unavailable, hasStarted: false), .withEnigmaSearch)
   }
 
   func testTranslateWinsOverSearchForTheRequiredTool() {
@@ -184,7 +201,7 @@ final class NativeToolPlanTests: XCTestCase {
   private func plan(_ draft: String, automatic: Bool = false, provider: Bool = false) -> NativeToolPlan {
     NativeToolPlan.make(.init(typed: ComposerCommands(draft), hasSelection: false, hasFiles: false, hasScreenshot: false,
                               searchesAutomatically: automatic,
-                              providerSearch: provider))
+                              search: provider ? .provider(approved: false) : .enigma))
   }
 
   /// F29 CP6: `find_places` and `get_weather` come with search on either backend, and not without it.
@@ -199,7 +216,7 @@ final class NativeToolPlanTests: XCTestCase {
     XCTAssertTrue(plan("cafes").offeredParts.isDisjoint(with: [.places, .weather]))
     // Retargeted (CP8): with no key, search and the places and weather tools are still offered.
     XCTAssertTrue(plan("cafes", automatic: true).offeredParts.isSuperset(of: [.places, .weather, .search(.enigma)]))
-    XCTAssertTrue(plan("/search cafes", automatic: true).withoutSearch().offeredParts.isDisjoint(with: [.places, .weather]))
+    XCTAssertTrue(plan("/search cafes", automatic: true).remade(.declined).offeredParts.isDisjoint(with: [.places, .weather]))
     // `parts` stays F32's and F30's.
     XCTAssertEqual(plan("/search cafes").parts, [.search(.enigma), .messages])
   }
@@ -208,7 +225,7 @@ final class NativeToolPlanTests: XCTestCase {
   func testSavingIsOfferedOnEveryPlanButTheEmptyOne() {
     for draft in ["hello", "/search cafes", "/messages Sam", "/maps bookshops"] {
       XCTAssertTrue(plan(draft).offeredParts.contains(.saving), draft)
-      XCTAssertTrue(plan(draft).withoutSearch().offeredParts.contains(.saving), draft)
+      XCTAssertTrue(plan(draft).remade(.declined).offeredParts.contains(.saving), draft)
     }
     for (files, screenshot) in [(true, false), (false, true)] {
       let attached = NativeToolPlan.make(.init(typed: ComposerCommands("hello"), hasSelection: false, hasFiles: files,

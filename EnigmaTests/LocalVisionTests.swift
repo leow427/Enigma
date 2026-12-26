@@ -940,7 +940,7 @@ final class LocalVisionTests: XCTestCase {
       let started = expectation(description: "Download producer started")
       await engine.setStarted(started)
       let done = expectation(description: "Download lifecycle finished")
-      let token = chat.$modelOperation.dropFirst().filter { $0 == nil }.prefix(1).sink { _ in done.fulfill() }
+      let token = chat.modelOperations.dropFirst().filter { $0 == nil }.prefix(1).sink { _ in done.fulfill() }
       chat.downloadModel(LocalModelManifest.bundled.models[0])
       chat.downloadModel(LocalModelManifest.bundled.models[0])
       await fulfillment(of: [started], timeout: 3)

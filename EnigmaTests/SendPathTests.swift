@@ -307,7 +307,7 @@ final class SendPathTests: XCTestCase {
           sayLate(send)
           await stopped.value
         }
-        XCTAssertEqual(send.chat.activeRequest, next, name)
+        XCTAssertEqual(send.chat.activeRequest?.id, next.id, name)
         XCTAssertTrue(send.chat.isBusy, name)
         XCTAssertEqual(send.contents, left, name)
         XCTAssertEqual(send.otherContents, Send.otherHistory + ["Next", ""], name)

@@ -231,7 +231,7 @@ final class CloudStreamingTransportTests: XCTestCase {
       defer { viewModel.stopStreaming() }
       let received = expectation(description: "Partial output visible in chat")
       let failed = stop ? nil : expectation(description: "Network failure visible in chat")
-      let observation = viewModel.$state.sink { state in
+      let observation = viewModel.states.sink { state in
         if state == .streaming { received.fulfill() }
         if case .failed = state { failed?.fulfill() }
       }

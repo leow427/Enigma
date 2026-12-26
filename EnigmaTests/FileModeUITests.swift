@@ -344,7 +344,7 @@ final class FileModeUITests: XCTestCase {
     await files.activate(from: .menu)
     let sessionID = try XCTUnwrap(chat.selectedSessionID)
     let finished = expectation(description: "Ordinary chat completed")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submit("Hello there")
     await fulfillment(of: [finished], timeout: 3)
     token.cancel()
@@ -386,7 +386,7 @@ final class FileModeUITests: XCTestCase {
     await chat.refreshInstalledModel()
     await files.activate(from: .menu)
     let finished = expectation(description: "Local file task completed")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submitFiles("Please edit hello.txt", mode: .auto, cloudProvider: .chatGPT, cloudModelID: "unused")
     XCTAssertEqual(chat.activeRequest?.route.mode, .local)
     XCTAssertNil(files.selection, "Sending clears attachments from the next draft")
@@ -404,7 +404,7 @@ final class FileModeUITests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: project.appendingPathComponent("hello.txt"), encoding: .utf8), "Hello")
     chat.newChat()
     let ordinary = expectation(description: "Ordinary chat completed")
-    let ordinaryToken = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in ordinary.fulfill() }
+    let ordinaryToken = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in ordinary.fulfill() }
     chat.submit("Hello")
     await fulfillment(of: [ordinary], timeout: 3)
     ordinaryToken.cancel()
@@ -525,7 +525,7 @@ final class FileModeUITests: XCTestCase {
       chat.startTemporaryChat(context: nil)
       await files.activate(from: .menu)
       let finished = expectation(description: name)
-      let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+      let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
       chat.submitFiles("Please edit hello.txt", mode: .auto, cloudProvider: .chatGPT, cloudModelID: "unused")
       await fulfillment(of: [finished], timeout: 3)
       token.cancel()
@@ -582,7 +582,7 @@ final class FileModeUITests: XCTestCase {
     await chat.refreshInstalledModel()
     await files.activate(from: .menu)
     let finished = expectation(description: "Read-only translation completed")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submitFiles("/edit /translate hello.txt to Spanish", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
     await fulfillment(of: [finished], timeout: 3)
     token.cancel()
@@ -601,7 +601,7 @@ final class FileModeUITests: XCTestCase {
     await chat.refreshInstalledModel()
     await files.activate(from: .menu)
     let finished = expectation(description: "Local edit completed")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submitFiles("Update hello.txt", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
     XCTAssertEqual(chat.activeRequest?.route.mode, .local)
     XCTAssertEqual(chat.activeRequest?.route.usesNetwork, false)
@@ -628,7 +628,7 @@ final class FileModeUITests: XCTestCase {
       await chat.refreshInstalledModel()
       await files.activate(from: .menu)
       let finished = expectation(description: "Local edit completed")
-      let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+      let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
       chat.submitFiles("Update hello.txt", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
       await fulfillment(of: [finished], timeout: 3)
       token.cancel()
@@ -648,7 +648,7 @@ final class FileModeUITests: XCTestCase {
     await chat.refreshInstalledModel()
     await files.activate(from: .menu)
     let finished = expectation(description: "Protected edit paused")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submitFiles("Update code.swift", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
     await fulfillment(of: [finished], timeout: 3)
     token.cancel()
@@ -891,7 +891,7 @@ final class FileModeUITests: XCTestCase {
     await chat.refreshInstalledModel()
     await files.activate(from: .menu)
     let finished = expectation(description: "Fallback edit completed")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submitFiles("Update code.swift", mode: .auto, cloudProvider: .chatGPT, cloudModelID: "unused")
     XCTAssertEqual(chat.activeRequest?.route.usesNetwork, false)
     await fulfillment(of: [finished], timeout: 3)

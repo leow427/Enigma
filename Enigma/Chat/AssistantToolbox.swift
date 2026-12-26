@@ -3,6 +3,16 @@ import Foundation
 /// Who runs a turn's searches (F30): Enigma's `web_search`, or the cloud provider's own search tool.
 enum SearchBackend: Hashable, Sendable { case enigma, provider }
 
+/// Whose search a turn uses, where anything asks for one (F30).
+enum TurnSearch: Hashable, Sendable {
+  case enigma
+  /// The provider's own. Until the user allowed it, message text can't enter the request.
+  case provider(approved: Bool)
+  /// The user declined the provider's search in a chat holding something private: no search at all,
+  /// not even Enigma's (owner, 2026-10-29).
+  case declined
+}
+
 /// A group of tools a capable model may get on a turn (F32).
 /// `places` and `weather` (F29) come with search on either backend, or with a typed /maps, and
 /// `saving` (F39's `save_file`) with every plan but the empty one; they're in `offeredParts`, not
@@ -18,11 +28,8 @@ struct NativeToolPlan: Equatable, Sendable {
     var hasFiles: Bool
     var hasScreenshot: Bool
     var searchesAutomatically: Bool
-    /// The provider's own search may be used (F30, `NativeWebSearch.isAllowed`). Enigma's own search needs no key either (spec §8).
-    var providerSearch: Bool = false
-    /// The user declined the provider's search in a chat holding message text: no search at all,
-    /// not even Enigma's (owner, 2026-10-29).
-    var searchDeclined = false
+    /// The provider's only where it may be used (F30, `NativeWebSearch.isAllowed`). Enigma's own search needs no key either (spec §8).
+    var search = TurnSearch.enigma
   }
 
   var parts: Set<NativeToolPart>
@@ -42,20 +49,31 @@ struct NativeToolPlan: Equatable, Sendable {
 
   var extraInstructions: [String] { messagesRequested ? [AssistantToolbox.typedMessagesInstruction] : [] }
 
-  /// The plan made again from the same inputs, with or without provider search. A plan made
-  /// without inputs (files or a screenshot) stays as it is.
-  func remade(providerSearch: Bool) -> NativeToolPlan {
-    guard var inputs else { return self }
-    inputs.providerSearch = providerSearch
+  /// The plan made again from the same inputs with another search. A declined search stays declined,
+  /// and a plan made without inputs (files or a screenshot) stays as it is.
+  func remade(_ search: TurnSearch) -> NativeToolPlan {
+    guard var inputs, inputs.search != .declined else { return self }
+    inputs.search = search
     return Self.make(inputs)
   }
 
-  /// The plan made again with no search: a declined provider-search card. Remaking it later keeps it so.
-  func withoutSearch() -> NativeToolPlan {
-    guard var inputs else { return self }
-    inputs.searchDeclined = true
-    return Self.make(inputs)
+  /// Why a cloud turn runs again after an error.
+  enum Rerun: Equatable {
+    /// The provider's search was unavailable before the reply started: again with Enigma's.
+    case withEnigmaSearch
+    /// Message text was about to enter a request whose provider search nobody allowed: again after asking.
+    case afterAsking
   }
+
+  /// Nil when the error ends the turn. Each happens at most once, because the plan each one leads to can't
+  /// ask for it again.
+  func rerun(after error: any Error, hasStarted: Bool) -> Rerun? {
+    guard searchBackend == .provider else { return nil }
+    if case CloudProviderError.webSearchUnavailable = error, !hasStarted { return .withEnigmaSearch }
+    return error is ProviderSearchRestart && !providerSearchApproved ? .afterAsking : nil
+  }
+
+  var providerSearchApproved: Bool { inputs?.search == .provider(approved: true) }
 
   /// Search was offered (automatic search, /search or /maps) and not declined, or /maps was typed:
   /// `find_places` and `get_weather` are offered with it (spec §6.2).
@@ -78,14 +96,14 @@ struct NativeToolPlan: Equatable, Sendable {
     plan.inputs = inputs
     // A typed /messages turn keeps provider search; `submitNative` asks before it (owner, 2026-10-29).
     let searchOffered = inputs.searchesAutomatically || inputs.typed.search || inputs.typed.maps
-    if !inputs.searchDeclined, searchOffered {
-      plan.parts.insert(.search(inputs.providerSearch ? .provider : .enigma))
+    if inputs.search != .declined, searchOffered {
+      plan.parts.insert(.search(inputs.search == .enigma ? .enigma : .provider))
       plan.offersPlacesAndWeather = true
       // On provider routes `web_search` names the provider's own tool.
       if inputs.typed.search { plan.requiredTool = "web_search" }
     }
     // find_places is Apple Maps. /maps wins over /search (spec §6.3).
-    if !inputs.searchDeclined, inputs.typed.maps {
+    if inputs.search != .declined, inputs.typed.maps {
       plan.offersPlacesAndWeather = true
       plan.requiredTool = "find_places"
     }

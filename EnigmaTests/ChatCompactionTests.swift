@@ -388,7 +388,7 @@ final class ChatCompactionSendTests: XCTestCase {
     XCTAssertNil(chat.selectedSession?.summary)
 
     var phases: [AssistantActivity.Phase] = []
-    let observation = chat.$activity.sink { if let phase = $0?.phase { phases.append(phase) } }
+    let observation = chat.activities.sink { if let phase = $0?.phase { phases.append(phase) } }
     defer { observation.cancel() }
     chat.submit("Now?")
     try await waitUntil { !chat.isBusy && chat.messages.count == 16 }

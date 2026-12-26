@@ -510,7 +510,11 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   `ComposerSender` (`Enigma/App/ComposerSender.swift`) turns it into a
   `ComposerSubmission` (`Enigma/App/ComposerSubmission.swift`): plain chat,
   files, Messages, screen capture, or a conflict message.
-- `beginGeneration` creates an `ActiveRequest` and a fresh `AssistantActivity`.
+- `ChatViewModel.work` (`ChatWork`, `Enigma/Chat/ChatWork.swift`) says what the
+  chat is doing: nothing, a request, a model load, the tour's reply, or showing a
+  failure. `state`, `activity` and `failure` are read from it.
+- `beginGeneration` starts an `ActiveRequest` (`Enigma/Chat/ActiveRequest.swift`),
+  which holds everything that lasts only as long as the request does.
   Every later event checks that its request still owns the generation, so late
   tokens or errors from a stopped or replaced request are ignored.
 - For local and searched requests, the user message is shown at once as
@@ -521,11 +525,11 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   replaces it, and `draftAfterAcceptance` keeps it. Send and Return read that
   visible draft, so a second Return never queues the message already sent.
 - `ChatViewModel.messageQueue` holds the open chat's queued messages, a
-  `MessageQueue` (`Enigma/Chat/MessageQueue.swift`): order, the cap of 5, and
-  whether it's held. AppShellView installs `queuedMessageSender`, whose `ComposerSender` plans
+  `MessageQueue` (`Enigma/Chat/MessageQueue.swift`): order, the cap of 5, whether
+  it's held, and the message on its way with whether it reached the chat. AppShellView installs `queuedMessageSender`, whose `ComposerSender` plans
   a queued message like a typed draft with no screenshot or files on the
-  current route. The view model remembers the message in flight and whether
-  its `onAccepted` ran. It drains the next message on a fresh turn whenever
+  current route. `chatBecameFree()` loads a model picked meanwhile, then drains
+  the next message on a fresh turn, whenever
   something that held the chat ends (`finishGeneration`, a model operation,
   a selection replacement); AppShellView also drains when `isBusy` ends, for
   the rest, such as the file picker. A failed
@@ -551,7 +555,7 @@ name it also drives cloud, Auto, Screen, File Mode and Messages requests.
   reports their ids so `shell.expandedActivities` drops them;
   `finishGeneration` or `stopStreaming()` before that (`restoreResend`) removes
   the new messages instead. A route that starts no request clears the mark. A
-  native turn whose old reply didn't search gets `plan.withoutSearch()`. Each
+  native turn whose old reply didn't search gets `plan.remade(.declined)`. Each
   user message carries a session-only `turnKind`; the rule for which replies
   can be regenerated is `ConversationTranscript.Reply.canRegenerate(from:)`.
 
@@ -572,16 +576,17 @@ their own paths.
   `get_weather` beside either. When
   the chat holds message text, or `/messages` was typed, a `.provider` search
   first asks `ToolPermission.providerSearchAfterMessages`; declined, the plan
-  is remade with `withoutSearch()`, and allowed, the toolbox's gate delivers
+  is remade with `.declined`, and allowed, the toolbox's gate delivers
   reads without a restart. `nativeToolbox` builds the
   plan's parts in a fixed order, `WebSearchTool` or `ProviderSearchPart` (the
   provider-search instruction, with `ChatRequest.providerSearch` set), the
   gated `MessagesTools` and `SelectionTools`, and merges them into an
   `AssistantToolbox`, whose instructions add the untrusted-data line.
-- A provider-search turn may run twice, each at most once: when the provider
+- A provider-search turn may run again, at most once for each reason
+  `NativeToolPlan.rerun` gives: when the provider
   throws `CloudProviderError.webSearchUnavailable` before the first text or
   tool call (the pair is marked unavailable in memory and the plan remade), and
-  when `SavingMessagesGate` throws `ProviderSearchRestart` because a Messages
+  when `RestartingMessagesGate` throws `ProviderSearchRestart` because a Messages
   tool is about to return message text into a provider search the user
   hasn't allowed for this chat (the result is held back, the reply is
   cleared with `restartNativeReply`, and the provider-search card asked:
@@ -776,7 +781,7 @@ text) and its title is still `ChatSession.title(for:)` of the first question. Th
 `titleRequest(question:reply:)` (the first 1,000 characters of the question,
 300 of the reply). A local model gets it
 as a streamed step with no tools (`streamTools`), whose stop keeps the server
-loaded. When it ends, it clears `lastWarmUp` and, unless a request is running,
+loaded. When it ends, it calls `WarmUp.cool()` and, unless a request is running,
 warms the chat's next-turn prefix again (`warmNativeTurn`), as the title took
 the server's one prompt cache. A cloud route sends it through the provider's `textStream` with
 the provider's own output limit and temperature. On every route the text is
@@ -791,7 +796,8 @@ cancels a title still running, and a local send's `waitBeforeEngine` waits for
 it to let go of the engine; switching, importing, installing, deleting or checking
 a model cancels it too, and idle unload
 waits for it. A temporary chat's first exchange is remembered, in memory, and
-titled only if `openTemporaryChatInWindow` makes it an ordinary chat. The
+titled only if `openTemporaryChatInWindow` makes it an ordinary chat, then or
+when a question running meanwhile finishes. The
 title call follows the chat's Messages-text rule (`messageTextMayGo`) and is
 skipped during the tour. In the test host it's off unless a test passes
 `writesTitles: true`.

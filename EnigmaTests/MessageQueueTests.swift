@@ -101,6 +101,28 @@ final class MessageQueueTests: XCTestCase {
     XCTAssertEqual(queue.messages.map(\.text), ["A", "B"], "Never twice")
   }
 
+  func testAMessageOnItsWayGoesBackOnlyUntilItReachesTheChat() throws {
+    for reaches in [false, true] {
+      var queue = MessageQueue()
+      _ = queue.enqueue("first")
+      _ = queue.enqueue("second")
+      let first = try XCTUnwrap(queue.popNext())
+      queue.send(first)
+      XCTAssertTrue(queue.isSending)
+      queue.reachedChat(id: UUID())
+      if reaches { queue.reachedChat(id: first.id) }
+      queue.hold()
+      XCTAssertEqual(queue.messages.map(\.text), reaches ? ["second"] : ["first", "second"])
+      XCTAssertTrue(queue.isHeld)
+      XCTAssertFalse(queue.isSending)
+    }
+    var queue = MessageQueue()
+    _ = queue.enqueue("only")
+    queue.send(try XCTUnwrap(queue.popNext()))
+    queue.sent()
+    XCTAssertFalse(queue.isSending || queue.isHeld)
+  }
+
   func testReturningToAFullQueueKeepsEveryMessage() {
     var queue = MessageQueue()
     queue.enqueue("Sent")

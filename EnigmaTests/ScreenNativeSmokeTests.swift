@@ -135,7 +135,7 @@ final class ScreenSearchNativeSmokeTests: XCTestCase {
       await chat.refreshInstalledModel()
       var phases: [String] = []
       let done = expectation(description: "\(visible) finishes")
-      let token = chat.$state.dropFirst().sink { state in
+      let token = chat.states.dropFirst().sink { state in
         if phases.last != String(describing: state) { phases.append(String(describing: state)) }
         switch state {
         case .idle, .failed: done.fulfill()

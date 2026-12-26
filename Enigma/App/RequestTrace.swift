@@ -27,9 +27,8 @@ final class RequestTrace {
   private static let signposter = OSSignposter(
     subsystem: Bundle.main.bundleIdentifier ?? "com.leow427.AISpotlight", category: "latency")
 
-  let requestID: UUID
   /// `/compact`, which writes no reply.
-  var isCompact = false
+  let isCompact: Bool
   /// Set when a request ends badly without an error to show for it: used instead of `ok`.
   var problem: End?
   private let now: () -> ContinuousClock.Instant
@@ -38,8 +37,8 @@ final class RequestTrace {
   private let signpostID: OSSignpostID
   private let interval: OSSignpostIntervalState
 
-  init(requestID: UUID, now: @escaping () -> ContinuousClock.Instant = { .now }) {
-    self.requestID = requestID
+  init(isCompact: Bool = false, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    self.isCompact = isCompact
     self.now = now
     start = now()
     signpostID = Self.signposter.makeSignpostID()

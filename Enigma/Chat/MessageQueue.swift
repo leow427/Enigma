@@ -19,11 +19,22 @@ struct QueuedMessage: Identifiable, Equatable, Sendable {
 /// the head each time a reply ends; a failed or stopped reply holds the
 /// queue until the person chooses Send now. It lives in memory only.
 struct MessageQueue: Equatable, Sendable {
+  private enum Delivery: Equatable {
+    case waiting
+    /// This one's request is running. Until its question reaches the chat, it goes back in front if that fails.
+    case sending(QueuedMessage, reachedChat: Bool)
+    /// A reply failed or was stopped: nothing sends until Send now. Never while empty.
+    case held
+  }
+
   static let capacity = 5
 
   private(set) var messages: [QueuedMessage] = []
-  /// A reply failed or was stopped: nothing sends until Send now. Never true while empty.
-  private(set) var isHeld = false
+  private var delivery = Delivery.waiting
+
+  var isHeld: Bool { delivery == .held }
+  /// The running request is a queued message's.
+  var isSending: Bool { if case .sending = delivery { true } else { false } }
 
   var isEmpty: Bool { messages.isEmpty }
   var isFull: Bool { messages.count >= Self.capacity }
@@ -39,7 +50,7 @@ struct MessageQueue: Equatable, Sendable {
 
   mutating func cancel(id: UUID) {
     messages.removeAll { $0.id == id }
-    if messages.isEmpty { isHeld = false }
+    if messages.isEmpty { resume() }
   }
 
   /// The next message to send, removed from the queue; nil while held.
@@ -52,9 +63,19 @@ struct MessageQueue: Equatable, Sendable {
   mutating func take(id: UUID) -> QueuedMessage? {
     guard let index = messages.firstIndex(where: { $0.id == id }) else { return nil }
     let message = messages.remove(at: index)
-    if messages.isEmpty { isHeld = false }
+    if messages.isEmpty { resume() }
     return message
   }
+
+  /// A message taken out of the queue is on its way.
+  mutating func send(_ message: QueuedMessage) { delivery = .sending(message, reachedChat: false) }
+
+  mutating func reachedChat(id: UUID) {
+    if case .sending(let message, _) = delivery, message.id == id { delivery = .sending(message, reachedChat: true) }
+  }
+
+  /// Its reply ended well.
+  mutating func sent() { if isSending { delivery = .waiting } }
 
   /// A message that never reached the chat goes back in front, not lost. Past
   /// the cap only by the one message it already held, so nothing is dropped.
@@ -63,12 +84,16 @@ struct MessageQueue: Equatable, Sendable {
     messages.insert(message, at: 0)
   }
 
-  mutating func hold() { isHeld = !messages.isEmpty }
+  /// Nothing else sends until `resume()`. A message on its way that never reached the chat goes back in front.
+  mutating func hold() {
+    if case .sending(let message, reachedChat: false) = delivery { returnToHead(message) }
+    delivery = messages.isEmpty ? .waiting : .held
+  }
 
-  mutating func resume() { isHeld = false }
+  mutating func resume() { if isHeld { delivery = .waiting } }
 
   mutating func clear() {
     messages = []
-    isHeld = false
+    delivery = .waiting
   }
 }

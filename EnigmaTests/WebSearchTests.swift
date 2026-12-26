@@ -1992,7 +1992,7 @@ final class WebSearchTests: XCTestCase {
       let search = ProgressiveSearch()
       let model = makeModel(search: search)
       var phases: [AssistantActivity.Phase] = []
-      let observation = model.$activity.compactMap { $0?.phase }.sink { phases.append($0) }
+      let observation = model.activities.compactMap { $0?.phase }.sink { phases.append($0) }
       if local { model.submit("Find sources", searchEnabled: true) }
       else { model.submitCloud("Find sources", provider: .openAI, modelID: "model", searchEnabled: true) }
       await fulfillment(of: [search.first.entered], timeout: 3)
@@ -2424,7 +2424,7 @@ final class WebSearchTests: XCTestCase {
 
   private func finish(_ model: ChatViewModel) async {
     let finished = expectation(description: "Request finished")
-    let observation = model.$state.sink {
+    let observation = model.states.sink {
       if $0 == .idle { finished.fulfill() }
       else if case .failed = $0 { finished.fulfill() }
     }

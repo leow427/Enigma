@@ -1556,7 +1556,7 @@ final class EnigmaMainWindowTests: XCTestCase {
     try await waitForUI("the window stepping aside for the paste", in: view) { !window.isVisible }
     try await waitForUI("the replacement in the document and the window back", in: view, timeout: .seconds(10)) {
       tour.scene.phase == .replaced && window.isVisible && tour.beat == .finished
-        && fixture.chat.selectionRevisions.values.first?.status == .sent
+        && fixture.chat.selectionRevisions.values.first?.isSent == true
     }
     tour.letTheNextPressCount()
     tour.press()
@@ -3038,7 +3038,7 @@ extension EnigmaMainWindowTests {
     let through = session.messages[3]
     session.summary = ChatSummary(text: "Notes.", throughMessageID: through.id, createdAt: .now)
     let transcript = ConversationTranscript(messages: session.messages, activity: nil, isResponding: false,
-                                            summarizedThrough: through.id)
+                                            summary: ChatSummary(text: "", throughMessageID: through.id, createdAt: .now))
     let index = try XCTUnwrap(transcript.rows.firstIndex { if case .summaryMarker = $0 { true } else { false } })
     XCTAssertEqual(transcript.rows[index - 1].id, through.id, "Right after the last summarized message")
     XCTAssertEqual(transcript.rows.count, session.messages.count + 1)

@@ -38,8 +38,8 @@ struct SelectionRevisionCard: View {
   private var problem: String {
     revision.problem ?? "Check that \(place) is open and Enigma has Accessibility. Password fields can't be replaced."
   }
-  private var isDone: Bool { revision.status == .sent }
-  private var replaces: Bool { canReplace && !disabled && !revision.text.isEmpty && !isDone && revision.status != .applying }
+  private var isDone: Bool { revision.isSent }
+  private var replaces: Bool { canReplace && !disabled && !revision.text.isEmpty && !isDone && !revision.isApplying }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -62,12 +62,12 @@ struct SelectionRevisionCard: View {
     .accessibilityLabel("Revised text")
     .preference(key: EditsRevision.self, value: editing ? [revision.id] : [])
     .onChange(of: revision.status) { _, status in
-      if status == .sent { editing = false }
+      if case .sent = status { editing = false }
       // ⌘↩ works from anywhere in the window, so VoiceOver may not be on the card.
       switch status {
       case .sent: SpokenStatus.announce("Replaced in \(place).")
       case .failed: SpokenStatus.announce("Not replaced. \(problem)")
-      case .ready, .applying: break
+      case .pastesByItself, .ready, .applying: break
       }
     }
     .task(id: Comparison(original: original, text: revision.text, isEditing: editing)) {
@@ -121,8 +121,8 @@ struct SelectionRevisionCard: View {
         EnigmaStatusLine(.problem, "Not replaced.")
         EnigmaNote(problem)
       }
-    case .ready, .applying:
-      if canReplace || revision.status == .applying {
+    case .pastesByItself, .ready, .applying:
+      if canReplace || revision.isApplying {
         EnigmaPlaceLine(staysHere: true, text: "Goes back into \(place), on this Mac.")
       } else {
         EnigmaNote("Select the text again to replace it, or copy this.")
@@ -134,7 +134,7 @@ struct SelectionRevisionCard: View {
     if !isDone {
       Button(editing ? "Done" : "Edit") { showsOriginal = false; editing.toggle() }
         .enigmaButtonStyle(.text)
-        .disabled(disabled || revision.status == .applying)
+        .disabled(disabled || revision.isApplying)
         .accessibilityLabel(editing ? "Done editing" : "Edit revised text")
         .enigmaTestMarker(editing ? "Done editing" : "Edit revised text")
         // The words line up with the text above.

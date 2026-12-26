@@ -518,6 +518,28 @@ final class ChatTitleTests: XCTestCase {
     XCTAssertTrue(chat.sessions.isEmpty, "Discarded on leaving it")
   }
 
+  func testAChatOpenedInTheWindowDuringItsSecondQuestionIsStillTitled() async throws {
+    for opensWhileItRuns in [true, false] {
+      let engine = TitleEngine(title: "Explain the passage")
+      let chat = await chat(engine)
+      chat.startTemporaryChat(context: nil)
+      try await reply(chat, Self.question)
+      chat.submit("And the second line?")
+      if !opensWhileItRuns { try await waitUntil { !chat.isBusy } }
+      chat.openTemporaryChatInWindow()
+      try await waitUntil { chat.selectedSession?.title == "Explain the passage" }
+      XCTAssertEqual(engine.titleRequests.count, 1, "Only its first exchange titles it")
+      XCTAssertTrue(engine.titleRequests.first?.prompt.contains(Self.question) == true)
+    }
+  }
+
+  func testAFirstQuestionThatReadsNewChatKeepsItsTitle() {
+    var session = ChatSession()
+    session.append(ChatMessage(role: .user, content: "New Chat"))
+    session.append(ChatMessage(role: .user, content: "Something else"))
+    XCTAssertEqual(session.title, "New Chat")
+  }
+
   func testTemporaryChatOpenedAsAnOrdinaryChatIsTitled() async throws {
     let engine = TitleEngine(title: "Explain the passage")
     let chat = await chat(engine)

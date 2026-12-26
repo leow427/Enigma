@@ -771,7 +771,7 @@ final class LocalModelSelectionTests: XCTestCase {
     let chat = ChatViewModel(engine: engine, modelAdvisor: advisor,
       sessionStore: ChatSessionStore(applicationSupportDirectory: root))
     let finished = expectation(description: "Installation and benchmark finished")
-    let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
+    let subscription = chat.modelOperations.dropFirst().sink { if $0 == nil { finished.fulfill() } }
     defer { subscription.cancel() }
     chat.downloadModel(candidate.model)
     await fulfillment(of: [started], timeout: 3)
@@ -802,7 +802,7 @@ final class LocalModelSelectionTests: XCTestCase {
     await chat.refreshInstalledModel()
     XCTAssertEqual(chat.installedModel?.id, "current")
     let finished = expectation(description: "Download finished")
-    let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
+    let subscription = chat.modelOperations.dropFirst().sink { if $0 == nil { finished.fulfill() } }
     defer { subscription.cancel() }
     let downloaded = catalog.models[0]
     chat.downloadModel(downloaded, checkPerformance: false)
@@ -823,7 +823,7 @@ final class LocalModelSelectionTests: XCTestCase {
       let chat = ChatViewModel(engine: engine, modelAdvisor: advisor,
         sessionStore: ChatSessionStore(applicationSupportDirectory: root))
       let finished = expectation(description: "Benchmark error acknowledged")
-      let subscription = chat.$modelOperation.dropFirst().sink { if $0 == nil { finished.fulfill() } }
+      let subscription = chat.modelOperations.dropFirst().sink { if $0 == nil { finished.fulfill() } }
       chat.downloadModel(LocalModelManifest.bundled.models[0])
       await fulfillment(of: [started], timeout: 3)
       if cancel { chat.cancelInstallation() }

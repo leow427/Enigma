@@ -728,7 +728,7 @@ final class MessagesRequestTests: XCTestCase {
       localToolRuntime: { _ in true }, fileInference: inference, sessionStore: .init(applicationSupportDirectory: root))
     await chat.refreshInstalledModel()
     let finished = expectation(description: "Messages request finished")
-    let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
     chat.submitMessages("Who texted me last?", mode: .local, cloudProvider: .anthropic, cloudModelID: "")
     XCTAssertEqual(chat.activeRequest?.route.mode, .local)
     await fulfillment(of: [finished], timeout: 3)
@@ -958,7 +958,7 @@ final class MessagesRequestTests: XCTestCase {
 
   private func waitForTheRequestToFinish(_ chat: ChatViewModel) async {
     let finished = expectation(description: "Messages request finished")
-    let token = chat.$state.dropFirst().filter { _ in chat.activeRequest == nil }.prefix(1).sink { _ in finished.fulfill() }
+    let token = chat.requestIDs.dropFirst().filter { $0 == nil }.prefix(1).sink { _ in finished.fulfill() }
     await fulfillment(of: [finished], timeout: 3)
     token.cancel()
   }
@@ -1101,7 +1101,7 @@ final class MessagesRequestTests: XCTestCase {
     await chat.refreshInstalledModel()
     func finish() async {
       let finished = expectation(description: "Request finished")
-      let token = chat.$state.filter { $0 == .idle && chat.activeRequest == nil }.prefix(1).sink { _ in finished.fulfill() }
+      let token = chat.states.filter { $0 == .idle }.prefix(1).sink { _ in finished.fulfill() }
       await fulfillment(of: [finished], timeout: 3)
       token.cancel()
     }

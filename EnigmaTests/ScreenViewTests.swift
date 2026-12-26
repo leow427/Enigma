@@ -598,7 +598,7 @@ final class ScreenViewTests: XCTestCase {
       }
     }
     let done = expectation(description: "Request finished")
-    let token = chat.$state.filter { $0 == .idle }.prefix(1).sink { _ in done.fulfill() }
+    let token = chat.states.filter { $0 == .idle }.prefix(1).sink { _ in done.fulfill() }
     stream.continuation.finish()
     await fulfillment(of: [done], timeout: 5)
     token.cancel()
@@ -749,7 +749,7 @@ final class ScreenViewTests: XCTestCase {
       }
       try await assertPanelControls(view, phase: "before request \(cycle)")
       let completed = expectation(description: "Request \(cycle) completed")
-      let token = chat.$state.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in completed.fulfill() }
+      let token = chat.states.dropFirst().filter { $0 == .idle }.prefix(1).sink { _ in completed.fulfill() }
       try submitComposer(in: view)
       await fulfillment(of: [completed], timeout: 5)
       token.cancel()
