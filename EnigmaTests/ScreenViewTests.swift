@@ -1153,12 +1153,14 @@ final class ScreenViewTests: XCTestCase {
       let sheet = try XCTUnwrap(fixture.window.attachedSheet?.contentView)
       await settleScreenshotView(sheet)
       if replaceImage {
+        // The question goes with its picture, so there is no answer left to give.
         _ = await fixture.screen.capture()
+        XCTAssertNil(fixture.screen.uploadConsent)
       } else {
         fixture.cloud.preferredProvider = .anthropic
         fixture.cloud.preferredModelID = "claude-sonnet-4-6"
+        try await pressScreenshotControl("Allow & Send", in: sheet)
       }
-      try await pressScreenshotControl("Allow & Send", in: sheet)
       try await waitForScreenshotState { fixture.window.attachedSheet == nil }
       XCTAssertFalse(fixture.settings.allowCloudScreenshots)
       XCTAssertTrue(fixture.cloudProvider.requests.isEmpty)
