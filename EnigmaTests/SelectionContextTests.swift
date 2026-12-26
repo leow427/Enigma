@@ -1344,21 +1344,23 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertFalse(service.isStillSelected(context.text, in: .current, openContextIDs: []), "That chat is closed")
   }
 
-  /// The panel's window goes back to its size on the display it's on, when the old one is gone.
+  /// The panel's window goes back to the size last chosen on the display it's on, when the old one is gone. That one
+  /// may have been too small for it, as GitHub's is.
   func testTheWindowComesBackOnThePanelsDisplay() throws {
     let view = NSView()
     var visible: NSRect?
-    let controller = SpotlightPanelController(contentView: view, reduceMotion: { true }, visibleFrame: { visible ?? $0.screen?.visibleFrame })
+    let sizes = PanelSizeStore(defaults: scratchDefaults())
+    let controller = SpotlightPanelController(sizeStore: sizes, contentView: view, reduceMotion: { true },
+                                              visibleFrame: { visible ?? $0.screen?.visibleFrame })
     controller.show()
     defer { controller.hide() }
     let window = try XCTUnwrap(view.window)
-    let normal = window.frame
     let screen = try XCTUnwrap(window.screen?.visibleFrame)
     controller.presentSelectionContext(nil, cursor: NSPoint(x: screen.midX, y: screen.midY), selection: nil, visible: screen)
     let other = NSRect(x: screen.minX - 3000, y: screen.minY, width: 2000, height: 1200)
     visible = other
     NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
-    XCTAssertEqual(window.frame.size, normal.size)
+    XCTAssertEqual(window.frame.size, sizes.load())
     XCTAssertTrue(other.intersects(window.frame), "\(window.frame)")
   }
 
