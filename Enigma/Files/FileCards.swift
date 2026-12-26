@@ -81,8 +81,8 @@ struct FileAttachmentCard: View {
             .enigmaTestMarker("Use Codex for protected edits")
         }
       }
-      if let error = files.error {
-        EnigmaStatusLine(.problem, error)
+      if let problem = files.problem(in: .attachments) {
+        FileProblemLine(text: problem) { files.dismissProblem(in: .attachments) }
       }
     }
     .enigmaCard(padding: 10)
@@ -99,7 +99,7 @@ struct FileAttachmentCard: View {
 }
 
 /// After a task changes files: how many and where, with Undo and Review, and earlier
-/// change sets in a menu.
+/// change sets in a menu. Under it, why one of them couldn't be reviewed or undone.
 struct FileChangeSummary: View {
   @ObservedObject var files: FileModeCoordinator
   let isBusy: Bool
@@ -107,42 +107,53 @@ struct FileChangeSummary: View {
 
   var body: some View {
     if let latest = files.visibleChanges.first {
-      HStack(alignment: .center, spacing: 6) {
-        // With one file attached, that file is what changed.
-        let attached = latest.selection.attachments
-        let isOneFile = attached.count == 1 && !attached[0].isDirectory
-        (Text("\(isOneFile ? attached[0].name : latest.countText) changed").fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
-          + Text(isOneFile ? "" : " in \(latest.selection.displayName)").foregroundStyle(palette.textSecondary.color))
-          .font(EnigmaTypography.ui(13))
-          .lineLimit(1)
-          .truncationMode(.middle)
-        Button("Undo") { Task { await files.undo(latest) } }
-          .enigmaButtonStyle(.text)
-          .disabled(isBusy || files.isWorking)
-          .enigmaTestMarker("Undo file changes")
-        Button("Review") { Task { await files.review(latest) } }
-          .enigmaButtonStyle(.text)
-          .enigmaTestMarker("Review file changes")
-        if files.visibleChanges.count > 1 {
-          EnigmaMenu("Earlier changes", sections: [EnigmaMenuSection(items: files.visibleChanges.dropFirst().map { change in
-            EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {
-              Task { await files.review(change) }
-            }
-          })], style: .plain) {
-            Text("Earlier changes")
+      VStack(alignment: .leading, spacing: 6) {
+        line(latest)
+        ForEach(files.visibleChanges) { change in
+          if let problem = files.problem(in: .change(change.id)) {
+            FileProblemLine(text: problem) { files.dismissProblem(in: .change(change.id)) }
           }
-          .fixedSize()
         }
-        if latest.isTemporary {
-          Text("Undo ends when you leave this chat")
-            .font(EnigmaTypography.ui(11.5))
-            .foregroundStyle(palette.textTertiary.color)
-            .lineLimit(1)
-            .enigmaTestMarker("Undo ends with this chat")
-        }
-        Spacer(minLength: 0)
       }
       .padding(.horizontal, 2)
+    }
+  }
+
+  private func line(_ latest: WorkspaceChangeSummary) -> some View {
+    HStack(alignment: .center, spacing: 6) {
+      // With one file attached, that file is what changed.
+      let attached = latest.selection.attachments
+      let isOneFile = attached.count == 1 && !attached[0].isDirectory
+      (Text("\(isOneFile ? attached[0].name : latest.countText) changed").fontWeight(.semibold).foregroundStyle(palette.textPrimary.color)
+        + Text(isOneFile ? "" : " in \(latest.selection.displayName)").foregroundStyle(palette.textSecondary.color))
+        .font(EnigmaTypography.ui(13))
+        .lineLimit(1)
+        .truncationMode(.middle)
+      Button("Undo") { Task { await files.undo(latest) } }
+        .enigmaButtonStyle(.text)
+        .disabled(isBusy || files.isWorking)
+        .enigmaTestMarker("Undo file changes")
+      Button("Review") { Task { await files.review(latest) } }
+        .enigmaButtonStyle(.text)
+        .enigmaTestMarker("Review file changes")
+      if files.visibleChanges.count > 1 {
+        EnigmaMenu("Earlier changes", sections: [EnigmaMenuSection(items: files.visibleChanges.dropFirst().map { change in
+          EnigmaMenuItem(id: change.id, title: change.menuTitle, detail: change.menuDetail) {
+            Task { await files.review(change) }
+          }
+        })], style: .plain) {
+          Text("Earlier changes")
+        }
+        .fixedSize()
+      }
+      if latest.isTemporary {
+        Text("Undo ends when you leave this chat")
+          .font(EnigmaTypography.ui(11.5))
+          .foregroundStyle(palette.textTertiary.color)
+          .lineLimit(1)
+          .enigmaTestMarker("Undo ends with this chat")
+      }
+      Spacer(minLength: 0)
     }
   }
 }
@@ -153,6 +164,7 @@ struct FileChangesReview: View {
   let changeSet: WorkspaceChangeSet
   /// Why Undo didn't work, said here since the sheet covers everything else.
   var error: String? = nil
+  var dismissError: () -> Void = {}
   var isWorking = false
   /// Deletes the record, in Settings.
   var delete: (() -> Void)? = nil
@@ -185,7 +197,7 @@ struct FileChangesReview: View {
         }
         .overlay(alignment: .bottom) { EnigmaHairline() }
       }
-      if let error { EnigmaStatusLine(.problem, error) }
+      if let error { FileProblemLine(text: error, dismiss: dismissError) }
       HStack(alignment: .center) {
         Text("Undo restores the files to how they were before this task.")
           .font(EnigmaTypography.ui(12))

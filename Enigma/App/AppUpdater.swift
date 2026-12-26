@@ -25,6 +25,8 @@ struct PendingUpdate: Equatable {
 /// What restarting now would cost, asked about before an update restarts Enigma.
 struct UnfinishedWork: Equatable {
   var isReplying = false
+  /// Without a reply, as in an Undo.
+  var isChangingFiles = false
   var isInstallingModel = false
   var isTemporaryChat = false
   var hasUnsentMessage = false
@@ -39,6 +41,7 @@ struct UnfinishedWork: Equatable {
   var losses: String? {
     let losses = [
       isReplying ? "The reply being written will stop." : nil,
+      isChangingFiles ? "The change being made to your files may stop partway." : nil,
       isInstallingModel ? "The model download or install will stop." : nil,
       isTemporaryChat ? "The temporary chat will be gone." : nil,
       hasUnsentMessage ? "The message you haven't sent will be cleared." : nil,

@@ -35,8 +35,10 @@ a release with one script, `scripts/release.sh`. The design is in
   sounds or notifies beyond what Sparkle shows. `MenuBarController` follows
   `AppUpdater.pendingUpdate`; `EnigmaTopBar` draws the item.
 - **Asking first.** Restarting asks only when something would be lost: a reply
-  being written, a model download or install, a temporary chat, or an unsent,
-  set-aside or queued message (`UnfinishedWork`). **Later** keeps the update, which also
+  being written, a change to your files such as an Undo, a model download or install, a temporary chat, an unsent,
+  set-aside or queued message, or a sent one open in its editor (`UnfinishedWork`).
+  The tour's own example chat doesn't count. **Restart now** in the tour and **Reopen
+  Enigma** on the Screen Recording card ask about the same things (`AppRelaunch`). **Later** keeps the update, which also
   installs when Enigma quits. An ordinary Quit doesn't ask.
 - **One copy.** A second copy of Enigma, for example one still in Downloads, shows
   the running one and quits before it opens or writes any chats (`SingleCopy`),
@@ -111,7 +113,9 @@ it runs and offers to move itself:
   offer is **Reopen**: Enigma clears the download flag on the original and
   reopens it, without copying.
 - **Replace confirmation.** If Applications already has an Enigma, a second
-  alert names its version (and warns when it is newer). **Replace** quits that
+  alert names its version (and warns when it is newer). If that copy is running, the
+  alert says that it will quit, and that a temporary chat or an unsent message will be
+  lost. **Replace** quits that
   copy if it is running, sets it aside, and moves it to the Trash once the new
   one is in its place. If anything fails, the old copy goes back; **Cancel** keeps
   everything as it was.

@@ -1,4 +1,6 @@
 import Foundation
+import os
+import SwiftUI
 import XCTest
 @testable import Enigma
 
@@ -209,7 +211,7 @@ final class FreeModelsTests: XCTestCase {
                     firstEventDeadline: Duration = .seconds(30), thinkingDeadline: Duration = .seconds(30)) -> FreeModelPool {
     let models = models ?? ranked
     return FreeModelPool(gemini: fake, apple: fake, usage: usage, models: { models },
-                         allowsGeminiInAuto: { allowsGeminiInAuto }, onSwitch: { switches.append($0) }, now: { [now] in now },
+                         allowsGeminiInAuto: { allowsGeminiInAuto }, onSwitch: { switches.append($0.to) }, now: { [now] in now },
                          firstEventDeadline: firstEventDeadline, thinkingDeadline: thinkingDeadline)
   }
 
@@ -400,9 +402,43 @@ final class FreeModelsTests: XCTestCase {
       notificationCenter: center)
     XCTAssertEqual(settings.preferredProvider, .free)
     // A private center: the test host's own settings model listens on the default one.
-    center.post(name: .freeModelSwitched, object: "some-next-model")
+    center.post(name: .freeModelSwitched, object: FreeSwitch(from: settings.preferredModelID, to: "some-next-model"))
     await Task.yield()
     XCTAssertEqual(settings.preferredModelID, "some-next-model")
+
+    // X3-01: a pick made while the next model was still silent is newer than the switch.
+    settings.chooseModel("picked-meanwhile")
+    center.post(name: .freeModelSwitched, object: FreeSwitch(from: "some-next-model", to: "answered-late"))
+    await Task.yield()
+    XCTAssertEqual(settings.preferredModelID, "picked-meanwhile")
+  }
+
+  func testASwitchSaysWhichModelItMovesFrom() async throws {
+    let usage = FreeModelUsage(), switches = OSAllocatedUnfairLock(initialState: [FreeSwitch]())
+    usage.markExhausted("gemini-3.8-flash", until: now.addingTimeInterval(600))
+    let fake = ScriptedFreeProvider([:]), models = ranked
+    let pool = FreeModelPool(gemini: fake, apple: fake, usage: usage, models: { models }, allowsGeminiInAuto: { false },
+                             onSwitch: { change in switches.withLock { $0.append(change) } }, now: { [now] in now })
+    _ = try await events(pool.stream(request("gemini-3.8-flash")))
+    XCTAssertEqual(switches.withLock { $0 }, [FreeSwitch(from: "gemini-3.8-flash", to: "apple-pcc")])
+  }
+
+  /// F6-13: only the chosen model is out for the day, so the menu stays on it and the notice says "Answered".
+  func testABusyModelAfterADailyLimitChangesNoChoice() async throws {
+    let reset = now.addingTimeInterval(3_600)
+    let fake = ScriptedFreeProvider(["gemini-3.8-flash": .fail(CloudProviderError.quotaExhausted(.gemini, resetsAt: reset)),
+                                     "apple-pcc": .fail(CloudProviderError.rateLimited(.free))])
+    let usage = FreeModelUsage(), switches = LockedStrings()
+    let all = try await events(pool(fake, usage: usage, switches: switches).stream(request("gemini-3.8-flash")))
+    XCTAssertEqual(switches.values, [])
+    let time = reset.formatted(date: .omitted, time: .shortened)
+    let name = FreeModelCatalog.displayName("gemini-2.5-flash")
+    XCTAssertTrue(all.contains(.activity(.notice("Answered with \(name): Gemini 3.8 Flash reached its free daily limit (resets \(time))."))), "\(all)")
+
+    // Every model passed over is out for the day: the first that isn't becomes the choice.
+    usage.markExhausted("apple-pcc", until: reset)
+    _ = try await events(pool(ScriptedFreeProvider([:]), usage: usage, switches: switches).stream(request("gemini-3.8-flash")))
+    XCTAssertEqual(switches.values, ["gemini-2.5-flash"])
   }
 
   /// Gemini 3 models think at medium by default, which held a free "hi" for 40 s; only /think asks for more.
@@ -641,6 +677,31 @@ final class FreeModelsTests: XCTestCase {
     XCTAssertEqual(status.1, "last check failed")
   }
 
+  /// F6-07: the key is tested again on the API keys line, which says so to this form too.
+  @MainActor
+  func testAnOldKeyErrorGoesOnceTheKeyWorks() async throws {
+    let list = #"{"models":[{"name":"models/gemini-3.6-flash","supportedGenerationMethods":["generateContent"]}]}"#
+    let transport = FixableTransport(body: list)
+    let settings = try freeSettings(transport: transport)
+    let rejected = CloudProviderError.authenticationFailed(.gemini).localizedDescription
+    for isInSettings in [false, true] {
+      transport.isRejecting = true
+      await settings.testConnection(to: .gemini)
+      let window = UnshownWindow(AnyView(FreeModelsConnectionControls(settings: settings)
+        .environment(\.enigmaSettingsStyle, isInSettings).environment(\.settingsOpenRow, .constant(.freeModels))
+        .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) }).enigmaTheme(.paper)), test: self)
+      let sent = transport.count
+      try await window.press("Check the Gemini key again")
+      try await waitForUI("the check", in: window.view) { transport.count > sent && settings.connectionState(for: .gemini) == .failed(rejected) }
+      try await waitForUI("the error", in: window.view) { window.shows(rejected) }
+      transport.isRejecting = false
+      await settings.testConnection(to: .gemini)
+      XCTAssertNil(FreeModelsConnectionControls.failure(in: settings))
+      for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)); window.view.layoutSubtreeIfNeeded() }
+      XCTAssertFalse(window.shows(rejected), "In Settings: \(isInSettings)")
+    }
+  }
+
   @MainActor
   func testAKeyThatCannotBeSavedStaysInTheField() throws {
     struct FullKeychain: CloudCredentialStore {
@@ -739,6 +800,24 @@ final class ScriptedFreeProvider: ChatProvider, ToolCallingChatProvider, @unchec
 }
 
 /// Answers every request the same, and counts them.
+/// Refuses the key until `isRejecting` is off.
+private final class FixableTransport: CloudNetworkTransport, @unchecked Sendable {
+  private static let rejected = #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid.","details":[{"reason":"API_KEY_INVALID"}]}}"#
+  private let state = OSAllocatedUnfairLock(initialState: (isRejecting: true, requests: 0))
+  private let body: String
+  var count: Int { state.withLock { $0.requests } }
+  var isRejecting: Bool {
+    get { state.withLock { $0.isRejecting } }
+    set { state.withLock { $0.isRejecting = newValue } }
+  }
+  init(body: String) { self.body = body }
+  func data(for request: URLRequest) async throws -> CloudDataResponse {
+    let isRejecting = state.withLock { $0.requests += 1; return $0.isRejecting }
+    return CloudDataResponse(data: Data((isRejecting ? Self.rejected : body).utf8), statusCode: isRejecting ? 400 : 200)
+  }
+  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> { AsyncThrowingStream { $0.finish() } }
+}
+
 final class ListTransport: CloudNetworkTransport, @unchecked Sendable {
   private let lock = NSLock()
   private var requests = 0

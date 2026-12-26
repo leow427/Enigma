@@ -105,7 +105,8 @@ or `/messages`. It's always offered in suggestions, Help and the welcome tour.
 See [Slash commands](Slash-Commands.md).
 
 Regenerating a reply searches again, for fresh sources, only if the old reply
-searched; it never adds a search the old reply didn't have. See
+searched; it never adds a search to a finished reply that didn't have one. A question whose
+reply failed or was stopped can search as a new one would. See
 [Chat](Chat.md#regenerating-a-reply). An edited question is new text: it searches
 automatically when the same text typed in the message field would, with no chip shown.
 
@@ -424,8 +425,9 @@ are shown. A listed source means the model was given that excerpt, not that
 every claim in the answer was checked against it.
 
 **Never use this site.** Right-click a web source (or use its accessibility
-action) and choose **Never use ‹domain›**. The row shows `blocked` with **Undo**
-until the panel closes. Later searches skip that domain and its subdomains,
+action) and choose **Never use ‹domain›**. Every row from that site
+shows `blocked` for as long as Settings lists it, and the row you used has **Undo**
+until the source list closes. Later searches skip that domain and its subdomains,
 whichever search runs (Brave's results are filtered on this Mac too), and the
 reply already written doesn't change. Apple Maps and Open-Meteo sources can't be
 blocked. A Google News headlines source links Google News itself, so blocking it
@@ -573,7 +575,8 @@ A web search on this Mac goes through these steps:
    behind a proxy set in System Settings, a name this Mac can't look up is left
    to the proxy), and Readability extracts its text in a sealed WebKit view with
    scripts, images and every other subresource blocked, within 0.8 seconds,
-   the shortest waiting page first. Text the page hides is left out: text that
+   the shortest waiting page first. A page that fails has its view replaced, and the
+   next page waits until the new one is ready. Text the page hides is left out: text that
    isn't shown, is see-through, tiny, off the page or the color of its background,
    and characters that draw nothing. What a click opens is read when the page says
    so: a closed `<details>`, or what a button or tab names in `aria-controls`.

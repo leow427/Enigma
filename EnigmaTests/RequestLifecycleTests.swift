@@ -1108,7 +1108,7 @@ final class RequestLifecycleTests: XCTestCase {
     try await fail(5, .timedOut)
     XCTAssertNil(viewModel.failure?.questionID)
     XCTAssertEqual(viewModel.failure?.isDraft, false)
-    XCTAssertEqual(viewModel.returnedEdit?.text, "B edited")
+    XCTAssertEqual(viewModel.messageEdit?.text, "B edited")
 
     // A question that timed out may have arrived, so offline afterwards says nothing about it.
     viewModel.submitCloud("C", provider: .chatGPT, modelID: "model")
@@ -1211,6 +1211,46 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertNil(viewModel.failure?.place)
   }
 
+  /// `/compact` is no message, so stopping it says nothing about where later ones have been.
+  func testStoppingCompactLeavesLaterFailuresTheirWords() async throws {
+    let streams = (0..<3).map { _ in ControlledStream<ChatEvent>() }
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: streams)),
+                                  sessionStore: makeStore())
+    viewModel.submitCloud("A", provider: .chatGPT, modelID: "model")
+    await fulfillment(of: [streams[0].started], timeout: 2)
+    await receive(.token("Reply"), from: streams[0], in: viewModel, expecting: "Reply")
+    streams[0].continuation.finish()
+    try await waitUntil("the reply ends") { !viewModel.isBusy }
+    let compact = Task { await viewModel.compactNow(route: .cloud(.chatGPT, modelID: "model")) }
+    await fulfillment(of: [streams[1].started], timeout: 2)
+    viewModel.stopStreaming()
+    await compact.value
+    viewModel.newChat()
+    viewModel.submitCloud("B", provider: .chatGPT, modelID: "model")
+    await fulfillment(of: [streams[2].started], timeout: 2)
+    streams[2].continuation.finish(throwing: CloudProviderError.offline)
+    try await waitUntil("the failure") { !viewModel.isBusy }
+    XCTAssertEqual(viewModel.failure?.place?.text, "Your message didn't leave this Mac.")
+  }
+
+  /// A question that never reached a chat leaves no number for the next one opened.
+  func testTheContextRingBelongsToOneChat() async throws {
+    let stream = ControlledStream<ChatEvent>(), store = makeStore()
+    let saved = ChatSession(messages: [ChatMessage(role: .user, content: "Earlier"), ChatMessage(role: .assistant, content: "Yes")])
+    try store.save([saved])
+    let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
+                                  cloudProviders: registry(chatGPT: LifecycleCloudProvider(streams: [stream])), sessionStore: store)
+    let model = ScreenModel(id: "model", provider: CloudProviderID.chatGPT.rawValue, isLocal: false, capabilities: .textOnly)
+    viewModel.submitScreen("What is this?", attachment: nil, decision: .text(model), selectedMode: .cloud, cloudUploadAllowed: { false })
+    await fulfillment(of: [stream.started], timeout: 2)
+    try await waitUntil("the prepared request") { viewModel.contextUsage != nil }
+    XCTAssertNil(viewModel.selectedSessionID, "The question waits for its first word")
+    await viewModel.stopStreaming()?.value
+    viewModel.selectSession(id: saved.id)
+    XCTAssertNil(viewModel.contextUsage)
+  }
+
   func testAQueuedMessagesFailureIsNotAboutTheDraft() async throws {
     let streams = [ControlledStream<ChatEvent>()]
     let viewModel = ChatViewModel(engine: LifecycleLocalEngine(),
@@ -1292,8 +1332,9 @@ final class RequestLifecycleTests: XCTestCase {
     var searched: [Bool] = []
     viewModel.resend(fromUserMessage: old[2].id, text: "Private notes", send: { searched.append($1) })
     XCTAssertEqual(searched, [false])
-    XCTAssertEqual(viewModel.takeReturnedEdit(for: old[2].id), "Private notes", "A route that starts nothing hands it back")
-    XCTAssertNil(viewModel.takeReturnedEdit(for: old[2].id), "Only once")
+    XCTAssertEqual(viewModel.messageEdit, .init(messageID: old[2].id, text: "Private notes"), "A route that starts nothing hands it back")
+    viewModel.edit(old[2].id, text: nil)
+    XCTAssertNil(viewModel.messageEdit, "Cancelled")
     XCTAssertEqual(viewModel.messages, old)
 
     let send = { (prompt: String, searches: Bool) in
@@ -1307,18 +1348,17 @@ final class RequestLifecycleTests: XCTestCase {
     XCTAssertEqual(provider.requests[1].messages.filter { $0.role == .user }.count, 1, "History stops before the edited message")
     await viewModel.stopStreaming()?.value
     XCTAssertEqual(viewModel.messages, old)
-    XCTAssertNil(viewModel.takeReturnedEdit(for: old[2].id))
-    XCTAssertEqual(viewModel.returnedEdit, .init(messageID: old[0].id, text: "A edited"), "Stop hands the edited text back")
+    XCTAssertEqual(viewModel.messageEdit, .init(messageID: old[0].id, text: "A edited"), "Stop hands the edited text back")
 
     // After the first token the edited message and its reply replace it and everything after it.
     var removed = Set<UUID>()
     viewModel.resend(fromUserMessage: old[0].id, text: "A edited", send: send, removed: { removed = $0 })
-    XCTAssertNil(viewModel.returnedEdit, "A new resend drops an edit not taken back")
+    XCTAssertNil(viewModel.messageEdit, "A new resend drops an edit not taken back")
     await fulfillment(of: [streams[2].started], timeout: 2)
     await receive(.token("New"), from: streams[2], in: viewModel, expecting: "New")
     XCTAssertEqual(viewModel.messages.map(\.content), ["A edited", "New"])
     XCTAssertEqual(viewModel.selectedSession?.title, "A edited", "An edited first message retitles the chat")
-    XCTAssertNil(viewModel.takeReturnedEdit(for: old[0].id), "A started edit hands nothing back")
+    XCTAssertNil(viewModel.messageEdit, "A started edit hands nothing back")
     XCTAssertEqual(viewModel.messages.first?.extendedThinking, true, "The /think choice is kept")
     XCTAssertTrue(Set(old.map(\.id)).isDisjoint(with: viewModel.messages.map(\.id)))
     XCTAssertTrue(removed.isSuperset(of: old.map(\.id)), "Every dropped message is reported, so its activity can close")
@@ -1341,9 +1381,9 @@ final class RequestLifecycleTests: XCTestCase {
 
     // Leaving the chat drops an edit not taken back.
     viewModel.resend(fromUserMessage: viewModel.messages[0].id, text: "Again", send: { _, _ in })
-    XCTAssertNotNil(viewModel.returnedEdit)
+    XCTAssertNotNil(viewModel.messageEdit)
     viewModel.newChat()
-    XCTAssertNil(viewModel.returnedEdit)
+    XCTAssertNil(viewModel.messageEdit)
   }
 
   /// A reply that only saved a file is given words, so later requests and a reopened chat have some (F39).

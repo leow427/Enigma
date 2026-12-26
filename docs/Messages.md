@@ -282,7 +282,8 @@ model's: **Sending by iMessage…**, **Sent** with the time, **Handed to Message
 history hasn't confirmed it yet, **This may or may not have been sent.**, or **Not sent.**,
 with **Open Messages** where it's worth checking. It also says when you chose not to send, and
 when a repeat was refused. It stays for this session, like a reply's activity, isn't saved, and
-is still updated if you press Stop after Messages has the message.
+is still updated if you press Stop after Messages has the message. A question whose iMessage may
+have gone out can't be edited or regenerated; if macOS refused the send or it failed, it still can.
 
 After a send, Enigma checks the Messages history for up to three seconds and
 reports that the history shows the message as sent, that Messages accepted it, or,

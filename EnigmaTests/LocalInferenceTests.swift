@@ -129,12 +129,10 @@ final class LocalInferenceTests: XCTestCase {
     })
     let viewModel = ChatViewModel(engine: engine, sessionStore: makeSessionStore())
     await viewModel.refreshInstalledModel()
-    viewModel.nextReplyNotice = "Free models are out until 9:00. Answered on this Mac."
 
-    viewModel.submit("Hello")
+    viewModel.submit("Hello", notice: "Free models are out until 9:00. Answered on this Mac.")
     try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 2 }
     XCTAssertEqual(viewModel.messages[1].activity?.notice, "Free models are out until 9:00. Answered on this Mac.")
-    XCTAssertNil(viewModel.nextReplyNotice)
 
     viewModel.submit("Again")
     try await waitUntil { viewModel.state == .idle && viewModel.messages.count == 4 }

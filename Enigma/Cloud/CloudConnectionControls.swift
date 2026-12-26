@@ -182,6 +182,8 @@ struct ChatGPTConnectionControls: View {
 struct FreeModelsConnectionControls: View {
   @ObservedObject var settings: CloudSettingsModel
   @State private var key = ""
+  /// Why the key couldn't be saved or removed. A failed check is the settings' own (`failure`), since
+  /// the API keys line tests and replaces the same key.
   @State private var error: String?
   @Environment(\.enigmaSettingsStyle) private var isInSettings
   @Environment(\.settingsOpenRow) private var openRow
@@ -210,6 +212,7 @@ struct FreeModelsConnectionControls: View {
 
   /// Lists the free models and tests the saved key, returning the error's message on failure.
   /// The key stays either way, since the network may be at fault.
+  @discardableResult
   static func check(in settings: CloudSettingsModel) async -> String? {
     if settings.preferredProvider == .free { await settings.discoverModels() }
     await settings.testConnection(to: .gemini)
@@ -224,7 +227,10 @@ struct FreeModelsConnectionControls: View {
     let hasKey = settings.hasAPIKey(for: .gemini)
     let status = Self.status(hasAccess: settings.hasCloudAccess(for: .free), isSelected: settings.preferredProvider == .free,
                              testFailed: Self.failure(in: settings) != nil)
-    if isInSettings { line(hasKey: hasKey) } else { row(hasKey: hasKey, status: status) }
+    Group {
+      if isInSettings { line(hasKey: hasKey) } else { row(hasKey: hasKey, status: status) }
+    }
+    .onChange(of: settings.connectionState(for: .gemini)) { error = nil }
   }
 
   // MARK: In Settings
@@ -242,7 +248,7 @@ struct FreeModelsConnectionControls: View {
           EnigmaSwitch(Self.autoToggleTitle, isOn: $settings.autoMayUseFreeGemini)
         }
         EnigmaRow("Your Gemini key", subtitle: "Saved in your Mac’s Keychain.") {
-          if let error, error != failure { EnigmaStatusLine(.problem, error).padding(.top, 4) }
+          if let error { EnigmaStatusLine(.problem, error).padding(.top, 4) }
         } trailing: {
           keyButtons
         }
@@ -279,7 +285,7 @@ struct FreeModelsConnectionControls: View {
         }
         EnigmaConnectionNote(Self.billingNote)
         if let note = Self.appleNote(in: settings) { EnigmaConnectionNote(note) }
-        if let error { EnigmaStatusLine(.problem, error) }
+        if let problem = error ?? Self.failure(in: settings) { EnigmaStatusLine(.problem, problem) }
       }
     }
   }
@@ -301,7 +307,7 @@ struct FreeModelsConnectionControls: View {
     HStack(spacing: 8) {
       RemoveKeyButton("Remove key", key: "Gemini key") { error = CloudSettingsForm.removeAPIKey(for: .gemini, in: settings) }
       if Self.failure(in: settings) != nil {
-        Button("Check again") { Task { error = await Self.check(in: settings) } }
+        Button("Check again") { Task { await Self.check(in: settings) } }
           .enigmaButtonStyle(.text)
           .accessibilityLabel("Check the Gemini key again")
       }
@@ -339,7 +345,7 @@ struct FreeModelsConnectionControls: View {
     guard CloudSettingsForm.canSave(key) else { return }
     error = Self.save(&key, in: settings)
     guard error == nil else { return }
-    Task { error = await Self.check(in: settings) }
+    Task { await Self.check(in: settings) }
   }
 }
 

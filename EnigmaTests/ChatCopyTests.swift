@@ -507,9 +507,9 @@ extension ChatCopyTests {
     box.focusesOther = true
     func otherHasFocus() -> Bool { (host.window.firstResponder as? NSTextView)?.string == box.other }
     try await waitForUI("the other field focused", in: host.view) { otherHasFocus() }
-    box.returned = "Kept edit"
+    box.edited = "Kept edit"
     try await waitForUI("the editor with the returned text", in: host.view) {
-      host.shows("Message editor") && box.returned == nil
+      host.shows("Message editor") && fieldTexts(in: host.view).contains("Kept edit")
     }
     try await Task.sleep(for: .milliseconds(200))
     host.view.layoutSubtreeIfNeeded()
@@ -519,10 +519,10 @@ extension ChatCopyTests {
     // Also when its row was gone meanwhile, as while the edit's reply was pending.
     box.shown = false
     try await waitForUI("the row gone", in: host.view) { !host.shows("Message editor") && !host.shows("Your message") }
-    box.returned = "Kept edit"
+    box.edited = "Kept edit"
     box.shown = true
     try await waitForUI("the new row's editor with the returned text", in: host.view) {
-      host.shows("Message editor") && box.returned == nil
+      host.shows("Message editor") && fieldTexts(in: host.view).contains("Kept edit")
     }
     XCTAssertTrue(fieldTexts(in: host.view).contains("Kept edit"), "\(fieldTexts(in: host.view))")
 
@@ -546,7 +546,7 @@ extension ChatCopyTests {
 
 @MainActor
 private final class EditBox: ObservableObject {
-  @Published var returned: String?
+  @Published var edited: String?
   @Published var canEdit = true
   @Published var hasEdit = true
   @Published var shown = true
@@ -557,7 +557,7 @@ private final class EditBox: ObservableObject {
   var sent: [String] = []
 }
 
-/// A message whose edit action, availability and returned edit a test changes while it's shown.
+/// A message whose edit action, availability and edited text a test changes while it's shown.
 private struct EditHarness: View {
   @ObservedObject var box: EditBox
   let message: ChatMessage
@@ -576,7 +576,7 @@ private struct EditHarness: View {
 
   private func message(of message: ChatMessage) -> some View {
     EnigmaUserMessage(message: message, edit: box.hasEdit ? { box.sent.append($0) } : nil, canEdit: box.canEdit,
-                      returnedText: box.returned, takeReturnedText: { box.returned = nil },
+                      editedText: $box.edited,
                       editNote: ConversationTranscript.editKeepsActionsNote)
   }
 }

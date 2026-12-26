@@ -49,7 +49,7 @@ struct ReplyFailure: Equatable, Sendable {
       self.route = route
       self.modelName = modelName
       self.hasText = hasText
-      mayHaveSentElsewhere = mayHaveLeft || activity.map { $0.notice != nil || $0.ranMoreThanTheModel } ?? false
+      mayHaveSentElsewhere = mayHaveLeft || activity.map { $0.line?.kind == .fromReply || $0.ranMoreThanTheModel } ?? false
     }
   }
 

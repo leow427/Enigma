@@ -23,6 +23,18 @@ because separate places all remember the same rule. 54 are small and would read 
 Each area page lists every machine: where its state is kept, its states and moves, which wrong states
 can happen, which were ruled out and why, today's tests, and a suggested shape.
 
+## What was fixed
+
+The rest of this report describes `f8eeca8`, before any fix. All 41 bugs below are fixed since, each with a
+test; the feature pages in [docs](../../../README.md) say how Enigma behaves now. Not done, on purpose:
+
+- **X1-03**, one of its three cases: a ChatGPT or Claude Code reply that restarts and is then stopped can
+  still leave a blank reply. Holding the old answer back until the restart is through would lose a
+  half-written reply when Enigma quits, which is worse.
+- **F8-02**: a Codex started through a version manager's script (asdf, Volta) still looks unchanged after
+  an upgrade, because that script stays the same.
+- **F9-07**, its second case: Settings can show location as on while macOS denies it.
+
 ## Bugs that lose something
 
 | | What goes wrong | How sure |

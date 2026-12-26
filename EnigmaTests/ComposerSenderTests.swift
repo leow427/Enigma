@@ -730,13 +730,13 @@ final class ComposerSenderTests: XCTestCase {
     let openings = LockedStrings()
 
     init(_ test: XCTestCase, mode: ChatMode = .local, model: LocalModel? = Setup.model, hasKey: Bool = true, isNative: Bool = false,
-         isPanel: Bool = false, reads: ScreenOCRResult = Setup.readable, sessions: [ChatSession] = [],
+         isPanel: Bool = false, reads: ScreenOCRResult = Setup.readable, reading: Gate? = nil, sessions: [ChatSession] = [],
          messagesAccess: @escaping @Sendable () throws -> Void = {}) async throws {
       tools = NativeScriptedInference(steps: [.text("Local answer.")])
       fixture = try await Fixture(test: test, model: model, sessions: sessions, messagesAccess: messagesAccess,
         nativeToolsEnabled: isNative, toolInference: tools,
         cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider, claudeCode: provider),
-        capture: capture, ocr: SenderTestReader(result: reads))
+        capture: capture, ocr: SenderTestReader(result: reads, gate: reading))
       if hasKey { try fixture.credentials.setAPIKey("fixture", for: .anthropic) }
       fixture.cloud.preferredProvider = .anthropic
       fixture.cloud.preferredModelID = "claude-sonnet-4-6"
@@ -875,5 +875,10 @@ final class SenderTestCapture: ScreenCapturing {
 
 struct SenderTestReader: ScreenOCRReading {
   let result: ScreenOCRResult
-  func recognize(_ image: CGImage) async throws -> ScreenOCRResult { result }
+  /// Holds the read until it's opened.
+  var gate: Gate?
+  func recognize(_ image: CGImage) async throws -> ScreenOCRResult {
+    await gate?.wait()
+    return result
+  }
 }

@@ -281,41 +281,67 @@ extension EnvironmentValues {
   @Entry var sourceBlocking: SourceBlocking? = nil
 }
 
-/// A web source as a plain row that opens the page: its title, then the site in monospace. The
-/// address is its tooltip.
+/// A web source as a plain row that opens the page, with "Never use this site" where that's offered.
 private struct ActivitySourceRow: View {
+  let source: WebSearchSource
+  let detail: String?
+  @Environment(\.sourceBlocking) private var blocking
+
+  var body: some View {
+    Group {
+      // None for Apple Maps, Open-Meteo, or without the environment.
+      if source.allowsBlocking, let blocking {
+        BlockableSourceRow(source: source, detail: detail, blocking: blocking, settings: blocking.settings)
+      } else {
+        SourceLink(source: source, detail: detail)
+      }
+    }
+    .overlay(alignment: .bottom) { EnigmaHairline() }
+  }
+}
+
+/// Says "blocked" while Settings does, whoever blocked the site.
+private struct BlockableSourceRow: View {
+  let source: WebSearchSource
+  let detail: String?
+  let blocking: SourceBlocking
+  @ObservedObject var settings: WebSearchSettings
+  /// The domain this row blocked, which its Undo takes back. A block from elsewhere is Settings' to remove.
+  @State private var ownBlock: String?
+
+  var body: some View {
+    let isBlocked = settings.isBlocked(source.url)
+    HStack(alignment: .center, spacing: 6) {
+      SourceLink(source: source, detail: isBlocked ? "blocked" : detail)
+        .contextMenu { if !isBlocked { neverUse } }
+        .accessibilityActions { if !isBlocked { neverUse } }
+      if isBlocked, let ownBlock {
+        Button("Undo") { blocking.unblock(ownBlock) }
+          .enigmaButtonStyle(.text)
+          .accessibilityLabel("Undo blocking \(ownBlock)")
+      }
+    }
+    .onChange(of: isBlocked) { if !isBlocked { ownBlock = nil } }
+  }
+
+  private var neverUse: some View {
+    Button(blocking.neverUseLabel(for: source.url)) { ownBlock = blocking.block(source.url) }
+  }
+}
+
+/// A source's title, then its site and `detail` in monospace. The address is its tooltip.
+private struct SourceLink: View {
   static let height: CGFloat = 44
 
   let source: WebSearchSource
   let detail: String?
   @Environment(\.enigmaPalette) private var palette
-  @Environment(\.sourceBlocking) private var blocking
   @State private var isHovered = false
-  /// The domain this row blocked, until Undo or the panel closes.
-  @State private var blockedDomain: String?
-
-  /// The blocking actions this row offers: none for Apple Maps, Open-Meteo, or without the environment.
-  private var offeredBlocking: SourceBlocking? { source.allowsBlocking ? blocking : nil }
 
   var body: some View {
-    HStack(alignment: .center, spacing: 6) {
-      link
-      if let blockedDomain, let blocking = offeredBlocking {
-        Button("Undo") {
-          blocking.unblock(blockedDomain)
-          self.blockedDomain = nil
-        }
-        .enigmaButtonStyle(.text)
-        .accessibilityLabel("Undo blocking \(blockedDomain)")
-      }
-    }
-    .overlay(alignment: .bottom) { EnigmaHairline() }
-  }
-
-  private var link: some View {
     let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-    let line = [source.siteName, blockedDomain == nil ? detail : "blocked"].compactMap { $0 }.joined(separator: " · ")
-    return Link(destination: source.url) {
+    let line = [source.siteName, detail].compactMap { $0 }.joined(separator: " · ")
+    Link(destination: source.url) {
       HStack(alignment: .center, spacing: 8) {
         SourceBadgeView(source: source, size: 18)
         VStack(alignment: .leading, spacing: 2) {
@@ -343,20 +369,5 @@ private struct ActivitySourceRow: View {
     .onHover { isHovered = $0 }
     .help(source.url.absoluteString)
     .accessibilityLabel("\(source.title), \(line)")
-    .contextMenu {
-      if let blocking = offeredBlocking, blockedDomain == nil {
-        Button(blocking.neverUseLabel(for: source.url)) { block(blocking) }
-      }
-    }
-    .accessibilityActions {
-      if let blocking = offeredBlocking, blockedDomain == nil {
-        Button(blocking.neverUseLabel(for: source.url)) { block(blocking) }
-      }
-    }
-  }
-
-  private func block(_ blocking: SourceBlocking) {
-    blockedDomain = blocking.domain(source.url)
-    blocking.block(source.url)
   }
 }

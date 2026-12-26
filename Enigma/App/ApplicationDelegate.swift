@@ -120,6 +120,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       waitingReply: WaitingReply(moments: ChatViewModel.shared.waitingMoments, isShown: { panelController.isVisible }))
     menuBarController.install()
     AppUpdater.shared.confirmsRestart = { panelController.unfinishedWork().confirmsRestart() }
+    AppRelaunch.confirms = { panelController.unfinishedWork().confirmsRestart(forUpdate: false) }
 
     // Each global action fires from whichever kind of shortcut
     // Settings → Shortcuts gave it. With "Same as summon", the summon
@@ -169,6 +170,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     guard ChatViewModel.shared.canChangeModels, panelController?.isCapturingScreen != true else { return }
     settingsWindowController?.window?.orderOut(nil)
     WelcomeSetup.shared.replay()
+    // After setup is up, so the window goes straight from the tour's size to setup's and keeps its own.
+    if GuidedTour.shared.isActive { GuidedTour.shared.requestFinish() }
     panelController?.show()
   }
 

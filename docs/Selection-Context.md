@@ -24,7 +24,8 @@ chat; what was unsent in the composer is set aside for **Restore draft** (see
 When nothing was selected, the panel still opens, empty, unless the open chat has
 something unsent, queued or running: then Enigma's window comes forward with that chat
 unchanged and a line saying so. A cancelled capture, or the shortcut pressed in one of
-Enigma's own windows, does nothing. With **Use one shortcut for both**, the summon shortcut then
+Enigma's own windows, does nothing. While a sheet is open over Enigma's window, such as the
+model choice, the shortcut only brings that window forward. With **Use one shortcut for both**, the summon shortcut then
 does what it does without a selection (see
 [Opening Enigma](Welcome-and-Settings.md#opening-enigma)), and also when the open chat already
 has this same selection: you come back to that chat, unless you've been away long enough for a
@@ -201,7 +202,8 @@ shows the card instead.
 An automatic paste also needs the selection you asked about. If another app is in
 front, or the app reports a different selection or none, nothing is pasted and the
 revised text waits in the card. If Enigma is hidden then, it stays hidden, because
-you have moved on: summon it to see the card and the reason.
+you have moved on: summon it to see the card and the reason. The reason goes once
+**Replace text** has worked.
 An app that doesn't share its selection (see [Limitations](#limitations)) can't be
 checked this way, so there the paste goes to whatever is selected.
 

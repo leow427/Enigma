@@ -44,10 +44,19 @@ struct AppShellView: View {
   @State private var copiedReply: CopiedReply?
   /// A sent message is open in its editor.
   private var isEditingMessage: Bool { localChat.isEditingMessage }
+  /// That message can't be edited any more, as when a summary now covers it.
+  private var isEditCovered: Bool {
+    localChat.messageEdit.map { !conversationTranscript.editableMessageIDs.contains($0.messageID) } ?? false
+  }
   /// A tour stop chosen in Help, until the sheet has closed.
   @State private var requestedStop: GuidedTour.Stop?
   /// The chat and mode a stop from Help was opened in.
-  @State private var beforeStop: (session: UUID?, mode: ChatMode)?
+  @State private var beforeStop: (chat: ChatBeforeStop, mode: ChatMode)?
+  private enum ChatBeforeStop {
+    case new, saved(UUID)
+    /// An empty temporary chat, so the next question isn't saved.
+    case ghost
+  }
   @State private var editedRevisions: Set<UUID> = []
   @Environment(\.enigmaPasteboard) private var pasteboard
   @ShortcutKeys(.panel(.stopStreaming)) private var stopKeys
@@ -61,15 +70,9 @@ struct AppShellView: View {
   /// The compact panel sits too low on its screen for lists and menus to open
   /// under it, so they open above its input.
   @State private var compactOpensOverlaysAbove = false
-  /// Recognized commands turned off for the current draft. Cleared when the draft empties.
-  @State private var dismissedInferences: Set<SlashCommand> = []
   /// **Sign in…** on the empty page's question was pressed, no provider is connected yet, and nothing
   /// else was chosen since.
   @State private var choseProvider = false
-  /// The draft as it was sent, and the pending message it became: while that
-  /// message waits to be accepted, the field shows blank for the draft, but
-  /// keeps anything typed meanwhile.
-  @State private var sentDraft: (text: String, messageID: UUID)?
   /// What the composer last tried to send. A failure's card sends only that again.
   @State private var lastAttempt: ComposerSender.DraftAttempt?
 
@@ -177,16 +180,13 @@ struct AppShellView: View {
         ScreenErrorCard(error: error, permission: screen.permissionProblem) {
           MacPermissionRows.openScreenSettings()
         } reopen: {
-          // Asks first when that would lose a message, a reply or a download.
-          var work = ChatReturnState.unfinishedWork(chat: localChat, screen: screen)
-          if isEditingMessage { work.hasUnsentMessage = true }
-          if work.confirmsRestart(forUpdate: false) { AppRelaunch.restart() }
+          AppRelaunch.askThenRestart()
         }
       }
       if let notice = selectionContext.notice, localChat.isSelectionChat {
         EnigmaChatNote(notice, mark: .attention)
       }
-      if showsScreenshot, let attachment = screen.attachment, localChat.pendingUserMessage == nil {
+      if showsScreenshot, let attachment = screen.attachment, !screen.isDraftSent {
         screenshotAttachment(attachment)
       }
       if asksAboutUploads {
@@ -204,7 +204,7 @@ struct AppShellView: View {
       if let issue = messages.issue {
         MessagesIssueCard(issue: issue, openSettings: messages.openPrivacySettings) { messages.issue = nil }
       }
-      if files.selection != nil || files.error != nil || files.protectedWrite != nil {
+      if files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil {
         FileAttachmentCard(files: files, access: fileAccess, isCloud: shell.selectedMode == .cloud,
           isBusy: localChat.isBusy, blockedModelName: shell.selectedMode == .cloud ? nil
             : localChat.installedModel.flatMap { $0.allowsSensitiveTools ? nil : $0.displayName },
@@ -276,12 +276,6 @@ struct AppShellView: View {
       shown.note = rest?.isEmpty == false ? rest : nil
     }
     return shown
-  }
-
-  /// Something else is in the composer than the message that failed, which is put within reach again.
-  private func holdFailedDraft() {
-    guard localChat.failure?.isDraft == true, !guidedTour.isActive, let lastAttempt, lastAttempt.text != draft else { return }
-    screen.holdFailed(lastAttempt.text, attachment: lastAttempt.screenshot)
   }
 
   private func offers(_ answer: ReplyFailure.Answer, for failure: ReplyFailure) -> Bool {
@@ -584,7 +578,7 @@ struct AppShellView: View {
     commandObservedShell
     .onReceive(NotificationCenter.default.publisher(for: .panelPresented)) { _ in
       selectionAccess.refresh()
-      shell.isComposerFocused = true
+      shell.windowPresented(isFocusElsewhere: !shell.isSelectionComposer && ComposerFocus.isElsewhere)
     }
     .onReceive(NotificationCenter.default.publisher(for: .panelHidden)) { _ in
       localChat.applicationBecameInactive()
@@ -617,7 +611,6 @@ struct AppShellView: View {
   private var selectionObservedShell: some View {
     observedShell
     .onChange(of: localChat.state) { old, state in
-      if case .failed = state { holdFailedDraft() }
       if shell.isSelectionComposer, case .failed = state { shell.revealSelectionProblem() }
       SpokenStatus.announce(SpokenStatus.reply(from: old, to: state,
         phase: localChat.presentationMessages.last?.activity?.phase, failure: localChat.failure))
@@ -639,6 +632,8 @@ struct AppShellView: View {
     .onChange(of: cloudSettings.hasAnyCloudAccess) { _, connected in
       if connected { useConnectedProvider() }
     }
+    // Auto's last decision was about the account and model before.
+    .onChange(of: autoCloudConfiguration) { _, _ in localChat.clearAutoRouteDecision() }
     // A mode or a model for this Mac chosen after **Sign in…** is the newer answer.
     .onChange(of: shell.selectedMode) { _, _ in choseProvider = false }
     .onChange(of: localChat.modelOperation != nil) { _, _ in choseProvider = false }
@@ -650,9 +645,9 @@ struct AppShellView: View {
       SpokenStatus.announce(error.map { ScreenErrorCard.spoken($0, permission: screen.permissionProblem) })
       if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
     }
-    .onChange(of: files.error) { _, error in
-      SpokenStatus.announce(error)
-      if shell.isSelectionComposer, error != nil { shell.revealSelectionProblem() }
+    .onChange(of: files.problem) { _, problem in
+      SpokenStatus.announce(problem?.text)
+      if shell.isSelectionComposer, let problem, problem.place != .settings { shell.revealSelectionProblem() }
     }
     .onChange(of: messages.issue) { _, issue in
       SpokenStatus.announce(issue?.message)
@@ -689,10 +684,6 @@ struct AppShellView: View {
       if !isPresented { withdrawDraftQuestions() }
     }
     .onChange(of: screen.draft) { old, new in
-      // Sending or clearing the draft brings back dismissed recognized commands.
-      if new.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !dismissedInferences.isEmpty {
-        dismissedInferences = []
-      }
       // A local model loads while the question is typed (F32).
       if !welcomeSetup.isPresented && !guidedTour.isActive {
         localChat.warmNativeTurn(draft: new, mode: shell.selectedMode, hasScreenshot: screen.attachment != nil)
@@ -749,6 +740,8 @@ struct AppShellView: View {
         .enigmaTheme(appearance.appearance)
     }
     .modifier(FileModeDialogs(files: files, reviewAppearance: appearance.appearance))
+    .onChange(of: localChat.pendingUserMessage?.id) { _, id in screen.waitingMessageChanged(to: id) }
+    .onChange(of: isEditCovered) { _, isCovered in if isCovered { localChat.setEditAside() } }
     .onChange(of: localChat.selectedSessionID) { _, _ in withdrawDraftQuestions() }
     .onChange(of: localChat.isBusy) { _, busy in
       if busy { withdrawDraftQuestions() }
@@ -768,6 +761,7 @@ struct AppShellView: View {
         guard !welcomeSetup.isPresented else { return }
         sender.sendQueuedMessage(message, onAccepted: accepted)
       }
+      localChat.keepsEditText = { [weak screen] in screen?.holdFailed($0, attachment: nil) }
       localChat.cloudModelName = { [weak cloudSettings] in cloudSettings?.modelName($0) }
     }
     // The sender holds this view, which holds the chat: let go with the view.
@@ -816,10 +810,16 @@ struct AppShellView: View {
       // The character falls from the welcome into the main page's slot.
       if !presented { settleCharacter(.fly) }
     }
-    // The tour types its demos into the composer.
-    .onChange(of: guidedTour.draft) { _, text in
-      guard guidedTour.isActive else { return }
-      draft = text
+    // The tour types its demos into the composer. What was there is set aside first: as one change, since
+    // under Reduce Motion the first demo is typed the moment the tour starts.
+    .onChange(of: TourTyping(isActive: guidedTour.isActive, draft: guidedTour.draft)) { old, new in
+      guard new.isActive else { return }
+      if !old.isActive {
+        localChat.setEditAside()
+        setDraftAside(isTourStarting: true)
+      }
+      guard new.draft != old.draft else { return }
+      draft = new.draft
       shell.isComposerFocused = true
     }
     .onChange(of: guidedTour.stop) { _, stop in
@@ -1027,9 +1027,10 @@ struct AppShellView: View {
   }
 
   /// Empties the composer for a new chat. A few words left in a selection's chat don't replace
-  /// the longer draft it set aside.
-  private func setDraftAside() {
-    screen.clearDraft(holding: !guidedTour.isActive && !(localChat.isSelectionChat && screen.heldDraft != nil))
+  /// the longer draft it set aside. The tour's own typing is never kept; a capture taken as it starts goes on.
+  private func setDraftAside(isTourStarting: Bool = false) {
+    screen.clearDraft(holding: (isTourStarting || !guidedTour.isActive) && !(localChat.isSelectionChat && screen.heldDraft != nil),
+                      keepingCapture: isTourStarting)
   }
 
   /// The summon shortcut's panel. Leaving a chat, it starts a new one as ⌘N does. A new chat already
@@ -1066,7 +1067,7 @@ struct AppShellView: View {
         shell.isComposerFocused = true
         composerInsertion = SlashCommandInsertion(text: "/")
       },
-      showsQueueButton: !sender.visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canQueue: sender.canQueueDraft,
+      showsQueueButton: !screen.visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canQueue: sender.canQueueDraft,
       contextUsage: ringUsage)
   }
 
@@ -1212,7 +1213,7 @@ struct AppShellView: View {
       },
       composer: { compactComposer },
       attachment: {
-        if let attachment = screen.attachment, localChat.pendingUserMessage == nil {
+        if let attachment = screen.attachment, !screen.isDraftSent {
           screenshotAttachment(attachment)
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -1249,7 +1250,7 @@ struct AppShellView: View {
       || localChat.contextNotice != nil || screen.heldDraft != nil
       || localChat.screenRouteDecision != nil || screen.error != nil
       || asksAboutUploads || openAsk != nil || messages.issue != nil
-      || files.selection != nil || files.error != nil || files.protectedWrite != nil || !files.visibleChanges.isEmpty
+      || files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil || !files.visibleChanges.isEmpty
   }
 
   /// The context ring's usage: hidden on the empty page and in the tour (F35).
@@ -1267,7 +1268,7 @@ struct AppShellView: View {
   // MARK: Character
 
   private var isTypingInComposer: Bool {
-    shell.isComposerFocused && composerCanType && !sender.visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    shell.isComposerFocused && composerCanType && !screen.visibleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var mainCharacterState: EnigmaCharacterState {
@@ -1386,7 +1387,7 @@ struct AppShellView: View {
   /// the open chat, which a saved one survives.
   private var canShowStops: Bool {
     let state = ChatReturnState(chat: localChat, screen: screen)
-    return !state.hasUnsentWork && !state.isBusy && !state.hasSelection && !isEditingMessage && !localChat.isChatActive
+    return !state.hasUnsentWork && !state.isBusy && !state.hasSelection && !localChat.isChatActive
       && (!localChat.isTemporaryChat || localChat.messages.isEmpty)
   }
 
@@ -1400,7 +1401,9 @@ struct AppShellView: View {
         try? await Task.sleep(for: .milliseconds(10))
       }
       guard canShowStops, !guidedTour.isActive else { return }
-      beforeStop = (localChat.isTemporaryChat ? nil : localChat.selectedSessionID, shell.selectedMode)
+      let isGhostChat = localChat.isTemporaryChat && !localChat.isSelectionChat
+      let saved = localChat.isTemporaryChat ? nil : localChat.selectedSessionID
+      beforeStop = (isGhostChat ? .ghost : saved.map { .saved($0) } ?? .new, shell.selectedMode)
       guidedTour.show(stop)
     }
   }
@@ -1411,10 +1414,14 @@ struct AppShellView: View {
     guidedTour.end()
     localChat.newChat()
     draft = ""
-    if let (session, mode) = beforeStop {
+    if let (chat, mode) = beforeStop {
       beforeStop = nil
       shell.selectedMode = mode
-      if let session { localChat.selectSession(id: session) }
+      switch chat {
+      case .new: break
+      case .ghost: localChat.startGhostChat()
+      case .saved(let id): localChat.selectSession(id: id)
+      }
     }
     shell.isComposerFocused = true
   }
@@ -1435,11 +1442,7 @@ struct AppShellView: View {
   // MARK: Composer state, shared by the window and the compact panel
 
   private var composerText: Binding<String> {
-    Binding(get: { sender.visibleDraft }, set: {
-      // Typing over a sent draft starts a new one: the sent draft's dismissed chips stay with it.
-      if sender.isDraftSent { dismissedInferences = [] }
-      screen.draft = $0
-    })
+    Binding(get: { screen.visibleDraft }, set: { screen.draft = $0 })
   }
 
   private var composerFocus: Binding<Bool> {
@@ -1501,8 +1504,7 @@ struct AppShellView: View {
                       regenerate: regenerateAction, canRegenerate: canRegenerate,
                       edit: guidedTour.isActive ? nil : { resend(from: $0, text: $1) },
                       runsIn: localChat.activeRequest?.route.mode, copied: copiedReply,
-                      returnedEdit: localChat.returnedEdit,
-                      takeReturnedEdit: { _ = localChat.takeReturnedEdit(for: $0) },
+                      messageEdit: localChat.messageEdit, editText: editedText(of:),
                       failure: shownFailure, failureSlot: failureSlot, canAnswerFailure: canAnswerFailure,
                       answerFailure: answerFailure,
                       saving: saving, isUndoDisabled: files.isWorking,
@@ -1510,9 +1512,14 @@ struct AppShellView: View {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
-    .onPreferenceChange(EditsMessage.self) { localChat.isEditingMessage = $0 }
     .onPreferenceChange(EditsRevision.self) { editedRevisions = $0 }
     .environment(\.characterIsAsking, (isCharacterAsking || failureSlot != nil) && !shell.isSelectionComposer)
+  }
+
+  /// What is typed in message `id`'s editor. Read from the chat each time, so it's never out of date.
+  private func editedText(of id: UUID) -> Binding<String?> {
+    Binding(get: { localChat.messageEdit.flatMap { $0.messageID == id ? $0.text : nil } },
+            set: { localChat.edit(id, text: $0) })
   }
 
   /// The Save buttons and saved-file cards. The tour's replies aren't kept, so they have none.
@@ -1590,7 +1597,7 @@ struct AppShellView: View {
   /// offers to try again. A key is pressed by accident, so it does nothing over an edit in progress
   /// or a card's question.
   private func regenerateNewestReply() {
-    guard !shell.isSelectionComposer, !welcomeSetup.isPresented, !isEditingMessage, !asksBeforeSending else { return }
+    guard !shell.isSelectionComposer, !welcomeSetup.isPresented, !isEditingMessage, openAsk == nil else { return }
     // Not for an earlier reply, where trying again removes what follows: that takes its button.
     if let failure = shownFailure, failure.answers.contains(.tryAgain),
        failure.questionID == nil || failure.replyID == localChat.presentationMessages.last?.id { return answerFailure(.tryAgain) }
@@ -1693,11 +1700,11 @@ struct AppShellView: View {
 
   /// The chips for the draft the field shows; none while it shows blank for a sent message.
   private var recognizedCommands: [SlashCommand] {
-    sender.isDraftSent ? [] : sender.composerIntent.inferred
+    screen.isDraftSent ? [] : sender.composerIntent.inferred
   }
 
   private func dismissRecognizedCommand(_ command: SlashCommand) {
-    dismissedInferences.insert(command)
+    screen.dismissed.insert(command)
     shell.isComposerFocused = true
   }
 
@@ -1706,7 +1713,7 @@ struct AppShellView: View {
   private var sender: ComposerSender {
     ComposerSender(localChat: localChat, screen: screen, files: files, messages: messages, cloudSettings: cloudSettings,
                    screenSettings: screenSettings, searchSettings: searchSettings, connectivity: connectivity,
-                   shell: $shell, sentDraft: $sentDraft, lastAttempt: $lastAttempt, dismissedInferences: $dismissedInferences,
+                   shell: $shell, lastAttempt: $lastAttempt,
                    screenUploadConsent: $screenUploadConsent, composerCanType: { composerCanType },
                    submitAgain: { submitDraft(recognizesCommands: $0) })
   }
@@ -1756,6 +1763,12 @@ struct AppShellView: View {
 private struct DraftQuestion: Equatable {
   let draft: String
   let isOpen: Bool
+}
+
+/// Whether the tour runs, and what it has typed.
+private struct TourTyping: Equatable {
+  let isActive: Bool
+  let draft: String
 }
 
 /// Which chat is open and where the character sits in it.

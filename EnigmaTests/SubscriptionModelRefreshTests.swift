@@ -502,6 +502,54 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     XCTAssertEqual(try lines(launches), ["old", "new"], "Idle again, so the next request starts the new Codex")
   }
 
+  /// F8-02: an upgrade puts the new Codex at the old one's path, as npm does, or moves the link there, as Homebrew does.
+  func testAppServerSwitchesWhenACodexIsUpgradedInPlace() async throws {
+    for isLinked in [false, true] {
+      let root = try scratchFolder()
+      let launches = root.appending(path: "launches"), found = root.appending(path: "bin/codex")
+      func install(_ name: String) throws {
+        try? FileManager.default.removeItem(at: found)
+        guard isLinked else { _ = try fakeCodex(at: found, name: name, log: launches); return }
+        let file = try fakeCodex(at: root.appending(path: "Cellar/\(name)/codex"), name: name, log: launches)
+        try FileManager.default.createDirectory(at: found.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: found, withDestinationURL: file)
+      }
+      try install("old")
+      let server = CodexAppServer(configuration: .init(directory: root.appending(path: "runtime")),
+                                  executable: { found }, requestTimeout: .seconds(10))
+      addTeardownBlock { await server.disconnect() }
+      for _ in 0..<2 { _ = try await server.request("account/read", params: .object([:])) }
+      XCTAssertEqual(try lines(launches), ["old"], "The same Codex isn't started again")
+      let streaming = try await server.notifications()
+      try install("new")
+      var isCurrent = await server.usesCurrentExecutable()
+      XCTAssertFalse(isCurrent, "The daily check must not take the old Codex's list for a new one, linked: \(isLinked)")
+      XCTAssertEqual(try lines(launches), ["old"], "A reply is streaming on the old Codex")
+      await streaming.cancel()
+      isCurrent = await server.usesCurrentExecutable()
+      XCTAssertTrue(isCurrent)
+      for _ in 0..<2 { _ = try await server.request("account/read", params: .object([:])) }
+      XCTAssertEqual(try lines(launches), ["old", "new"], "Linked: \(isLinked)")
+    }
+  }
+
+  /// npm's `codex` is a script that stays the same; the program it runs is what an upgrade replaces.
+  func testAnUpgradedNpmCodexIsAnotherProgram() throws {
+    let package = try scratchFolder().appending(path: "lib/node_modules/@openai/codex")
+    let script = try executable(at: package.appending(path: "bin/codex.js"))
+    #if arch(arm64)
+    let platform = "codex-darwin-arm64"
+    #else
+    let platform = "codex-darwin-x64"
+    #endif
+    let native = package.appending(path: "node_modules/@openai/\(platform)/vendor/\(CodexRuntime.target)/bin/codex")
+    _ = try executable(at: native)
+    let old = CodexProgram(at: script)
+    XCTAssertEqual(old, CodexProgram(at: script))
+    _ = try executable(at: native, script: "#!/bin/sh\nexit 1 # newer\n")
+    XCTAssertNotEqual(old, CodexProgram(at: script))
+  }
+
   func testARestartRequestedDuringStartupWaitsAndBothRequestsSucceed() async throws {
     let root = try scratchFolder()
     let launches = root.appending(path: "launches")
@@ -619,6 +667,11 @@ final class SubscriptionModelRefreshTests: XCTestCase {
     found.update { $0 = new }
     try await server.prepareFileMode()
     XCTAssertEqual(try lines(probes), ["old", "new"], "A different Codex is checked again")
+    try FileManager.default.removeItem(at: new)
+    try FileManager.default.moveItem(at: try schemaCodex("newest"), to: new)
+    try await server.prepareFileMode()
+    try await server.prepareFileMode()
+    XCTAssertEqual(try lines(probes), ["old", "new", "newest"], "So is one upgraded in place, once")
   }
 
   @MainActor

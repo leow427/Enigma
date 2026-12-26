@@ -18,7 +18,8 @@ struct BugReportView: View {
   @State private var notice: String?
   @State private var logText = ""
   @State private var sending: Task<Void, Never>?
-  @State private var sent = false
+  /// What arrived. Changed since, the form holds a new report.
+  @State private var sentReport: BugReport?
   @State private var sendFailed = false
   @Environment(\.enigmaPalette) private var palette
 
@@ -44,7 +45,7 @@ struct BugReportView: View {
       + (isAnonymous ? " It's anonymous unless you add your email." : "")
   }
   static let sentNote = "Sent. Thank you for the report."
-  static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead."
+  static let sendFailedNote = "Couldn’t send the report. Try again later, or email it instead, which shows your email address."
 
   /// `draft` starts the form filled in, as after closing it by mistake.
   init(chat: ChatViewModel, diagnostics: BugReport.Diagnostics, recipient: String?, endpoint: URL?,
@@ -67,8 +68,11 @@ struct BugReportView: View {
   private var chats: [ChatSession] { BugReport.chats(in: chat) }
   private var chosenChat: ChatSession? { chats.first { $0.id == report.chatID } }
   private var isSending: Bool { sending != nil }
-  /// Sending failed or isn't set up: the report goes by email.
-  private var emails: Bool { sendFailed || endpoint == nil }
+  private var isSent: Bool { report == sentReport }
+  /// Without a form to send to, email is the only way.
+  private var onlyEmails: Bool { endpoint == nil }
+  /// Not while it's sent again, or the report could arrive twice.
+  private var offersEmail: Bool { onlyEmails || sendFailed && !isSending }
   private var message: String { report.body(diagnostics: diagnostics, chat: chosenChat, logs: logText) }
 
   var body: some View {
@@ -80,7 +84,7 @@ struct BugReportView: View {
         .accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 28)
         .padding(.top, 24)
-      EnigmaPlaceLine(staysHere: false, text: Self.place(report, hasChat: chosenChat != nil, byEmail: emails))
+      EnigmaPlaceLine(staysHere: false, text: Self.place(report, hasChat: chosenChat != nil, byEmail: onlyEmails))
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 28)
         .padding(.top, 6)
@@ -102,7 +106,10 @@ struct BugReportView: View {
     .enigmaMenuHost()
     .onExitCommand(perform: dismiss)
     .onDisappear { sending?.cancel() }
-    .onChange(of: report) { _, report in if !sent { keepDraft(report.kept) } }
+    .onChange(of: report) { _, report in
+      if sentReport != nil { notice = isSent ? Self.sentNote : nil }
+      keepDraft(isSent ? nil : report.kept)
+    }
     .onChange(of: report.includesLogs) { _, includes in logText = includes ? EnigmaLog.shared.text() : "" }
   }
 
@@ -151,7 +158,7 @@ struct BugReportView: View {
 
   private var preview: String {
     let replyTo = report.replyTo.map { "\nReply to: \($0)" } ?? ""
-    return "To: \(recipient ?? "")\(emails ? "" : ", via Formspree")\(replyTo)\nSubject: \(BugReport.subject)\n\n" + message
+    return "To: \(recipient ?? "")\(onlyEmails ? "" : ", via Formspree")\(replyTo)\nSubject: \(BugReport.subject)\n\n" + message
   }
 
   private var footer: some View {
@@ -168,7 +175,7 @@ struct BugReportView: View {
         Button(notice == nil ? "Cancel" : "Close", action: dismiss)
           .enigmaButtonStyle(.secondary)
           .keyboardShortcut(.cancelAction)
-        if emails {
+        if offersEmail {
           Button("Email Instead", action: createEmail)
             .enigmaButtonStyle(.secondary)
             .disabled(recipient == nil)
@@ -177,7 +184,7 @@ struct BugReportView: View {
         Button(isSending ? "Sending…" : "Send Report", action: send)
           .enigmaButtonStyle(.primary)
           .enigmaTestMarker("Send Report")
-          .disabled(!report.canSend || endpoint == nil || isSending || sent)
+          .disabled(!report.canSend || endpoint == nil || isSending || isSent)
       }
     }
   }
@@ -189,17 +196,19 @@ struct BugReportView: View {
   }
 
   private func send() {
-    guard let endpoint, !isSending, !sent else { return }
+    guard let endpoint, !isSending, !isSent else { return }
     let request = BugReportSender.request(endpoint: endpoint, body: message, replyTo: report.replyTo)
     notice = nil
-    sending = Task {
+    sentReport = nil
+    sending = Task { [report] in
       let delivered = await BugReportSender.send(request, transport: transport)
       guard !Task.isCancelled else { return }
       EnigmaLog.event(delivered ? "Bug report sent" : "Bug report failed to send")
       sending = nil
-      sent = delivered
+      sentReport = delivered ? report : nil
       sendFailed = !delivered
-      if delivered { keepDraft(nil) }
+      // Words typed since it left are a new report, still to send.
+      if isSent { keepDraft(nil) }
       show(delivered ? Self.sentNote : Self.sendFailedNote)
     }
   }

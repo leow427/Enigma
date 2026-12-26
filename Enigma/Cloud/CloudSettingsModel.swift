@@ -203,10 +203,10 @@ final class CloudSettingsModel: ObservableObject {
     freeSwitchObserver = notificationCenter.addObserver(
       forName: .freeModelSwitched, object: nil, queue: .main
     ) { [weak self] note in
-      guard let modelID = note.object as? String else { return }
+      guard let change = note.object as? FreeSwitch else { return }
       MainActor.assumeIsolated {
-        guard let self, self.preferredProvider == .free else { return }
-        self.preferredModelID = modelID
+        guard let self, self.preferredProvider == .free, self.preferredModelID == change.from else { return }
+        self.preferredModelID = change.to
       }
     }
     refusalObserver = notificationCenter.addObserver(

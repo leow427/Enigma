@@ -388,28 +388,34 @@ extension ChatViewModel {
   private func undo(_ card: SaveCard, on reply: UUID) async {
     // One change at a time, as everywhere in File Mode.
     guard let file = card.file, !files.isWorking else { return }
-    var undone = card
+    var card = card
     if let change = files.changes.first(where: { $0.id == file.changeSetID }) {
       await files.undo(change)
-      if files.changes.contains(where: { $0.id == change.id }) {
-        undone.details = SaveCard(file).details + [files.error ?? "This couldn't be undone."]
-        // Said here, not in the composer as well.
-        files.error = nil
-      } else {
-        undone.title = file.isReplacement ? "Restored the earlier \(file.name)" : "Removed \(file.name)"
-        undone.details = SaveCard(file).details
-        undone.actions = []
-      }
+      // Once undone, `showUndone` has changed the card.
+      guard files.changes.contains(where: { $0.id == change.id }) else { return }
+      card.details = SaveCard(file).details + [files.problem(in: .change(change.id)) ?? "This couldn't be undone."]
+      // Said here, not over the composer as well.
+      files.dismissProblem(in: .change(change.id))
     } else {
-      undone.details.append("This was already undone, or its saved copy was deleted.")
-      undone.actions.removeAll { $0 == .undo }
+      card.details.append("This was already undone, or its saved copy was deleted.")
+      card.actions.removeAll { $0 == .undo }
     }
-    showSaveCard(undone, on: reply, replacing: card.id)
+    showSaveCard(card, on: reply, replacing: card.id)
+  }
+
+  /// A save was undone: on its card, above the composer or in Settings.
+  private func showUndone(_ change: UUID) {
+    for reply in sessions.flatMap(\.messages) {
+      for card in reply.saveCards ?? [] where card.file?.changeSetID == change {
+        showSaveCard(card.undone, on: reply.id, replacing: card.id)
+      }
+    }
   }
 
   /// Saves, and shows the outcome on the reply.
   @discardableResult
   private func save(_ request: SaveRequest, on reply: UUID, replacing card: UUID? = nil) async -> Result<SavedFile, any Error> {
+    files.onUndo = { [weak self] in self?.showUndone($0) }
     do {
       let file = try await saves.save(name: request.name, content: request.content, folder: request.folder,
                                       destination: request.destination, conversationID: request.conversationID,

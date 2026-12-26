@@ -34,6 +34,9 @@ struct SendPlanner {
     return (.local, notice)
   }
 
+  /// The mode whose model answers a chat message, after that fallback. It also decides how a draft is read.
+  var answers: ChatMode { answeringMode().mode }
+
   /// What Auto may route to right now.
   private func reachableAutoCloud() -> AutoRouter.CloudConfiguration? {
     AutoRouter.reachableCloud(autoCloud(), isOffline: isOffline, localModel: localModel)

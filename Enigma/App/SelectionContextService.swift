@@ -265,7 +265,7 @@ final class SelectionContextService: ObservableObject {
     switch outcome {
     case .sent:
       sent = true
-      self.target = nil // No automatic or accidental second attempt at an ambiguous paste.
+      replacementSent()
       return true
     case .unavailable:
       // The card names what to check.
@@ -278,6 +278,12 @@ final class SelectionContextService: ObservableObject {
     case .eventUnavailable:
       return refuse("The paste couldn’t be sent to \(name).")
     }
+  }
+
+  /// The text is in its app, so nothing says any more why an earlier try wasn't sent.
+  func replacementSent() {
+    target = nil // No automatic or accidental second attempt at an ambiguous paste.
+    notice = nil
   }
 
   /// Whether Return is up, or comes up soon.

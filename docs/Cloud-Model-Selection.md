@@ -138,7 +138,8 @@ a day, in the background; see [Daily refresh](#daily-refresh).
 
 A model picked from a list is a choice of its line: Luna, Opus, Flash-Lite. When
 a refresh finds a higher version of the same line, new requests use it, and the
-first reply on it says **Now using *new*, the newest version of *old*.** A reply
+first reply on it says **Now using *new*, the newest version of *old*.** `/compact`, or a
+request that never got a reply into the chat, leaves that for the next one. A reply
 already running keeps its model.
 
 - Enigma never moves between lines, such as Luna to Sol or Flash to Pro. Previews

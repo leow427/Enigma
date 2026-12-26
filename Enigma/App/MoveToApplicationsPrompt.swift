@@ -93,7 +93,8 @@ import Darwin
     let existing = mover.existingVersion(at: destination)
     let age = InstallLocation.age(ofExisting: existing, comparedTo: runningVersion)
     let text = InstallLocationAlertText.replace(
-      existingVersion: existing, runningVersion: runningVersion, age: age)
+      existingVersion: existing, runningVersion: runningVersion, age: age,
+      isOpen: !ApplicationMover.runningCopies(at: destination).isEmpty)
     return makeAlert(text, style: age == .newer ? .warning : .informational).runModal()
       == .alertFirstButtonReturn
   }

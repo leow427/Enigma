@@ -185,6 +185,90 @@ final class BugReportTests: XCTestCase {
     XCTAssertNil(marker("Email Instead", in: working))
   }
 
+  /// The window stays open after a report, and the next bug is typed over it (F5-21).
+  @MainActor
+  func testEditingASentReportMakesANewOne() async throws {
+    var draft = BugReport()
+    draft.whatHappened = "The reply stopped."
+    var kept: [BugReport?] = []
+    let transport = SteppedReportTransport()
+    let form = reportForm(draft, transport: transport) { kept.append($0) }
+    func editor() -> NSTextView? {
+      func find(_ view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView, text.string.hasPrefix("The reply stopped.") { return text }
+        return view.subviews.lazy.compactMap(find).first
+      }
+      return find(form.view)
+    }
+    func type(_ text: String) throws {
+      let editor = try XCTUnwrap(editor())
+      editor.insertText(text, replacementRange: NSRange(location: (editor.string as NSString).length, length: 0))
+    }
+    transport.answer(200)
+    try await form.press("Send Report")
+    try await waitForUI("the sent note", in: form.view) { says(BugReportView.sentNote, form) }
+    XCTAssertEqual(form.isEnabled("Send Report"), false, "Not sent twice")
+    XCTAssertNotNil(form.find("Close"))
+    XCTAssertEqual(kept.last, .some(nil))
+
+    try type(" Twice.")
+    try await waitForUI("a report that can be sent", in: form.view) { form.isEnabled("Send Report") == true }
+    XCTAssertFalse(says(BugReportView.sentNote, form), "This one hasn't been")
+    XCTAssertNotNil(form.find("Cancel"))
+    XCTAssertEqual(kept.last??.whatHappened, "The reply stopped. Twice.", "Closing keeps it, as any unsent one")
+
+    // Typed while it's on its way, words aren't in what was sent.
+    try await form.press("Send Report")
+    try await waitUntil("the request") { transport.waiting == 1 }
+    try type(" Again.")
+    try await waitForUI("the kept draft", in: form.view) { kept.last??.whatHappened == "The reply stopped. Twice. Again." }
+    transport.answer(200)
+    try await waitForUI("the rest can be sent", in: form.view) { form.isEnabled("Send Report") == true }
+    XCTAssertEqual(kept.last??.whatHappened, "The reply stopped. Twice. Again.")
+  }
+
+  /// Send Report always goes to the form, so the words say email only for Email Instead (F5-21).
+  @MainActor
+  func testAFailedReportSentAgainOffersNoEmailMeanwhile() async throws {
+    var draft = BugReport()
+    draft.whatHappened = "The reply stopped."
+    let transport = SteppedReportTransport()
+    let form = reportForm(draft, transport: transport)
+    let place = BugReportView.place(draft, hasChat: false)
+    transport.answer(500)
+    try await form.press("Send Report")
+    try await waitForUI("the failure", in: form.view) { says(BugReportView.sendFailedNote, form) }
+    XCTAssertNotNil(form.find("Email Instead"))
+    XCTAssertTrue(says(place, form), "Send Report is still anonymous")
+    XCTAssertTrue(BugReportView.sendFailedNote.contains("your email address"), "Email Instead isn't")
+    try await form.press("Send Report")
+    try await waitUntil("the request") { transport.waiting == 1 }
+    try await waitForUI("no email meanwhile", in: form.view) { form.find("Email Instead") == nil }
+    XCTAssertFalse(says(BugReportView.sendFailedNote, form))
+    transport.answer(500)
+    try await form.element("Email Instead")
+  }
+
+  /// Whether `text` is on the form, as VoiceOver reads it.
+  @MainActor
+  private func says(_ text: String, _ form: UnshownWindow) -> Bool {
+    form.elements().contains { $0.label == text || $0.value == text }
+  }
+
+  /// The form in a window that is never shown.
+  @MainActor
+  private func reportForm(_ draft: BugReport, transport: SteppedReportTransport,
+                          keepDraft: @escaping (BugReport?) -> Void = { _ in }) -> UnshownWindow {
+    let root = scratchPath()
+    let viewModel = ChatViewModel(
+      engine: LocalModelLibrary(installationStore: LocalModelInstallationStore(modelsDirectory: root.appending(path: "models"))),
+      sessionStore: ChatSessionStore(applicationSupportDirectory: root), nativeToolsEnabled: false)
+    return UnshownWindow(AnyView(BugReportView(
+      chat: viewModel, diagnostics: diagnostics, recipient: "bugs@example.com", endpoint: URL(string: "https://example.com/f/abc"),
+      transport: transport, draft: draft, close: {}, keepDraft: keepDraft)
+      .enigmaTheme(.paper).transaction { $0.disablesAnimations = true }), size: BugReportView.size, test: self)
+  }
+
   @MainActor
   func testOnlyMailGetsTheSharingService() {
     XCTAssertTrue(BugReportMailer.usesMailService(defaultMailApp: "com.apple.mail"))
@@ -338,6 +422,26 @@ final class BugReportTests: XCTestCase {
         .frame(height: EnigmaTopBar.height)
       }
     }
+  }
+}
+
+/// Answers each report when the test says so, or at once with an answer given before it was sent.
+private final class SteppedReportTransport: CloudNetworkTransport, @unchecked Sendable {
+  private let answers = AsyncStream<Int>.makeStream()
+  private let held = LockedBox(0)
+  var waiting: Int { held.value }
+
+  func answer(_ status: Int) { answers.continuation.yield(status) }
+
+  func data(for request: URLRequest) async throws -> CloudDataResponse {
+    held.update { $0 += 1 }
+    defer { held.update { $0 -= 1 } }
+    var next = answers.stream.makeAsyncIterator()
+    return CloudDataResponse(data: Data(), statusCode: await next.next() ?? 500)
+  }
+
+  func stream(for request: URLRequest) -> AsyncThrowingStream<CloudNetworkEvent, Error> {
+    AsyncThrowingStream { $0.finish() }
   }
 }
 

@@ -2063,7 +2063,7 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.first?.content, "Tell Alice I'm on my way", "The edit isn't put back as if nothing was sent")
     XCTAssertFalse(chat.messages.contains { $0.id == question.id })
     XCTAssertEqual(chat.messages.first?.turnKind, .messages)
-    XCTAssertNil(chat.returnedEdit, "Nothing to send again")
+    XCTAssertNil(chat.messageEdit, "Nothing to send again")
     XCTAssertEqual(chat.state, .idle, "The message went out: \"Try again\" would send it twice")
   }
 
@@ -2769,8 +2769,10 @@ final class NativeToolRequestTests: XCTestCase {
     chat.submitAuto("/messages debug the Swift thread",
                     cloud: AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6"))
     XCTAssertNil(chat.activeRequest)
-    XCTAssertNil(chat.nextReplyNotice)
     XCTAssertEqual(chat.messages.count, 2)
+    try await send("Hi", to: chat, route: Self.localRoute)
+    XCTAssertEqual(chat.messages.last?.content, "Hello.")
+    XCTAssertNil(chat.messages.last?.activity?.notice)
   }
 
   func testAutoSendsFlaggedCloudRouteToSubmitNativeWithShownChipsAsTyped() async throws {

@@ -53,7 +53,8 @@ extension NativeToolRequestTests {
     let now = Date.now.addingTimeInterval(3_600)
     let hidden = now.addingTimeInterval(-1_800)
     XCTAssertTrue(ChatReturnPolicy.startsNewChat(hiddenAt: hidden, now: now, chat: ChatReturnState(chat: chat, screen: nil)))
-    chat.isEditingMessage = true
+    let question = try XCTUnwrap(chat.messages.first)
+    chat.edit(question.id, text: question.content)
     XCTAssertFalse(ChatReturnPolicy.startsNewChat(hiddenAt: hidden, now: now, chat: ChatReturnState(chat: chat, screen: nil)))
     XCTAssertTrue(ChatReturnState.unfinishedWork(chat: chat, screen: nil).hasUnsentMessage, "and a restart asks first")
   }

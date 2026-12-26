@@ -2,8 +2,15 @@ import Foundation
 import os
 
 extension Notification.Name {
-  /// Posted with the new model ID when the free pool switches models for a daily limit (F34).
+  /// Posted with a `FreeSwitch` when the free pool switches models for a daily limit (F34).
   static let freeModelSwitched = Notification.Name("FreeModelPool.switched")
+}
+
+/// The free pool's change of the saved choice. A pick made while the next model was still silent is
+/// newer than `from`, so it stays.
+struct FreeSwitch: Equatable, Sendable {
+  let from: String
+  let to: String
 }
 
 /// The Free models provider (F34): runs the chosen free model and, when one runs out before its
@@ -15,7 +22,7 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
   /// The free model IDs set up on this Mac, default first.
   let models: @Sendable () -> [String]
   let allowsGeminiInAuto: @Sendable () -> Bool
-  let onSwitch: @Sendable (String) -> Void
+  let onSwitch: @Sendable (FreeSwitch) -> Void
   var now: @Sendable () -> Date = Date.init
   /// How long a model may say nothing before it counts as busy and the next one answers.
   var firstEventDeadline: Duration = .seconds(12)
@@ -73,6 +80,9 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
       let deadline = ThinkCommand.enabled(in: request.messages) ? thinkingDeadline : firstEventDeadline
       // The model the user chose and why the pool left it, for the notice.
       var left: (model: String, reason: Reason)?
+      // Whether each model passed over is out for the day. One that was only busy keeps its place, so
+      // nothing further down becomes the saved choice.
+      var areAllOut = true
       // Models Google no longer has for this key, with its answer.
       var missing: [String: CloudProviderError] = [:]
       for id in order {
@@ -89,13 +99,13 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
         let attempt = ChatRequest(sessionID: request.sessionID, messages: request.messages, route: route,
                               image: request.image, allowsCloudImages: request.allowsCloudImages,
                               providerSearch: request.providerSearch)
-        if let left { continuation.yield(.activity(.notice(notice(switchedTo: id, left: left)))) }
+        if let left { continuation.yield(.activity(.notice(notice(for: id, left: left, isSwitch: areAllOut)))) }
         if id != chosen { continuation.yield(.activity(.answeredBy(FreeModelCatalog.displayName(id)))) }
         var started = false
         do {
           for try await event in Self.busyIfSilent(start(provider, attempt), for: deadline) {
-            // A daily limit moves the user's choice; a busy model, or Auto's pick, only this request.
-            if !started, left?.reason == .dailyLimit, !request.route.isAuto { onSwitch(id) }
+            // Daily limits move the user's choice; a busy model, or Auto's pick, only this request.
+            if !started, left != nil, areAllOut, !request.route.isAuto { onSwitch(FreeSwitch(from: chosen, to: id)) }
             started = true
             continuation.yield(event)
           }
@@ -106,11 +116,14 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
             usage.markExhausted(id, until: resetsAt, now: now())
             left = left ?? (id, .dailyLimit)
           case .rateLimited:
+            areAllOut = false
             left = left ?? (id, .busy)
           case .requestFailed(let status, _) where (500...599).contains(status):
             // Google's free tier answers an overloaded model with 503.
+            areAllOut = false
             left = left ?? (id, .busy)
           case .requestFailed(404, _):
+            areAllOut = false
             left = left ?? (id, .missing)
             missing[id] = error
           default:
@@ -156,7 +169,8 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
     }
   }
 
-  private func notice(switchedTo id: String, left: (model: String, reason: Reason)) -> String {
+  /// `isSwitch`: `id` becomes the choice, rather than answering this request only.
+  private func notice(for id: String, left: (model: String, reason: Reason), isSwitch: Bool) -> String {
     let next = FreeModelCatalog.displayName(id), previous = FreeModelCatalog.displayName(left.model)
     switch left.reason {
     case .busy: return "Answered with \(next): \(previous) is busy right now."
@@ -164,6 +178,6 @@ struct FreeModelPool: ChatProvider, ToolCallingChatProvider {
     case .dailyLimit: break
     }
     let reset = usage.resetTime(left.model).map { " (resets \($0.formatted(date: .omitted, time: .shortened)))" } ?? ""
-    return "Switched to \(next): \(previous) reached its free daily limit\(reset)."
+    return "\(isSwitch ? "Switched to" : "Answered with") \(next): \(previous) reached its free daily limit\(reset)."
   }
 }

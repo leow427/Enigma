@@ -414,6 +414,101 @@ final class FileModeUITests: XCTestCase {
     XCTAssertTrue(chat.messages.contains { $0.content == "Normal chat" })
   }
 
+  /// `hello.txt` changed by a task, and by someone else since, so its Undo is refused.
+  private func refusedChange(in files: FileModeCoordinator) async throws -> WorkspaceChangeSummary {
+    if files.selection == nil { try files.attach([project]) }
+    let tools = try files.begin(access: .readWrite)
+    try await tools.workspace.apply([.write(path: "hello.txt", content: "Updated")])
+    await files.finish(workspace: tools.workspace)
+    try Data("Edited since".utf8).write(to: project.appendingPathComponent("hello.txt"))
+    return try XCTUnwrap(files.changes.first)
+  }
+
+  /// F7-22: each problem has one place, whose × clears it.
+  func testAFileProblemShowsInItsOwnPlaceOnly() async throws {
+    let files = coordinator(FileTestPicker([project]))
+    let change = try await refusedChange(in: files)
+    func window(_ view: some View) -> UnshownWindow {
+      UnshownWindow(AnyView(view.environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
+        .enigmaTheme(.paper)), test: self)
+    }
+    let places = [
+      ("the card", window(FileAttachmentCard(files: files, access: .readWrite, isCloud: false, isBusy: false, useCodex: {}))),
+      ("the changed-files line", window(FileChangeSummary(files: files, isBusy: false))),
+      ("Settings", window(FileRecoveryRow(files: files))),
+    ]
+    let problems: [(String, () async -> Void)] = [
+      ("the card", { files.error = "Only the first 16 can be attached." }),
+      ("the changed-files line", { await files.undo(change) }),
+      ("Settings", { await files.undo(change, inSettings: true) }),
+    ]
+    for (place, fail) in problems {
+      await fail()
+      let text = try XCTUnwrap(files.error, place)
+      for (name, window) in places {
+        for _ in 0..<5 { try await Task.sleep(for: .milliseconds(20)); window.view.layoutSubtreeIfNeeded() }
+        XCTAssertEqual(window.shows(text), name == place, "\(place)'s problem in \(name)")
+      }
+      let shown = try XCTUnwrap(places.first { $0.0 == place }?.1)
+      try await shown.press("Dismiss")
+      XCTAssertNil(files.error, place)
+      try await waitForUI("no problem", in: shown.view) { !shown.shows(text) }
+    }
+  }
+
+  func testSavesFileProblemScreens() async throws {
+    _ = try EnigmaSnapshot.directory()
+    let files = coordinator(FileTestPicker([project]))
+    let change = try await refusedChange(in: files)
+    files.error = "Only the first 16 can be attached."
+    try EnigmaSnapshot.save("file-problem-card", size: CGSize(width: 600, height: 150)) {
+      FileAttachmentCard(files: files, access: .readWrite, isCloud: false, isBusy: false, useCodex: {}).padding(16)
+    }
+    await files.undo(change)
+    try EnigmaSnapshot.save("file-problem-change", size: CGSize(width: 600, height: 110)) {
+      FileChangeSummary(files: files, isBusy: false).padding(16)
+    }
+    await files.undo(change, inSettings: true)
+    try EnigmaSnapshot.save("file-problem-settings", size: CGSize(width: 620, height: 170)) {
+      FileRecoveryRow(files: files).environment(\.enigmaSettingsStyle, true).padding(16)
+    }
+  }
+
+  func testSettingsProblemOutlivesTheChatAndLeavesTheComposersAlone() async throws {
+    let files = coordinator(FileTestPicker([project]))
+    let change = try await refusedChange(in: files)
+    await files.undo(change, inSettings: true)
+    XCTAssertNotNil(files.problem(in: .settings))
+    XCTAssertNil(files.problem(in: .attachments), "Nor does it count as a failed send")
+    files.restoreSelection(nil)
+    XCTAssertNotNil(files.problem(in: .settings), "Another chat has nothing to do with it")
+    files.dismissProblem(in: .attachments)
+    XCTAssertNotNil(files.problem(in: .settings))
+    files.dismissProblem(in: .settings)
+    XCTAssertNil(files.error)
+
+    files.error = "Choose a local model."
+    _ = await files.load(change.id, inSettings: true)
+    XCTAssertEqual(files.problem(in: .attachments), "Choose a local model.", "Opening a change in Settings leaves it")
+    files.restoreSelection(nil)
+    XCTAssertNil(files.error)
+  }
+
+  /// Settings' sheet can still hold a change that was undone in the chat meanwhile.
+  func testUndoOfAChangeThatWasAlreadyUndoneIsNoProblem() async throws {
+    let files = coordinator(FileTestPicker([project]))
+    try files.attach([project])
+    let tools = try files.begin(access: .readWrite)
+    try await tools.workspace.apply([.write(path: "hello.txt", content: "Updated")])
+    await files.finish(workspace: tools.workspace)
+    let change = try XCTUnwrap(files.changes.first)
+    await files.undo(change)
+    XCTAssertNil(files.error)
+    await files.undo(change, inSettings: true)
+    XCTAssertNil(files.error)
+    XCTAssertFalse(files.isWorking)
+  }
+
   /// The chat, not only the file mode it drives: leaving, keeping and quitting each reach the saved copies.
   func testATemporaryChatsSavedCopiesGoWithItUnlessItIsKept() async throws {
     let recovery = root.appendingPathComponent("Recovery")

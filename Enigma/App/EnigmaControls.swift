@@ -1396,10 +1396,13 @@ final class EnigmaMenuPresenter: ObservableObject {
 
   init() { Self.live.add(self) }
 
+  /// Opens a menu. One already open closes: the keyboard and VoiceOver can reach another trigger.
   func present(_ presentation: Presentation) {
+    let replaced = self.presentation
     contentHeight = nil
     isFiltering = false
     self.presentation = presentation
+    if let replaced, replaced.id != presentation.id { replaced.onDismiss?() }
   }
 
   func reportFiltering(_ filtering: Bool, for id: UUID) {

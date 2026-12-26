@@ -51,13 +51,18 @@ struct ApplicationMover {
     return trashed as URL?
   }
 
-  static func quitRunningApplications(at url: URL) {
-    guard let identifier = Bundle.main.bundleIdentifier else { return }
+  /// The other running copies of Enigma whose bundle is at `url`.
+  static func runningCopies(at url: URL) -> [NSRunningApplication] {
+    guard let identifier = Bundle.main.bundleIdentifier else { return [] }
     let current = ProcessInfo.processInfo.processIdentifier
-    let copies = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
+    return NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
       guard $0.processIdentifier != current, let bundleURL = $0.bundleURL else { return false }
       return isSameBundle(bundleURL, url)
     }
+  }
+
+  static func quitRunningApplications(at url: URL) {
+    let copies = runningCopies(at: url)
     for copy in copies {
       copy.terminate()
     }

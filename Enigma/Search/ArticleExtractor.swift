@@ -161,7 +161,6 @@ enum ArticleExtractorError: Error, Equatable {
   private var busy = false
   private var waiters: [(id: UUID, size: Int, continuation: CheckedContinuation<Void, any Error>)] = []
   private var idleTask: Task<Void, Never>?
-  private var warmTask: Task<Void, Never>?
   private var created = 0
   private var blankLoads = 0
 
@@ -185,7 +184,10 @@ enum ArticleExtractorError: Error, Equatable {
   /// For tests: views created so far, blank pages loaded, and whether a warm-up is under way.
   var viewsCreated: Int { created }
   var warmLoads: Int { blankLoads }
-  var isWarming: Bool { warmTask != nil }
+  var isWarming: Bool { view?.warmTask != nil }
+  /// For tests: whether a page or a warm-up holds the view, and how many wait for it.
+  var isBusy: Bool { busy }
+  var waitingPages: Int { waiters.count }
   /// For tests: how many times the current view was told to stop loading.
   var viewStops: Int? { view?.stopCount }
 
@@ -195,10 +197,15 @@ enum ArticleExtractorError: Error, Equatable {
   func warmUp() {
     let view = currentView()
     scheduleIdleRelease()
-    guard !view.hasLoaded, warmTask == nil else { return }
-    warmTask = Task { [weak self] in
-      await self?.warm(view)
-      self?.warmTask = nil
+    guard !view.hasLoaded, view.warmTask == nil else { return }
+    startWarming(view, holdingTurn: false)
+  }
+
+  /// `holdingTurn`: this turn goes to the warm-up, ahead of every waiting page.
+  private func startWarming(_ view: SealedWebView, holdingTurn: Bool) {
+    view.warmTask = Task { [weak self] in
+      await self?.warm(view, holdingTurn: holdingTurn)
+      view.warmTask = nil
     }
   }
 
@@ -210,14 +217,10 @@ enum ArticleExtractorError: Error, Equatable {
     return view
   }
 
-  private func warm(_ view: SealedWebView) async {
-    guard let rules = await Self.ruleList() else { return }
-    do { try await waitForTurn(size: 0) } catch { return }
-    defer {
-      endTurn()
-      if !busy { scheduleIdleRelease() }
-    }
-    guard self.view === view, !view.hasLoaded else { return }
+  private func warm(_ view: SealedWebView, holdingTurn: Bool) async {
+    if !holdingTurn { do { try await waitForTurn(size: 0) } catch { return } }
+    defer { endTurn() }
+    guard self.view === view, !view.hasLoaded, let rules = await Self.ruleList() else { return }
     view.install(rules)
     blankLoads += 1
     let once = WarmLoad()
@@ -242,10 +245,8 @@ enum ArticleExtractorError: Error, Equatable {
     idleTask?.cancel()
     idleTask = nil
     try await waitForTurn(size: html.utf8.count)
-    defer {
-      endTurn()
-      if !busy { scheduleIdleRelease() }
-    }
+    var passedTurnOn = false
+    defer { if !passedTurnOn { endTurn() } }
     try Task.checkCancellation()
     guard let script = testScript ?? Self.script, let rules = await Self.ruleList() else { throw ArticleExtractorError.unavailable }
     try Task.checkCancellation()
@@ -256,11 +257,13 @@ enum ArticleExtractorError: Error, Equatable {
       return try await Self.article(from: json, url: url)
     } catch {
       // A timed-out or cancelled script may still be running in the WebContent process, and a
-      // crashed one has none: the view goes, and a fresh one warms up for the next page (D63, D78).
+      // crashed one has none: the view goes, and a fresh one warms up for the next page (D63, D78),
+      // which waits: its own time limit mustn't pay for the new process.
       // A script that only threw has finished, so its view is as good as before.
       if self.view === view, !(error is ScriptThrew) {
         discardView()
-        warmUp()
+        startWarming(currentView(), holdingTurn: true)
+        passedTurnOn = true
       }
       throw Self.normalized(error)
     }
@@ -306,6 +309,7 @@ enum ArticleExtractorError: Error, Equatable {
   private func endTurn() {
     guard let next = waiters.indices.min(by: { waiters[$0].size < waiters[$1].size }) else {
       busy = false
+      scheduleIdleRelease()
       return
     }
     waiters.remove(at: next).continuation.resume()
@@ -476,6 +480,8 @@ enum SealedNavigation {
   private var onLoad: ((Result<Void, ArticleExtractorError>) -> Void)?
   /// A load has finished in this view, so its WebContent process is running.
   private(set) var hasLoaded = false
+  /// This view's warm-up, queued or running.
+  var warmTask: Task<Void, Never>?
 
   /// Spec §4's configuration: nothing stored, no page scripts, only Enigma's content controller
   /// (which never gets a script message handler).
@@ -566,6 +572,7 @@ enum SealedNavigation {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    hasLoaded = false
     finishLoad(.failure(.scriptFailed))
   }
 }

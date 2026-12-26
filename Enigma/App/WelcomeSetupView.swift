@@ -47,6 +47,9 @@ struct WelcomeSetupView: View {
       connectionFailed: cloud.accountError != nil || cloud.claudeCodeError != nil))
   }
 
+  /// The tour plays in the open temporary chat, then discards it.
+  private var wouldLoseTemporaryChat: Bool { chat.isTemporaryChat && !chat.messages.isEmpty }
+
   private var stepTransition: AnyTransition {
     reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity)
   }
@@ -245,7 +248,7 @@ struct WelcomeSetupView: View {
       case .walkthrough:
         Button("Skip the tour") { setup.finish(takeTour: false) }
           .enigmaButtonStyle(.text)
-        primaryButton("Show me around", isEnabled: true) { setup.finish(takeTour: true) }
+        primaryButton("Show me around", isEnabled: !wouldLoseTemporaryChat) { setup.finish(takeTour: true) }
       }
     }
   }
@@ -401,6 +404,9 @@ struct WelcomeSetupView: View {
         }
       }
       .padding(.top, 14)
+      if wouldLoseTemporaryChat {
+        EnigmaStatusLine(.attention, WelcomeSetup.temporaryChatNote).padding(.top, 14)
+      }
       if let line = WelcomeSetup.modelLine(hasModel: chat.installedModel != nil || cloud.isConfigured,
                                            operation: chat.modelOperation) {
         EnigmaStatusLine(line.isBusy ? .busy : .attention, line.text).padding(.top, 14)

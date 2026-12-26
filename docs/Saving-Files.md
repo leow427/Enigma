@@ -18,8 +18,10 @@ prints ten random numbers", "save that as a Word document". Nothing needs to be 
   through [File Mode](File-Mode.md) instead.
 
 A card under the reply says **Saved random_numbers.py** and where, with **Open**, **Show in Finder**
-and **Undo**. Cards go when you quit Enigma. The files stay, and Undo stays in the changed-files line
-above the composer.
+and **Undo**. A reply that saved a file without writing anything says so in its text, also when it was
+stopped or failed. Cards go when you quit Enigma. The files stay, and Undo stays in the changed-files line
+above the composer. An Undo there, or in Settings, is on the card too: it then says **Removed random_numbers.py**, or
+**Restored the earlier random_numbers.py** for a replaced one, and has no buttons.
 
 ## Where files go
 

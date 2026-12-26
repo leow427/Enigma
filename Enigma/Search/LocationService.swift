@@ -68,12 +68,15 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
   @Published var isEnabled: Bool {
     didSet {
       defaults.set(isEnabled, forKey: "location.enabled")
-      if !isEnabled { finish(.failure(LocationError.unavailable)) }
+      if isEnabled { forgetMissingAccess() } else { finish(.failure(LocationError.unavailable)) }
     }
   }
-  @Published private(set) var status = "Location is requested only for nearby questions."
+  private static let usualStatus = "Location is requested only for nearby questions."
+  @Published private(set) var status = LocationService.usualStatus
   /// macOS's answer for Enigma, once the manager exists: see `refreshAuthorization()`.
-  @Published private(set) var authorization = CLAuthorizationStatus.notDetermined
+  @Published private(set) var authorization = CLAuthorizationStatus.notDetermined {
+    didSet { if authorization != oldValue { forgetMissingAccess() } }
+  }
   var isAllowed: Bool { authorization == .authorizedAlways }
   /// Location Services in System Settings, where access is allowed or denied.
   static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!
@@ -118,6 +121,11 @@ final class LocationService: NSObject, ObservableObject, @MainActor CLLocationMa
     self.address = address
     isEnabled = defaults.object(forKey: "location.enabled") as? Bool ?? true
     super.init()
+  }
+
+  /// Once location is on, the last question's "enable location access" no longer holds.
+  private func forgetMissingAccess() {
+    if isEnabled, isAllowed, status == LocationError.unavailable.localizedDescription { status = Self.usualStatus }
   }
 
   /// Made on first use, never at launch, and kept.

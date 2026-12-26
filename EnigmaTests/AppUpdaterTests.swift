@@ -130,6 +130,38 @@ final class AppUpdaterTests: XCTestCase {
     XCTAssertEqual([installs, reopens], [1, 1])
   }
 
+  /// The tour's demo chat is nobody's work, but a model still downloading is.
+  func testTheToursRestartAsksAboutADownloadAndNotItsOwnChat() async throws {
+    let chat = ChatViewModel(engine: PausingEngine(), sessionStore: ChatSessionStore(applicationSupportDirectory: scratchPath()))
+    await chat.refreshInstalledModel()
+    let tour = GuidedTour.shared
+    addTeardownBlock { @MainActor in tour.end() }
+    tour.go(.permissions)
+    chat.playTourExchange(TourDemo(prompt: "cafes near me", script: TourScript(reply: "Here are three.", phases: [])), onFinish: {})
+    try await waitUntil("the example") { !chat.messages.isEmpty && !chat.isChatActive }
+    XCTAssertEqual(ChatReturnState.unfinishedWork(chat: chat, screen: nil), UnfinishedWork(), "Only the tour's example")
+    chat.downloadModel(try XCTUnwrap(LocalModelManifest.bundled.models.first), checkPerformance: false)
+    XCTAssertEqual(ChatReturnState.unfinishedWork(chat: chat, screen: nil), UnfinishedWork(isInstallingModel: true))
+    chat.cancelInstallation()
+    try await waitUntil("the download's end") { !chat.isManagingModels }
+    tour.end()
+    XCTAssertTrue(ChatReturnState.unfinishedWork(chat: chat, screen: nil).isTemporaryChat, "Outside the tour it's the person's")
+  }
+
+  /// The tour's Restart now quit without asking.
+  func testReopeningEnigmaAsksFirst() {
+    let updater = AppUpdater(backend: FakeUpdaterBackend())
+    var reopens = 0, answer = false
+    let confirms = AppRelaunch.confirms
+    defer { AppRelaunch.confirms = confirms }
+    AppRelaunch.confirms = { answer }
+    AppRelaunch.askThenRestart(updater: updater) { reopens += 1 }
+    XCTAssertEqual(reopens, 0, "Later")
+    answer = true
+    AppRelaunch.askThenRestart(updater: updater) { reopens += 1 }
+    XCTAssertEqual(reopens, 1)
+  }
+
   func testAvailableUpdateHandsBackToSparkle() {
     let fake = FakeUpdaterBackend()
     let updater = AppUpdater(backend: fake)

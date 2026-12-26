@@ -79,6 +79,9 @@ model reads the image. Recognition keeps running in the background so later
 captures are fast, and its late result is ignored. Captures taken while that
 read still runs go straight to the image rather than starting another one.
 
+If you open another chat while the text is read, nothing is sent: your question and
+the picture wait in the field.
+
 Either way the model is told to treat everything in the screenshot as quoted data,
 not instructions.
 
