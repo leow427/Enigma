@@ -520,6 +520,28 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertEqual(extractor.warmLoads, 1, "It isn't tried again by itself")
   }
 
+  /// On a busy Mac the blank page can take longer than its limit. Once WebKit has asked about it, its process
+  /// runs, and the next page needs that one: a new view's process would use up the page's own limit.
+  func testABlankPageCutOffAfterWebKitAskedLeavesItsViewUsable() async throws {
+    let compiled = await ArticleExtractor.ruleList()
+    let view = SealedWebView()
+    defer { view.close() }
+    view.install(try XCTUnwrap(compiled))
+    var ends: [Bool] = []
+    func load(_ html: String) { view.load(html) { ends.append((try? $0.get()) != nil) } }
+    // Long enough that it's still being read when it is cut off.
+    load(String(repeating: "<p>slow</p>", count: 1_000_000))
+    XCTAssertFalse(view.cutOffLoad(), "WebKit could still ask about it, and use up the next page's permission")
+    XCTAssertEqual(ends, [], "Closing the view ends it")
+    try await waitUntil { view.cutOffLoad() }
+    XCTAssertEqual(ends, [false])
+    XCTAssertTrue(view.cutOffLoad(), "A load that has ended is left alone")
+    XCTAssertEqual(view.stopCount, 1)
+    load("<p>next</p>")
+    try await waitUntil { ends.count == 2 }
+    XCTAssertEqual(ends, [false, true], "The same view, with its process, loads the next page")
+  }
+
   func testNoStopFollowsACompletedWarmUp() async throws {
     let extractor = Self.patient()
     extractor.warmUp()

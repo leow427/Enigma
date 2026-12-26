@@ -587,7 +587,7 @@ final class LocalToolStreamingTests: XCTestCase {
     XCTAssertEqual(during, warmed, "The turn never restarts the server under the warm-up")
     try Data().write(to: directory.appending(path: "release"))
     let events = try await turn.value
-    await warming.value
+    _ = await warming.value
     XCTAssertEqual(events.messages.count, 1)
     let after = await runtime.runtimeProcessIdentifier()
     XCTAssertEqual(after, warmed)

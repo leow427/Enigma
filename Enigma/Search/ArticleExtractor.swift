@@ -228,9 +228,7 @@ enum ArticleExtractorError: Error, Equatable {
       let limit = Task {
         // A finished blank load cancels this; it must not stop the view then (D79).
         do { try await ContinuousClock().sleep(for: warmLoadLimit) } catch { return }
-        // As with every load cut off, the view goes: WebKit could still ask about the blank page and
-        // so use up the next page's one permission. Closing it ends the load.
-        discardView()
+        if !view.cutOffLoad() { discardView() }
       }
       view.load(Self.blankPage) { _ in
         limit.cancel()
@@ -535,6 +533,21 @@ enum SealedNavigation {
   func stopLoading() {
     stopCount += 1
     webView.stopLoading()
+  }
+
+  /// Ends a load that took too long, and says whether the view can take the next page.
+  ///
+  /// It can't while WebKit hasn't asked about the load: it still could, and so use up the next
+  /// page's one permission. Once it has, the view keeps the WebContent process that asked.
+  func cutOffLoad() -> Bool {
+    switch load {
+    case .asked: return false
+    case .noRules, .settled: return true
+    case .loading:
+      stopLoading()
+      finishLoad(.failure(.scriptFailed))
+      return true
+    }
   }
 
   func close() {
