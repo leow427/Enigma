@@ -740,7 +740,10 @@ struct AppShellView: View {
         .enigmaTheme(appearance.appearance)
     }
     .modifier(FileModeDialogs(files: files, reviewAppearance: appearance.appearance))
-    .onChange(of: localChat.pendingUserMessage?.id) { _, id in screen.waitingMessageChanged(to: id) }
+    // Both, since a message that ends before the next update leaves the chat's own value as it was.
+    .onChange(of: WaitingMessage(chat: localChat.pendingUserMessage?.id, composer: screen.phase.messageID)) { _, waiting in
+      screen.waitingMessageChanged(to: waiting.chat)
+    }
     .onChange(of: isEditCovered) { _, isCovered in if isCovered { localChat.setEditAside() } }
     .onChange(of: localChat.selectedSessionID) { _, _ in withdrawDraftQuestions() }
     .onChange(of: localChat.isBusy) { _, busy in
@@ -1763,6 +1766,12 @@ struct AppShellView: View {
 private struct DraftQuestion: Equatable {
   let draft: String
   let isOpen: Bool
+}
+
+/// The message waiting to be accepted, as the chat and the composer each know it.
+private struct WaitingMessage: Equatable {
+  let chat: UUID?
+  let composer: UUID?
 }
 
 /// Whether the tour runs, and what it has typed.

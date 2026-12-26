@@ -84,6 +84,25 @@ extension ComposerSenderTests {
     }
   }
 
+  /// A message refused or stopped before the window next draws is back in the field, as any other is.
+  func testAMessageThatEndsAtOnceIsBackInTheField() async throws {
+    for isStopped in [false, true] {
+      let setup = try await Setup(self)
+      try await setup.attachPicture()
+      try await setup.type("What is this?")
+      if !isStopped { setup.fixture.engine.preparationError = Refused() }
+      setup.pressReturn()
+      if isStopped { setup.fixture.chat.stopStreaming() }
+      let name = "stopped \(isStopped)"
+      try await waitForUI("\(name): the end", in: setup.shell.view) { !setup.fixture.chat.isBusy }
+      try await letItSettle(setup.shell)
+      XCTAssertEqual(setup.fixture.chat.messages.count, 0, name)
+      XCTAssertEqual(setup.editor?.string, "What is this?", name)
+      XCTAssertEqual(setup.fixture.screen.phase, .writing, name)
+      XCTAssertNotNil(setup.fixture.screen.attachment, name)
+    }
+  }
+
   // MARK: Restore draft while a message waits
 
   /// F6-23: the waiting message fails after another draft was put back. It waits until it's restored,
