@@ -332,6 +332,29 @@ final class ApplicationMoverTests: XCTestCase {
     XCTAssertEqual(try contents(of: applications), ["Enigma.app"])
   }
 
+  // MARK: What a stopped move left behind
+
+  func testOldHiddenCopiesBesideTheAppGo() throws {
+    let day: TimeInterval = 24 * 60 * 60
+    let staged = applications.appendingPathComponent(".Enigma-\(UUID().uuidString).app", isDirectory: true)
+    try makeBundle(at: staged, version: "0.10.1")
+    // A copy has the dates of the app it was made from.
+    try FileManager.default.setAttributes([.modificationDate: Date.distantPast, .creationDate: Date.distantPast], ofItemAtPath: staged.path)
+    let kept = [destination, applications.appendingPathComponent(".Enigma-\(UUID().uuidString)/Enigma.app"),
+                applications.appendingPathComponent(".Enigma-old.app"), applications.appendingPathComponent(".Other-\(UUID().uuidString).app"),
+                applications.appendingPathComponent("Folder/.Enigma-\(UUID().uuidString).app"),
+                root.appendingPathComponent(".Enigma-\(UUID().uuidString).app")]
+    for bundle in kept { try makeBundle(at: bundle, version: "0.10.0") }
+
+    ApplicationMover.removeLeftovers(beside: destination, now: Date(timeIntervalSinceNow: day - 60))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path), "It may be a move under way")
+    ApplicationMover.removeLeftovers(beside: staged, now: Date(timeIntervalSinceNow: day + 60))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path), "Never the running copy")
+    ApplicationMover.removeLeftovers(beside: destination, now: Date(timeIntervalSinceNow: day + 60))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+    for bundle in kept { XCTAssertTrue(FileManager.default.fileExists(atPath: bundle.path), bundle.path) }
+  }
+
   // MARK: discardOriginal
 
   func testDiscardOriginalTrashesIt() throws {
