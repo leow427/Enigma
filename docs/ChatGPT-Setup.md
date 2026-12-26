@@ -139,7 +139,8 @@ A Codex app server that is already running keeps its binary until nothing is in
 flight (no startup, request, reply streaming or sign-in waiting); its next
 request then starts the new Codex. This happens whenever the lookup finds a
 different Codex than the one running, so it also covers the launch upgrade
-finishing after a server started. If a reply is still streaming on the old
+finishing after a server started, and your own Codex upgraded where it was: Enigma
+compares the program the path leads to, its size and its date (`CodexProgram`). If a reply is still streaming on the old
 Codex when the daily check would refresh the model list, it skips the refresh
 and tries again in an hour, so the old Codex's list isn't cached. See
 [Cloud-Model-Selection.md](Cloud-Model-Selection.md#daily-refresh).

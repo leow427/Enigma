@@ -37,7 +37,17 @@ final class FileModeCoordinator: ObservableObject {
   @Published private(set) var selection: WorkspaceSelection?
   @Published private(set) var isPicking = false
   @Published private(set) var isWorking = false
-  @Published var error: String?
+  /// The last problem with files. Only its own place shows it.
+  @Published private(set) var problem: FileProblem?
+  /// The problem's text. One set here is about attaching or sending. Clearing it, as another chat does,
+  /// leaves what Settings says.
+  var error: String? {
+    get { problem?.text }
+    set {
+      if let newValue { problem = FileProblem(text: newValue, place: .attachments) }
+      else if problem?.place != .settings { problem = nil }
+    }
+  }
   /// A short note under the attachments, such as where a drop's images went.
   @Published private(set) var notice: String?
   /// Every task's changes that can still be undone, newest first.
@@ -59,6 +69,8 @@ final class FileModeCoordinator: ObservableObject {
     }
   }
   var onSelectionChange: ((WorkspaceSelection?) -> Void)?
+  /// Tells the reply that saved a file, wherever its Undo was.
+  var onUndo: ((_ change: UUID) -> Void)?
   private let picker: any WorkspacePicking
   let journalDirectory: URL
   private var journal: WorkspaceJournalStore { WorkspaceJournalStore(directory: journalDirectory) }
@@ -220,46 +232,65 @@ final class FileModeCoordinator: ObservableObject {
 
   // MARK: Review and Undo
 
+  func problem(in place: FileProblem.Place) -> String? { problem?.place == place ? problem?.text : nil }
+
+  func dismissProblem(in place: FileProblem.Place) {
+    if problem?.place == place { problem = nil }
+  }
+
+  /// Before another review or Undo. What the composer says is about something else, and stays.
+  private func clearChangeProblem() {
+    if problem?.place != .attachments { problem = nil }
+  }
+
   func review(_ change: WorkspaceChangeSummary) async {
     guard let loaded = await load(change.id) else { return }
     review = loaded
   }
 
-  /// The change with its files' contents, or nil with `error` set.
-  func load(_ id: UUID) async -> WorkspaceChangeSet? {
-    error = nil
+  /// The change with its files' contents, or nil with `problem` set.
+  func load(_ id: UUID, inSettings: Bool = false) async -> WorkspaceChangeSet? {
+    clearChangeProblem()
     let journal = journal
     let loaded = await Task.detached(priority: .userInitiated) { try? journal.load(id) }.value
-    if loaded == nil { error = "The saved copies of these files can’t be read, so they can’t be reviewed or undone." }
+    if loaded == nil {
+      problem = FileProblem(text: "The saved copies of these files can’t be read, so they can’t be reviewed or undone.",
+                            place: inSettings ? .settings : .change(id))
+    }
     return loaded
   }
 
-  func undo(_ change: WorkspaceChangeSummary) async {
+  func undo(_ change: WorkspaceChangeSummary, inSettings: Bool = false) async {
     guard !isWorking else { return }
+    clearChangeProblem()
+    // Undone or deleted somewhere else meanwhile, such as in the chat while Settings showed it.
+    guard changes.contains(where: { $0.id == change.id }) || journal.exists(change.id) else { return }
     isWorking = true
     defer { isWorking = false }
-    guard let changeSet = await load(change.id) else { return }
+    guard let changeSet = await load(change.id, inSettings: inSettings) else { return }
+    func fail(_ text: String) { problem = FileProblem(text: text, place: inSettings ? .settings : .change(change.id)) }
     let folderMissing = "Undo needs the folder these files were in. Put it back, or use Save Original… in Review."
     // Deleted, renamed, or on a drive that isn't connected: each fails here in its own way.
     guard let workspace = try? WorkspaceService(selection: changeSet.selection, accessLevel: .readWrite,
-      journalDirectory: journalDirectory) else { return error = folderMissing }
+      journalDirectory: journalDirectory) else { return fail(folderMissing) }
     do {
       _ = try await workspace.undo(changeSet)
       changes.removeAll { $0.id == changeSet.id }
       review = nil
+      onUndo?(changeSet.id)
     } catch FileModeError.fileNotFound, FileModeError.inactive {
-      error = folderMissing
+      fail(folderMissing)
     } catch FileModeError.conflict {
-      error = "A file has changed since this task, so nothing was undone. Save Original… in Review gets its earlier version."
-    } catch { self.error = error.localizedDescription }
+      fail("A file has changed since this task, so nothing was undone. Save Original… in Review gets its earlier version.")
+    } catch { fail(error.localizedDescription) }
   }
 
-  /// Deletes the saved copies, so these changes can't be undone any more. The files stay as they are.
+  /// From Settings: deletes the saved copies, so these changes can't be undone any more. The files stay as they are.
   func deleteRecords(_ ids: [UUID]) async {
     guard !isWorking else { return }
     isWorking = true
     defer { isWorking = false }
-    error = nil
+    clearChangeProblem()
     let journal = journal
     let failed = await Task.detached(priority: .userInitiated) {
       var failed: [UUID: String] = [:]
@@ -268,7 +299,7 @@ final class FileModeCoordinator: ObservableObject {
     }.value
     changes.removeAll { ids.contains($0.id) && failed[$0.id] == nil }
     if let review, ids.contains(review.id), failed[review.id] == nil { self.review = nil }
-    if let reason = failed.values.first { error = "Some saved copies couldn’t be deleted: \(reason)" }
+    if let reason = failed.values.first { problem = FileProblem(text: "Some saved copies couldn’t be deleted: \(reason)", place: .settings) }
   }
 
   // MARK: Temporary chats

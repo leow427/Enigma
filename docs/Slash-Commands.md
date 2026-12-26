@@ -198,7 +198,8 @@ The chips and Send use the same rules, so what the chips show is what Send does.
 
 Chips appear only when the selected model has no native tools. In Local and Auto
 they follow the local model, because Auto starts local; in Cloud, the cloud
-model. If Auto then sends a message with chips to a flagged cloud model, the
+model, or the local one while every free model is out. **Answer on this Mac** reads
+the message again by the local model's rules. If Auto then sends a message with chips to a flagged cloud model, the
 chips count as typed commands there.
 
 ### Conflicts

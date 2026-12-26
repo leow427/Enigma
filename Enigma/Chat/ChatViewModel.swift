@@ -58,12 +58,10 @@ final class ChatViewModel: ObservableObject {
   /// Asks before a link in a reply opens, in a chat that holds text from Messages.
   let replyLinks = ReplyLinks()
   @Published private(set) var selectedSessionID: UUID? {
-    // Another chat has its own usage, known after its next preparation.
     didSet {
       guard selectedSessionID != oldValue else { return }
-      if oldValue != nil { contextUsage = nil }
-      // An edit handed back is for the chat it was typed in, while it's still open (F9).
-      returnedEdit = nil
+      // An edit is for the chat it was typed in, while it's still open (F9).
+      setEditAside()
       replyLinks.close()
     }
   }
@@ -74,7 +72,10 @@ final class ChatViewModel: ObservableObject {
   var previousTurnUsedMessages: Bool {
     messagesFollowUpSessionID != nil && messagesFollowUpSessionID == selectedSessionID
   }
-  @Published private(set) var installedModel: LocalModel?
+  @Published private(set) var installedModel: LocalModel? {
+    // Auto's last decision named the model before it, or that there was none.
+    didSet { if installedModel?.id != oldValue?.id { autoRouteDecision = nil } }
+  }
   /// The model downloading, or the last one downloaded this launch.
   @Published private(set) var downloadedModelName: String?
   /// A local model picked while a reply ran, loaded once the chat is free (B21).
@@ -85,8 +86,6 @@ final class ChatViewModel: ObservableObject {
   @Published private(set) var contextUsage: ContextUsage?
   private let compactor = ChatCompactor()
   @Published private(set) var activity: AssistantActivity?
-  /// Shown above the next reply, then cleared, such as free models running out (F34).
-  var nextReplyNotice: String?
   static let longContextNotice = "Answered in the cloud: the latest messages are too long for this Mac."
   private var activityMessageID: UUID?
   @Published private(set) var activeRequest: ActiveRequest? {
@@ -119,8 +118,7 @@ final class ChatViewModel: ObservableObject {
       // The failure's text can quote a provider's reply, so only the fact is logged. A request
       // that started has its own line (`endTrace`).
       if case .failed = state, state != oldValue, trace == nil, !isRestoringFailure { log.record("A request was refused") }
-      // A notice is about the reply it was set for; one that never started mustn't label a later one.
-      if case .failed = state { nextReplyNotice = nil } else { failure = nil }
+      if case .failed = state {} else { failure = nil }
     }
   }
   /// What the failure's card says, while `state` is failed.
@@ -189,30 +187,43 @@ final class ChatViewModel: ObservableObject {
     return all.filter { !pendingResend.replacedIDs.contains($0.id) }
   }
 
-  /// A resend under way (F3): the chat as saved before it, the messages it replaces, and
-  /// whether the replaced turn searched (nil for an edit, which decides as typed text does).
+  /// A resend under way (F3): the chat as saved before it, and the messages it replaces.
   private struct PendingResend {
     let saved: ChatSession
     let replacedIDs: Set<UUID>
+    /// The replaced reply was whole, so this asks for another one, in other words.
+    let isFinished: Bool
+    /// Whether the replaced turn searched. Nil when that doesn't say whether to search now: for an
+    /// edit, which decides as typed text does, and a question no reply finished.
     let searched: Bool?
     /// An edit's message and text (F9), handed back if the edit's reply never starts.
-    let edit: ReturnedEdit?
+    let edit: MessageEdit?
     let removed: @MainActor (Set<UUID>) -> Void
   }
   private var pendingResend: PendingResend?
-  /// An edit in the open chat whose reply never started (F9): its message reopens its editor with
-  /// this text. Leaving the chat drops it.
-  struct ReturnedEdit: Equatable {
-    let messageID: UUID
-    let text: String
-  }
-  @Published private(set) var returnedEdit: ReturnedEdit?
+  /// The sent message open in its editor (F9), one at a time. An edit whose reply never started is
+  /// handed back here too.
+  @Published private(set) var messageEdit: MessageEdit?
+  /// Takes what was typed in an editor that closes without Send or Cancel. The window keeps it for Restore draft.
+  var keepsEditText: ((String) -> Void)?
+  /// A sent message is open in its editor, so there are typed words that nothing has sent.
+  var isEditingMessage: Bool { messageEdit != nil }
 
-  /// The text of an edit to `messageID` that never started, once.
-  func takeReturnedEdit(for messageID: UUID) -> String? {
-    guard let returnedEdit, returnedEdit.messageID == messageID else { return nil }
-    self.returnedEdit = nil
-    return returnedEdit.text
+  /// Opens the editor of message `id` with its `text`, changes the text there, or closes it with nil.
+  func edit(_ id: UUID, text: String?) {
+    if messageEdit?.messageID == id {
+      if let text { messageEdit?.text = text } else { messageEdit = nil }
+    } else if let text {
+      setEditAside()
+      messageEdit = MessageEdit(messageID: id, text: text, original: text)
+    }
+  }
+
+  /// Closes an editor whose message can't be edited any more, keeping what was typed.
+  func setEditAside() {
+    guard let edit = messageEdit else { return }
+    messageEdit = nil
+    if edit.hasNewText { keepsEditText?(edit.text) }
   }
 
   /// The selected chat's summary, as requests send it.
@@ -468,8 +479,9 @@ final class ChatViewModel: ObservableObject {
     }
   }
 
-  /// A reply, or File Mode's work, is under way. False while a model loads, a file is picked or `/compact` runs.
-  var isWritingReply: Bool { (activeRequest != nil || files.isWorking) && !(activeRequest != nil && trace?.isCompact == true) }
+  /// A reply is under way. False while a model loads, `/compact` runs, a file is picked, or files change
+  /// without one, as in an Undo.
+  var isWritingReply: Bool { activeRequest != nil && !isCompactRequest }
 
   /// A model is being downloaded or installed. False while one is checked or deleted.
   var isInstallingModel: Bool {
@@ -1044,9 +1056,8 @@ final class ChatViewModel: ObservableObject {
     let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : cloudModelID, userMessage: userMessage)
     let sessionID = ensureSelectedSession()
     var toolbox = makeMessagesToolbox { [weak appleMessages, weak self] approval in
-      let approved = await appleMessages?.confirm(approval) ?? false
-      if approved { await self?.noteApprovedSend() }
-      return approved
+      guard await appleMessages?.confirm(approval) == true else { return false }
+      return await self?.startSend(approval, requestID: active.id, messageID: responseID) ?? false
     }
     if var messages = toolbox as? MessagesTools {
       messages.gate = messagesGate(destination: destination, sessionID: sessionID)
@@ -1223,7 +1234,7 @@ final class ChatViewModel: ObservableObject {
   /// decides itself when to search, read Messages or propose a selection edit. Cards gate message
   /// text, and searches once a chat holds it. A local turn keeps the server, and its prompt
   /// cache, for the next turn.
-  func submitNative(_ prompt: String, route: Route, plan: NativeToolPlan,
+  func submitNative(_ prompt: String, route: Route, plan: NativeToolPlan, notice: String? = nil,
                     onAccepted: @escaping @MainActor () -> Void = {}) {
     let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !isBusy, !ThinkCommand.message(prompt).content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -1272,16 +1283,18 @@ final class ChatViewModel: ObservableObject {
     }
     // Earlier turns stay unexpanded, so compaction can keep their attached context apart (F35).
     let history = requestMessages(for: route) + [requestMessage]
+    if plan.inputs?.typed.search == true { userMessage.asksToSearch = true }
     // Greedy, as the tool choice was evaluated, except for another answer to the same question.
     let asksAgain = pendingResend.map { resend in
-      resend.edit.map { edit in resend.saved.messages.first { $0.id == edit.messageID }?.content == edit.text } ?? true
+      resend.isFinished && (resend.edit.map { edit in resend.saved.messages.first { $0.id == edit.messageID }?.content == edit.text } ?? true)
     } ?? false
     let temperature = asksAgain ? 0.7 : 0
-    let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : route.modelID, userMessage: userMessage)
+    let active = beginGeneration(route: route, modelDisplayName: local ? model!.displayName : route.modelID, userMessage: userMessage,
+                                 notice: notice)
     let sessionID = ensureSelectedSession()
     let responseID = UUID()
     let remade = local ? plan : plan.remade(providerSearch: providerSearchAccess.providerSearchAllowed(route: route))
-    // A regenerated reply never searches when the reply it replaces didn't (F3).
+    // A regenerated reply never searches when the reply it replaces chose not to (F3).
     let plan = pendingResend?.searched == false ? remade.withoutSearch() : remade
     if let selection {
       nativeProposals = NativeProposals(requestID: active.id, messageID: responseID, sessionID: sessionID,
@@ -1547,10 +1560,8 @@ final class ChatViewModel: ObservableObject {
     }
     if plan.parts.contains(.messages),
        var messages = makeMessagesToolbox({ [weak appleMessages, weak self] approval in
-         let approved = await appleMessages?.confirm(approval) ?? false
-         // A plain message that sent an iMessage acted, which editing or regenerating can't undo (F9).
-         if approved { await self?.markSentMessages(sessionID: sessionID) }
-         return approved
+         guard await appleMessages?.confirm(approval) == true else { return false }
+         return await self?.startSend(approval, requestID: requestID, messageID: responseID) ?? false
        }) as? MessagesTools {
       // Message text is always gated; a toolbox that can't take the gate isn't offered.
       messages.gate = messagesGate(destination: destination, sessionID: sessionID,
@@ -1584,22 +1595,28 @@ final class ChatViewModel: ObservableObject {
                        restartsProviderSearch: restartsProviderSearch) { [weak self] in await self?.saveToolMarks(sessionID) }
   }
 
-  /// The running request sent an iMessage, which is its answer even if no text follows: a failed
-  /// request that says to try again would send it twice.
-  private var approvedSendRequestID: UUID?
+  /// The person agreed to a send: its receipt says so before the text goes. False once its request has
+  /// ended, as when Stop came just after the click, and then nothing is sent.
+  private func startSend(_ approval: MessagesSendApproval, requestID: UUID, messageID: UUID) -> Bool {
+    guard activeRequest?.id == requestID else { return false }
+    noteReceipt(MessagesReceipt(approval, .sending), id: approval.id, messageID: messageID)
+    return true
+  }
 
-  private func noteApprovedSend() { approvedSendRequestID = activeRequest?.id }
-
-  /// The running turn's question becomes a Messages turn: no pencil or Regenerate on it, and edits
-  /// before it say its iMessages stay sent. Session-only, like every turn kind.
-  private func markSentMessages(sessionID: UUID) {
-    noteApprovedSend()
-    // A sent iMessage can't be put back, so a resend's reply has started even with no text yet.
-    if pendingResend?.saved.id == sessionID { commitResend() }
-    guard let index = sessions.firstIndex(where: { $0.id == sessionID }),
-          let question = sessions[index].messages.lastIndex(where: { $0.role == .user }) else { return }
-    sessions[index].messages[question].turnKind = .messages
-    persistSessions(changed: sessionID)
+  /// A reply whose iMessage may have gone out can't give its place back to the one it replaces, even with
+  /// no text yet. Its question becomes a Messages turn: no pencil or Regenerate on it, since neither can
+  /// undo a send, and edits before it say its iMessages stay sent. Session-only, like every turn kind.
+  private func keepSentTurn(ofReply messageID: UUID) {
+    guard let session = sessions.first(where: { $0.messages.contains { $0.id == messageID } }),
+          let index = session.messages.firstIndex(where: { $0.id == messageID }),
+          session.messages[index].messageReceipts?.contains(where: \.outcome.mayBeSent) == true else { return }
+    if pendingResend != nil, messageID == activityMessageID {
+      commitResend()
+      // At once, so a crash from here on still shows the turn.
+      persistSessions(changed: session.id)
+    }
+    guard let question = session.messages[..<index].last(where: { $0.role == .user }), question.turnKind != .messages else { return }
+    updateMessage(question.id, in: session.id) { $0.turnKind = .messages }
   }
 
   /// Changes a message in a single update of `sessions`, and returns its chat's ID, or nil if the message is
@@ -1678,10 +1695,10 @@ final class ChatViewModel: ObservableObject {
   /// Puts what became of a send on its reply. Not only while its request runs: Stop can come after
   /// Messages has the message, and what happened to it still counts.
   private func noteReceipt(_ receipt: MessagesReceipt?, id: UUID, messageID: UUID) {
-    // A reply that has sent something can't give its place back to the one it replaces.
-    if receipt?.outcome == .sending { commitResend() }
+    var isNews = true
     let sessionID = updateMessage(messageID) {
       var all = $0.messageReceipts ?? []
+      isNews = receipt.map { !all.contains($0) } ?? true
       if let place = all.firstIndex(where: { $0.id == id }) {
         if let receipt { all[place] = receipt } else { all.remove(at: place) }
       } else if let receipt, receipt.outcome != .duplicate || !all.contains(where: { $0.outcome == .duplicate }) {
@@ -1690,7 +1707,9 @@ final class ChatViewModel: ObservableObject {
       }
       $0.messageReceipts = all.isEmpty ? nil : all
     }
-    if let receipt, let sessionID, sessionID == selectedSessionID { SpokenStatus.announce(MessagesReceiptCard.spoken(receipt)) }
+    // One still sending can yet be refused; `stopStreaming` and `finishGeneration` count it if they come first.
+    if let outcome = receipt?.outcome, outcome.mayBeSent, outcome != .sending { keepSentTurn(ofReply: messageID) }
+    if let receipt, isNews, let sessionID, sessionID == selectedSessionID { SpokenStatus.announce(MessagesReceiptCard.spoken(receipt)) }
   }
 
   func isTemporary(_ sessionID: UUID) -> Bool { temporarySessionID == sessionID }
@@ -1705,8 +1724,8 @@ final class ChatViewModel: ObservableObject {
 
   /// Gives a reply that only saved a file its text (F39). Without any, later requests would leave
   /// the exchange out, and a reopened chat would show nothing.
-  private func nameSavedFiles() {
-    guard let message = sessions.lazy.flatMap(\.messages).first(where: { $0.id == activityMessageID }) else { return }
+  private func nameSavedFiles(on messageID: UUID) {
+    guard let message = sessions.lazy.flatMap(\.messages).first(where: { $0.id == messageID }) else { return }
     let files = (message.saveCards ?? []).compactMap(\.file)
     guard !files.isEmpty, message.content.allSatisfy(\.isWhitespace) else { return }
     let text = files.map { "Saved \($0.name) in \($0.folderName)." }.joined(separator: " ")
@@ -1724,6 +1743,8 @@ final class ChatViewModel: ObservableObject {
       $0.saveCards = all
     }
     if let sessionID {
+      // Its request has ended, and named only the files it had by then.
+      if activityMessageID != messageID { nameSavedFiles(on: messageID) }
       if sessionID == selectedSessionID { SpokenStatus.announce(([card.title] + card.details).joined(separator: ". ")) }
     } else if activeRequest != nil {
       pendingSaveCards[messageID, default: []].append(card)
@@ -1777,7 +1798,7 @@ final class ChatViewModel: ObservableObject {
     }
     hasReceivedResponse = false
     state = .preparing
-    activity = AssistantActivity(id: requestID, keeping: activity?.searches ?? [])
+    activity = AssistantActivity(id: requestID, keeping: activity?.searches ?? [], line: activity?.line)
     receiveActivity(.phase(.thinking), requestID: requestID)
   }
 
@@ -1915,14 +1936,22 @@ final class ChatViewModel: ObservableObject {
   }
 
   /// `ComposerSender` has already decided about automatic search, for a draft or an edited question,
-  /// with `ComposerIntent`: a dismissed search chip must stay off.
+  /// with `ComposerIntent`: a dismissed search chip must stay off. A question no reply finished decides
+  /// here again, unless it was sent without one.
   func shouldSearch(_ prompt: String, explicitlyEnabled: Bool) -> Bool {
     // Source material may refine an authorized query, but cannot authorize network access.
     // A typed /maps searches like /search (spec §6.3).
-    explicitlyEnabled || ComposerCommands(prompt).maps
+    if explicitlyEnabled || ComposerCommands(prompt).maps { return true }
+    guard let resend = pendingResend, resend.edit == nil, resend.searched == nil,
+          let index = resend.saved.messages.firstIndex(where: { resend.replacedIDs.contains($0.id) }) else { return false }
+    let previous = resend.saved.messages[..<index].last { $0.role == .user }
+    return resend.saved.messages[index].asksToSearch ?? ComposerIntent.resolve(.init(
+      draft: prompt, hasSelection: attachedContexts.contains { $0.kind == .selectedText },
+      previousTurnUsedMessages: previous?.turnKind == .messages,
+      searchesAutomatically: searchSettings?.automaticallySearch ?? false)).search
   }
 
-  func submit(_ prompt: String, searchEnabled: Bool = false,
+  func submit(_ prompt: String, searchEnabled: Bool = false, notice: String? = nil,
               onAccepted: @escaping @MainActor () -> Void = {}) {
     let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !ThinkCommand.message(trimmedPrompt).content.isEmpty, !isBusy else { return }
@@ -1930,7 +1959,7 @@ final class ChatViewModel: ObservableObject {
     // Before the list of installed models has been read, the request itself looks up the selected one.
     let model = installedModel?.screenModel ?? ScreenModel(id: "", provider: "local", isLocal: true, capabilities: .textOnly)
     submitScreen(trimmedPrompt, attachment: nil, decision: .text(model), selectedMode: .local,
-                 searchEnabled: searchEnabled, cloudUploadAllowed: { false },
+                 searchEnabled: searchEnabled, notice: notice, cloudUploadAllowed: { false },
                  onAccepted: onAccepted)
   }
 
@@ -1940,6 +1969,7 @@ final class ChatViewModel: ObservableObject {
     decision: ScreenRoutingPolicy.Decision,
     selectedMode: ChatMode,
     searchEnabled: Bool = false,
+    notice: String? = nil,
     cloudUploadAllowed: @escaping @MainActor () -> Bool,
     onAccepted: @escaping @MainActor () -> Void = {}
   ) {
@@ -1959,6 +1989,7 @@ final class ChatViewModel: ObservableObject {
       return
     }
     var userMessage = contextualMessage(prompt)
+    userMessage.asksToSearch = searchEnabled
     if attachment != nil { userMessage.turnKind = .screen }
     let preferOCR = attachment.map {
       ScreenRoutingPolicy.hasConfidentTextForLookup(prompt: prompt,
@@ -1973,7 +2004,8 @@ final class ChatViewModel: ObservableObject {
     // Sending tries a model whose warm-up failed again; its error, if any, now shows.
     if model.isLocal { unwarmableModelID = nil }
     let localName = model.isLocal && installedModel?.id == model.id ? installedModel?.displayName : nil
-    let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: localName ?? model.id, userMessage: userMessage)
+    let active = beginGeneration(route: model.route(searchEnabled: searchEnabled), modelDisplayName: localName ?? model.id, userMessage: userMessage,
+                                 notice: notice)
     state = .preparing
     contextNotice = nil
     screenRouteDecision = attachment == nil ? nil : decision
@@ -2206,6 +2238,7 @@ final class ChatViewModel: ObservableObject {
     modelID: String,
     searchEnabled: Bool = false,
     isAuto: Bool = false,
+    notice: String? = nil,
     onAccepted: @escaping @MainActor () -> Void = {}
   ) {
     let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2220,7 +2253,8 @@ final class ChatViewModel: ObservableObject {
       fail(NativeToolsError.messageTextStays)
       return
     }
-    let userMessage = contextualMessage(trimmedPrompt)
+    var userMessage = contextualMessage(trimmedPrompt)
+    userMessage.asksToSearch = searchEnabled
     let history = requestMessages(for: route) + [userMessage]
     let prepare = { (messages: [ChatMessage]) in
       try CloudContext.prepare(ChatRequest(sessionID: UUID(), messages: messages, route: route))
@@ -2238,7 +2272,7 @@ final class ChatViewModel: ObservableObject {
     let compactedSession = selectedSessionID
     let responseID = UUID()
     let provider = cloudProviders.provider(for: providerID)
-    let active = beginGeneration(route: route, modelDisplayName: trimmedModelID, userMessage: userMessage)
+    let active = beginGeneration(route: route, modelDisplayName: trimmedModelID, userMessage: userMessage, notice: notice)
     let ready = preparesFirst ? nil : joinChat(userMessage, responseID: responseID, sending: prepared, on: route)
     if preparesFirst {
       state = searchEnabled ? .searching : .preparing
@@ -2329,6 +2363,7 @@ final class ChatViewModel: ObservableObject {
         summary: appliedSummary.map(ChatCompactor.rendered)
       ))
       : AutoRouter.localFallback(localModel: installedModel)
+    var notice: String?
     // A chat holding message text stays where that text was allowed, as Auto /messages stays on this Mac.
     // So does one that used files on this Mac; that one says so.
     if let route = decision.route, !autoMayUse(route) {
@@ -2337,29 +2372,27 @@ final class ChatViewModel: ObservableObject {
         if decision.route == nil {
           decision = AutoRouter.Decision(route: nil, reason: decision.reason, limitation: .localFilesStay)
         } else {
-          nextReplyNotice = AutoRouter.localFilesStayNotice
+          notice = AutoRouter.localFilesStayNotice
         }
       }
     }
     autoRouteDecision = decision
     guard let route = decision.route else { return }
-    // A send that never started, such as one waiting for a permission, leaves no reply to label.
-    defer { if activeRequest == nil { nextReplyNotice = nil } }
     // Owner, 2026-11-03: say why a long chat left this Mac.
-    if decision.reason == .exceedsLocalContext, route.mode == .cloud { nextReplyNotice = Self.longContextNotice }
+    if decision.reason == .exceedsLocalContext, route.mode == .cloud { notice = Self.longContextNotice }
     if nativeToolsEnabled, NativeTools.isCapable(route: route, localModel: installedModel) {
       // A search chip shown for an unflagged local model counts as a typed /search here.
       let typed = ComposerCommands((searchEnabled ? "/search " : "") + prompt)
-      submitNative(prompt, route: route, plan: nativeToolPlan(for: typed), onAccepted: onAccepted)
+      submitNative(prompt, route: route, plan: nativeToolPlan(for: typed), notice: notice, onAccepted: onAccepted)
       return
     }
     switch route.mode {
     case .local:
-      submit(prompt, searchEnabled: searchEnabled, onAccepted: onAccepted)
+      submit(prompt, searchEnabled: searchEnabled, notice: notice, onAccepted: onAccepted)
     case .cloud:
       guard let provider = CloudProviderID(rawValue: route.providerID) else { return }
       submitCloud(prompt, provider: provider, modelID: route.modelID, searchEnabled: searchEnabled,
-                  isAuto: route.isAuto, onAccepted: onAccepted)
+                  isAuto: route.isAuto, notice: notice, onAccepted: onAccepted)
     case .auto:
       break
     }
@@ -2372,8 +2405,8 @@ final class ChatViewModel: ObservableObject {
   // MARK: Resend (F3, F9)
 
   /// Sends the user message `id` again, as `text` or, when nil, as it was with its /think choice,
-  /// on the route `send` picks; `send` gets the prompt and whether the replaced turn searched, which
-  /// only a regenerate repeats. For an edit it's always false: the text is new, so the sender decides
+  /// on the route `send` picks; `send` gets the prompt and whether the replaced turn searched or asked
+  /// to, which only a regenerate repeats. For an edit it's always false: the text is new, so the sender decides
   /// (`ComposerSender.searches(edit:of:)`), or a model that chooses its own tools does.
   /// The message and everything after it are hidden, and left out of the request, but stay in the
   /// chat and on disk until the new reply's first token. A failure, or Stop, before that puts
@@ -2386,17 +2419,33 @@ final class ChatViewModel: ObservableObject {
     let question = session.messages[index]
     let replaced = session.messages[index...]
     // Only the replaced turn's own reply decides, not the later turns it drops.
-    let searched = session.messages[(index + 1)...].prefix { $0.role != .user }
-      .contains { !($0.searchSources?.isEmpty ?? true) }
-    returnedEdit = nil
-    pendingResend = PendingResend(saved: session, replacedIDs: Set(replaced.map(\.id)), searched: text == nil ? searched : nil,
-                                  edit: text.map { ReturnedEdit(messageID: id, text: $0) }, removed: removed)
+    let replies = session.messages[(index + 1)...].prefix { $0.role != .user }
+    let isFinished = replies.contains {
+      !$0.content.allSatisfy(\.isWhitespace) && $0.activity?.phase != .failed && $0.activity?.phase != .cancelled
+    }
+    // One that failed counts: the old reply did search. Nothing says so where the search was only typed.
+    let searched = replies.contains {
+      !($0.searchSources?.isEmpty ?? true) || $0.activity.map { !$0.searches.isEmpty || $0.phases.contains(where: \.isSearching) } == true
+    } || (!isFinished && question.asksToSearch == true)
+    // Sending an edit closes its editor. Another editor closes only if its message goes too.
+    if text != nil, messageEdit?.messageID == id { messageEdit = nil }
+    if let edit = messageEdit, replaced.contains(where: { $0.id == edit.messageID }) { setEditAside() }
+    pendingResend = PendingResend(saved: session, replacedIDs: Set(replaced.map(\.id)), isFinished: isFinished,
+                                  searched: text == nil && (searched || isFinished) ? searched : nil,
+                                  edit: text.map { MessageEdit(messageID: id, text: $0) }, removed: removed)
     send((question.extendedThinking == true ? "/think " : "") + (text ?? question.content), text == nil && searched)
     // A route that started nothing leaves the chat as it was.
     if activeRequest == nil {
-      returnedEdit = pendingResend?.edit
+      handBack(pendingResend?.edit)
       pendingResend = nil
     }
+  }
+
+  /// An edit whose reply never started reopens its message's editor.
+  private func handBack(_ edit: MessageEdit?) {
+    guard let edit else { return }
+    setEditAside()
+    messageEdit = edit
   }
 
   /// The new reply's first token: the replaced messages go, in memory and on disk.
@@ -2411,12 +2460,15 @@ final class ChatViewModel: ObservableObject {
       sessions[index].summary = nil
     }
     for message in dropped { selectionRevisions[message.id] = nil }
+    markMoveSaid()
     // An edited first message retitles the chat, unless it was renamed or titled already (F38).
     if let first = dropped.first(where: { $0.role == .user }), first.id == resend.saved.messages.first(where: { $0.role == .user })?.id,
        sessions[index].title == ChatSession.title(for: first.content),
        let new = sessions[index].messages.first(where: { $0.role == .user }) {
       sessions[index].title = ChatSession.title(for: new.content)
     }
+    // Not at once: the first token's text joins the reply just after this.
+    persistSessions(immediately: false, changed: resend.saved.id)
     resend.removed(Set(dropped.flatMap { [$0.id, $0.activity?.id].compactMap { $0 } }))
   }
 
@@ -2424,7 +2476,7 @@ final class ChatViewModel: ObservableObject {
   private func restoreResend() {
     guard let resend = pendingResend else { return }
     pendingResend = nil
-    returnedEdit = resend.edit
+    handBack(resend.edit)
     guard let index = sessions.firstIndex(where: { $0.id == resend.saved.id }) else { return }
     let kept = Set(resend.saved.messages.map(\.id))
     sessions[index].messages.removeAll { !kept.contains($0.id) }
@@ -2442,10 +2494,15 @@ final class ChatViewModel: ObservableObject {
     appleMessages.decline()
     holdQueue()
     if let id = activeRequest?.id { receiveActivity(.phase(.cancelled), requestID: id) }
-    endTrace(.stopped)
+    // Before the trace ends, which says whether this was /compact.
     noteWhatMayHaveLeft()
+    endTrace(.stopped)
     // A stopped reply with text keeps its card (D146); finishGeneration won't run for it.
     attachReplyPlaces()
+    if let activityMessageID {
+      nameSavedFiles(on: activityMessageID)
+      keepSentTurn(ofReply: activityMessageID)
+    }
     restoreResend()
     // Revoke ownership before cancellation can release any queued events or cleanup.
     activeRequest = nil
@@ -2481,6 +2538,8 @@ final class ChatViewModel: ObservableObject {
   /// another chat opens. Stop a running reply first, which can put a message back in the queue.
   private func forgetChatState() {
     clearQueue()
+    // Another chat has its own usage, known after its next preparation.
+    contextUsage = nil
     autoRouteDecision = nil
     screenRouteDecision = nil
     messagesFollowUpSessionID = nil
@@ -2530,7 +2589,7 @@ final class ChatViewModel: ObservableObject {
   /// Why another chat can't be opened now, for the sidebar's rows; nil when it can.
   var chatSwitchBlock: String? {
     if isWritingReply { return "Stop the reply to switch chats" }
-    if activeRequest != nil || files.isPicking || isApplyingSelection { return "You can switch chats once Enigma is done" }
+    if activeRequest != nil || files.isWorking || files.isPicking || isApplyingSelection { return "You can switch chats once Enigma is done" }
     return isBusy ? "You can switch chats once the model is ready" : nil
   }
 
@@ -2579,6 +2638,8 @@ final class ChatViewModel: ObservableObject {
     var message = message
     if message.role == .assistant, let activeRequest {
       activityMessageID = message.id
+      if let line = CloudPreferencesStore().moveNotice(for: activeRequest.route) { activity?.addLine(line) }
+      markMoveSaid()
       message.activity = activity
       // The free pool may answer on another model than the one chosen (F34).
       message.origin = ReplyOrigin(mode: activeRequest.route.mode, providerID: activeRequest.route.providerID,
@@ -2897,7 +2958,9 @@ final class ChatViewModel: ObservableObject {
     route.mode == .cloud && name == route.modelID ? cloudModelName?(name) ?? name : name
   }
 
-  private func beginGeneration(route: Route, modelDisplayName: String, userMessage: ChatMessage) -> ActiveRequest {
+  /// `notice` is the line above this request's reply, such as free models running out (F34).
+  private func beginGeneration(route: Route, modelDisplayName: String, userMessage: ChatMessage,
+                               notice: String? = nil) -> ActiveRequest {
     toolPermissions.startTurn()
     // A title still being written gives way to the new message (F38).
     titleRun?.task.cancel()
@@ -2924,12 +2987,16 @@ final class ChatViewModel: ObservableObject {
     }
     activityMessageID = nil
     braveSearchRequest = nil
-    activity = AssistantActivity(id: request.id)
-    if let notice = nextReplyNotice ?? CloudPreferencesStore().takeMoveNotice(for: request.route) {
-      activity?.apply(.notice(notice))
-      nextReplyNotice = nil
-    }
+    activity = AssistantActivity(id: request.id, line: notice.map { ReplyNotice(text: $0, kind: .chosenHere) })
     return request
+  }
+
+  /// A newer model counts as announced once the reply that says so is in the chat to stay.
+  private func markMoveSaid() {
+    let store = CloudPreferencesStore()
+    guard pendingResend == nil, let route = activeRequest?.route, let line = store.moveNotice(for: route),
+          activity?.notice == line else { return }
+    store.takeMoveNotice(for: route)
   }
 
   /// Whether the running request's reply has nothing to show: no text, which a proposal has
@@ -2993,12 +3060,14 @@ final class ChatViewModel: ObservableObject {
     guard selectionRevisions[messageID]?.contextID == revision.contextID else { return }
     selectionRevisions[messageID]?.status = sent ? .sent : .failed
     selectionRevisions[messageID]?.problem = sent ? nil : replacementProblem()
+    let notSent = "Automatic replacement was not sent. The revised text is in the card."
+    if sent, contextNotice == notSent { contextNotice = nil }
     if !sent && revision.automatic {
       // Its text would otherwise be hidden, and the request have to run again. The notice says why it
       // waits, often because the person moved on, so the card is a fresh one and not a failure.
       selectionRevisions[messageID]?.automatic = false
       selectionRevisions[messageID]?.status = .ready
-      contextNotice = "Automatic replacement was not sent. The revised text is in the card."
+      contextNotice = notSent
     }
   }
 
@@ -3161,13 +3230,15 @@ final class ChatViewModel: ObservableObject {
     }
     selectionEditRequest = nil
     attachReplyPlaces()
-    if error == nil, !Task.isCancelled { nameSavedFiles() }
+    if let activityMessageID { keepSentTurn(ofReply: activityMessageID) }
     // The one check for every route: a reply with nothing in it isn't an answer.
-    if error == nil, needsReply, !Task.isCancelled, isReplyEmpty, approvedSendRequestID != id { error = ReplyEndingError.empty }
+    if error == nil, needsReply, !Task.isCancelled, isReplyEmpty { error = ReplyEndingError.empty }
     receiveActivity(.phase(error == nil ? .completed : .failed), requestID: id)
     let failed = failureContext()
     let request = failedRequest()
     noteWhatMayHaveLeft(error: error)
+    // After the failure's words are chosen: a saved file is no text the provider sent.
+    if let activityMessageID { nameSavedFiles(on: activityMessageID) }
     // A regenerated reply that is only a card replaces the old one; one with nothing puts it back.
     if error == nil, !Task.isCancelled, !isReplyEmpty { commitResend() }
     restoreResend()
@@ -3350,7 +3421,7 @@ final class ChatViewModel: ObservableObject {
     let id = UUID()
     /// Runs on this Mac's model, so it holds the local engine another chat's send or a model switch needs.
     let isLocal: Bool
-    /// True when a summary was kept with the chat.
+    /// False when it failed: a send that waited for it doesn't try again.
     let task: Task<Bool, Never>
   }
 
@@ -3388,6 +3459,8 @@ final class ChatViewModel: ObservableObject {
         try Task.checkCancellation()
         if let summary = result.newSummary,
            let current = sessions.first(where: { $0.id == sessionID }), current.messages.starts(with: prefix) {
+          // It would close an open editor on a message it covers. The next send summarizes for itself.
+          guard !covers(summary, messageEdit?.messageID, in: current.messages) else { return true }
           keep(summary, in: sessionID)
           if selectedSessionID == sessionID { contextUsage = result.prepared.usage }
           kept = true
@@ -3406,6 +3479,11 @@ final class ChatViewModel: ObservableObject {
       guard let self, compactions[sessionID]?.id == run.id else { return }
       compactions[sessionID] = nil
     }
+  }
+
+  private func covers(_ summary: ChatSummary, _ id: UUID?, in messages: [ChatMessage]) -> Bool {
+    guard let last = messages.firstIndex(where: { $0.id == summary.throughMessageID }) else { return false }
+    return messages[...last].contains { $0.id == id }
   }
 
   /// Requests whose early wait (`waitBeforeEngine`) found the run failed or timed out.
@@ -3441,7 +3519,7 @@ final class ChatViewModel: ObservableObject {
   }
 
   /// Waits up to 30 s for the chat's background compaction, cancelling it on timeout or Stop.
-  /// True when its summary was kept, false when it failed or timed out, nil when none ran.
+  /// True when it finished, false when it failed or timed out, nil when none ran.
   private func waitForCompaction(of sessionID: UUID, requestID: UUID) async -> Bool? {
     guard let run = compactions[sessionID] else { return nil }
     receiveActivity(.phase(.summarizing), requestID: requestID)

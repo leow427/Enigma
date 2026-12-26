@@ -440,6 +440,54 @@ final class ChatMarkdownTests: XCTestCase {
     }
   }
 
+  /// F2-10: whatever stands before a fenced block, its code is shown and copied as the model wrote it.
+  func testCodeInAFenceIsNeverRepaired() {
+    let code = "let a = 1\n\nlet path = \"C:\\temp\\*\"\n/\\d+/ \\*\\*kept\\*\\*\n"
+    let before = ["", "Text\n", "Press the ` key\n", "Press the ` key\n\n", "Press the `` keys\n", "A `span that\ngoes on\n", "```npm install```\n",
+                  "~~~\none\n~~~\n", "    ```\n\nText\n\n", "> quoted ` tick\n\n"]
+    for text in before {
+      for (fence, info) in [("```", "swift"), ("```", ""), ("~~~", ""), ("~~~", "a`b"), ("`````", "")] {
+        // Closed, and still open while the reply streams.
+        for end in ["\(fence)\n", ""] {
+          let source = text + fence + info + "\n" + code + end
+          let shown = ChatMarkdown.blocks(source).last { $0.components.contains { if case .codeBlock = $0.kind { true } else { false } } }
+          XCTAssertEqual(shown.map { String($0.text.characters) }, code, source.debugDescription)
+        }
+      }
+    }
+    // Inside a list or a quote, the marker comes first.
+    for (first, rest) in [("- ", "  "), ("1. ", "   "), ("> ", "> "), ("> - ", ">   "), ("* a\n\n  ", "  ")] {
+      let lines = ("```\n" + code + "```").split(separator: "\n", omittingEmptySubsequences: false)
+      let source = first + lines.joined(separator: "\n" + rest)
+      let shown = ChatMarkdown.blocks(source).last
+      XCTAssertEqual(shown.map { String($0.text.characters) }, code, source.debugDescription)
+    }
+    // A fence shown inside the code doesn't end it.
+    let nested = "```\n    ```\nC:\\temp\n> ```\nC:\\temp\n```"
+    XCTAssertEqual(ChatResponseNormalizer.normalize(nested, escapingPathsForParser: true), nested)
+  }
+
+  /// A line of many bullets or quotes that opens no fence is read once, not once for every way to split it.
+  func testManyMarkersBeforeAFenceTakeNoTime() {
+    for marker in ["-  ", "> ", "1.  ", ">  -  "] {
+      let line = String(repeating: marker, count: 14) + "``` a`"
+      let start = ContinuousClock.now
+      XCTAssertNil(ChatMarkdownFence(opening: line))
+      XCTAssertLessThan(start.duration(to: .now), .seconds(1), marker.debugDescription)
+    }
+  }
+
+  func testTextAfterCodeIsRepairedAgain() {
+    for code in ["```\n\\*a\\*\n```", "Press the ` key\n```\n\\*a\\*\n\n\\*b\\*\n```", "```npm install```", "~~~\n```\n~~~", "`` a ` \\* ``",
+                 "> ```\n> \\*a\\*\n", "- ```\n  \\*a\\*\n", "    ```\n", "```\r\n\\*a\\*\r\n```\r"] {
+      XCTAssertEqual(ChatResponseNormalizer.normalize(code + "\n\\*\\*bold\\*\\*"), code + "\n**bold**", code.debugDescription)
+    }
+    // Code inside a sentence stays, on one line or across two.
+    for text in ["Use `C:\\temp\\*` or ``a ` \\*``", "Use `one\n\\*two\\*` here", "Use ```\\*three\\*``` here"] {
+      XCTAssertEqual(ChatResponseNormalizer.normalize(text, escapingPathsForParser: true), text)
+    }
+  }
+
   func testRenderedPathsKeepLiteralBackslashes() {
     for path in [#"C:\Users\leo\*.txt"#, #"\\server\share\_notes"#, #".\folder\file.txt"#] {
       XCTAssertEqual(ChatMarkdown.blocks("Path: " + path).map { String($0.text.characters) }.joined(), "Path: " + path)
@@ -579,12 +627,14 @@ final class ChatMarkdownTests: XCTestCase {
     "Text\n\n<!-- note\n\nstill a comment -->\n\nAfter",
     "- item\n  ```\n  code\n\nColumn zero ends the item\n\n1990 was a year\n\n12) twelve\n\n1.5 is a number",
     "Tab\n\n\tindented code\n\nline\r\n\r\nwindows\n\n#hashtag and # heading",
+    "Press the ` key\n```js\nlet a = 1\n\n/\\d+/ C:\\temp\n```\n\nAfter \\*\\*it\\*\\*",
+    "```npm install```\n\n\\*\\*bold\\*\\*\n\n- ```\n  C:\\temp\n\n  more\n  ```\n\n> ```\n> C:\\temp\n\nC:\\temp\\*.txt",
   ]
 
   private static let markdownPieces = [
     "Plain paragraph with **bold** text.", "Another line that wraps\nonto a second line.", "# Heading", "### Small heading",
     "- bullet", "- bullet\n  - nested", "1. first", "2. second", "10) tenth", "> quoted", "> quoted\nlazy line",
-    "```\ncode\n\nmore\n```", "```swift\nlet x = 1\n", "~~~\ntilde\n~~~", "    indented code", "---", "Setext\n---",
+    "```\ncode\n\nmore\n```", "- ```\n  C:\\a\n  ```", "> ~~~\n> \\*a", "An odd ` tick", "```one```", "```swift\nlet x = 1\n", "~~~\ntilde\n~~~", "    indented code", "---", "Setext\n---",
     "| a | b |\n|---|---|\n| 1 | 2 |", "Inline `code` and a [link](https://example.com).", "`unfinished",
     "\\*\\*escaped\\*\\*", "C:\\Users\\leo\\notes.md", "2024 was a year.", "* star bullet", "+ plus bullet",
     "Term\n: definition-ish", "<div>html</div>", "",

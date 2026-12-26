@@ -20,6 +20,8 @@ final class ShortcutRecorder: ObservableObject {
   private var windowObservers: [NSObjectProtocol] = []
   /// The modifiers held together since they were last all released.
   private var held: NSEvent.ModifierFlags = []
+  /// A key was pressed with modifiers held, so letting go of them records nothing.
+  private var isSpoiled = false
   private var lastTap: (flags: NSEvent.ModifierFlags, at: TimeInterval)?
 
   init(store: ShortcutStore = .shared) { self.store = store }
@@ -54,14 +56,17 @@ final class ShortcutRecorder: ObservableObject {
     recording = nil
     message = nil
     held = []
+    isSpoiled = false
     lastTap = nil
     store.isRecording = false
   }
 
-  private func receive(_ event: NSEvent) -> NSEvent? {
+  func receive(_ event: NSEvent) -> NSEvent? {
     guard let action = recording else { return event }
     let flags = event.modifierFlags.intersection(KeyBinding.relevant)
     if event.type == .keyDown {
+      isSpoiled = !flags.isEmpty
+      lastTap = nil
       switch event.keyCode {
       case 53 where flags.isEmpty: stop()
       case 51 where flags.isEmpty, 117 where flags.isEmpty:
@@ -78,6 +83,7 @@ final class ShortcutRecorder: ObservableObject {
     if !flags.isEmpty { held.formUnion(flags); return event }
     let pressed = held
     held = []
+    guard !isSpoiled else { isSpoiled = false; return event }
     let count = [NSEvent.ModifierFlags.control, .option, .shift, .command].filter { pressed.contains($0) }.count
     if count >= 2 {
       finish(KeyBinding(kind: .chord, modifiers: pressed.rawValue), for: action)

@@ -174,6 +174,54 @@ final class SaveServiceTests: XCTestCase {
     XCTAssertTrue(sent.contains { $0.contains("Saved calc.py") }, "\(sent)")
   }
 
+  /// F7-11: wherever Undo is, the card says what became of the file.
+  func testUndoInSettingsIsOnTheReplysCard() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [call(SaveTestChat.save("calc.py", "old")), .text("Done."),
+                                                         call(SaveTestChat.save("calc.py", "new")), .text("Done.")])
+    try await chat.ask("Write calc.py")
+    try await chat.ask("Change it")
+    XCTAssertEqual(chat.cards.map(\.title), ["Saved calc.py", "Saved calc.py"])
+    await folders.files.undo(try XCTUnwrap(folders.files.changes.first), inSettings: true)
+    XCTAssertEqual(chat.cards.map(\.title), ["Saved calc.py", "Restored the earlier calc.py"])
+    XCTAssertEqual(chat.cards.map(\.actions), [[.open, .showInFinder, .undo], []])
+    await folders.files.undo(try XCTUnwrap(folders.files.changes.first), inSettings: true)
+    XCTAssertEqual(chat.cards.map(\.title), ["Removed calc.py", "Restored the earlier calc.py"])
+  }
+
+  /// A refused Undo elsewhere changed no file, so the card stays as it is.
+  func testARefusedUndoLeavesTheCard() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [call(SaveTestChat.save("calc.py")), .text("Done.")])
+    try await chat.ask("Write calc.py")
+    let cards = chat.cards
+    try Data("their work".utf8).write(to: folders.enigma.appending(path: "calc.py"))
+    await folders.files.undo(try XCTUnwrap(folders.files.changes.first))
+    XCTAssertEqual(chat.cards, cards)
+    XCTAssertNotNil(folders.files.error)
+    // On the card, the reason is the card's own.
+    await chat.model.perform(.undo, onSaveCard: try XCTUnwrap(cards.first).id)
+    XCTAssertEqual(chat.cards.first?.actions, [.open, .showInFinder, .undo])
+    XCTAssertEqual(chat.cards.first?.details.count, 2)
+    XCTAssertNil(folders.files.error)
+  }
+
+  /// The next question would send "Saved calc.py" to the model as if the file were there.
+  func testAReplyWithoutWordsDoesNotClaimAnUndoneSave() async throws {
+    let folders = try SaveTestFolders(self)
+    let chat = await SaveTestChat(folders, self, steps: [.text("A project."), call(SaveTestChat.save("calc.py")),
+                                                         call(SaveTestChat.save("package.json", "{}")), .text("")])
+    try await chat.sendFiles([folders.project])
+    // The second save's question holds the reply open.
+    let approval = try await chat.askUntilApproval()
+    XCTAssertEqual(chat.cards.map(\.title), ["Saved calc.py"])
+    await chat.model.perform(.undo, onSaveCard: try XCTUnwrap(chat.cards.first).id)
+    folders.saves.answer(false, to: approval.id)
+    try await chat.finish()
+    XCTAssertEqual(chat.cards.map(\.title), ["Removed calc.py"])
+    XCTAssertFalse(chat.model.messages.contains { $0.content.contains("Saved calc.py") }, "\(chat.model.messages.map(\.content))")
+  }
+
   func testStopJustAfterARegeneratedSaveRestoresTheEarlierFile() async throws {
     let folders = try SaveTestFolders(self)
     let chat = await SaveTestChat(folders, self, steps: [call(SaveTestChat.save("calc.py", "old")), .text("Done."),

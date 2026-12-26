@@ -9,7 +9,8 @@ struct FileModeDialogs: ViewModifier {
   func body(content: Content) -> some View {
     content
       .sheet(item: $files.review) { change in
-        FileChangesReview(changeSet: change, error: files.error, isWorking: files.isWorking) {
+        FileChangesReview(changeSet: change, error: files.problem(in: .change(change.id)),
+                          dismissError: { files.dismissProblem(in: .change(change.id)) }, isWorking: files.isWorking) {
           Task { await files.undo(change.summary) }
         }
           .enigmaTheme(reviewAppearance)

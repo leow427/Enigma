@@ -124,9 +124,9 @@ struct ChatReturnState: Equatable {
   /// streaming or ending, failed or not. Nil when no chat with messages is
   /// open: then there's nothing to leave.
   var lastUsedAt: Date?
-  /// Unsent text, a screenshot, or files in the composer, queued messages,
-  /// a selection revision not yet applied or dismissed, or a File Mode edit
-  /// waiting on "Use Codex".
+  /// Unsent text, a screenshot, or files in the composer, a sent message open
+  /// in its editor, queued messages, a selection revision not yet applied or
+  /// dismissed, or a File Mode edit waiting on "Use Codex".
   var hasUnsentWork = false
   /// A reply, file work, or a model operation holding the chat.
   var isBusy = false
@@ -140,11 +140,13 @@ struct ChatReturnState: Equatable {
 }
 
 extension ChatReturnState {
-  /// What restarting for an update would lose.
+  /// What restarting would lose, for an update or not. The tour's temporary chat is only its example.
   @MainActor static func unfinishedWork(chat: ChatViewModel, screen: ScreenComposerCoordinator?) -> UnfinishedWork {
-    UnfinishedWork(isReplying: chat.isWritingReply, isInstallingModel: chat.isInstallingModel,
-                   isTemporaryChat: chat.isTemporaryChat && !chat.messages.isEmpty,
-                   hasUnsentMessage: hasDraft(screen) || screen?.heldDraft != nil || !chat.messageQueue.isEmpty)
+    UnfinishedWork(isReplying: chat.isWritingReply, isChangingFiles: chat.files.isWorking && !chat.isWritingReply,
+                   isInstallingModel: chat.isInstallingModel,
+                   isTemporaryChat: chat.isTemporaryChat && !chat.messages.isEmpty && !GuidedTour.shared.isActive,
+                   hasUnsentMessage: hasDraft(screen) || screen?.heldDraft != nil || !chat.messageQueue.isEmpty
+                     || chat.isEditingMessage)
   }
 
   @MainActor private static func hasDraft(_ screen: ScreenComposerCoordinator?) -> Bool {
@@ -158,7 +160,7 @@ extension ChatReturnState {
     var awaitsCodex = false
     if case .cloudRequired = chat.files.protectedWrite { awaitsCodex = true }
     hasUnsentWork = Self.hasDraft(screen) || !chat.messageQueue.isEmpty || chat.files.selection != nil
-      || chat.hasPendingSelectionRevision || awaitsCodex
+      || chat.isEditingMessage || chat.hasPendingSelectionRevision || awaitsCodex
     isBusy = chat.isBusy
     hasSelection = !chat.attachedContexts.isEmpty
     holdsDraft = screen?.heldDraft != nil
@@ -416,6 +418,9 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     // During the tour's selection stop, ⌥⌥ takes its step instead of reading another app.
     if GuidedTour.shared.stop == .selection { GuidedTour.shared.shortcutPressed(); return }
     guard !isCapturingScreen, selectionInvocation == nil else { return }
+    // The window can't become the small panel under a sheet, as in `openForSummon`. Nothing is captured,
+    // so the open chat keeps its own selection.
+    guard panel.attachedSheet == nil else { show(); return }
     let cursor = NSEvent.mouseLocation
     let screens = NSScreen.screens
     let pointerScreen = screens.first { NSMouseInRect(cursor, $0.frame, false) } ?? NSScreen.main
@@ -577,7 +582,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     isQuestionPanel = false
     selectionRestingTop = nil
     selectionAppliedFrame = nil
-    let frame = visibleFrame(panel).map { PanelSizeStore.centeredFrame(size: chosenSize(for: normal.size), in: $0) } ?? normal
+    let frame = visibleFrame(panel).map { fittedFrame(for: normal.size, in: $0) } ?? normal
     NotificationCenter.default.post(name: .selectionChatOpenedInWindow, object: nil)
     move(to: frame)
     // A click on the pretend document's card leaves Return with
@@ -685,14 +690,15 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     panel.minSize = PanelSizeStore.minimumSize
     // The window stays on the display the panel is on; the one it came from may even be gone.
     let visible = visibleFrame(panel)
-    let restored = if let visible, !visible.intersects(frame) { PanelSizeStore.centeredFrame(size: frame.size, in: visible) } else { frame }
+    let restored = if let visible, !visible.intersects(frame) { fittedFrame(for: frame.size, in: visible) } else { frame }
     panel.setFrame(restored, display: true)
     NotificationCenter.default.post(name: .selectionPanelRestored, object: nil)
   }
 
-  /// Whether showing the panel now starts a new chat.
+  /// Whether showing the panel now starts a new chat. Never during the tour, which a new chat ends:
+  /// it waits while people are in System Settings.
   private var returnsToANewChat: Bool {
-    !panel.isVisible && ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatState())
+    !panel.isVisible && !GuidedTour.shared.isActive && ChatReturnPolicy.startsNewChat(hiddenAt: hiddenAt, now: now(), chat: chatState())
   }
 
   /// The window, as the menu bar and reopening the app ask for it.
@@ -806,7 +812,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
       size = NSSize(width: width, height: max(860, base.height))
     }
     let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-    let centered = visible.map { PanelSizeStore.centeredFrame(size: size, in: $0) }
+    let centered = visible.map { fittedFrame(for: size, in: $0) }
       ?? NSRect(origin: panel.frame.origin, size: size)
     let frame = sizing == .rail ? visible.map { GuidedTourPlacement.railFrame(tour: centered, in: $0) } ?? centered
       : centered
@@ -858,15 +864,20 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
   /// The window's size after it was cut to fit a small display.
   private var cutSize: NSSize?
 
-  /// The size last chosen, for a window still at the size it was cut to.
-  private func chosenSize(for size: NSSize) -> NSSize { size == cutSize ? sizeStore.load() : size }
+  /// A window of `size` centered in `visible`, at the size last chosen if it's still at one it was cut
+  /// to. Cutting it is remembered, for the next bigger display.
+  private func fittedFrame(for size: NSSize, in visible: NSRect) -> NSRect {
+    let chosen = size == cutSize ? sizeStore.load() : size
+    let frame = PanelSizeStore.centeredFrame(size: chosen, in: visible)
+    // Setup's, the tour's and the compact panel's sizes aren't the person's.
+    if normalSize == nil, selectionNormalFrame == nil { cutSize = frame.size == chosen ? nil : frame.size }
+    return frame
+  }
 
   private func centerOnActiveDisplay() {
     guard let visibleFrame = activeVisibleFrame() else { return }
 
-    let size = chosenSize(for: panel.frame.size)
-    let centeredFrame = PanelSizeStore.centeredFrame(size: size, in: visibleFrame)
-    if normalSize == nil { cutSize = centeredFrame.size == size ? nil : centeredFrame.size }
+    let centeredFrame = fittedFrame(for: panel.frame.size, in: visibleFrame)
     // At the tour's permissions stop it stays the card at the right edge, clear of System Settings.
     panel.setFrame(GuidedTour.shared.showsOnlyRail
                    ? GuidedTourPlacement.railFrame(tour: centeredFrame, in: visibleFrame) : centeredFrame, display: true)

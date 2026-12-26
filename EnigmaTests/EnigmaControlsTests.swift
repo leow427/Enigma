@@ -256,4 +256,23 @@ extension EnigmaControlsTests {
     presenter.dismiss(first)
     XCTAssertNil(presenter.presentation)
   }
+
+  /// F4-04: another trigger pressed with the keyboard or VoiceOver opens its menu over the open one.
+  @MainActor
+  func testOpeningAMenuOverAnotherClosesTheFirst() {
+    let presenter = EnigmaMenuPresenter()
+    let first = UUID(), second = UUID()
+    var closed: [UUID] = []
+    func open(_ id: UUID) {
+      presenter.present(.init(id: id, label: "Menu", anchor: .zero, minimumWidth: 160, sections: [], onDismiss: { closed.append(id) }))
+    }
+    open(first)
+    open(second)
+    XCTAssertEqual(closed, [first], "Whoever opened the first, such as the picker's shortcut, hears that it closed")
+    XCTAssertEqual(presenter.presentation?.id, second)
+    open(second)
+    XCTAssertEqual(closed, [first], "The same menu shown again hasn't closed")
+    presenter.dismiss()
+    XCTAssertEqual(closed, [first, second])
+  }
 }

@@ -36,9 +36,9 @@ struct EnigmaMessageList<Revision: View>: View {
   var runsIn: ChatMode? = nil
   /// The reply copied from the keyboard last.
   var copied: CopiedReply? = nil
-  /// An edit whose reply never started, which reopens that message's editor, and how to take it.
-  var returnedEdit: ChatViewModel.ReturnedEdit? = nil
-  var takeReturnedEdit: (UUID) -> Void = { _ in }
+  /// The message open in its editor, and any message's text there: nil while it's shown as sent.
+  var messageEdit: MessageEdit? = nil
+  var editText: (UUID) -> Binding<String?> = { _ in .constant(nil) }
   /// Why the last request failed, for the card in its reply, where the character stands on it, and
   /// whether it can be answered now.
   var failure: ReplyFailure? = nil
@@ -125,7 +125,7 @@ struct EnigmaMessageList<Revision: View>: View {
     case .message(let message):
       key.edits = edit != nil && transcript.editableMessageIDs.contains(message.id)
       key.editKeepsActions = transcript.editsKeepActions.contains(message.id)
-      key.returnedText = returnedEdit?.messageID == message.id ? returnedEdit?.text : nil
+      key.editedText = messageEdit?.messageID == message.id ? messageEdit?.text : nil
     case .reply(let reply):
       let binding = activityExpansion(reply.activity?.id ?? reply.id)
       key.isActivityExpanded = binding.wrappedValue
@@ -143,7 +143,7 @@ struct EnigmaMessageList<Revision: View>: View {
     case .summaryMarker: break
     }
     return EnigmaMessageRow(key: key, expandedActivity: expansion, regenerate: regenerate, edit: edit,
-                            takeReturnedEdit: takeReturnedEdit, answerFailure: answerFailure, saving: saving, revision: revision)
+                            editText: editText, answerFailure: answerFailure, saving: saving, revision: revision)
       .equatable()
       .transition(transition(for: row))
   }
@@ -164,7 +164,7 @@ struct EnigmaMessageRowKey: Equatable, Sendable {
   var regenerates = false
   var edits = false
   var editKeepsActions = false
-  var returnedText: String?
+  var editedText: String?
   var isActivityExpanded = false
   var runsIn: ChatMode?
   var keyboardCopies = 0
@@ -194,7 +194,7 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
   let expandedActivity: Binding<Bool>?
   let regenerate: ((UUID) -> Void)?
   let edit: ((UUID, String) -> Void)?
-  let takeReturnedEdit: (UUID) -> Void
+  let editText: (UUID) -> Binding<String?>
   let answerFailure: (ReplyFailure.Answer) -> Void
   let saving: ChatSaving?
   let revision: (ChatMessage) -> Revision
@@ -207,8 +207,7 @@ struct EnigmaMessageRow<Revision: View>: View, Equatable {
       EnigmaUserMessage(message: message,
                         edit: key.edits ? edit.map { edit in { edit(message.id, $0) } } : nil,
                         canEdit: key.canRegenerate,
-                        returnedText: key.returnedText,
-                        takeReturnedText: { takeReturnedEdit(message.id) },
+                        editedText: editText(message.id),
                         editNote: key.editKeepsActions ? ConversationTranscript.editKeepsActionsNote : nil)
     case .summaryMarker:
       EnigmaFootnote(text: ConversationTranscript.summaryMarkerText)
@@ -242,12 +241,6 @@ struct EnigmaFootnote: View {
 
 // MARK: The person's message
 
-/// Whether any sent message is open in its editor.
-struct EditsMessage: PreferenceKey {
-  static let defaultValue = false
-  static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
 /// Something the person sent: a `userBubble` on the right, with any attached
 /// files, sent image and the selection it carried above it.
 struct EnigmaUserMessage: View {
@@ -256,21 +249,28 @@ struct EnigmaUserMessage: View {
   /// Sends the message again with the edited text (F9); nil draws no pencil.
   var edit: ((String) -> Void)? = nil
   var canEdit = false
-  /// The text of an edit whose reply never started, which reopens the editor once taken.
-  var returnedText: String? = nil
-  var takeReturnedText: () -> Void = {}
+  /// The text being edited in place; nil while the message is shown as sent. The chat keeps it, so it
+  /// outlives this row, and always reads as typed now.
+  @Binding var editedText: String?
   /// Under the editor: what editing this message won't undo.
   var editNote: String? = nil
   @Environment(\.enigmaPalette) private var palette
-  /// The text being edited in place; nil while the message is shown as sent.
-  @State private var editedText: String?
   @State private var isHovered = false
   @FocusState private var isEditorFocused: Bool
-  /// Only the pencil takes focus: a returned edit mustn't take the keys from the composer.
+  /// Only the pencil takes focus: an edit handed back mustn't take the keys from the composer.
   @State private var focusesEditor = false
 
   /// The mockup's 78% of the chat column.
   static let maximumWidth: CGFloat = 530
+
+  init(message: ChatMessage, edit: ((String) -> Void)? = nil, canEdit: Bool = false,
+       editedText: Binding<String?> = .constant(nil), editNote: String? = nil) {
+    self.message = message
+    self.edit = edit
+    self.canEdit = canEdit
+    _editedText = editedText
+    self.editNote = editNote
+  }
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 6) {
@@ -309,7 +309,7 @@ struct EnigmaUserMessage: View {
         .accessibilityLabel("Sent with your message: \(context.title). \(context.preview)")
         .enigmaTestMarker("Sent selection")
       }
-      if let editedText {
+      if let editedText, edit != nil {
         editor(editedText)
       } else if !message.content.isEmpty {
         Text(verbatim: message.content)
@@ -343,15 +343,7 @@ struct EnigmaUserMessage: View {
     .contentShape(Rectangle())
     .onHover { isHovered = $0 }
     // An edit that failed, or was stopped, before its reply started comes back to be sent again.
-    .onChange(of: returnedText, initial: true) { _, text in
-      guard let text else { return }
-      focusesEditor = false
-      editedText = text
-      takeReturnedText()
-    }
-    .preference(key: EditsMessage.self, value: editedText != nil)
-    // A message that stops being editable, such as one a summary now covers, closes its editor.
-    .onChange(of: edit == nil) { _, gone in if gone { editedText = nil } }
+    .onChange(of: editedText == nil) { _, isClosed in if isClosed { focusesEditor = false } }
   }
 
   /// The message's text in its bubble, editable, with Cancel and Send under it. Return sends,

@@ -75,7 +75,9 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private(set) var currentStep: Phase = .analyzing
   private(set) var sources: [WebSearchSource] = []
   private(set) var selectedSourceIDs: Set<URL>?
-  private(set) var notice: String?
+  private(set) var line: ReplyNotice?
+  /// What the line above the reply says.
+  var notice: String? { line?.text }
   private(set) var answeredBy: String?
   /// The steps whose tool worked, each once.
   private(set) var used: [Phase] = []
@@ -120,9 +122,9 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     // One can leave this Mac just as the reply is stopped.
     if case .sent(let search) = event { add(search); return }
     // A notice can arrive once the reply has ended (the local fallback names itself last).
-    if case .notice(let text) = event { notice = text; return }
+    if case .notice(let text) = event { line = ReplyNotice(text: text, kind: .fromReply); return }
     // The line above a reply may already say why another model answers.
-    if case .cutOff(let text) = event { notice = notice.map { $0 + " " + text } ?? text; return }
+    if case .cutOff(let text) = event { line = ReplyNotice(text: notice.map { $0 + " " + text } ?? text, kind: .fromReply); return }
     if case .answeredBy(let model) = event { answeredBy = model; return }
     if case .used(let step) = event { if !used.contains(step) { used.append(step) }; return }
     guard !phase.isTerminal else { return }
@@ -146,11 +148,15 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     }
   }
 
-  /// A reply that runs again keeps what its first run sent, which has left this Mac all the same.
-  init(id: UUID, keeping searches: [SentSearch] = []) {
+  /// A reply that runs again keeps its line, and what its first run sent, which has left this Mac all the same.
+  init(id: UUID, keeping searches: [SentSearch] = [], line: ReplyNotice? = nil) {
     self.id = id
     self.searches = searches
+    self.line = line
   }
+
+  /// Fills the line, unless it already says something.
+  mutating func addLine(_ text: String) { line = line ?? ReplyNotice(text: text, kind: .chosenHere) }
 
   private mutating func add(_ search: SentSearch) {
     guard let index = searches.firstIndex(where: { $0.text == search.text && $0.service == search.service }) else {
@@ -201,7 +207,13 @@ struct SourceBlocking {
 
   /// The registrable domain, by the same rule as `WebSearchSettings.block(_:)`.
   @MainActor func domain(_ url: URL) -> String { settings.domain(of: url) ?? WebSearchSource(title: "", url: url).siteName }
-  @MainActor func block(_ url: URL) { settings.block(url) }
+  /// The domain this blocked, or nil if the site was blocked already.
+  @discardableResult
+  @MainActor func block(_ url: URL) -> String? {
+    guard !settings.isBlocked(url) else { return nil }
+    settings.block(url)
+    return settings.isBlocked(url) ? domain(url) : nil
+  }
   @MainActor func unblock(_ domain: String) { settings.unblock(domain) }
 
   /// The context-menu item and accessibility action, such as "Never use bbc.co.uk".

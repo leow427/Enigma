@@ -13,6 +13,7 @@ struct SaveCard: Equatable, Sendable, Identifiable {
   /// "In Documents › Enigma", then any note, each on its own line.
   var details: [String]
   var actions: [Action]
+  /// The file, for as long as it's there.
   var file: SavedFile?
   /// The save that failed.
   var failed: SaveRequest?
@@ -22,6 +23,17 @@ struct SaveCard: Equatable, Sendable, Identifiable {
     details = ["In \(file.folderName)"] + [file.typeNote, file.folderNote].compactMap(\.self)
     actions = [.open, .showInFinder, .undo]
     self.file = file
+  }
+
+  /// This card once its save was undone, with no file for the reply to name.
+  var undone: SaveCard {
+    guard let file else { return self }
+    var card = SaveCard(file)
+    card.id = id
+    card.title = file.isReplacement ? "Restored the earlier \(file.name)" : "Removed \(file.name)"
+    card.actions = []
+    card.file = nil
+    return card
   }
 
   init(_ request: SaveRequest, _ error: any Error) {

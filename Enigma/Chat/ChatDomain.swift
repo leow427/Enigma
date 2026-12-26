@@ -124,6 +124,8 @@ struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
   var imagePreview: Data? = nil
   var screenText: ScreenText? = nil
   var extendedThinking: Bool? = nil
+  /// Whether a user message was sent with a search, typed or on its chip, for asking it again.
+  var asksToSearch: Bool? = nil
   var attachments: [MessageAttachment]? = nil
   var contexts: [ConversationContext]? = nil
   var selectionResponseMode: SelectionResponseMode? = nil

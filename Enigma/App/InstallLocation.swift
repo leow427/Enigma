@@ -115,8 +115,9 @@ struct InstallLocationAlertText: Equatable {
     confirmButton: "Reopen",
     cancelButton: "Not Now")
 
-  static func replace(existingVersion: String?, runningVersion: String, age: ExistingCopyAge) -> Self {
-    let message: String
+  /// `isOpen` is whether the copy to replace is running: its work can't be seen from here, so it says what could go.
+  static func replace(existingVersion: String?, runningVersion: String, age: ExistingCopyAge, isOpen: Bool = false) -> Self {
+    var message: String
     switch (existingVersion, age) {
     case (let existing?, .older), (let existing?, .same):
       message = "Applications already has Enigma \(existing). The old copy goes to the Trash."
@@ -125,6 +126,7 @@ struct InstallLocationAlertText: Equatable {
     default:
       message = "Applications already has a copy of Enigma. The old copy goes to the Trash."
     }
+    if isOpen { message += " Enigma is open and will quit. A temporary chat or an unsent message will be lost." }
     return Self(
       title: "Replace the Enigma in Applications?",
       message: message,

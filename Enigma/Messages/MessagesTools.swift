@@ -534,10 +534,12 @@ struct MessagesTools: AgentToolbox {
       }
       throw error
     }
+    // Before waiting: from here it may be out, and the chat has to keep the turn.
+    await report(isUncertain ? .uncertain : .handedOver)
     let confirmed = if let lastMessageID {
       await waitForOutgoing(text, to: approval.target, after: lastMessageID, since: started)
     } else { false }
-    await report(confirmed ? .sent(.now) : isUncertain ? .uncertain : .handedOver)
+    if confirmed { await report(.sent(.now)) }
     await gate?.didReturnContactDetails()
     return .object([
       "status": .string(confirmed ? "sent" : "handed_to_messages"),

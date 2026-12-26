@@ -50,7 +50,9 @@ A request goes to the model you chose in ⌘K or **Settings → Models**. If tha
 - **reached its free daily limit**, Enigma retries on the next model, says
   **Switched to *next*: *model* reached its free daily limit (resets *time*).**,
   and keeps the next model selected for later requests. ⌘K marks the spent model
-  **out until *time***.
+  **out until *time***. A model you pick before the next one has answered stays
+  your choice. If the next model is busy and a later one answers, your choice
+  stays too, and the notice says **Answered with** instead of **Switched to**.
 - **is busy** (a per-minute limit, Google's 503 "overloaded", or no answer
   within 12 seconds, or 90 with `/think`, which says nothing until it has
   finished thinking), Enigma retries on the next model for this
@@ -66,7 +68,8 @@ now. Try again in a moment.** "Free limits reached" is said only when every one
 has reached its daily limit.
 
 When every free model is out, chat and screenshots in Cloud answer on this Mac
-with **Free models are out until *time*. Answered on this Mac.** `/compact` uses
+with **Free models are out until *time*. Answered on this Mac.** Your wording is read
+as in Local then, so a model without tools of its own still searches. `/compact` uses
 this Mac's model too, without the notice. `/messages`, and a picture this Mac's
 model can't read, still go to Free models and say what's wrong. Free models never
 fall back to a paid provider.
@@ -90,6 +93,7 @@ model.
   the text goes.
 - A pasted key is saved first and then checked. If the check fails, the key stays
   and the row says why (in setup, **last check failed**), with **Check again** in the opened row.
+  The reason goes once the key works, also when you test or replace it under **API keys**.
 - The key is stored in the Keychain, like the other API keys. See
   [Cloud-Model-Selection.md](Cloud-Model-Selection.md#privacy).
 
@@ -106,8 +110,9 @@ model.
   limit has been seen with "1s". A model with no reset time waits an hour.
 - Gemini 3 models think at `low` and 3.5 Flash-Lite at `minimal`, Google's
   default for it (owner, 2026-12-21); `/think` asks for `high`.
-- A daily-limit switch in Cloud mode posts `freeModelSwitched`;
-  `CloudSettingsModel` moves the preferred model.
+- A daily-limit switch in Cloud mode posts `freeModelSwitched` with a `FreeSwitch`:
+  the model it moves from and the one it moves to. `CloudSettingsModel` moves the
+  preferred model only while the first is still chosen.
 - The Settings and welcome row is `FreeModelsConnectionControls`
   (`Enigma/Cloud/CloudConnectionControls.swift`).
 

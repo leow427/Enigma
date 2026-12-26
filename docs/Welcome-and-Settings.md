@@ -42,7 +42,8 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
 Setup fills the Enigma window, in the current appearance. While it runs, the
 window grows to at least 1280 × 860 points, centered on its display; the normal
 size comes back when setup and the tour end, and the larger size is never saved
-as your window size. The Enigma character flies from step to step, and to
+as your window size. A window cut to fit a small display, there or anywhere else,
+gets the size you chose back on a bigger one. The Enigma character flies from step to step, and to
 whatever you click. Each step has one primary button, which Return presses.
 
 ![Welcome step](design/ui-revamp/screenshots/f14/welcome-1-welcome-paper.png)
@@ -79,7 +80,9 @@ whatever you click. Each step has one primary button, which Return presses.
    ![Cloud plans](design/ui-revamp/screenshots/f14/welcome-3-connections-paper.png)
 
 4. **Let me show you around.** Lists the tour's stops. Choose **Show me
-   around** for the tour, or **Skip the tour**. If neither a local model nor a
+   around** for the tour, or **Skip the tour**. While a temporary chat with
+   messages is open, **Show me around** is off and a line says why: the tour
+   would replace that chat. If neither a local model nor a
    cloud connection is ready, this step says so: you'll need one before
    sending a message.
 
@@ -115,7 +118,8 @@ Four stops, some with a checklist of steps:
 4. **Choose what I can do**: Accessibility, Full Disk Access, Screen
    Recording and Location, each with **Turn on…**, all optional. Only Screen Recording
    needs Enigma to restart: it works the next time Enigma opens, or right away
-   with **Restart now**, and a restart mid-tour picks up at the same stop.
+   with **Restart now**, which asks first if that would lose something, such as
+   a model still downloading. A restart mid-tour picks up at the same stop.
    Here the window shrinks to the tour's card at the screen's right edge, so
    System Settings has the rest of the screen, and it opens that way after a
    restart too; the next stop grows it back.
@@ -134,12 +138,16 @@ replays the tour. **Show me more** there goes on to five more stops:
 Help, at the bottom of the sidebar, opens any of these on its own under **Show
 me**, except the permissions, which are in Settings. It waits until there's no
 draft, running reply, change to a selection or open temporary chat that the
-example would replace. Leaving the stop returns to the chat and mode you were in.
+example would replace. Leaving the stop returns to the chat and mode you were in,
+or to an empty temporary chat if that's what was open.
+
+What's in the message field when the full tour starts waits under **Restore draft**
+(see [Chat](Chat.md#chat-history)).
 
 **End tour**, Esc, or ⌘N outside the new-chat stop leaves the tour: the
 window returns to its normal size and the pretend document closes. At the
 permissions stop Esc only hides Enigma, so you can switch the permission on in
-System Settings and come back to the same stop.
+System Settings and come back to the same stop, however long that takes.
 
 ![The permissions stop](design/ui-revamp/screenshots/f14/guided-permissions-paper.png)
 
@@ -154,7 +162,7 @@ System Settings and come back to the same stop.
   account status are read from their own stores, so an interrupted model
   choice must be confirmed again.
 - **Settings → General → Welcome and tour → Replay** starts again from the first step.
-  It closes Settings and shows the window. Replay keeps your chats, installed
+  It closes Settings, ends the tour if it's running, and shows the window. Replay keeps your chats, installed
   models, and credentials, and is unavailable while a response is running or a
   model is being installed or checked.
 
@@ -304,7 +312,8 @@ them, and **Reset** or **Restore defaults** brings back the default.
 - **Give a command its own shortcut:** any slash command can have one, which starts it
   in the message box.
 
-A shortcut another Enigma action already has is refused. One macOS uses for
+A shortcut another Enigma action already has is refused, and letting go of its keys
+records nothing, so you can try another. One macOS uses for
 something common, like ⌘Space, is allowed with a warning, and so is one that
 also types a character, like ⌥L. A global shortcut that can't be registered
 says so on its row, and the one before it keeps working. macOS doesn't report
@@ -403,6 +412,11 @@ to open the model settings of the account in use.
   the tour from every stop, resuming after a restart, saved key names, default
   and changed shortcuts, refused and warned clashes, Help listing a changed
   shortcut, and a shortcut that fails to register.
+- `EnigmaTests/PanelStateTests.swift`: the chosen window size after a small display,
+  the selection shortcut under a sheet, the tour waiting past five minutes, Replay ending
+  the tour, and the tour not starting over a temporary chat, all without showing a window.
+- `EnigmaTests/ShortcutRecorderTests.swift`: what recording takes from modifiers alone,
+  and what a refused key leaves.
 - `EnigmaTests/ModifierShortcutMonitorTests.swift`: which modifier presses set off
   the two global shortcuts and which don't, with a pretend keyboard.
 - `EnigmaTests/EnigmaSettingsTests.swift`: appearance; every page rendered in

@@ -139,8 +139,7 @@ struct ChatRouteStatus: Equatable {
     if case .failed = context.state { hasFailed = true }
     if let operation = context.modelOperation, context.state == .idle || hasFailed { return modelOperation(operation) }
     if hasFailed { return nil }
-    if let decision = context.autoDecision, decision.route != nil { return nil }
-    if let limitation = context.autoDecision?.limitation {
+    if let decision = context.autoDecision, decision.route == nil, let limitation = decision.limitation {
       return ChatRouteStatus(kind: .limit, text: limitation.message, action: limitation == .noLocalModel ? .chooseModel : nil)
     }
     if hasRoute { return nil }
@@ -186,8 +185,8 @@ enum ComposerRouteIndicator: Equatable {
 
   init(_ mode: ChatMode) { self = mode == .cloud ? .cloud : .local }
 
-  /// The running request's route wins. Auto shows its latest decision, then
-  /// whichever route it can use. Nil when no route can run.
+  /// The running request's route wins. Auto shows its latest decision while that
+  /// can still run, then whichever route it can use. Nil when no route can run.
   static func make(mode: ChatMode, requestMode: ChatMode?, autoDecisionMode: ChatMode?,
                    hasLocalModel: Bool, hasAutoCloud: Bool) -> ComposerRouteIndicator? {
     if let requestMode { return requestMode == .cloud ? .cloud : .local }
@@ -195,7 +194,7 @@ enum ComposerRouteIndicator: Equatable {
     case .local: return .local
     case .cloud: return .cloud
     case .auto:
-      if let autoDecisionMode { return autoDecisionMode == .cloud ? .cloud : .local }
+      if autoDecisionMode == .cloud, hasAutoCloud { return .cloud }
       if hasLocalModel { return .local }
       return hasAutoCloud ? .cloud : nil
     }

@@ -34,7 +34,7 @@ no smaller. It can be made taller, not wider. Its height isn't saved.
 A line under the title says who gets the report and what is in it, and follows
 the switches: "Goes to Enigma's developer: your words, and which Mac, version and
 models you use. Logs and this chat are off. It's anonymous unless you add your email."
-Once you add your email address, or the report has to go by email, the line names your
+Once you add your email address, or if the report can only go by email, the line names your
 address among what goes and drops the last sentence.
 
 - **What happened?** (required), **Steps to reproduce** and **Your email, if
@@ -57,10 +57,12 @@ address among what goes and drops the last sentence.
 - **Send Report** sends it ("Sending…" while it goes). **Cancel** (or Esc)
   meanwhile stops a report still on its way; one that already reached
   Formspree still arrives. On success the form says so and won't send the same
-  report twice; **Close** closes it. If sending fails (offline, a timeout, or
+  report twice; **Close** closes it. Changing the form after that, or while a report
+  is on its way, makes a new report, which can be sent and is kept like any other. If sending fails (offline, a timeout, or
   Formspree refusing it, as past its monthly cap), the form says so, **Send
   Report** can try again, and **Email Instead** opens the same text as an
-  email in your mail app (below). The form stays open with its draft either
+  email in your mail app (below), which shows your address. It's gone again while a
+  report is being resent. The form stays open with its draft either
   way, and VoiceOver reads each of these notices.
 
 Diagnostics are added automatically: Enigma's version, the macOS version, the

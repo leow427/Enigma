@@ -148,6 +148,9 @@ extension WelcomeSetup {
     canChangeModels || continuesDuringDownload(operation)
   }
 
+  /// Why the tour doesn't start: it plays in a temporary chat of its own, and would take the open one with it.
+  static let temporaryChatNote = "A temporary chat is open, and the tour would replace it. Skip the tour, then replay setup once you’re done with that chat."
+
   /// The last page's line when there's nothing to chat with yet.
   static func modelLine(hasModel: Bool, operation: ChatViewModel.ModelOperation?) -> (text: String, isBusy: Bool)? {
     if hasModel { return nil }

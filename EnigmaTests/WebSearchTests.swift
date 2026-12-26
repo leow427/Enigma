@@ -217,6 +217,37 @@ final class WebSearchTests: XCTestCase {
     XCTAssertEqual(manager.locationRequests, 0)
   }
 
+  /// F9-07: once access is on, the line stops asking for it, however that was learned.
+  func testTheLineAboutMissingAccessGoesOnceLocationIsOn() async {
+    let usual = LocationService(defaults: scratchDefaults(), makeManager: { FakeLocationManager() }).status
+    let turnsOn: [(String, (LocationService, FakeLocationManager) -> Void)] = [
+      ("macOS says so", { $1.status = .authorizedAlways; $0.locationManagerDidChangeAuthorization($1) }),
+      ("Settings asks", { $1.status = .authorizedAlways; $0.refreshAuthorization() }),
+    ]
+    for (name, turnOn) in turnsOn {
+      let manager = FakeLocationManager()
+      manager.status = .denied
+      let service = LocationService(defaults: scratchDefaults(), makeManager: { manager })
+      _ = try? await service.currentLocation()
+      XCTAssertEqual(service.status, LocationError.unavailable.localizedDescription)
+      service.refreshAuthorization()
+      XCTAssertEqual(service.status, LocationError.unavailable.localizedDescription, "Still denied")
+      turnOn(service, manager)
+      XCTAssertEqual(service.status, usual, name)
+    }
+
+    // Enigma's own switch, turned off while a question waits and on again.
+    let manager = FakeLocationManager()
+    let service = locationService(manager)
+    let request = Task { try await service.currentLocation() }
+    try? await waitUntil { manager.locationRequests == 1 }
+    service.isEnabled = false
+    _ = try? await request.value
+    XCTAssertEqual(service.status, LocationError.unavailable.localizedDescription)
+    service.isEnabled = true
+    XCTAssertEqual(service.status, usual)
+  }
+
   func testNearbySearchUsesLocationAcrossRoutesWithoutPersistingIt() async throws {
     for route in ["local", "auto", "cloud"] {
       let location = SearchLocation()
@@ -1233,7 +1264,7 @@ final class WebSearchTests: XCTestCase {
           // Auto with a cloud model asks for /search instead of sending a lookup unsearched, typed or edited.
           let isRefused = mode == .auto && cloud != nil && isFresh && !automatic
           XCTAssertEqual(model.messages.map(\.content), [isRefused ? "Hello there" : text, "Answer"], name)
-          XCTAssertEqual(model.returnedEdit?.text, isRefused ? text : nil, name)
+          XCTAssertEqual(model.messageEdit?.text, isRefused ? text : nil, name)
           let queries = await search.queries
           XCTAssertEqual(queries, automatic && isFresh ? [text] : [], name)
           XCTAssertEqual(!queries.isEmpty, searches(text, in: model, automatically: automatic), name)
@@ -1737,6 +1768,43 @@ final class WebSearchTests: XCTestCase {
     blocking.unblock(blocking.domain(url))
     XCTAssertEqual(settings.blockedSites, [])
     XCTAssertFalse(settings.isBlocked(url))
+  }
+
+  /// F2-07: the row says what Settings says, and its Undo takes back only its own block.
+  func testASourceRowFollowsTheBlockedSites() async throws {
+    let settings = blockSettings(scratchDefaults())
+    let url = URL(string: "https://news.bbc.co.uk/x")!, label = "Never use bbc.co.uk", undo = "Undo blocking bbc.co.uk"
+    func row() -> UnshownWindow {
+      var activity = AssistantActivity(id: UUID())
+      activity.apply(.sourcesDiscovered([WebSearchSource(title: "Tides", url: url)]))
+      return UnshownWindow(AnyView(ReplySourceList(activity: activity)
+        .environment(\.sourceBlocking, SourceBlocking(settings: settings)).enigmaTheme(.paper)), test: self)
+    }
+    func saysBlocked(_ row: UnshownWindow) -> Bool { row.elements().contains { $0.label.contains("Tides") && $0.label.contains("blocked") } }
+    func offers(_ row: UnshownWindow) -> NSAccessibilityCustomAction? {
+      row.elements().lazy.compactMap { $0.object.accessibilityCustomActions?() }.joined().first { $0.name == label }
+    }
+    let one = row(), two = row()
+    try await waitForUI("the action", in: one.view) { offers(one) != nil }
+    // One row blocks the site, so both say so, and only that one takes it back.
+    _ = offers(one)?.handler?()
+    try await waitForUI("both blocked", in: two.view) { saysBlocked(one) && saysBlocked(two) }
+    XCTAssertNil(offers(two), "Blocked already")
+    XCTAssertNotNil(one.find(undo))
+    XCTAssertNil(two.find(undo))
+    XCTAssertTrue(saysBlocked(row()), "Also in a list opened later")
+    try await one.press(undo)
+    try await waitForUI("both allowed", in: two.view) { !saysBlocked(one) && !saysBlocked(two) }
+    XCTAssertEqual(settings.blockedSites, [])
+
+    // Settings takes the block back and later makes one of its own: there's nothing of the row's to undo.
+    _ = offers(one)?.handler?()
+    try await waitForUI("blocked", in: one.view) { one.find(undo) != nil }
+    settings.unblock("bbc.co.uk")
+    try await waitForUI("allowed", in: one.view) { !saysBlocked(one) }
+    settings.block(url)
+    try await waitForUI("blocked in Settings", in: one.view) { saysBlocked(one) }
+    XCTAssertNil(one.find(undo))
   }
 
   func testNoRoomForEvidenceFailsInsteadOfSilentlyAnsweringWithoutSearch() async {
@@ -2350,8 +2418,8 @@ final class WebSearchTests: XCTestCase {
     }
     return ComposerSender(localChat: model, screen: ScreenComposerCoordinator(), files: model.files, messages: model.appleMessages,
       cloudSettings: cloud, screenSettings: ScreenSettings(defaults: defaults), searchSettings: settings, connectivity: .shared,
-      shell: .constant(ShellPresentation(mode: mode, showsSidebar: true)), sentDraft: .constant(nil), lastAttempt: .constant(nil),
-      dismissedInferences: .constant([]), screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
+      shell: .constant(ShellPresentation(mode: mode, showsSidebar: true)), lastAttempt: .constant(nil),
+      screenUploadConsent: .constant(nil), composerCanType: { true }, submitAgain: { _ in })
   }
 
   private func finish(_ model: ChatViewModel) async {

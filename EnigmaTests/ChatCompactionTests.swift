@@ -456,7 +456,10 @@ final class ChatCompactionSendTests: XCTestCase {
     chat.submitAuto("Again? " + String(repeating: "q", count: 12_000),
                     cloud: AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6"))
     try await waitUntil { if case .failed = chat.state { true } else { false } }
-    XCTAssertNil(chat.nextReplyNotice)
+    chat.submitCloud("And now?", provider: .chatGPT, modelID: "fixture")
+    try await waitUntil { !chat.isBusy && chat.messages.last?.role == .assistant && chat.messages.count > 4 }
+    XCTAssertEqual(chat.messages.last { $0.role == .user }?.content, "And now?")
+    XCTAssertNil(chat.messages.last?.activity?.notice)
   }
 
   func testTemporaryChatSummaryIsNeverSaved() async throws {
@@ -727,6 +730,39 @@ final class BackgroundCompactionTests: XCTestCase {
     await engine.summaryGate.open()
     try await waitUntil { !chat.isCompacting }
     XCTAssertEqual(chat.selectedSession?.summary?.text, GatedEngine.summary)
+  }
+
+  /// F2-14: a finished summary that would close an open editor isn't kept.
+  func testAFinishedSummaryLeavesAnOpenEditorAlone() async throws {
+    let engine = GatedEngine()
+    let chat = try await chat(engine)
+    try await reply(chat)
+    let edited = try XCTUnwrap(chat.messages.first)
+    chat.edit(edited.id, text: edited.content)
+    chat.edit(edited.id, text: "Typed so far")
+    await engine.summaryGate.open()
+    try await waitUntil { !chat.isCompacting }
+    XCTAssertNil(chat.selectedSession?.summary)
+    XCTAssertEqual(chat.messageEdit?.text, "Typed so far")
+    // With the editor closed, the next reply's summary is kept.
+    chat.edit(edited.id, text: nil)
+    try await reply(chat, "Again?")
+    try await waitUntil { !chat.isCompacting }
+    XCTAssertNotNil(chat.selectedSession?.summary)
+  }
+
+  /// F2-14: a send that waited for a summary an editor kept out makes its own, rather than dropping turns.
+  func testASendAfterADroppedSummaryStillSummarizes() async throws {
+    let engine = GatedEngine()
+    let chat = try await chat(engine)
+    try await reply(chat)
+    let edited = try XCTUnwrap(chat.messages.first)
+    chat.edit(edited.id, text: "Typed so far")
+    chat.submit(String(repeating: "w", count: 600))
+    try await waitUntil { chat.activity?.phase == .summarizing }
+    await engine.summaryGate.open()
+    try await waitUntil { !chat.isBusy && chat.messages.count == 10 }
+    XCTAssertNotNil(chat.selectedSession?.summary)
   }
 
   func testNoCompactionBelowNinetyPercent() async throws {

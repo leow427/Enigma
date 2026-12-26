@@ -4,7 +4,7 @@ import SwiftUI
 enum ChatResponseNormalizer {
   /// What a line's repair depends on from the lines before it.
   struct LineState {
-    var fence: (character: Character, count: Int)?
+    var fence: ChatMarkdownFence?
     var inlineFence: Int?
     /// No code block or code span carries over from earlier lines.
     var isInitial: Bool { fence == nil && inlineFence == nil }
@@ -22,21 +22,21 @@ enum ChatResponseNormalizer {
 
   /// One line of `normalize(_:escapingPathsForParser:)`, carrying `state` to the next.
   static func normalize(line original: String, state: inout LineState, escapingPathsForParser: Bool = false) -> String {
+    if let fence = state.fence {
+      let line = fence.reads(original)
+      if line != .code { state.fence = nil }
+      if line != .outside { return original }
+    }
+    // Before code spans: a fenced block starts even where a backtick above has no partner.
+    if let fence = ChatMarkdownFence(opening: original) {
+      state = LineState(fence: fence)
+      return original
+    }
     if let width = state.inlineFence {
       // Code spans can cross a soft line break; avoid repairing their contents.
       let pattern = "(?<!`)`{" + String(width) + "}(?!`)"
       if original.range(of: pattern, options: .regularExpression) != nil || original.isEmpty { state.inlineFence = nil }
       return original
-    }
-    let trimmed = original.drop(while: { $0 == " " || $0 == "\t" })
-    if let active = state.fence {
-      if trimmed.prefix(while: { $0 == active.character }).count >= active.count,
-         trimmed.drop(while: { $0 == active.character }).trimmingCharacters(in: .whitespaces).isEmpty { state.fence = nil }
-      return original
-    }
-    if let first = trimmed.first, first == "`" || first == "~" {
-      let count = trimmed.prefix(while: { $0 == first }).count
-      if count >= 3 { state.fence = (first, count); return original }
     }
     if original.hasPrefix("    ") || original.hasPrefix("\t") { return original }
     let ns = original as NSString

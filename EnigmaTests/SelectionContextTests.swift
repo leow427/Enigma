@@ -140,6 +140,39 @@ final class SelectionContextTests: XCTestCase {
     }
   }
 
+  /// The automatic paste is refused, then Replace text on the card works.
+  func testAPasteThatWorkedClearsTheLineAboutOneThatDidNot() async throws {
+    let provider = SelectionTestCloud(output: revisionOutput)
+    var works = false
+    let chat = ChatViewModel(engine: SelectionTestEngine(), selectionEditingSettings: revisionSettings(automatic: true),
+      replaceSelection: { _, _, _ in works },
+      cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider),
+      sessionStore: temporaryStore())
+    for isOther in [false, true] {
+      works = false
+      chat.startTemporaryChat(context: ConversationContext(sourceName: "Editor", text: "original"))
+      await completeRevisionRequest(chat, cloud: true)
+      let revisionID = try XCTUnwrap(chat.messages.last?.id)
+      try await waitUntil("the refused paste") { chat.contextNotice != nil && chat.selectionRevisions[revisionID]?.status == .ready }
+      if isOther { chat.selectionNotCaptured("Another line") }
+      works = true
+      await chat.applySelectionRevision(messageID: revisionID)
+      XCTAssertEqual(chat.selectionRevisions[revisionID]?.status, .sent)
+      XCTAssertEqual(chat.contextNotice, isOther ? "Another line" : nil)
+    }
+  }
+
+  func testAPasteThatWorkedClearsWhyTheLastOneWasRefused() async {
+    let service = SelectionContextService()
+    let context = ConversationContext(sourceName: "Test editor", text: "send report now")
+    service.remember(context, from: .current)
+    _ = await service.replace(with: "", contextID: context.id, automatic: true)
+    XCTAssertNotNil(service.notice)
+    service.replacementSent()
+    XCTAssertNil(service.notice)
+    XCTAssertFalse(service.hasTarget)
+  }
+
   func testRemovingSelectionExcludesManualDraftFromLaterTranslation() async throws {
     let provider = SelectionTestCloud(output: revisionOutput)
     let chat = ChatViewModel(engine: SelectionTestEngine(), selectionEditingSettings: revisionSettings(),
@@ -1311,21 +1344,23 @@ final class SelectionContextTests: XCTestCase {
     XCTAssertFalse(service.isStillSelected(context.text, in: .current, openContextIDs: []), "That chat is closed")
   }
 
-  /// The panel's window goes back to its size on the display it's on, when the old one is gone.
+  /// The panel's window goes back to the size last chosen on the display it's on, when the old one is gone. That one
+  /// may have been too small for it, as GitHub's is.
   func testTheWindowComesBackOnThePanelsDisplay() throws {
     let view = NSView()
     var visible: NSRect?
-    let controller = SpotlightPanelController(contentView: view, reduceMotion: { true }, visibleFrame: { visible ?? $0.screen?.visibleFrame })
+    let sizes = PanelSizeStore(defaults: scratchDefaults())
+    let controller = SpotlightPanelController(sizeStore: sizes, contentView: view, reduceMotion: { true },
+                                              visibleFrame: { visible ?? $0.screen?.visibleFrame })
     controller.show()
     defer { controller.hide() }
     let window = try XCTUnwrap(view.window)
-    let normal = window.frame
     let screen = try XCTUnwrap(window.screen?.visibleFrame)
     controller.presentSelectionContext(nil, cursor: NSPoint(x: screen.midX, y: screen.midY), selection: nil, visible: screen)
     let other = NSRect(x: screen.minX - 3000, y: screen.minY, width: 2000, height: 1200)
     visible = other
     NotificationCenter.default.post(name: .selectionPanelResetRequested, object: nil)
-    XCTAssertEqual(window.frame.size, normal.size)
+    XCTAssertEqual(window.frame.size, sizes.load())
     XCTAssertTrue(other.intersects(window.frame), "\(window.frame)")
   }
 

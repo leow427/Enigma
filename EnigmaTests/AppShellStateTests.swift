@@ -174,6 +174,15 @@ final class ShellPresentationTests: XCTestCase {
     XCTAssertTrue(shell.isComposerFocused, "After clicking Send, it does")
   }
 
+  /// X2-03: summoned again with a sent message still open in its editor, the keys stay there.
+  func testComingBackLeavesFocusInAnotherField() {
+    var shell = ShellPresentation(mode: .auto, showsSidebar: true)
+    shell.windowPresented(isFocusElsewhere: true)
+    XCTAssertFalse(shell.isComposerFocused, "The next words would go into a new message")
+    shell.windowPresented(isFocusElsewhere: false)
+    XCTAssertTrue(shell.isComposerFocused)
+  }
+
   @MainActor
   func testFocusElsewhereMeansAnotherFieldBesideTheComposer() {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
@@ -804,6 +813,9 @@ final class SendPlannerTests: XCTestCase {
                    .send(.vision(Self.seeing.screenModel), mode: .local, notice: Self.out))
     XCTAssertEqual(planner(.cloud, local: Self.unflagged, provider: .free, model: "free", out: Self.out).screen(text()),
                    .send(.text(Self.unflagged.screenModel), mode: .local, notice: Self.out))
+
+    XCTAssertEqual(planner(.cloud, local: Self.unflagged, provider: .free, model: "gemini-3.6-flash", out: Self.out).answers, .local)
+    XCTAssertEqual(planner(.cloud, local: Self.unflagged).answers, .cloud)
 
     let noModel = planner(.cloud, provider: .free, model: "free", out: Self.out)
     XCTAssertNil(noModel.chat().notice, "Nothing here can answer")

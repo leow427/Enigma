@@ -6,7 +6,7 @@ import XCTest
 /// Flagged requests run through `submitNative` on the route's streaming tool loop (F32 CP4).
 @MainActor
 final class NativeToolRequestTests: XCTestCase {
-  private var root: URL!
+  var root: URL!
   private var defaults: UserDefaults!
 
   static let flaggedDescriptor = WiderCatalogue.models.first { $0.inferenceProfile == .gemma4_12B }!
@@ -28,7 +28,7 @@ final class NativeToolRequestTests: XCTestCase {
 
   // MARK: Helpers
 
-  private func makeChat(model: LocalModel = flaggedModel, otherModels: [LocalModel] = [], inference: NativeScriptedInference = NativeScriptedInference(),
+  func makeChat(model: LocalModel = flaggedModel, otherModels: [LocalModel] = [], inference: NativeScriptedInference = NativeScriptedInference(),
                         cloud: (any ChatProvider & ToolCallingChatProvider)? = nil, search: NativeSearchProvider? = nil,
                         messagesDatabase: MessagesDatabase? = nil, store: ToolGrantStore? = nil,
                         sessionStore: ChatSessionStore? = nil, files: FileModeCoordinator? = nil,
@@ -78,12 +78,12 @@ final class NativeToolRequestTests: XCTestCase {
       log: log)
   }
 
-  private func plan(_ draft: String, chat: ChatViewModel) -> NativeToolPlan {
+  func plan(_ draft: String, chat: ChatViewModel) -> NativeToolPlan {
     chat.nativeToolPlan(for: ComposerCommands(draft))
   }
 
   /// Sends and waits for the request to end, answering each permission card with `answers` in order.
-  private func send(_ prompt: String, to chat: ChatViewModel, route: Route = localRoute,
+  func send(_ prompt: String, to chat: ChatViewModel, route: Route = localRoute,
                     answers: [ToolPermissionAnswer] = [], cards: inout [ToolPermissionRequest]) async throws {
     var remaining = answers
     var seen: [ToolPermissionRequest] = []
@@ -98,7 +98,7 @@ final class NativeToolRequestTests: XCTestCase {
     cards += seen
   }
 
-  private func send(_ prompt: String, to chat: ChatViewModel, route: Route = localRoute,
+  func send(_ prompt: String, to chat: ChatViewModel, route: Route = localRoute,
                     answers: [ToolPermissionAnswer] = []) async throws {
     var cards: [ToolPermissionRequest] = []
     try await send(prompt, to: chat, route: route, answers: answers, cards: &cards)
@@ -2063,7 +2063,7 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertEqual(chat.messages.first?.content, "Tell Alice I'm on my way", "The edit isn't put back as if nothing was sent")
     XCTAssertFalse(chat.messages.contains { $0.id == question.id })
     XCTAssertEqual(chat.messages.first?.turnKind, .messages)
-    XCTAssertNil(chat.returnedEdit, "Nothing to send again")
+    XCTAssertNil(chat.messageEdit, "Nothing to send again")
     XCTAssertEqual(chat.state, .idle, "The message went out: \"Try again\" would send it twice")
   }
 
@@ -2769,8 +2769,10 @@ final class NativeToolRequestTests: XCTestCase {
     chat.submitAuto("/messages debug the Swift thread",
                     cloud: AutoRouter.CloudConfiguration(provider: .anthropic, modelID: "claude-sonnet-4-6"))
     XCTAssertNil(chat.activeRequest)
-    XCTAssertNil(chat.nextReplyNotice)
     XCTAssertEqual(chat.messages.count, 2)
+    try await send("Hi", to: chat, route: Self.localRoute)
+    XCTAssertEqual(chat.messages.last?.content, "Hello.")
+    XCTAssertNil(chat.messages.last?.activity?.notice)
   }
 
   func testAutoSendsFlaggedCloudRouteToSubmitNativeWithShownChipsAsTyped() async throws {

@@ -466,6 +466,47 @@ final class ArticleExtractorTests: XCTestCase {
     XCTAssertTrue(extractor.hasWebView)
   }
 
+  /// F9-01: the page behind a failed one waits for the fresh view's blank load, so its own limit
+  /// doesn't pay for the new process.
+  func testThePageAfterAFailedOneGetsAWarmView() async throws {
+    let page = #"{"title":"Next","publishedTimes":[],"modifiedTimes":[],"readerable":true,"blocks":[]}"#
+    let extractor = ArticleExtractor(timeout: .seconds(10), script: """
+      if (pageHTML.includes('stuck')) { await new Promise(function () {}); }
+      return '\(page)';
+      """)
+    extractor.warmUp()
+    try await waitUntil { !extractor.isWarming }
+    let url = pageURL
+    // Twice: the second failure's fresh view is warmed too.
+    for round in 1...2 {
+      let stuck = Task { try await extractor.extract(html: "<p>stuck</p>", url: url) }
+      try await waitUntil { extractor.isBusy }
+      let next = Task { () -> (title: String, warmed: Int) in
+        let article = try await extractor.extract(html: "<p>next</p>", url: url)
+        return (article.title, extractor.warmLoads)
+      }
+      try await waitUntil { extractor.waitingPages == 1 }
+      stuck.cancel()
+      let result = try await next.value
+      XCTAssertEqual(result.title, "Next")
+      XCTAssertEqual(extractor.viewsCreated, round + 1, "The stuck page's view is thrown away")
+      XCTAssertEqual(result.warmed, round + 1, "Warmed before the next page, not after it")
+      do { _ = try await stuck.value; XCTFail("Stopped") } catch { XCTAssertTrue(error is CancellationError) }
+      try await waitUntil { !extractor.isWarming }
+    }
+  }
+
+  /// macOS can end the web process of a view that waits, and the next page would start a new one.
+  func testAViewWhoseProcessEndedIsColdAgain() async throws {
+    let compiled = await ArticleExtractor.ruleList()
+    let view = SealedWebView()
+    view.install(try XCTUnwrap(compiled))
+    await withCheckedContinuation { continuation in view.load(ArticleExtractor.blankPage) { _ in continuation.resume() } }
+    XCTAssertTrue(view.hasLoaded)
+    view.webViewWebContentProcessDidTerminate(WKWebView())
+    XCTAssertFalse(view.hasLoaded)
+  }
+
   func testNoStopFollowsACompletedWarmUp() async throws {
     let extractor = Self.patient()
     extractor.warmUp()

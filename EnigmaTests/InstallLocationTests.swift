@@ -219,6 +219,10 @@ final class InstallLocationTests: XCTestCase {
       InstallLocationAlertText.replace(existingVersion: nil, runningVersion: "0.10.1", age: .older),
       unknown)
 
+    let open = InstallLocationAlertText.replace(existingVersion: "0.10.0", runningVersion: "0.10.1", age: .older, isOpen: true)
+    XCTAssertEqual(open.message, "Applications already has Enigma 0.10.0. The old copy goes to the Trash. "
+      + "Enigma is open and will quit. A temporary chat or an unsent message will be lost.")
+
     XCTAssertEqual(InstallLocationAlertText.failure(reason: "The disk is full."), .init(
       title: "Enigma couldn't move to Applications",
       message: "The disk is full. Drag Enigma into Applications in Finder instead.",

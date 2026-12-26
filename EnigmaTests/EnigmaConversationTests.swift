@@ -1267,7 +1267,7 @@ final class EnigmaConversationTests: XCTestCase {
       EnigmaMessageRowKey(row: reply(running: true)), EnigmaMessageRowKey(row: reply(from: UUID())),
       EnigmaMessageRowKey(row: reply(), canRegenerate: true), EnigmaMessageRowKey(row: reply(), regenerates: true),
       EnigmaMessageRowKey(row: reply(), edits: true), EnigmaMessageRowKey(row: reply(), editKeepsActions: true),
-      EnigmaMessageRowKey(row: reply(), returnedText: "Back"), EnigmaMessageRowKey(row: reply(), isActivityExpanded: true), card,
+      EnigmaMessageRowKey(row: reply(), editedText: "Back"), EnigmaMessageRowKey(row: reply(), isActivityExpanded: true), card,
       EnigmaMessageRowKey(row: reply(), runsIn: .cloud), EnigmaMessageRowKey(row: reply(), keyboardCopies: 1),
     ]
     for key in different { XCTAssertNotEqual(key, base) }

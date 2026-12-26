@@ -148,7 +148,8 @@ Undo restores edited and deleted files, removes created ones, and puts moved fil
 back, including permissions, ACLs and extended attributes such as Finder tags. If
 a file was changed outside Enigma since the task, Undo stops with a conflict
 instead of overwriting your newer work. It also needs the folder where it was.
-When it can't run, the message says why, and **Save Original…** still works.
+When it can't run, a message says why where you asked for it: in the review, under the
+changed-files line, on the saved file's card or in Settings. Its × clears it, and **Save Original…** still works.
 Changes stay available after restarting or deleting the chat: **Settings →
 Abilities → Attach, change and save files → Saved file changes → Review**. Changes made in a
 [temporary chat](Chat.md) can be undone only until that chat ends; the files
@@ -228,6 +229,7 @@ flowchart TD
 - `Enigma/Files/FileModeCoordinator.swift`: `FileModeCoordinator` runs the picker
   (`FinderWorkspacePicker`), holds the attachments, starts and finishes a task,
   asks before a delete or a settings change, records protected-write notices, and runs Undo.
+- `Enigma/Files/FileProblem.swift`: a file problem's text and the one place that shows it.
 - `Enigma/Files/FileCards.swift` and `FileModeControls.swift`: the attachment card,
   the changed-files line, the review sheet, and the Codex, delete and settings alerts.
 - `Enigma/Files/AgentFileTools.swift`: the ten tools (`list_files`, `read_file`,

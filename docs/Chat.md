@@ -135,9 +135,10 @@ closes an open menu or, with none open, hides the window.
   too large for the model, a card says so and your draft is
   still in the composer. The field shows blank meanwhile; anything you type
   there starts a new draft, with its own recognized commands, and stays once
-  the message is accepted. If that
-  send then fails, what you typed stays and the sent text is gone; typing
-  exactly the sent text again shows blank, as the sent draft does.
+  the message is accepted, even if it's the same words again. A screenshot that went
+  with the message isn't part of the new draft, so that can be queued. If the
+  send then fails, or you stop it, what you typed stays and the message waits
+  whole under **Restore draft**.
 - Queued messages sit under the running reply, after the chat, and a new one
   keeps a reader at the bottom following. When one sends, the chat brings it
   to the bottom as for any sent message. A chat whose only question was
@@ -216,17 +217,20 @@ says so ("Regenerate reply and remove later messages"):
   a relaunch it shows for turns with no attachments and no `/edit` or
   `/translate`; `/think` isn't saved, so it can't be repeated then.
 - It's off while a reply runs, while messages are queued, and when the
-  current route can't send. It isn't shown once the chat's summary covers
+  current route can't send. **⌘R** also does nothing while a card asks something. It isn't shown once the chat's summary covers
   that turn (see [Compaction](#compaction)), or during the welcome tour.
 - It replays the same text and `/think` choice on the current route; Auto
-  routes again. It searches again only if the old reply searched, and never
-  adds a search the old reply didn't have. A local model with tools normally picks
-  the likeliest words, so the same question gets the same answer; a regenerated one
-  is sampled at temperature 0.7 instead.
+  routes again. It searches again only if the old reply searched, also when that
+  search failed, and never adds one to a finished reply that didn't search. When the
+  old reply failed or was stopped, a `/search` you typed is asked for again; without
+  one, the question can search as a new one would. A local model with tools normally picks
+  the likeliest words, so the same question gets the same answer; another answer to a
+  finished one is sampled at temperature 0.7 instead.
 - The old reply, and anything after it, stays in the chat and on disk until the
   new reply's first token; meanwhile it's hidden. A failure, or Stop, before that token puts it
   back and shows the error as usual. Once the new reply starts, the old one is
-  gone; earlier versions aren't kept.
+  gone; earlier versions aren't kept. A saved file, or an iMessage that may have gone
+  out, counts as a start even with no text yet.
 - It isn't in the compact panel, icon or shortcut. A temporary chat still
   writes nothing. Actions a dropped reply took (File Mode edits, sent iMessages)
   aren't undone.
@@ -253,14 +257,21 @@ leaves the chat exactly as it was.
   wording: it never uses Messages, `/think`, `/edit` or `/translate` by itself.
 - Nothing is removed until the new reply's first token. A failure, or Stop,
   before then leaves the chat as it was and reopens the editor with your
-  edited text, until you leave that chat. Earlier versions aren't kept.
+  edited text. Earlier versions aren't kept.
+- One message is open at a time. If its editor has to close before you press Send
+  or Cancel, because you edit another message, open another chat, regenerate an
+  earlier reply, summarize the chat or start the tour, what you typed waits under
+  **Restore draft**. A summary made in the background never closes it: one that
+  would cover that message is dropped. Hiding Enigma doesn't either, and when it
+  comes back the keys stay in the editor.
 - Editing the chat's first message retitles the chat from the new text,
   unless it was renamed or already given a short title.
 - Actions later turns took can't be taken back. When a File Mode or
-  `/messages` turn, or a message whose reply sent an iMessage you approved,
+  `/messages` turn, or a message whose reply may have sent an iMessage,
   comes after the message, the editor says so: "File Mode edits and sent
-  iMessages after this message aren't undone." A message that sent an
-  iMessage can't itself be edited or regenerated. After a relaunch only File
+  iMessages after this message aren't undone." A message that may have
+  sent an iMessage can't itself be edited or regenerated; one whose send was refused or
+  failed can. After a relaunch only File
   Mode turns are known (by their attachments).
 - It drops the removed messages' `/edit` revision cards and open activity
   panels, works in temporary chats (which still write nothing), and saves the
@@ -417,11 +428,11 @@ model gets it. See [Messages](Messages.md#permission-cards).
   behind other apps is not away, and keeps its chat however long it stays
   there. You always come back to the same
   chat when there's nothing to leave (no chat, or one with no messages), when
-  something is unsent (text, a screenshot or files in the composer, queued
-  messages, a selection revision not yet applied or dismissed, or a File Mode
+  something is unsent (text, a screenshot or files in the composer, a sent
+  message open in its editor, queued messages, a selection revision not yet applied or dismissed, or a File Mode
   edit waiting on **Use Codex**), or while the chat is busy: a reply, file
   work, or a model install, delete or performance check holds it. A model
-  download alone doesn't.
+  download alone doesn't. The rule also waits while the tour runs.
 - You can't switch chats while a request is running; **New chat** stops it
   first. Opening another chat erases any held queued messages. Unsent text and an
   attached screenshot stay in the composer when you switch; a chat with files
@@ -429,10 +440,15 @@ model gets it. See [Messages](Messages.md#permission-cards).
 - **Restore draft.** **New chat**, the ghost button and a captured selection start
   with an empty composer. Unsent text and a screenshot are set aside, and
   **Restore draft** over the composer puts them back; anything typed since is set
-  aside in their place. A new chat's draft replaces the one the last new chat set
+  aside in their place. A draft comes back with its screenshot and without the
+  recognized commands you turned off for it. The tour sets a draft aside in the same way. A
+  message still on its way isn't unsent, so restoring a draft meanwhile leaves it
+  alone; what you typed after sending it is then held until you restore it. A new chat's
+  draft replaces the one the last new chat set
   aside, except that words left in a selection chat never do. It is held until the
   next message is sent outside a selection chat. A message that failed (see
-  [below](#when-a-request-fails)) is held beside it until you restore it. All of
+  [above](#when-a-request-fails)) or was stopped before it landed, and words from an
+  editor that closed, are held beside it until you restore them. All of
   them are in memory only, and go when Enigma quits.
 - **Temporary chats.** A chat started from selected text in the compact panel is
   temporary: it's marked **temporary · not saved** and nothing of it is written

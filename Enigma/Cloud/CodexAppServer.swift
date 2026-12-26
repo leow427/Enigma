@@ -206,11 +206,11 @@ actor CodexAppServer: CodexRPCTransport {
   /// Every call of the running turns, kept so a replay can't run one again.
   private var fileCalls: [String: Task<CodexValue, Never>] = [:]
   private var unfinishedFileCalls: Set<String> = []
-  /// The binary whose schema File Mode last checked; another binary is checked again.
-  private var fileModeVerifiedExecutable: URL?
+  /// The Codex whose schema File Mode last checked; another one is checked again.
+  private var fileModeVerifiedProgram: CodexProgram?
   private var restartsWhenIdle = false
-  /// The binary the running process was started from.
-  private var launchedExecutable: URL?
+  /// The Codex the running process was started from.
+  private var launchedProgram: CodexProgram?
   /// What the running process calls itself, with its version.
   private var userAgent: String?
   /// A startup task exists but hasn't finished; a restart then waits for a later request.
@@ -272,7 +272,8 @@ actor CodexAppServer: CodexRPCTransport {
 
   func prepareFileMode() async throws {
     guard let executableURL = executable() else { throw CodexError.notInstalled }
-    if fileModeVerifiedExecutable == executableURL { return }
+    let program = CodexProgram(at: executableURL)
+    if fileModeVerifiedProgram == program { return }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("enigma-schema-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -294,7 +295,7 @@ actor CodexAppServer: CodexRPCTransport {
       }
       guard process.terminationStatus == 0 else { throw CodexError.fileModePreparationFailed(process.terminationStatus) }
       try CodexFileModeSupport.validateSchema(at: directory)
-      fileModeVerifiedExecutable = executableURL
+      fileModeVerifiedProgram = program
     } catch {
       process.terminateThenKill()
       throw error
@@ -356,7 +357,8 @@ actor CodexAppServer: CodexRPCTransport {
   }
 
   /// Restarts when asked to, or when the lookup now finds a different Codex than the one
-  /// running (any install path: the launch upgrade, the daily check, another build), but
+  /// running (any install path: the launch upgrade, the daily check, another build, or the
+  /// person's own Codex upgraded where it was), but
   /// only while idle.
   private func restartIfRequestedAndIdle() {
     // `isStarting` covers the moments with nothing pending yet mid-startup: before the
@@ -364,13 +366,13 @@ actor CodexAppServer: CodexRPCTransport {
     guard !isStarting, pending.isEmpty, observers.isEmpty, fileHandlers.isEmpty else { return }
     guard restartsWhenIdle || isRunningOutdatedExecutable else { return }
     restartsWhenIdle = false
-    fileModeVerifiedExecutable = nil
+    fileModeVerifiedProgram = nil
     if process != nil || startupTask != nil { close(with: CodexError.disconnected) }
   }
 
   private var isRunningOutdatedExecutable: Bool {
-    guard process != nil, let launchedExecutable else { return false }
-    return executable() != launchedExecutable
+    guard process != nil, let launchedProgram else { return false }
+    return executable().map(CodexProgram.init) != launchedProgram
   }
 
   /// Whether the next request reaches the Codex the lookup finds now: true unless a
@@ -420,6 +422,8 @@ actor CodexAppServer: CodexRPCTransport {
     process.currentDirectoryURL = workspace
     process.standardInput = inputPipe.fileHandleForReading
     process.standardOutput = outputPipe.fileHandleForWriting
+    // Read before it starts: a Codex replaced meanwhile then counts as newer than this one.
+    let program = CodexProgram(at: executableURL)
     try process.run()
     // The parent must not keep the child's pipe ends alive, or EOF is never delivered.
     try? inputPipe.fileHandleForReading.close()
@@ -427,7 +431,7 @@ actor CodexAppServer: CodexRPCTransport {
     // A write after the server exits must fail with EPIPE rather than signal Enigma.
     _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
     self.process = process
-    launchedExecutable = executableURL
+    launchedProgram = program
     let currentGeneration = UUID()
     generation = currentGeneration
     // Writes happen off the actor, so a Codex that stops reading can't block timeouts,
@@ -547,7 +551,7 @@ actor CodexAppServer: CodexRPCTransport {
     startupTask = nil
     startupID = nil
     isStarting = false
-    launchedExecutable = nil
+    launchedProgram = nil
     buffer.removeAll()
     for id in Array(pending.keys) { finish(id, result: .failure(error)) }
     for observer in observers.values { observer.finish(throwing: error) }

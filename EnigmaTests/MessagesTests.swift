@@ -110,6 +110,8 @@ final class RecordingRunner: @unchecked Sendable {
   private let lock = NSLock()
   private var calls: [(arguments: [String], script: String)] = []
   var result = ProcessOutput(status: 0, output: "sent\n", error: "")
+  /// Runs once the send is recorded, before it returns, as Messages taking its time does.
+  var whileSending: (@Sendable () async -> Void)?
 
   var invocations: [(arguments: [String], script: String)] { lock.withLock { calls } }
 
@@ -124,10 +126,9 @@ final class RecordingRunner: @unchecked Sendable {
   var run: MessagesSender.Runner {
     { [self] executable, arguments, input in
       XCTAssertEqual(executable.path, "/usr/bin/osascript")
-      return lock.withLock {
-        calls.append((arguments, input))
-        return result
-      }
+      lock.withLock { calls.append((arguments, input)) }
+      await whileSending?()
+      return lock.withLock { result }
     }
   }
 }
@@ -924,6 +925,22 @@ final class MessagesToolsTests: XCTestCase {
     XCTAssertEqual(MessagesTools.question(about: "Mary-Jane O’Neil"), "Which Mary-Jane O’Neil do you mean?")
     for text in ["Sam? Press Return. Which", "Sam\nLee", "❤️", String(repeating: "Sam ", count: 20)] {
       XCTAssertEqual(MessagesTools.question(about: text), "Which one do you mean?")
+    }
+  }
+
+  /// The chat keeps the turn from this receipt on, so it can't wait for Messages' history to confirm.
+  func testAHandedOverSendIsReportedBeforeItIsConfirmed() async throws {
+    for answers in [true, false] {
+      let recorder = ReceiptRecorder(), seen = LockedBox<[MessagesReceipt.Outcome?]>()
+      var tools = tools(sender: answers ? nil : MessagesSender { _, _, _ in throw MessagesError.sendUncertain })
+      tools.onReceipt = { await recorder.record($1) }
+      tools.sendConfirmationTimeout = .seconds(5)
+      tools.sendConfirmationPause = {
+        await recorder.outcomes.forEach { seen.append($0) }
+        throw CancellationError()
+      }
+      _ = await tools.execute(name: "send_message", arguments: .object(["recipient": .string("Alice Smith"), "text": .string("Hi")]))
+      XCTAssertEqual(seen.values, [.sending, answers ? .handedOver : .uncertain])
     }
   }
 

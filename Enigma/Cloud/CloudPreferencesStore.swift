@@ -128,13 +128,24 @@ struct CloudPreferencesStore: @unchecked Sendable {
     defaults.set(data, forKey: Key.modelMove(provider))
   }
 
-  /// The one line about a move, for the first reply on the newer model; nil after that.
+  /// The one line about a move, for the first reply on the newer model; nil once a reply has said it.
+  func moveNotice(for route: Route) -> String? {
+    unsaidMove(for: route).map { "Now using \($0.move.toName), the newest version of \($0.move.fromName)." }
+  }
+
+  /// The same line, which then counts as said.
+  @discardableResult
   func takeMoveNotice(for route: Route) -> String? {
-    guard route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID),
-          var move = modelMove(for: provider), move.to == route.modelID, !move.isAnnounced else { return nil }
+    guard let notice = moveNotice(for: route), var (provider, move) = unsaidMove(for: route) else { return nil }
     move.isAnnounced = true
     save(move, for: provider)
-    return "Now using \(move.toName), the newest version of \(move.fromName)."
+    return notice
+  }
+
+  private func unsaidMove(for route: Route) -> (provider: CloudProviderID, move: CloudModelMove)? {
+    guard route.mode == .cloud, let provider = CloudProviderID(rawValue: route.providerID),
+          let move = modelMove(for: provider), move.to == route.modelID, !move.isAnnounced else { return nil }
+    return (provider, move)
   }
 
   func confirmMove(for provider: CloudProviderID, to modelID: String) {

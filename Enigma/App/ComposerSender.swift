@@ -17,9 +17,7 @@ struct ComposerSender {
   let searchSettings: WebSearchSettings
   let connectivity: ScreenConnectivity
   @Binding var shell: ShellPresentation
-  @Binding var sentDraft: (text: String, messageID: UUID)?
   @Binding var lastAttempt: DraftAttempt?
-  @Binding var dismissedInferences: Set<SlashCommand>
   @Binding var screenUploadConsent: ScreenUploadConsent?
   /// Whether the window's field takes typing now.
   let composerCanType: @MainActor () -> Bool
@@ -50,7 +48,7 @@ struct ComposerSender {
   /// Sends the draft, or queues it during a reply. The window has checked that nothing holds Send.
   func submitDraft(recognizesCommands: Bool) {
     if queuesDraft {
-      guard canQueueDraft, localChat.queueMessage(visibleDraft, dismissed: dismissedInferences) else { return }
+      guard canQueueDraft, localChat.queueMessage(screen.visibleDraft, dismissed: screen.dismissed) else { return }
       draft = ""
       return
     }
@@ -63,7 +61,6 @@ struct ComposerSender {
     // finishes it, so an earlier problem doesn't reopen the details meanwhile.
     var finishesSend = true
     defer { if finishesSend { finishSendFromPanel() } }
-    let originalDraft = draft
     lastAttempt = currentAttempt
     let submission = ComposerSubmission.plan(composerIntent(recognizesCommands: recognizesCommands), hasFileSelection: files.selection != nil,
                                              hasScreenshot: screen.isEnabled, canSubmit: canSubmit)
@@ -75,10 +72,10 @@ struct ComposerSender {
     case .fileConflict:
       files.error = ComposerSubmission.fileConflictMessage
     case .files(let prompt):
-      localChat.submitFiles(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
-        cloudModelID: cloudSettings.preferredModelID) {
-          acceptDraft(originalDraft)
-        }
+      sendDraft {
+        localChat.submitFiles(prompt, mode: shell.selectedMode, cloudProvider: cloudSettings.preferredProvider,
+                              cloudModelID: cloudSettings.preferredModelID, onAccepted: $0)
+      }
     case .messagesConflict:
       messages.report(ComposerSubmission.messagesConflictMessage)
     case .nothingToFind:
@@ -91,18 +88,17 @@ struct ComposerSender {
       submitMessages(prompt)
     case .captureScreen:
       finishesSend = false
+      let chat = localChat.selectedSessionID
       Task {
         let automaticPrompt = await screen.capture(submittedCommand: true)
         shell.isComposerFocused = true
-        if automaticPrompt != nil { submitAgain(false) }
+        // Another chat may be open by now. Then the question and its picture stay in the field.
+        if automaticPrompt != nil, localChat.selectedSessionID == chat { submitAgain(false) }
       }
     case .screenAttachment:
       if let attachment = screen.attachment { submitScreenAttachment(attachment, recognizesCommands: recognizesCommands) }
     case .chat(let prompt, let searchEnabled):
-      submitChat(prompt, searchEnabled: searchEnabled) {
-        acceptDraft(originalDraft)
-      }
-      rememberSentDraft(originalDraft)
+      sendDraft { submitChat(prompt, searchEnabled: searchEnabled, onAccepted: $0) }
     case .compact:
       draft = ""
       if let route = sendPlanner.compactRoute() { Task { await localChat.compactNow(route: route) } }
@@ -113,16 +109,16 @@ struct ComposerSender {
   /// decided search, including a dismissed search chip. `mode` sends this one message there instead.
   func submitChat(_ prompt: String, searchEnabled: Bool, on mode: ChatMode? = nil, onAccepted accepted: @escaping @MainActor () -> Void) {
     let plan = sendPlanner(on: mode).chat()
-    if let notice = plan.notice { localChat.nextReplyNotice = notice }
     switch plan.send {
     case .native(let route):
       let typed = ComposerCommands((searchEnabled ? "/search " : "") + prompt)
-      localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: typed), onAccepted: accepted)
+      localChat.submitNative(prompt, route: route, plan: localChat.nativeToolPlan(for: typed), notice: plan.notice,
+                             onAccepted: accepted)
     case .local:
-      localChat.submit(prompt, searchEnabled: searchEnabled, onAccepted: accepted)
+      localChat.submit(prompt, searchEnabled: searchEnabled, notice: plan.notice, onAccepted: accepted)
     case .cloud(let provider, let modelID):
       localChat.submitCloud(prompt, provider: provider, modelID: modelID, searchEnabled: searchEnabled,
-                            onAccepted: accepted)
+                            notice: plan.notice, onAccepted: accepted)
     case .auto(let cloud):
       localChat.submitAuto(prompt, cloud: cloud, searchEnabled: searchEnabled, onAccepted: accepted)
     }
@@ -171,18 +167,27 @@ struct ComposerSender {
     }
   }
 
-  /// A draft's message reached the chat. A question about a selection leaves a draft set aside for it.
-  private func acceptDraft(_ sent: String) {
-    draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: sent)
-    if !localChat.isSelectionChat { screen.forgetHeldDraft() }
+  /// Every route the composer's draft takes goes through here, which marks it sent while its message
+  /// waits to be accepted. A question about a selection leaves a draft set aside for the window.
+  private func sendDraft(_ send: (_ onAccepted: @escaping @MainActor () -> Void) -> Void) {
+    let sent = draft
+    send {
+      if screen.phase == .writing {
+        // Accepted before `send` returned, as files are, so it never waited.
+        draft = ComposerSubmission.draftAfterAcceptance(current: draft, sent: sent)
+      } else {
+        screen.sentDraftAccepted()
+      }
+      if !localChat.isSelectionChat { screen.forgetHeldDraft() }
+    }
+    if let message = localChat.pendingUserMessage { screen.draftSent(as: message.id) }
   }
 
   func submitMessages(_ prompt: String) {
     defer { finishSendFromPanel() }
-    let originalDraft = draft
-    if !sendMessages(prompt, onAccepted: { acceptDraft(originalDraft) }) {
-      messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt)
-    }
+    var asksFirst = false
+    sendDraft { asksFirst = !sendMessages(prompt, onAccepted: $0) }
+    if asksFirst { messages.requestDisclosure(for: cloudSettings.preferredProvider, prompt: prompt) }
   }
 
   /// Sends a Messages request on the selected route. False, with nothing sent, while the one-time
@@ -203,7 +208,6 @@ struct ComposerSender {
   }
 
   private func submitScreenAttachment(_ attachment: ScreenAttachment, recognizesCommands: Bool) {
-    let originalDraft = draft
     let intent = composerIntent(recognizesCommands: recognizesCommands)
     guard intent.hasPrompt else { return }
     let prompt = intent.submissionPrompt
@@ -227,15 +231,14 @@ struct ComposerSender {
     case .blocked(let reason):
       screen.error = reason
     case .text, .vision:
-      if let notice { localChat.nextReplyNotice = notice }
-      localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
-        searchEnabled: searchEnabled,
-        cloudUploadAllowed: { screenSettings.sendsPicturesToCloud }) {
-          acceptDraft(originalDraft)
-          if screen.attachment?.id == attachment.id { screen.removeAttachment() }
-          shell.isComposerFocused = true
-        }
-      rememberSentDraft(originalDraft)
+      sendDraft { accepted in
+        localChat.submitScreen(prompt, attachment: attachment, decision: decision, selectedMode: mode,
+          searchEnabled: searchEnabled, notice: notice,
+          cloudUploadAllowed: { screenSettings.sendsPicturesToCloud }) {
+            accepted()
+            shell.isComposerFocused = true
+          }
+      }
     }
   }
 
@@ -257,7 +260,7 @@ struct ComposerSender {
     if case .failed = localChat.state { failed = true }
     // A question typed with no model ready sends nothing, so the details say what's missing.
     let isBlocked = !canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.error != nil
+    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.problem(in: .attachments) != nil
         || messages.issue != nil {
       shell.revealSelectionProblem()
     }
@@ -265,34 +268,18 @@ struct ComposerSender {
 
   func sendDraftHere() {
     guard let message = draftChatMessage else { return }
-    let sent = draft
     lastAttempt = currentAttempt
-    submitChat(message.prompt, searchEnabled: message.searches, on: .local) { acceptDraft(sent) }
-    rememberSentDraft(sent)
+    sendDraft { submitChat(message.prompt, searchEnabled: message.searches, on: .local, onAccepted: $0) }
     finishSendFromPanel()
   }
 
-  /// The draft as a plain chat message, or nil when it needs its own route, as files and screenshots do.
+  /// The draft as a plain chat message to this Mac's model, read by that model's rules, or nil when it
+  /// needs its own route, as files, screenshots and Messages do.
   var draftChatMessage: (prompt: String, searches: Bool)? {
     guard files.selection == nil, screen.attachment == nil,
-          case .chat(let prompt, let searches) = ComposerSubmission.plan(composerIntent, hasFileSelection: false,
+          case .chat(let prompt, let searches) = ComposerSubmission.plan(composerIntent(recognizesCommands: true, on: .local), hasFileSelection: false,
             hasScreenshot: false, canSubmit: true) else { return nil }
     return (prompt, searches)
-  }
-
-  /// The field's draft was just sent and its message waits to be accepted.
-  /// Anything typed since replaces it, and stays once the message is accepted.
-  var isDraftSent: Bool {
-    guard let sentDraft, let pending = localChat.pendingUserMessage else { return false }
-    return pending.id == sentDraft.messageID && sentDraft.text == screen.draft
-  }
-
-  /// The draft the field shows: blank for one already sent.
-  var visibleDraft: String { isDraftSent ? "" : draft }
-
-  /// Remembers a draft just sent while its message waits to be accepted.
-  private func rememberSentDraft(_ text: String) {
-    sentDraft = localChat.pendingUserMessage.map { (text, $0.id) }
   }
 
   /// Send and Return queue the draft instead of sending it: a reply is
@@ -305,30 +292,30 @@ struct ComposerSender {
   /// A draft with a screenshot or files stays in the field with them: only text is queued.
   var canQueueDraft: Bool {
     queuesDraft && composerCanType()
-      && ComposerSubmission.canQueue(visibleDraft, in: localChat.messageQueue,
+      && ComposerSubmission.canQueue(screen.visibleDraft, in: localChat.messageQueue,
                                      hasAttachments: screen.attachment != nil || files.selection != nil)
   }
 
   /// What the composer's chips and Send both resolve, so they agree.
-  private var composerIntentContext: ComposerIntent.Context {
+  private func composerIntentContext(on mode: ChatMode?) -> ComposerIntent.Context {
     intentContext(draft: draft, hasFileSelection: files.selection != nil, hasScreenshot: screen.isEnabled,
-                  dismissed: dismissedInferences)
+                  dismissed: screen.dismissed, on: mode)
   }
 
   private func intentContext(draft: String, hasFileSelection: Bool, hasScreenshot: Bool,
-                             dismissed: Set<SlashCommand>) -> ComposerIntent.Context {
+                             dismissed: Set<SlashCommand>, on mode: ChatMode? = nil) -> ComposerIntent.Context {
     var context = ComposerIntent.Context(
       draft: draft, hasSelection: hasSelectedText,
       hasFileSelection: hasFileSelection, hasScreenshot: hasScreenshot,
       previousTurnUsedMessages: localChat.previousTurnUsedMessages,
       searchesAutomatically: searchSettings.automaticallySearch, dismissed: dismissed)
-    context.nativeTools = composerChoosesTools
+    context.nativeTools = choosesTools(on: mode)
     return context
   }
 
-  /// The selected mode's model chooses its own tools (F32), so the composer recognizes nothing.
-  private var composerChoosesTools: Bool {
-    localChat.nativeToolsEnabled && NativeTools.isCapable(mode: shell.selectedMode, localModel: localChat.installedModel,
+  /// The model that will answer chooses its own tools (F32), so the composer recognizes nothing.
+  private func choosesTools(on mode: ChatMode?) -> Bool {
+    localChat.nativeToolsEnabled && NativeTools.isCapable(mode: sendPlanner(on: mode).answers, localModel: localChat.installedModel,
       cloudProvider: cloudSettings.preferredProvider, cloudModelID: cloudSettings.preferredModelID)
   }
 
@@ -347,8 +334,8 @@ struct ComposerSender {
 
   /// `recognizesCommands` is false for the request a typed `/screen` or `/snapshot`
   /// sends after its capture: captures run only their typed commands.
-  private func composerIntent(recognizesCommands: Bool) -> ComposerIntent {
-    ComposerIntent.resolve(composerIntentContext.recognizingCommands(recognizesCommands))
+  private func composerIntent(recognizesCommands: Bool, on mode: ChatMode? = nil) -> ComposerIntent {
+    ComposerIntent.resolve(composerIntentContext(on: mode).recognizingCommands(recognizesCommands))
   }
 
   var hasSelectedText: Bool { localChat.attachedContexts.contains { $0.kind == .selectedText } }

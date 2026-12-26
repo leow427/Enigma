@@ -111,6 +111,11 @@ struct ShellPresentation: Equatable {
     isComposerFocused = !isBusy || composerStaysEditable
   }
 
+  /// Enigma came back. The message field takes the keys, unless the person was typing in another field.
+  mutating func windowPresented(isFocusElsewhere: Bool) {
+    if !isFocusElsewhere { isComposerFocused = true }
+  }
+
   mutating func welcomeChanged(isPresented: Bool) {
     isComposerFocused = !isPresented
     if !isPresented { selectedMode = .auto }
