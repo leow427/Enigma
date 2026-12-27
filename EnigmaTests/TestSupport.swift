@@ -25,15 +25,40 @@ extension XCTestCase {
     return folder
   }
 
-  /// The name of a settings suite for this test alone, for a test that opens it more than once.
-  ///
-  /// The name is a path, so macOS keeps the suite's file there and not in ~/Library/Preferences.
-  /// There, each run would leave a file for every suite: removing the domain leaves an empty file,
-  /// and macOS writes a deleted one again a few seconds later.
-  func scratchSuite() -> String { scratchPath().appending(path: "Settings").path }
-
   /// Empty settings for this test alone, gone when it ends.
-  func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: scratchSuite())! }
+  func scratchDefaults() -> UserDefaults { ScratchDefaults() }
+}
+
+/// Settings kept in memory, never in a file.
+///
+/// A suite named by a path keeps its file there, but macOS 26 gets those wrong: when it refreshes
+/// managed preferences, as a new GitHub runner does after about six minutes, the suites open at that
+/// moment read old values back. A suite with a plain name reads right, but leaves a file in
+/// ~/Library/Preferences for good.
+final class ScratchDefaults: UserDefaults {
+  private let values = LockedBox<[String: Any]>([:])
+
+  /// The typed reads and writes all use the overrides below, so nothing reaches this suite.
+  static let unusedSuite = "EnigmaTests.Unused"
+  init() { super.init(suiteName: Self.unusedSuite)! }
+
+  override func object(forKey key: String) -> Any? { values.value[key] }
+
+  override func set(_ value: Any?, forKey key: String) {
+    precondition(value.map { PropertyListSerialization.propertyList($0, isValidFor: .binary) } ?? true,
+                 "Settings can't hold \(key)'s value")
+    values.update { $0[key] = value }
+  }
+
+  /// Saved settings take only these words for true, but `UserDefaults` asks a subclass's text for any number.
+  override func bool(forKey key: String) -> Bool {
+    guard let text = object(forKey: key) as? String else { return super.bool(forKey: key) }
+    return ["1", "true", "yes"].contains(text.lowercased())
+  }
+
+  override func removeObject(forKey key: String) { values.update { $0[key] = nil } }
+
+  override func dictionaryRepresentation() -> [String: Any] { values.value }
 }
 
 /// A value shared between threads, such as what a `@Sendable` hook was given. Change it only with

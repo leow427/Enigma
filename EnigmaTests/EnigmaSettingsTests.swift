@@ -1154,8 +1154,7 @@ final class EnigmaSettingsTests: XCTestCase {
   /// before; a new install, the same signer, or an unsigned build clear nothing.
   @MainActor
   func testUpdateCleanupClearsOnlyStalePermissionsOncePerSigner() async throws {
-    let suite = scratchSuite()
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let defaults = scratchDefaults()
     var resets: [MacPermission] = []
     let granted: [MacPermission: Bool?] = [.accessibility: true, .screenRecording: false, .fullDiskAccess: false,
                                            .contacts: true, .automation: nil]
@@ -1172,7 +1171,7 @@ final class EnigmaSettingsTests: XCTestCase {
     let run3 = await run(signer: "TEAM", usedBefore: true)
     XCTAssertEqual(run3, [], "The same signer again clears nothing")
 
-    defaults.removePersistentDomain(forName: suite)
+    defaults.dictionaryRepresentation().keys.forEach(defaults.removeObject)
     let run4 = await run(signer: "TEAM", usedBefore: true)
     XCTAssertEqual(run4, [.screenRecording, .fullDiskAccess],
                    "An updater's stale entries; working ones and Automation stay")
