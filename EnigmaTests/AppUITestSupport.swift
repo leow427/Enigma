@@ -306,6 +306,7 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
   }
 
   func testCaseWillStart(_ testCase: XCTestCase) {
+    StaleSettingsProbe.lock.withLock { StaleSettingsProbe.test = testCase.name }
     rememberDeveloperApp()
     if ApplicationDelegate.runsTestsWithoutWindows { _ = WindowGuard(testCase) }
   }

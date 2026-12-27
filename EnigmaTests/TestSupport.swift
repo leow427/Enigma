@@ -30,7 +30,7 @@ extension XCTestCase {
   /// The name is a path, so macOS keeps the suite's file there and not in ~/Library/Preferences.
   /// There, each run would leave a file for every suite: removing the domain leaves an empty file,
   /// and macOS writes a deleted one again a few seconds later.
-  func scratchSuite() -> String { scratchPath().appending(path: "Settings").path }
+  func scratchSuite() -> String { StaleSettingsProbe.lock.withLock { StaleSettingsProbe.testSuites += 1 }; return scratchPath().appending(path: "Settings").path }
 
   /// Empty settings for this test alone, gone when it ends.
   func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: scratchSuite())! }

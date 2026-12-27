@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       TEST_RUNNER_STALE_PROBE_ALL: "1"
@@ -26,7 +26,7 @@ jobs:
           xcodebuild build-for-testing -project Enigma.xcodeproj -scheme Enigma -testPlan Enigma
           -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO | tail -n 15
       - name: Keep the settings service's messages
-        if: matrix.shard <= 3
+        if: true
         run: sudo log config --subsystem com.apple.defaults --mode level:debug,persist:debug
       - name: Test with the probe
         run: |
@@ -34,8 +34,8 @@ jobs:
           filter=()
           # The tests both failures were among: every class up to CodexSubscriptionTests.
           for c in $(grep -rhoE "class [A-Z][A-Za-z0-9]+: XCTestCase" EnigmaTests | sed -E 's/class ([A-Za-z0-9]+):.*/\1/' | sort | awk '$0 < "Code"'); do filter+=("-only-testing:EnigmaTests/$c"); done
-          for run in 1 2 3 4 5; do
-            echo "run $run $(date -u +%T)" >> /tmp/stale-probe.log
+          for run in 1 2 3; do
+            echo "run $run $(date -u +%T) cfprefsd $(pgrep -x cfprefsd | tr "\n" " ")" >> /tmp/stale-probe.log
             xcodebuild test-without-building -project Enigma.xcodeproj -scheme Enigma -testPlan Enigma -destination 'platform=macOS' \
               -derivedDataPath "$RUNNER_TEMP/DerivedData" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
               -maximum-test-execution-time-allowance 120 "${filter[@]}" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/run.log" 2>&1
@@ -52,5 +52,36 @@ jobs:
           from=$(date -j -v-2S -f "%Y-%m-%d %H:%M:%S" "$first" "+%Y-%m-%d %H:%M:%S"); to=$(date -j -v+2S -f "%Y-%m-%d %H:%M:%S" "$first" "+%Y-%m-%d %H:%M:%S")
           folder=$(grep -m1 STALE /tmp/stale-probe.log | grep -oE "probe-[0-9A-F-]+" | head -1)
           log show --start "$from" --end "$to" --info --debug --style compact --predicate 'process == "cfprefsd" OR subsystem == "com.apple.defaults"' > log.txt
-          wc -l log.txt; echo "folder $folder"; grep "$folder" log.txt | cut -c1-400 | head -80
+          log show --start "$(date -j -v-20M "+%Y-%m-%d %H:%M:%S")" --style compact --predicate 'process == "launchd" AND eventMessage CONTAINS "cfprefsd"' | tail -20 | sed 's/^/LAUNCHD /'
+          sed 's/^/LOG /' log.txt > /dev/null; wc -l log.txt; echo "folder $folder"; grep "$folder" log.txt | cut -c1-400 | head -80
           echo "== other messages"; grep -v "$folder" log.txt | grep -iE "error|fail|reject|invalid|disk|lost|stale|reset|couldn" | cut -c1-300 | head -40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: service-log-${{ matrix.shard }}
+          path: |
+            log.txt
+            /tmp/stale-probe.log
+          retention-days: 3
+  many:
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [path, names, pool]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          swiftc -O probe/many.swift -o "$RUNNER_TEMP/many"
+          show() { grep -v STALE "$1"; echo "first and last old values:"; grep STALE "$1" | head -5; grep STALE "$1" | tail -3; }
+          for round in 1 2; do
+            echo "ROUND $round cfprefsd $(pgrep -x cfprefsd | tr '\n' ' ')"
+            "$RUNNER_TEMP/many" ${{ matrix.mode }} 60 > out.txt; show out.txt
+          done
+          # A fresh settings service, to see whether it happens once for each.
+          killall cfprefsd || true; sleep 2
+          echo "FRESH cfprefsd $(pgrep -x cfprefsd | tr '\n' ' ')"
+          "$RUNNER_TEMP/many" ${{ matrix.mode }} 60 > out.txt; show out.txt

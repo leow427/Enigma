@@ -6,6 +6,8 @@ enum StaleSettingsProbe {
   nonisolated(unsafe) static var started = false
   static let lock = NSLock()
   nonisolated(unsafe) static var counts: [String: (writes: Int, stale: Int)] = [:]
+  nonisolated(unsafe) static var test = ""
+  nonisolated(unsafe) static var testSuites = 0
   static let log = ProcessInfo.processInfo.environment["STALE_PROBE_LOG"] ?? "/tmp/stale-probe.log"
 
   static func say(_ text: String) {
@@ -29,7 +31,7 @@ enum StaleSettingsProbe {
 
   static func report() {
     let text = lock.withLock { counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.stale)/\($0.value.writes)" }.joined(separator: ", ") }
-    say("counts " + text)
+    say("counts " + text + ", opened by tests \(lock.withLock { testSuites })")
   }
 
   static func one(_ mode: String, _ n: Int) {
@@ -59,7 +61,7 @@ enum StaleSettingsProbe {
       usleep(200_000)
       let later = defaults.string(forKey: "probe.model") ?? "nil"
       let file = (NSDictionary(contentsOfFile: path + ".plist") ?? NSDictionary(contentsOfFile: path))?["probe.model"] as? String
-      say("STALE \(mode) \(path) wrote \(value) read \(got ?? "nil") again \(again) later \(later) file \(file ?? "none")")
+      say("STALE \(lock.withLock { test }) suite \(n) \(mode) \(path) wrote \(value) read \(got ?? "nil") again \(again) later \(later) file \(file ?? "none")")
     }
     lock.withLock { let c = counts[mode] ?? (0, 0); counts[mode] = (c.writes + 8, c.stale + stale) }
     if mode.hasPrefix("path") { try? FileManager.default.removeItem(at: folder) }
