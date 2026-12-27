@@ -19,16 +19,26 @@ final class DockIcon {
     }
   }
 
-  /// macOS takes an app that leaves the Dock out of the front, and its windows with it, so the window with
-  /// the switch in it is put back.
+  /// macOS takes an app that leaves the Dock out of the front, so it comes back, with the window the switch
+  /// is in.
   static func changePolicy(to policy: NSApplication.ActivationPolicy) {
     let window = NSApp.keyWindow
     let wasActive = NSApp.isActive
     NSApp.setActivationPolicy(policy)
-    guard let window else { return }
-    DispatchQueue.main.async {
-      if wasActive { NSApp.activate(ignoringOtherApps: true) }
-      window.makeKeyAndOrderFront(nil)
+    guard wasActive || window != nil else { return }
+    Task {
+      if wasActive {
+        if policy == .regular { await leaveTheFront() }
+        NSApp.activate(ignoringOtherApps: true)
+      }
+      window?.makeKeyAndOrderFront(nil)
     }
+  }
+
+  /// An app that joins the Dock while it's in front gets its menus only when it next comes to the front. The
+  /// Dock takes its place for a moment, since it has no window or menus to show.
+  private static func leaveTheFront() async {
+    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.activate()
+    for _ in 0..<30 where NSApp.isActive { try? await Task.sleep(for: .milliseconds(10)) }
   }
 }

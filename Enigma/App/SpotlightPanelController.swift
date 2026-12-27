@@ -412,7 +412,11 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     if GuidedTour.shared.stop == .selection { GuidedTour.shared.shortcutPressed(); return }
     guard !isCapturingScreen, selectionInvocation == nil else { return }
     // Setup and the tour have the window at another size, so the small panel couldn't show what was captured.
-    guard normalSize == nil, !GuidedTour.shared.isWaiting else { orElse?(); return }
+    guard normalSize == nil, !GuidedTour.shared.isWaiting else {
+      // Until Enigma is opened after a login, nothing on screen says why, so setup or the tour comes up.
+      if let orElse { orElse() } else if case .unopened = presence { show() }
+      return
+    }
     // The window can't become the small panel under a sheet, as in `openForSummon`. Nothing is captured,
     // so the open chat keeps its own selection.
     guard panel.attachedSheet == nil else { show(); return }

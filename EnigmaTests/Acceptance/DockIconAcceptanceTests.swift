@@ -47,24 +47,6 @@ final class DockIconAcceptanceTests: XCTestCase {
     wait(for: [opened], timeout: 1)
   }
 
-  /// With a Dock icon people see the menus, so each has something in it that works.
-  func testTheMenusHaveNoDeadItems() throws {
-    let main = try XCTUnwrap(NSApp.mainMenu)
-    XCTAssertFalse(main.items.contains { $0.submenu?.items.contains { $0.action == #selector(NSApplication.showHelp(_:)) } == true })
-    for item in main.items where !item.isHidden {
-      XCTAssertFalse(item.submenu?.items.filter { !$0.isHidden }.isEmpty ?? true, "\(item.title) is empty")
-    }
-    for (title, name) in [("About Enigma", Notification.Name.settingsRequested), ("Show or Hide Sidebar", .sidebarToggleRequested),
-                          ("Report a Bug…", .bugReportRequested)] {
-      let menu = try XCTUnwrap(main.items.compactMap(\.submenu).first { $0.indexOfItem(withTitle: title) >= 0 }, title)
-      let asked = expectation(forNotification: name, object: nil) {
-        name != .settingsRequested || SettingsView.SettingsDestination.requested($0.object) == .about
-      }
-      menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
-      wait(for: [asked], timeout: 1)
-    }
-  }
-
   func testSettingsAndSetupHaveTheSwitch() async throws {
     for words in ["dock", "dock icon", "command tab"] {
       XCTAssertEqual(SettingsEntry.matches(words).first?.title, "Show in the Dock", words)

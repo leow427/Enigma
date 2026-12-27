@@ -17,13 +17,8 @@ struct EnigmaApp: App {
           NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.about)
         }
       }
-      // View would be empty, and Help's own item only says there is no help.
-      CommandGroup(replacing: .sidebar) {
-        Button("Show or Hide Sidebar") { NotificationCenter.default.post(name: .sidebarToggleRequested, object: nil) }
-      }
-      CommandGroup(replacing: .help) {
-        Button("Report a Bug…") { NotificationCenter.default.post(name: .bugReportRequested, object: nil) }
-      }
+      // Help is in the sidebar. The menu's own item only says there is none.
+      CommandGroup(replacing: .help) {}
       CommandGroup(replacing: .appSettings) {
         Button("Settings…") {
           NotificationCenter.default.post(name: .settingsRequested, object: nil)

@@ -1415,9 +1415,8 @@ the first question.
 ### F45. ✅ Done: Show Enigma in the Dock
 
 > **Solved:** the switch is under Open at login in both places, off by default (owner,
-> 2026-12-27), and works at once (`DockIcon`). The menus Enigma now shows have an About
-> that opens Settings → About, and no Help menu, which had only an empty item. The checks
-> on a signed copy are in R3.
+> 2026-12-27), and works at once (`DockIcon`). In the menus Enigma now shows, About opens
+> Settings → About. The checks on a signed copy are in R3.
 
 **Today:** Enigma has only its menu bar icon. `LSUIElement` in `Info.plist` and
 `setActivationPolicy(.accessory)` in `ApplicationDelegate` keep it out of the

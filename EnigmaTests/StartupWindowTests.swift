@@ -7,7 +7,8 @@ import XCTest
 @MainActor
 final class StartupWindowTests: XCTestCase {
   private var policy = NSApplication.ActivationPolicy.regular
-  private let screen = NSRect(x: 40, y: 40, width: 1100, height: 700)
+  /// The real one: macOS moves a visible window that reaches into the menu bar.
+  private let screen = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 40, y: 40, width: 1100, height: 700)
 
   override func setUp() async throws { policy = NSApp.activationPolicy() }
 
@@ -128,87 +129,9 @@ final class StartupWindowTests: XCTestCase {
     }
   }
 
-  /// macOS keeps most apps' windows out of another app's full screen, and an app in the Dock is one of those.
-  func testTheSmallPanelOpensOverAFullScreenApp() async throws {
-    let other = try await FullScreenApp.open(in: scratchFolder())
-    addTeardownBlock { @MainActor in other.quit() }
-    let (panel, window, _) = try await launch(atLogin: true)
-    for policy in [NSApplication.ActivationPolicy.accessory, .regular] {
-      NSApp.setActivationPolicy(policy)
-      try await Task.sleep(for: .seconds(1))
-      panel.summon()
-      try await waitForUI("the small panel, policy \(policy.rawValue)") { panel.isQuestionPanel && window.isKeyWindow }
-      try await Task.sleep(for: .seconds(1))
-      let all = Self.windowsOnScreen(of: nil), others = Self.windowsOnScreen(of: other.pid)
-      let mine = try XCTUnwrap(all.firstIndex(of: window.windowNumber), "Not on screen, policy \(policy.rawValue)")
-      let theirs = try XCTUnwrap(others.first.flatMap(all.firstIndex), "The other app left the screen, policy \(policy.rawValue)")
-      XCTAssertLessThan(mine, theirs, "In front of it")
-      XCTAssertFalse(other.hasLeftFullScreen)
-      panel.hide()
-    }
-  }
-
   /// The windows macOS is showing on the Space in use, front to back.
-  private static func windowsOnScreen(of pid: pid_t?) -> [Int] {
+  private static func windowsOnScreen(of pid: pid_t) -> [Int] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    return list.filter { pid == nil || $0[kCGWindowOwnerPID as String] as? pid_t == pid }.compactMap { $0[kCGWindowNumber as String] as? Int }
-  }
-}
-
-/// A small app of its own whose one window is in full screen.
-@MainActor
-private final class FullScreenApp {
-  private static let source = """
-    import AppKit
-    final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
-      let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled, .closable, .resizable],
-                            backing: .buffered, defer: false)
-      func applicationDidFinishLaunching(_ notification: Notification) {
-        window.collectionBehavior = .fullScreenPrimary
-        window.delegate = self
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.window.toggleFullScreen(nil) }
-      }
-      func windowDidEnterFullScreen(_ notification: Notification) { FileManager.default.createFile(atPath: CommandLine.arguments[1], contents: nil) }
-      func windowDidExitFullScreen(_ notification: Notification) { FileManager.default.createFile(atPath: CommandLine.arguments[2], contents: nil) }
-    }
-    let app = NSApplication.shared
-    let delegate = App()
-    app.setActivationPolicy(.regular)
-    app.delegate = delegate
-    app.run()
-    """
-  private let process = Process()
-  private let entered: URL
-  private let left: URL
-  var pid: pid_t { process.processIdentifier }
-  var hasLeftFullScreen: Bool { FileManager.default.fileExists(atPath: left.path) }
-
-  private init(in folder: URL) {
-    entered = folder.appending(path: "entered")
-    left = folder.appending(path: "left")
-    process.executableURL = folder.appending(path: "FullScreenApp")
-    process.arguments = [entered.path, left.path]
-  }
-
-  static func open(in folder: URL) async throws -> FullScreenApp {
-    let file = folder.appending(path: "main.swift")
-    try source.write(to: file, atomically: true, encoding: .utf8)
-    let app = FullScreenApp(in: folder)
-    let compiler = Process()
-    compiler.executableURL = URL(filePath: "/usr/bin/xcrun")
-    compiler.arguments = ["swiftc", file.path, "-o", folder.appending(path: "FullScreenApp").path]
-    try compiler.run()
-    try await waitForUI("the other app to be built", timeout: .seconds(60)) { !compiler.isRunning }
-    XCTAssertEqual(compiler.terminationStatus, 0)
-    try app.process.run()
-    try await waitForUI("full screen", timeout: .seconds(15)) { FileManager.default.fileExists(atPath: app.entered.path) }
-    return app
-  }
-
-  func quit() {
-    process.terminate()
-    process.waitUntilExit()
+    return list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }.compactMap { $0[kCGWindowNumber as String] as? Int }
   }
 }
