@@ -94,6 +94,8 @@ struct SettingsEntry: Equatable, Identifiable {
   private static let first: [SettingsEntry] = [
     .init("How Enigma looks", .general, nil, "appearance theme light dark mode system color"),
     .init("What the shortcut opens", .general, nil, "panel window summon open"),
+    .init("Open at login", .general, nil, "start startup launch boot restart login items"),
+    .init("Show in the Dock", .general, nil, "icon command tab menu bar hidden"),
     .init("Show the sidebar", .general, nil, "recents history chats"),
     .init("Welcome and tour", .general, nil, "replay setup"),
 

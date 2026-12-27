@@ -12,6 +12,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   /// Never saved.
   private var bugReportDraft: BugReport?
   private var subscriptionRefreshTask: Task<Void, Never>?
+  private let dockIcon = DockIcon()
 
   override init() {
     super.init()
@@ -65,7 +66,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       return
     }
     #endif
-    EnigmaLog.event("Enigma \(AppUpdater.versionText(info: Bundle.main.infoDictionary ?? [:])) launched")
+    let isLogin = LoginItem.openedEnigma()
+    EnigmaLog.event("Enigma \(AppUpdater.versionText(info: Bundle.main.infoDictionary ?? [:])) launched\(isLogin ? " at login" : "")")
     // Before the updater or anything else uses the network.
     NetworkDiskCache.turnOffAndClear()
     Task.detached(priority: .utility) {
@@ -79,11 +81,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       ApplicationMover.removeLeftovers(beside: Bundle.main.bundleURL)
       ClaudeCodeRuntime.live.removePromptFiles(before: launch)
     }
-    NSApp.setActivationPolicy(.accessory)
+    dockIcon.follow(.shared)
     SystemSettingsWindowOrder.shared.start()
     // A copy outside Applications cannot update; offer to move it before anything starts.
-    if MoveToApplicationsPrompt.runIfNeeded() { return }
-    if SingleCopy.yieldsToRunningCopy() { return }
+    // At login nothing may show, so that waits, and a second copy goes without showing the first.
+    if !isLogin, MoveToApplicationsPrompt.runIfNeeded() { return }
+    if SingleCopy.yieldsToRunningCopy(quietly: isLogin) { return }
     AppUpdater.shared.start()
     // In the background, alongside startup: tidy or upgrade the built-in Codex
     // (new Codex processes prefer the pinned folder, and cleanup only runs once it
@@ -142,16 +145,20 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     self.panelController = panelController
     self.menuBarController = menuBarController
 
-    panelController.show()
+    panelController.launch(atLogin: isLogin)
+    // Asks macOS whether Enigma opens at login, for what it does with it at logout.
+    Task { LoginItem.shared.refresh() }
   }
 
-  /// Opening Enigma again from Finder, Spotlight or Launchpad, or by a second copy: with no Dock icon,
-  /// and a menu bar icon a notch can hide, it's the way back. No panel yet means launch is still asking
-  /// about Applications.
+  /// Opening Enigma again from Finder, Spotlight or Launchpad, by a second copy, or from its Dock icon if it
+  /// has one: with a menu bar icon a notch can hide, it's the way back. No panel yet means launch is still
+  /// asking about Applications.
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     panelController?.show()
     return false
   }
+
+  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { menuBarController?.makeDockMenu() }
 
   func applicationWillTerminate(_ notification: Notification) {
     // First, so nothing below can lose the last words of a reply.

@@ -203,8 +203,8 @@ import Darwin
   }
 
   /// Returns true when another copy is running: it's shown, and this one quits before it opens or writes any chats.
-  /// A copy that is quitting, as while Enigma restarts, gets two seconds to go.
-  static func yieldsToRunningCopy() -> Bool {
+  /// A copy that is quitting, as while Enigma restarts, gets two seconds to go. `quietly` doesn't show the other one.
+  static func yieldsToRunningCopy(quietly: Bool = false) -> Bool {
     #if DEBUG
     if ProcessInfo.processInfo.environment["ENIGMA_ALLOWS_SECOND_COPY"] == "1" { return false }
     #endif
@@ -217,7 +217,7 @@ import Darwin
         continue
       }
       EnigmaLog.event("Another copy of Enigma is running, so this one quits")
-      guard let url = running.bundleURL else { NSApp.terminate(nil); return true }
+      guard !quietly, let url = running.bundleURL else { NSApp.terminate(nil); return true }
       NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
         // The running copy may have been moved or replaced since it opened, so it can't be shown.
         let isHidden = error != nil

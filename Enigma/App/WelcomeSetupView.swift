@@ -12,6 +12,8 @@ struct WelcomeSetupView: View {
   @ObservedObject var advisor: LocalModelAdvisor
   @ObservedObject var chat: ChatViewModel
   @ObservedObject var cloud: CloudSettingsModel
+  var startPreferences: StartPreferences = .shared
+  var loginItem: LoginItem = .shared
   @Environment(\.enigmaPalette) private var palette
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ShortcutKeys(.summon) private var summonKeys
@@ -404,6 +406,11 @@ struct WelcomeSetupView: View {
         }
       }
       .padding(.top, 14)
+      VStack(alignment: .leading, spacing: 0) {
+        StartupRows(loginItem: loginItem, startPreferences: startPreferences)
+        EnigmaHairline()
+      }
+      .padding(.top, 18)
       if wouldLoseTemporaryChat {
         EnigmaStatusLine(.attention, WelcomeSetup.temporaryChatNote).padding(.top, 14)
       }

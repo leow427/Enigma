@@ -256,12 +256,18 @@ final class MacPermissionState: ObservableObject {
 extension View {
   /// Checks the permissions again whenever they may have changed while the window can be seen.
   func refreshesPermissions(_ permissions: MacPermissionState) -> some View {
-    modifier(PermissionRefresh(permissions: permissions))
+    refreshesFromMacOS {
+      SelectionAccessibilityAccess.shared.refresh()
+      permissions.refresh()
+    }
   }
+
+  /// Runs `refresh` whenever something set in System Settings may have changed while the window can be seen.
+  func refreshesFromMacOS(_ refresh: @escaping @MainActor () -> Void) -> some View { modifier(MacOSRefresh(refresh: refresh)) }
 }
 
-private struct PermissionRefresh: ViewModifier {
-  let permissions: MacPermissionState
+private struct MacOSRefresh: ViewModifier {
+  let refresh: @MainActor () -> Void
   // A closed Settings window keeps its views, and they'd check on every app switch.
   @State private var isVisible = false
 
@@ -276,11 +282,6 @@ private struct PermissionRefresh: ViewModifier {
       .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
         if isVisible { refresh() }
       }
-  }
-
-  private func refresh() {
-    SelectionAccessibilityAccess.shared.refresh()
-    permissions.refresh()
   }
 }
 

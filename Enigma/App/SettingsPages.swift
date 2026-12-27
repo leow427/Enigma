@@ -4,10 +4,11 @@ import SwiftUI
 
 // MARK: General
 
-/// How Enigma looks, what its shortcut opens, the sidebar, and the welcome.
+/// How Enigma looks, what its shortcut opens, how it starts, the sidebar, and the welcome.
 struct GeneralSettingsPage: View {
   @ObservedObject var appearance: EnigmaAppearancePreference
   @ObservedObject var startPreferences: StartPreferences
+  var loginItem: LoginItem = .shared
   /// Only Replay reads it, through `ReplayWelcomeButton`.
   let chat: ChatViewModel
   @ShortcutKeys(.summon) private var summonKeys
@@ -35,6 +36,7 @@ struct GeneralSettingsPage: View {
       .padding(.top, 6)
 
       VStack(alignment: .leading, spacing: 0) {
+        StartupRows(loginItem: loginItem, startPreferences: startPreferences)
         EnigmaRow("Show the sidebar", subtitle: "Your recent chats, beside every new chat.") {
           EnigmaSwitch("Show the sidebar", isOn: $startPreferences.showsSidebar)
         }
