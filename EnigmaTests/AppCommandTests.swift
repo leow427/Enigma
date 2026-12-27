@@ -131,8 +131,7 @@ final class AppCommandTests: XCTestCase {
   }
 
   func testPanelSizeStoreUsesDefaultAndPersistsOnlySize() {
-    let suiteName = scratchSuite()
-    let defaults = UserDefaults(suiteName: suiteName)!
+    let defaults = scratchDefaults()
     let store = PanelSizeStore(defaults: defaults)
 
     XCTAssertEqual(store.load(), PanelSizeStore.defaultSize)
@@ -140,8 +139,7 @@ final class AppCommandTests: XCTestCase {
     store.save(NSSize(width: 900, height: 610))
 
     XCTAssertEqual(store.load(), NSSize(width: 900, height: 610))
-    let persistentDomain = defaults.persistentDomain(forName: suiteName) ?? [:]
-    let persistedKeys = Set(persistentDomain.keys)
+    let persistedKeys = Set(defaults.dictionaryRepresentation().keys)
     XCTAssertEqual(
       persistedKeys,
       ["aiSpotlight.panel.width", "aiSpotlight.panel.height"]

@@ -141,8 +141,11 @@ directly; `TestIsolationTests` checks the defaults.
 
 A test that needs settings or files of its own takes them from `scratchDefaults()`,
 `scratchFolder()` or `scratchPath()` (in `EnigmaTests/TestSupport.swift`), which leave
-nothing behind. A `UserDefaults(suiteName:)` with a plain name leaves a file in
-`~/Library/Preferences` for good, even after `removePersistentDomain(forName:)`.
+nothing behind. `scratchDefaults()` keeps its settings in memory. A
+`UserDefaults(suiteName:)` with a plain name leaves a file in `~/Library/Preferences`
+for good, even after `removePersistentDomain(forName:)`, and one named by a path reads
+old values back when macOS refreshes managed preferences, as GitHub's runners do about
+six minutes after they start.
 
 ### Background test host
 

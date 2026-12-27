@@ -510,7 +510,7 @@ final class SendPathTests: XCTestCase {
     try store.save([asked, other])
 
     let files = FileModeCoordinator(picker: SendPathPicker(urls: [project]), journalDirectory: folder.appendingPathComponent("Recovery"))
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: root.appending(path: "Settings").path))
+    let defaults = scratchDefaults()
     let chat = ChatViewModel(
       engine: models,
       selectionEditingSettings: SelectionEditingSettings(defaults: defaults),

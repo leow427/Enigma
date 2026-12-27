@@ -879,8 +879,7 @@ final class CodexSubscriptionTests: XCTestCase {
   @MainActor
   func testSettingsRestoreAccountAndSignOutWithoutTouchingAPIKeys() async throws {
     let root = try scratchFolder()
-    let suite = scratchSuite()
-    let defaults = UserDefaults(suiteName: suite)!
+    let defaults = scratchDefaults()
     let transport = MockCodexTransport()
     let client = CodexSubscriptionClient(transport: transport)
     let catalog = CloudModelCatalog(credentialStore: CodexTestCredentials(), transport: noAPITransport, cacheDirectory: root, codex: client)
@@ -909,7 +908,7 @@ final class CodexSubscriptionTests: XCTestCase {
     XCTAssertTrue(settings.hasAPIKey(for: .openAI))
     let cached = await catalog.cachedModels(for: .chatGPT)
     XCTAssertNil(cached)
-    XCTAssertFalse((defaults.persistentDomain(forName: suite) ?? [:]).keys.contains { $0.lowercased().contains("token") })
+    XCTAssertFalse(defaults.dictionaryRepresentation().keys.contains { $0.lowercased().contains("token") })
   }
 
   @MainActor

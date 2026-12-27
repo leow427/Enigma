@@ -165,8 +165,7 @@ enum NativeSearchTurn {
     let root = FileManager.default.temporaryDirectory.appending(path: "NativeSearchTurn-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    // In the folder, so the settings go with it (see `scratchSuite`).
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: root.appending(path: "Settings").path))
+    let defaults = ScratchDefaults()
     let settings = WebSearchSettings(credentials: FixedCredentials(key: braveKey), defaults: defaults)
     settings.automaticallySearch = true
     // Opt-in and live: Brave with the given key, and an online on-device search otherwise (D139).

@@ -600,8 +600,7 @@ enum NativeToolsEval {
     let session = UUID()
     let folder = FileManager.default.temporaryDirectory.appending(path: "NativeToolsEval-\(UUID())")
     defer { try? FileManager.default.removeItem(at: folder) }
-    // In the folder, so the settings go with it (see `scratchSuite`).
-    let defaults = UserDefaults(suiteName: folder.appending(path: "Settings").path)!
+    let defaults = ScratchDefaults()
     let coordinator = ToolPermissionCoordinator(store: ToolGrantStore(defaults: defaults))
     var cards = 0
     // Every card is allowed for this conversation, as a trusting user would.

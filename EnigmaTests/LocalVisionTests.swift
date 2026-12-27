@@ -127,15 +127,14 @@ final class LocalVisionTests: XCTestCase {
 
   func testChangingPreferenceReloadsRuntime() throws {
     let directory = try scratchFolder()
-    let suite = scratchSuite()
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    nonisolated(unsafe) let defaults = scratchDefaults()
     let hardware = LocalHardwareProfile(physicalMemory: 64 * LocalHardwareProfile.gib, isAppleSilicon: true,
       hasMetal: true, hasUnifiedMemory: true, chip: "Fixture", device: "Fixture", cpuCount: 12, performanceCPUCount: 8,
       availableDiskBytes: 200 * LocalHardwareProfile.gib, metalRecommendedWorkingSet: nil,
       metalMaximumBufferLength: 8 * LocalHardwareProfile.gib, lowPowerMode: false)
     let store = LocalModelInstallationStore(modelsDirectory: directory.appendingPathComponent("Models"),
       contextWindow: { descriptor in
-        LocalContextWindowChoice.runtimeSize(for: descriptor, preference: .saved(in: UserDefaults(suiteName: suite)!),
+        LocalContextWindowChoice.runtimeSize(for: descriptor, preference: .saved(in: defaults),
                                              accepted: "", hardware: hardware)
       })
     var input = try fixture(in: directory)

@@ -222,8 +222,7 @@ final class CloudModeTests: XCTestCase {
   }
 
   func testManualPreferredModelIsPersistedPerProvider() {
-    let suiteName = scratchSuite()
-    let defaults = UserDefaults(suiteName: suiteName)!
+    let defaults = scratchDefaults()
     let preferences = CloudPreferencesStore(defaults: defaults)
 
     preferences.setPreferredModel("gpt-manual", for: .openAI)
@@ -232,7 +231,7 @@ final class CloudModeTests: XCTestCase {
     XCTAssertEqual(preferences.preferredModel(for: .openAI), "gpt-manual")
     XCTAssertEqual(preferences.preferredModel(for: .anthropic), "claude-manual")
     XCTAssertFalse(
-      (defaults.persistentDomain(forName: suiteName) ?? [:]).values
+      defaults.dictionaryRepresentation().values
         .contains { ($0 as? String) == "secret" }
     )
   }
