@@ -1,0 +1,34 @@
+name: Settings probe
+# Throwaway: finds out why a saved setting sometimes reads back old on these runners. Never merged.
+on:
+  push:
+    branches: [claude/probe-stale-settings]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [missing, exists, named, standard]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sw_vers; sysctl -n hw.ncpu
+          swiftc -O probe/probe.swift -o "$RUNNER_TEMP/probe"
+      - name: Quiet
+        run: '"$RUNNER_TEMP/probe" ${{ matrix.mode }} 60 4'
+      - name: Loaded
+        run: |
+          for i in $(seq 1 8); do yes > /dev/null & done
+          "$RUNNER_TEMP/probe" ${{ matrix.mode }} 60 4
+          pkill yes || true
+      - name: Settings service log
+        run: |
+          log show --last 4m --style compact --predicate 'process == "cfprefsd" OR (process == "probe" AND subsystem == "com.apple.defaults")' > log.txt 2>/dev/null || true
+          wc -l log.txt
+          sed -E 's/[0-9A-F]{8}-[0-9A-F-]{27}/UUID/g; s/^.{24}//; s/0x[0-9a-f]+/PTR/g; s/[0-9]+/N/g' log.txt | sort | uniq -c | sort -rn | head -40
