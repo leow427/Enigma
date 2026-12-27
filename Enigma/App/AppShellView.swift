@@ -456,7 +456,7 @@ struct AppShellView: View {
       ZStack {
         if welcomeSetup.isPresented {
           WelcomeSetupView(setup: welcomeSetup, character: character, advisor: modelAdvisor, chat: localChat,
-            cloud: cloudSettings)
+            cloud: cloudSettings, startPreferences: startPreferences)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -12)))
         }
       }
@@ -579,6 +579,7 @@ struct AppShellView: View {
     commandObservedShell
     .onReceive(NotificationCenter.default.publisher(for: .panelPresented)) { _ in
       selectionAccess.refresh()
+      if !welcomeSetup.isPresented { guidedTour.windowOpened() }
       shell.windowPresented(isFocusElsewhere: !shell.isSelectionComposer && ComposerFocus.isElsewhere)
     }
     .onReceive(NotificationCenter.default.publisher(for: .panelHidden)) { _ in

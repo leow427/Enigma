@@ -8,7 +8,8 @@ Enigma and the keyboard-shortcut reference.
 
 ## Opening Enigma
 
-Enigma lives in the menu bar and has no Dock icon. Open it with:
+Enigma lives in the menu bar. It has no Dock icon unless you switch on
+**Settings → General → Show in the Dock**. Open it with:
 
 - **⌥⌃** (press Option and Control together, then release them, on their own) in any app. The same
   shortcut hides it again. It needs the **Accessibility** permission to work
@@ -31,11 +32,28 @@ Enigma lives in the menu bar and has no Dock icon. Open it with:
   (see [Updates.md](Updates.md)).
 - Enigma itself, opened again from Finder, Spotlight or Launchpad. Useful when a
   notch hides the menu bar item.
+- Its Dock icon, if you switched that on. A right-click there has **New Chat** and
+  **Settings**.
 - Selected text in another app, then the selection shortcut (Option twice by
   default), which opens a temporary chat about the selection. See
   [Selection-Context.md](Selection-Context.md).
 
 **Esc** hides the window.
+
+Two switches change how Enigma starts and where its icon is. Both are off until you
+choose them, in setup's last step or **Settings → General**:
+
+- **Open at login:** Enigma starts with your Mac and stays quiet. Only its icon appears,
+  with no window, and the shortcuts work at once. If setup or the tour isn't finished, it
+  waits for you to open Enigma. macOS keeps this setting, so the switch also follows
+  **System Settings → General → Login Items**. If you turned Enigma off there, macOS wants
+  you to allow it there again: the row says so and **Open Login Items…** takes you there.
+  Enigma has to be in your Applications folder. While this is on, macOS doesn't also reopen
+  Enigma for having been open when you logged out, which would show its window.
+- **Show in the Dock:** adds a Dock icon beside the menu bar item, at once and at every
+  launch. Enigma is then in **⌘Tab** too, and has its own menus at the top of the screen
+  while it's in front. As with other apps, ⌘Tab alone doesn't bring back a window you hid;
+  click the Dock icon or use the shortcut.
 
 ## Welcome setup
 
@@ -82,7 +100,8 @@ whatever you click. Each step has one primary button, which Return presses.
 4. **Let me show you around.** Lists the tour's stops. Choose **Show me
    around** for the tour, or **Skip the tour**. While a temporary chat with
    messages is open, **Show me around** is off and a line says why: the tour
-   would replace that chat. If neither a local model nor a
+   would replace that chat. **Open at login** and **Show in the Dock** are here too, both
+   off (see [Opening Enigma](#opening-enigma)). If neither a local model nor a
    cloud connection is ready, this step says so: you'll need one before
    sending a message.
 
@@ -110,7 +129,7 @@ Four stops, some with a checklist of steps:
 
 1. **Just ask**: search the web, find places, check the weather, in plain words.
 2. **Always one keystroke away**: ⌥⌃ in any app, ⌥⌥ for a selection, Esc to
-   hide, menu bar only, and kept out of screenshots.
+   hide, where Enigma's icon is, and kept out of screenshots.
 3. **Ask about anything you select**: a pretend "Shmoogle Docs" window opens
    and Enigma's window steps aside. ⌥⌥ (or Return) opens the real selection
    panel under the selected line, a question gets a revised-text card, and
@@ -196,7 +215,8 @@ a moment. Return opens the best match. Esc or the ✕ clears the search.
 - **General:** pictures to choose from: how Enigma looks (**Light**, **Dark**, or **Match your Mac**, the default; see
   [design/UI-Style.md](design/UI-Style.md)) and what the ⌥⌃ shortcut opens for a new question
   (**A small panel** or **The full window**; see [Opening Enigma](#opening-enigma)). Then
-  **Show the sidebar** beside every new chat, and **Welcome and tour → Replay**.
+  **Open at login**, **Show in the Dock**, **Show the sidebar** beside every new chat, and
+  **Welcome and tour → Replay**.
 - **Models:** **Who should answer new chats?** (Auto, Local or Cloud, with a sentence on what that
   does with the models and accounts you have), used at launch, for each new chat, and for each selection
   chat. **On this Mac** lists every local model, then **Use your own model file** and **This Mac**; see
@@ -370,6 +390,7 @@ command. Slash commands are listed in [Slash-Commands.md](Slash-Commands.md).
 | Global shortcuts | `Enigma/App/ModifierShortcutMonitor.swift`, `Enigma/App/GlobalHotKeyMonitor.swift` (`PanelShortcutChord`, `ShortcutHotKeys`), `Enigma/App/SelectionShortcut.swift`, started in `Enigma/App/ApplicationDelegate.swift` |
 | Help sheet | `Enigma/App/KeyboardShortcutsHelpView.swift`, `KeyboardShortcutsHelp` in `Enigma/App/EnigmaMainWindowLogic.swift` |
 | Appearance, start mode and sidebar | `Enigma/App/EnigmaAppearancePreference.swift`, `Enigma/App/StartPreferences.swift` |
+| Opening at login, the Dock icon and their two rows | `Enigma/App/LoginItem.swift`, `Enigma/App/DockIcon.swift`, `Enigma/App/StartupRows.swift`; the quiet launch in `SpotlightPanelController.launch(atLogin:)` |
 | Mac permission rows | `Enigma/Screen/MacPermissionRows.swift` |
 | Location | `Enigma/Search/LocationService.swift` |
 | Menu bar item | `Enigma/App/MenuBarController.swift` |
@@ -379,8 +400,9 @@ Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`,
+`startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`, `startup.showsInDock`,
 `settings.window.height`, and `location.enabled`. Invalid saved values fall back to the defaults.
+Open at login isn't among them: macOS keeps it.
 Settings pages can be opened programmatically by posting `.settingsRequested`
 with a `SettingsView.SettingsDestination`, or a `SettingsView.SettingsRequest`
 to open the model settings of the account in use.
@@ -418,6 +440,12 @@ to open the model settings of the account in use.
 - `EnigmaTests/PanelStateTests.swift`: the chosen window size after a small display,
   the selection shortcut under a sheet, the tour waiting past five minutes, Replay ending
   the tour, and the tour not starting over a temporary chat, all without showing a window.
+- `EnigmaTests/Acceptance/OpenAtLoginAcceptanceTests.swift` and
+  `EnigmaTests/Acceptance/DockIconAcceptanceTests.swift`: both switches in Settings and setup,
+  every answer macOS can give, and a login launch that shows nothing, without showing a window.
+  Stand-ins take the place of the login item and the Dock.
+- `EnigmaTests/StartupWindowTests.swift`: the first shortcut after a login, and the Dock switch
+  keeping its window in front.
 - `EnigmaTests/ShortcutRecorderTests.swift`: what recording takes from modifiers alone,
   and what a refused key leaves.
 - `EnigmaTests/ModifierShortcutMonitorTests.swift`: which modifier presses set off

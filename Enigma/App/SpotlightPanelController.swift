@@ -389,7 +389,7 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     if isQuestionPanel { opensPanel() ? presentQuestionPanel(startsNewChat: nil) : show(); return }
     let leavesChat = returnsToANewChat
     guard opensPanel(), !panel.isVisible, compact == nil || leavesChat, normalSize == nil,
-          panel.attachedSheet == nil, !GuidedTour.shared.isActive else { show(); return }
+          panel.attachedSheet == nil, !GuidedTour.shared.isActive, !GuidedTour.shared.isWaiting else { show(); return }
     let chat = chatToReturnTo
     guard chat.isEmpty || leavesChat && !chat.holdsDraft else { show(); return }
     presentQuestionPanel(startsNewChat: leavesChat)
@@ -412,7 +412,11 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     if GuidedTour.shared.stop == .selection { GuidedTour.shared.shortcutPressed(); return }
     guard !isCapturingScreen, selectionInvocation == nil else { return }
     // Setup and the tour have the window at another size, so the small panel couldn't show what was captured.
-    guard normalSize == nil else { orElse?(); return }
+    guard normalSize == nil, !GuidedTour.shared.isWaiting else {
+      // Until Enigma is opened after a login, nothing on screen says why, so setup or the tour comes up.
+      if let orElse { orElse() } else if case .unopened = presence { show() }
+      return
+    }
     // The window can't become the small panel under a sheet, as in `openForSummon`. Nothing is captured,
     // so the open chat keeps its own selection.
     guard panel.attachedSheet == nil else { show(); return }
@@ -710,6 +714,15 @@ final class SpotlightPanelController: NSObject, NSWindowDelegate {
     centerOnActiveDisplay()
     bringForward()
     NotificationCenter.default.post(name: .panelPresented, object: nil)
+  }
+
+  /// Opened by someone, Enigma shows its window. Opened by macOS at login it shows nothing, but is ready for
+  /// its first shortcut: the view has started, and a small panel has a place to open its window.
+  func launch(atLogin: Bool) {
+    guard atLogin else { show(); return }
+    GuidedTour.shared.waitsForWindow = true
+    centerOnActiveDisplay()
+    panel.contentView?.layoutSubtreeIfNeeded()
   }
 
   @objc private func beginScreenCapture() {

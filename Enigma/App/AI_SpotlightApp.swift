@@ -11,6 +11,14 @@ struct EnigmaApp: App {
       SettingsWindowContent(appearance: .shared)
     }
     .commands {
+      // These menus show while Enigma is in the Dock. macOS's About panel would open behind the chat window.
+      CommandGroup(replacing: .appInfo) {
+        Button("About Enigma") {
+          NotificationCenter.default.post(name: .settingsRequested, object: SettingsView.SettingsDestination.about)
+        }
+      }
+      // Help is in the sidebar. The menu's own item only says there is none.
+      CommandGroup(replacing: .help) {}
       CommandGroup(replacing: .appSettings) {
         Button("Settings…") {
           NotificationCenter.default.post(name: .settingsRequested, object: nil)

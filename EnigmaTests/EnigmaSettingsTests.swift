@@ -1384,6 +1384,8 @@ final class EnigmaSettingsTests: XCTestCase {
     let appearance: EnigmaAppearancePreference
     let updaterBackend = FakeUpdaterBackend()
     let updater: AppUpdater
+    /// As in a copy in Applications.
+    let loginItem = FakeLoginItems().item()
     /// What macOS has let the fixture do. `permissions.refresh()` after changing it.
     var granted: Set<MacPermission> = []
     private(set) lazy var permissions = MacPermissionState { [unowned self] in granted.contains($0) }
@@ -1431,7 +1433,7 @@ final class EnigmaSettingsTests: XCTestCase {
                   openRow: SettingsRowID? = nil) -> SettingsView {
       SettingsView(settings: cloud, appearance: appearance ?? self.appearance, initialDestination: destination,
                          advisor: advisor, chat: chat, search: search, screen: screen,
-                         startPreferences: start, selectionEditing: selection, location: location,
+                         startPreferences: start, loginItem: loginItem, selectionEditing: selection, location: location,
                          updater: updater, permissions: self.permissions, size: size, opensAdvanced: opensAdvanced,
                          openRow: openRow)
     }

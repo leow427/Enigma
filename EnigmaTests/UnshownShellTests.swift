@@ -490,6 +490,19 @@ final class UnshownWindow {
     guard let element = find(label, role: role) else { return XCTFail("No \(label)", file: file, line: line) }
     XCTAssertEqual(element.object.accessibilityPerformPress?(), true, label, file: file, line: line)
   }
+
+  /// A switch has no label of its own here: its title is the text just before it.
+  func pressSwitch(_ title: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+    func control() -> Element? {
+      let all = elements()
+      guard let text = all.lastIndex(where: { $0.value == title }), text + 1 < all.count, all[text + 1].role == .checkBox else { return nil }
+      return all[text + 1]
+    }
+    try? await waitForUI(title, in: view, timeout: .seconds(3)) { control() != nil }
+    guard let element = control() else { return XCTFail("No \(title) switch", file: file, line: line) }
+    // It says no even when it switches, so check what the switch did.
+    _ = element.object.accessibilityPerformPress?()
+  }
 }
 
 /// Holds the sheets it's given without showing them.
