@@ -213,7 +213,8 @@ a moment. Return opens the best match. Esc or the ✕ clears the search.
 ![Settings, General](design/ui-revamp/screenshots/f14/settings-general-paper.png)
 
 - **General:** pictures to choose from: how Enigma looks (**Light**, **Dark**, or **Match your Mac**, the default; see
-  [design/UI-Style.md](design/UI-Style.md)) and what the ⌥⌃ shortcut opens for a new question
+  [design/UI-Style.md](design/UI-Style.md)), with **Text size** (**Small**, **Default** or **Large**) under them for
+  the words of messages and replies (see [Chat.md](Chat.md#the-main-window)), and what the ⌥⌃ shortcut opens for a new question
   (**A small panel** or **The full window**; see [Opening Enigma](#opening-enigma)). Then
   **Open at login**, **Show in the Dock**, **Show the sidebar** beside every new chat, and
   **Welcome and tour → Replay**.

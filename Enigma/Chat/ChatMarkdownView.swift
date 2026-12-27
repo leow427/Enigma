@@ -6,34 +6,21 @@ import SwiftUI
 // with a `border` edge, under a header with its language, and Save and Copy buttons.
 // Code in a language `CodeHighlighter` knows is coloured with the syntax tokens.
 
-/// How a parsed block's inline text is styled.
+/// How a parsed block's inline text is styled. The fonts are `ChatTextSize`'s.
 enum ChatMarkdownStyle {
   /// Between lines of a reply, for the mockup's 1.62 line height at 15 pt.
   static let lineSpacing: CGFloat = 6.5
   static let blockSpacing: CGFloat = 12
-  static let codeFont = EnigmaTypography.mono(12.5)
-  static let inlineCodeFont = EnigmaTypography.mono(13)
-  static let tableFont = EnigmaTypography.reply(size: 14)
-
-  /// The heading font for a level, or nil for body text. Headings in a reply
-  /// stay in the reply's serif, semibold.
-  static func headingFont(level: Int) -> Font {
-    let size: CGFloat = switch level {
-    case 1: 19
-    case 2: 17
-    default: 15.5
-    }
-    return EnigmaTypography.reply(size: size, weight: .semibold)
-  }
+  static let inlineCodeFont = ChatTextSize.default.inlineCode
 
   /// The block's text with the palette applied: inline code in monospace on
   /// `surface`, and links in `accentText`. Bold and italics keep the parser's
   /// intents, which the reply's font draws.
-  static func styled(_ text: AttributedString, palette: EnigmaPalette) -> AttributedString {
+  static func styled(_ text: AttributedString, palette: EnigmaPalette, size: ChatTextSize = .default) -> AttributedString {
     var styled = text
     for run in styled.runs {
       if run.inlinePresentationIntent?.contains(.code) == true {
-        styled[run.range].font = inlineCodeFont
+        styled[run.range].font = size.inlineCode
         styled[run.range].backgroundColor = palette.surface.color
       }
       if run.link != nil {
@@ -130,6 +117,7 @@ enum ChatMarkdownStyle {
 struct ChatMarkdownView: View {
   let content: String
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.chatTextSize) private var size
   /// Keeps the settled part of a streaming reply parsed between updates.
   @State private var stream = ChatMarkdownStream()
 
@@ -146,8 +134,8 @@ struct ChatMarkdownView: View {
         }
       }
     }
-    .font(EnigmaTypography.reply)
-    .lineSpacing(ChatMarkdownStyle.lineSpacing)
+    .font(size.reply)
+    .lineSpacing(size.lineSpacing)
     .foregroundStyle(palette.textPrimary.color)
     .tint(palette.accentText.color)
     .textSelection(.enabled)
@@ -167,6 +155,7 @@ private struct ChatMarkdownBlockView: View {
   /// The text just above a code block.
   let textAbove: String?
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.chatTextSize) private var size
   @Environment(\.saveCode) private var saveCode
   @Environment(\.colorSchemeContrast) private var contrast
   /// Keeps a streamed code block's finished lines highlighted between updates.
@@ -189,7 +178,7 @@ private struct ChatMarkdownBlockView: View {
       }
       content(quote: quote)
     }
-    .padding(.leading, CGFloat(max(0, depth - 1)) * 18)
+    .padding(.leading, CGFloat(max(0, depth - 1)) * size.points(18))
     .fixedSize(horizontal: false, vertical: true)
   }
 
@@ -236,8 +225,8 @@ private struct ChatMarkdownBlockView: View {
               Text(verbatim: code)
             }
           }
-          .font(ChatMarkdownStyle.codeFont)
-          .lineSpacing(3)
+          .font(size.code)
+          .lineSpacing(size.tightLineSpacing)
           .foregroundStyle(palette.textPrimary.color)
           .fixedSize(horizontal: true, vertical: true)
           .padding(12)
@@ -252,6 +241,8 @@ private struct ChatMarkdownBlockView: View {
       .overlay(alignment: .topTrailing) {
         if language == nil {
           buttons.background(palette.surface.color, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).padding(6)
+            // Beside the first line, whose middle moves with its size.
+            .offset(y: (size.points(12.5) - 12.5) * 0.6)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,8 +252,8 @@ private struct ChatMarkdownBlockView: View {
       EnigmaHairline().padding(.vertical, 4)
     } else {
       let level = ChatMarkdownStyle.headingLevel(block)
-      let text = Text(ChatMarkdownStyle.styled(block.text, palette: palette))
-        .font(level.map(ChatMarkdownStyle.headingFont) ?? EnigmaTypography.reply)
+      let text = Text(ChatMarkdownStyle.styled(block.text, palette: palette, size: size))
+        .font(level.map(size.heading) ?? size.reply)
         .foregroundStyle((quote ? palette.textSecondary : palette.textPrimary).color)
         .frame(maxWidth: .infinity, alignment: .leading)
       // Selectable text ignores accessibility labels and heading levels, so these are given to
@@ -296,6 +287,7 @@ private struct ChatMarkdownBlockView: View {
 private struct ChatMarkdownTable: View {
   let rows: [ChatMarkdown.TableRow]
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.chatTextSize) private var size
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -317,15 +309,15 @@ private struct ChatMarkdownTable: View {
         }
         GridRow {
           ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
-            Text(ChatMarkdownStyle.styled(cell, palette: palette))
-              .font(ChatMarkdownStyle.tableFont)
+            Text(ChatMarkdownStyle.styled(cell, palette: palette, size: size))
+              .font(size.table)
               .fontWeight(row.isHeader ? .semibold : .regular)
               .foregroundStyle(palette.textPrimary.color)
           }
         }
       }
     }
-    .lineSpacing(3)
+    .lineSpacing(size.tightLineSpacing)
     .padding(12)
   }
 }
