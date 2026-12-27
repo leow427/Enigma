@@ -401,7 +401,7 @@ Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`, `startup.showsInDock`,
+`enigma.chatTextSize`, `startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`, `startup.showsInDock`,
 `settings.window.height`, and `location.enabled`. Invalid saved values fall back to the defaults.
 Open at login isn't among them: macOS keeps it.
 Settings pages can be opened programmatically by posting `.settingsRequested`
