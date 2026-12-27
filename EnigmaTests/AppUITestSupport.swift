@@ -302,6 +302,7 @@ final class TestFocusObserver: NSObject, @preconcurrency XCTestObservation {
     if NSApp == nil { NSApplication.shared.setActivationPolicy(.prohibited) }
     rememberDeveloperApp()
     XCTestObservationCenter.shared.addTestObserver(self)
+    StaleSettingsProbe.start()
   }
 
   func testCaseWillStart(_ testCase: XCTestCase) {

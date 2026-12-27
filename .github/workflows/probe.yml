@@ -8,27 +8,49 @@ permissions:
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        mode: [missing, exists, named, standard]
+        shard: [1, 2, 3, 4, 5]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      TEST_RUNNER_STALE_PROBE_ALL: "1"
+      TEST_RUNNER_STALE_PROBE_LOG: /tmp/stale-probe.log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
-          sw_vers; sysctl -n hw.ncpu
-          swiftc -O probe/probe.swift -o "$RUNNER_TEMP/probe"
-      - name: Quiet
-        run: '"$RUNNER_TEMP/probe" ${{ matrix.mode }} 60 4'
-      - name: Loaded
+      - name: Build
+        run: >-
+          xcodebuild build-for-testing -project Enigma.xcodeproj -scheme Enigma -testPlan Enigma
+          -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO | tail -n 15
+      - name: Keep the settings service's messages
+        if: matrix.shard <= 3
+        run: sudo log config --subsystem com.apple.defaults --mode level:debug,persist:debug
+      - name: Test with the probe
         run: |
-          for i in $(seq 1 8); do yes > /dev/null & done
-          "$RUNNER_TEMP/probe" ${{ matrix.mode }} 60 4
-          pkill yes || true
-      - name: Settings service log
+          set +e
+          filter=()
+          # The tests both failures were among: every class up to CodexSubscriptionTests.
+          for c in $(grep -rhoE "class [A-Z][A-Za-z0-9]+: XCTestCase" EnigmaTests | sed -E 's/class ([A-Za-z0-9]+):.*/\1/' | sort | awk '$0 < "Code"'); do filter+=("-only-testing:EnigmaTests/$c"); done
+          for run in 1 2 3 4 5; do
+            echo "run $run $(date -u +%T)" >> /tmp/stale-probe.log
+            xcodebuild test-without-building -project Enigma.xcodeproj -scheme Enigma -testPlan Enigma -destination 'platform=macOS' \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
+              -maximum-test-execution-time-allowance 120 "${filter[@]}" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/run.log" 2>&1
+            echo "RESULT run $run exit $? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/run.log" | tail -1)"
+            grep -E "\.swift:[0-9]+: error: " "$RUNNER_TEMP/run.log" | sed 's/^.*EnigmaTests\//FAILED /' | head -10
+          done
+          echo "== probe"; grep -vE "counts" /tmp/stale-probe.log | sed 's/^/PROBE /' | head -60; grep counts /tmp/stale-probe.log | tail -1 | sed 's/^/PROBE /'
+      - name: Settings service around the first old value
+        if: always()
         run: |
-          log show --last 4m --style compact --predicate 'process == "cfprefsd" OR (process == "probe" AND subsystem == "com.apple.defaults")' > log.txt 2>/dev/null || true
-          wc -l log.txt
-          sed -E 's/[0-9A-F]{8}-[0-9A-F-]{27}/UUID/g; s/^.{24}//; s/0x[0-9a-f]+/PTR/g; s/[0-9]+/N/g' log.txt | sort | uniq -c | sort -rn | head -40
+          first=$(grep -m1 STALE /tmp/stale-probe.log | cut -c1-19 | tr T ' ')
+          [ -n "$first" ] || { echo "No old value"; exit 0; }
+          export TZ=UTC
+          from=$(date -j -v-2S -f "%Y-%m-%d %H:%M:%S" "$first" "+%Y-%m-%d %H:%M:%S"); to=$(date -j -v+2S -f "%Y-%m-%d %H:%M:%S" "$first" "+%Y-%m-%d %H:%M:%S")
+          folder=$(grep -m1 STALE /tmp/stale-probe.log | grep -oE "probe-[0-9A-F-]+" | head -1)
+          log show --start "$from" --end "$to" --info --debug --style compact --predicate 'process == "cfprefsd" OR subsystem == "com.apple.defaults"' > log.txt
+          wc -l log.txt; echo "folder $folder"; grep "$folder" log.txt | cut -c1-400 | head -80
+          echo "== other messages"; grep -v "$folder" log.txt | grep -iE "error|fail|reject|invalid|disk|lost|stale|reset|couldn" | cut -c1-300 | head -40
