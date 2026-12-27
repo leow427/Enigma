@@ -325,8 +325,9 @@ final class ChatCompactionSendTests: XCTestCase {
 
   /// Room is kept for the reply each request may get: a summary's own limit, or the turn's.
   func testASummaryAndATurnArePreparedWithTheirOwnReplyLimits() async throws {
-    let store = ChatSessionStore(applicationSupportDirectory: root)
     for asks in [false, true] {
+      // Each in its own folder: the first chat saves in the background, which could replace the second's file.
+      let store = ChatSessionStore(applicationSupportDirectory: root.appending(path: "asks-\(asks)"))
       try store.save([longSession()])
       let engine = SummaryEngine()
       let chat = ChatViewModel(engine: engine, sessionStore: store)
