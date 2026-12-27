@@ -88,6 +88,25 @@ final class GuidedTour: ObservableObject {
 
   var isActive: Bool { stop != nil }
 
+  /// Opened at login, Enigma has nothing on screen, and the tour's selection stop opens a window of its own.
+  /// So a tour to pick up again waits until Enigma is opened.
+  var waitsForWindow = false
+
+  /// Where a restart left the tour, until it's picked up there.
+  private var savedStop: Stop? {
+    guard persists, stop == nil, defaults.object(forKey: Self.progressKey) != nil else { return nil }
+    return Stop(rawValue: defaults.integer(forKey: Self.progressKey))
+  }
+
+  /// The tour picks up as soon as Enigma is opened, so it opens as its window.
+  var isWaiting: Bool { waitsForWindow && savedStop != nil }
+
+  func windowOpened() {
+    guard waitsForWindow else { return }
+    waitsForWindow = false
+    resumeIfInterrupted()
+  }
+
   /// Where the rail starts in a window `width` wide: beside the page, which
   /// keeps its width while the window resizes for the tour, or at the
   /// window's right edge while the window is only the rail.
@@ -146,8 +165,7 @@ final class GuidedTour: ObservableObject {
 
   /// After a restart mid-tour, picks up at the same stop.
   func resumeIfInterrupted() {
-    guard persists, stop == nil, defaults.object(forKey: Self.progressKey) != nil,
-          let saved = Stop(rawValue: defaults.integer(forKey: Self.progressKey)) else { return }
+    guard !waitsForWindow, let saved = savedStop else { return }
     go(saved)
     resumed = true
   }
@@ -964,7 +982,7 @@ struct GuidedTourKeys: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(palette.background.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       VStack(alignment: .leading, spacing: 7) {
-        fact("menubar.rectangle", "I live in the menu bar, never in the Dock.")
+        fact("menubar.rectangle", "I live in the menu bar. Settings → General puts me in the Dock too.")
         fact("eye.slash", "Screenshots and screen sharing leave my window out.")
       }
     }

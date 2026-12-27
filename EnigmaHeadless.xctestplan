@@ -66,6 +66,7 @@
         "SelectionContextTests\/testSummonFallsBackToTheWindowWithoutANewSelection()",
         "SelectionContextTests\/testSummoningAfterALongAbsenceTreatsTheSelectionAsNew()",
         "SelectionContextTests\/testTheWindowComesBackOnThePanelsDisplay()",
+        "StartupWindowTests",
         "WebSearchTests\/testActualComposersNeedNoKeyForAutomaticSearchAndSearchSuggestions()",
         "WebSearchTests\/testActualComposersUseDefaultAutomaticSearchAndHonorSettingsOptOut()"
       ],

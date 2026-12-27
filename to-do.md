@@ -29,7 +29,7 @@
 
 Enigma is an early beta (reviewed 2026-12-24). These stand between it and a full
 release, in order. Many need the owner or other people rather than code. More
-features don't bring 1.0 closer, apart from the two in R12.
+features don't bring 1.0 closer, apart from the one in R12.
 
 ### Start now
 
@@ -94,6 +94,13 @@ keyboard:
 - [ ] Save a reply for the first time: macOS's Documents question. Then open a Word
   file in Pages and in Word, and ask a cloud model for one save.
 - [ ] On macOS 27, send a message, then ask Enigma for the latest one.
+- [ ] **Open at login** (F41): switch it on, log out and in, with **Reopen windows when
+  logging back in** ticked and again without. Only the menu bar icon appears, and ⌥⌃
+  works. Then turn Enigma off in System Settings → Login Items: the row offers **Open
+  Login Items…**.
+- [ ] **Show in the Dock** (F45): switch it on and off, and Settings stays in front. With it
+  on, press ⌥⌃ over a full-screen app: the small panel opens there. With both on, a login
+  shows the Dock icon and no window.
 - [ ] The system prompt on one cloud model, and on the 4B, which isn't installed on
   the owner's Mac.
 - [ ] Reach a free Gemini limit: Enigma moves to the next model and says so. The
@@ -174,10 +181,10 @@ The interface is English, and so is what it recognizes from your wording: automa
 search, Messages requests, commands and places. Say so on the download page and
 in the README. Other languages can wait until after 1.0.
 
-#### R12. Build two features
+#### R12. Build one more feature
 
-F41 (open at login) and F42 (read a link you paste). People expect both. The
-other features can wait until after 1.0.
+F42 (read a link you paste). People expect it, as they did opening at login (F41,
+done). The other features can wait until after 1.0.
 
 #### R13. The last check
 
@@ -1052,94 +1059,6 @@ performance" in Settings still runs one by hand.
 
 ## Features
 
-### F41. Open at login
-
-**Today:** nothing starts Enigma when the Mac does (no `SMAppService` or login
-item anywhere), so after a restart ⌥⌃ and the selection shortcut do nothing
-until the person opens the app by hand. Every launch also shows Enigma's
-window: `ApplicationDelegate.applicationDidFinishLaunching` ends with
-`panelController.show()`.
-
-**Wanted:**
-
-- An **Open at login** switch in **Settings → General**, with the other rows
-  under the pictures (`GeneralSettingsPage`).
-- It uses `SMAppService.mainApp`, which needs no helper app. The switch shows
-  what macOS reports (`status`), not a saved copy, because people can also turn
-  it off in System Settings → General → Login Items. When macOS says
-  `.requiresApproval`, the row says so and opens that pane.
-- **Opened at login, Enigma stays quiet:** only the menu bar icon appears, with
-  no window and no focus taken. Opened any other way, it shows its window as
-  now. The launch event says which it was (`keyAELaunchedAsLogInItem`); check on
-  a signed copy that it's set for an `SMAppService` login item.
-- If setup isn't finished, a login launch stays quiet too; setup shows the next
-  time Enigma is opened.
-- Only a copy in Applications offers it (`InstallLocation`), so a login item
-  never points at a copy in Downloads.
-- Off by default, with the switch also on setup's last step, so nobody gets a
-  login item they didn't choose (owner, 2026-12-24).
-
-**Files:** `Enigma/App/ApplicationDelegate.swift` (quiet launch),
-`SettingsPages.swift` (the row), `SettingsLogic.swift` (settings search),
-`WelcomeSetupView.swift` (the switch in setup), and a small new type around
-`SMAppService` that does nothing while `TestHost.isActive`.
-
-**Tests:** with a fake login-item service: the switch follows each status, a
-refused change shows why and doesn't look on, and a login launch shows no window
-while an ordinary one does. Never register the test host.
-
-**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", with
-a new General screenshot.
-
-**Depends on / blocks:** none.
-
-**Out of scope:** opening a chat or a model at login. The model still loads with
-the first question.
-
-### F45. Show Enigma in the Dock
-
-**Today:** Enigma has only its menu bar icon. `LSUIElement` in `Info.plist` and
-`setActivationPolicy(.accessory)` in `ApplicationDelegate` keep it out of the
-Dock and the ⌘Tab switcher. A notch or a full menu bar can hide that icon, and
-then the ways back are the shortcut or opening the app again.
-
-**Wanted:**
-
-- A **Show in the Dock** switch in **Settings → General**, under **Open at
-  login** (F41). It takes effect at once (`setActivationPolicy(.regular)` or
-  `.accessory`), with no relaunch, and is applied at every launch.
-- Its line says what comes with it: Enigma also appears in ⌘Tab, and has its own
-  menus at the top of the screen while it's in front.
-- Clicking the Dock icon opens Enigma as opening the app again does
-  (`applicationShouldHandleReopen`). Its right-click menu has **New Chat** and
-  **Settings**.
-- The menu bar icon stays either way, and so does everything else: ⌥⌃, the
-  selection shortcut, and the small panel opening over a full-screen app without
-  taking that app out of full screen. Turning the switch off keeps the Settings
-  window open and in front.
-- With both this and Open at login on, a login shows the Dock icon and no window.
-- **Owner to confirm:** the default. Recommended: off, with the switch on setup's
-  last step beside Open at login. Enigma is opened with a shortcut from any app,
-  so most people would gain little from a Dock icon, and it would appear unasked
-  for everyone who updates. Setup is where a new person who wants one finds it.
-
-**Files:** `ApplicationDelegate.swift` (policy at launch, Dock menu),
-`StartPreferences.swift` (the setting), `SettingsPages.swift` (the row),
-`SettingsLogic.swift` (settings search) and `WelcomeSetupView.swift`. Leave
-`LSUIElement` as it is, so no icon flashes at launch while the switch is off.
-
-**Tests:** the setting is off by default and remembered, and each value asks for
-the right policy, through a fake so the test host never gets a Dock icon. By
-hand on a signed copy: the full-screen and Settings window behaviour above.
-
-**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", and
-the first line of `docs/Distribution.md`, which both say there's no Dock icon.
-
-**Depends on / blocks:** build it with F41, which changes the same page, launch
-code and setup step.
-
-**Out of scope:** hiding the menu bar icon, and a badge on the Dock icon.
-
 ### F42. Read a link you paste
 
 **Today:** "summarize this: https://…" can't open the page. The model is offered
@@ -1441,6 +1360,105 @@ Places are done (F29: `find_places`, `/maps` and the map card). Left: travel
 times and directions with `MKDirections`, which needs no API key. Keep the
 location rounded and unsaved as now (so travel times are approximate), say in
 the docs that requests go to Apple, and follow F27's small-model rule.
+
+### F41. ✅ Done: Open at login
+
+> **Solved:** the switch is in Settings → General and on setup's last step, off until
+> chosen. macOS keeps the setting (`LoginItem`). At login only the icon appears, and the
+> first shortcut works at once. Two things the brief didn't foresee: an unfinished tour
+> waits until Enigma is opened, because one of its stops opens a window, and while the
+> switch is on macOS doesn't also reopen Enigma for having been open at logout. The checks
+> on a signed copy are in R3.
+
+**Today:** nothing starts Enigma when the Mac does (no `SMAppService` or login
+item anywhere), so after a restart ⌥⌃ and the selection shortcut do nothing
+until the person opens the app by hand. Every launch also shows Enigma's
+window: `ApplicationDelegate.applicationDidFinishLaunching` ends with
+`panelController.show()`.
+
+**Wanted:**
+
+- An **Open at login** switch in **Settings → General**, with the other rows
+  under the pictures (`GeneralSettingsPage`).
+- It uses `SMAppService.mainApp`, which needs no helper app. The switch shows
+  what macOS reports (`status`), not a saved copy, because people can also turn
+  it off in System Settings → General → Login Items. When macOS says
+  `.requiresApproval`, the row says so and opens that pane.
+- **Opened at login, Enigma stays quiet:** only the menu bar icon appears, with
+  no window and no focus taken. Opened any other way, it shows its window as
+  now. The launch event says which it was (`keyAELaunchedAsLogInItem`); check on
+  a signed copy that it's set for an `SMAppService` login item.
+- If setup isn't finished, a login launch stays quiet too; setup shows the next
+  time Enigma is opened.
+- Only a copy in Applications offers it (`InstallLocation`), so a login item
+  never points at a copy in Downloads.
+- Off by default, with the switch also on setup's last step, so nobody gets a
+  login item they didn't choose (owner, 2026-12-24).
+
+**Files:** `Enigma/App/ApplicationDelegate.swift` (quiet launch),
+`SettingsPages.swift` (the row), `SettingsLogic.swift` (settings search),
+`WelcomeSetupView.swift` (the switch in setup), and a small new type around
+`SMAppService` that does nothing while `TestHost.isActive`.
+
+**Tests:** with a fake login-item service: the switch follows each status, a
+refused change shows why and doesn't look on, and a login launch shows no window
+while an ordinary one does. Never register the test host.
+
+**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", with
+a new General screenshot.
+
+**Depends on / blocks:** none.
+
+**Out of scope:** opening a chat or a model at login. The model still loads with
+the first question.
+
+### F45. ✅ Done: Show Enigma in the Dock
+
+> **Solved:** the switch is under Open at login in both places, off by default (owner,
+> 2026-12-27), and works at once (`DockIcon`). In the menus Enigma now shows, About opens
+> Settings → About. The checks on a signed copy are in R3.
+
+**Today:** Enigma has only its menu bar icon. `LSUIElement` in `Info.plist` and
+`setActivationPolicy(.accessory)` in `ApplicationDelegate` keep it out of the
+Dock and the ⌘Tab switcher. A notch or a full menu bar can hide that icon, and
+then the ways back are the shortcut or opening the app again.
+
+**Wanted:**
+
+- A **Show in the Dock** switch in **Settings → General**, under **Open at
+  login** (F41). It takes effect at once (`setActivationPolicy(.regular)` or
+  `.accessory`), with no relaunch, and is applied at every launch.
+- Its line says what comes with it: Enigma also appears in ⌘Tab, and has its own
+  menus at the top of the screen while it's in front.
+- Clicking the Dock icon opens Enigma as opening the app again does
+  (`applicationShouldHandleReopen`). Its right-click menu has **New Chat** and
+  **Settings**.
+- The menu bar icon stays either way, and so does everything else: ⌥⌃, the
+  selection shortcut, and the small panel opening over a full-screen app without
+  taking that app out of full screen. Turning the switch off keeps the Settings
+  window open and in front.
+- With both this and Open at login on, a login shows the Dock icon and no window.
+- Off by default (owner, 2026-12-27), with the switch on setup's last step beside
+  Open at login. Enigma is opened with a shortcut from any app,
+  so most people would gain little from a Dock icon, and it would appear unasked
+  for everyone who updates. Setup is where a new person who wants one finds it.
+
+**Files:** `ApplicationDelegate.swift` (policy at launch, Dock menu),
+`StartPreferences.swift` (the setting), `SettingsPages.swift` (the row),
+`SettingsLogic.swift` (settings search) and `WelcomeSetupView.swift`. Leave
+`LSUIElement` as it is, so no icon flashes at launch while the switch is off.
+
+**Tests:** the setting is off by default and remembered, and each value asks for
+the right policy, through a fake so the test host never gets a Dock icon. By
+hand on a signed copy: the full-screen and Settings window behaviour above.
+
+**Docs:** `docs/Welcome-and-Settings.md` → "Opening Enigma" and "Settings", and
+the first line of `docs/Distribution.md`, which both say there's no Dock icon.
+
+**Depends on / blocks:** build it with F41, which changes the same page, launch
+code and setup step.
+
+**Out of scope:** hiding the menu bar icon, and a badge on the Dock icon.
 
 ### F14. ✅ Done: Revamp welcome setup and Settings (most important)
 

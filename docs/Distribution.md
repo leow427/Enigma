@@ -1,7 +1,8 @@
 # Building and installing Enigma
 
-Enigma is a menu-bar app (`LSUIElement`), so it has no Dock icon. It targets
-macOS 26.0 and builds from the shared `Enigma` scheme in `Enigma.xcodeproj`.
+Enigma is a menu-bar app (`LSUIElement`), so it has no Dock icon unless someone
+switches one on in **Settings → General**. It targets macOS 26.0 and builds from
+the shared `Enigma` scheme in `Enigma.xcodeproj`.
 
 ## Running from Xcode
 

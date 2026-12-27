@@ -128,6 +128,14 @@ final class MenuBarController: NSObject {
     return menu
   }
 
+  /// What a right-click on the Dock icon adds to macOS's own items.
+  func makeDockMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.addItem(makeItem("New Chat", action: #selector(startNewChat)))
+    menu.addItem(makeItem("Settings", action: #selector(openSettings)))
+    return menu
+  }
+
   /// The status item's image: the character's monochrome template, drawn from
   /// its still pose (see `EnigmaAppIcon`), at the menu bar's 18 pt. A copy, so
   /// resizing it leaves the asset's other uses alone.

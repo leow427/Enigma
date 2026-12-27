@@ -108,6 +108,7 @@ struct SettingsView: View {
   private let search: WebSearchSettings
   private let screen: ScreenSettings
   private let startPreferences: StartPreferences
+  private let loginItem: LoginItem
   private let selectionEditing: SelectionEditingSettings
   private let location: LocationService
   private let updater: AppUpdater
@@ -133,7 +134,7 @@ struct SettingsView: View {
        initialDestination: SettingsDestination = .general,
        advisor: LocalModelAdvisor, chat: ChatViewModel,
        search: WebSearchSettings, screen: ScreenSettings = .shared,
-       startPreferences: StartPreferences = .shared, selectionEditing: SelectionEditingSettings = .shared,
+       startPreferences: StartPreferences = .shared, loginItem: LoginItem = .shared, selectionEditing: SelectionEditingSettings = .shared,
        location: LocationService = .shared, updater: AppUpdater = .shared,
        permissions: @autoclosure @escaping () -> MacPermissionState = MacPermissionState(),
        size: CGSize = SettingsView.windowSize, opensAdvanced: Bool = false, openRow: SettingsRowID? = nil) {
@@ -144,6 +145,7 @@ struct SettingsView: View {
     self.search = search
     self.screen = screen
     self.startPreferences = startPreferences
+    self.loginItem = loginItem
     self.selectionEditing = selectionEditing
     self.location = location
     self.updater = updater
@@ -336,7 +338,7 @@ struct SettingsView: View {
   @ViewBuilder private var pageContent: some View {
     switch place.page {
     case .general:
-      GeneralSettingsPage(appearance: appearance, startPreferences: startPreferences, chat: chat)
+      GeneralSettingsPage(appearance: appearance, startPreferences: startPreferences, loginItem: loginItem, chat: chat)
     case .models:
       ModelsSettingsPage(startPreferences: startPreferences, advisor: advisor, chat: chat, settings: settings)
     case .abilities:
