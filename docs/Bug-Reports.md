@@ -69,6 +69,45 @@ Diagnostics are added automatically: Enigma's version, the macOS version, the
 chip and memory, the route and model of the last request this launch, and the
 local and cloud models chosen. They never include chat content.
 
+## After a crash
+
+The first time Enigma's window is open after a crash, a card over the composer says **Enigma quit
+unexpectedly** and offers a report (`CrashReportCard`). **Look at the Report…** opens the form with
+the crash in it; **Don't Send** puts the card away. Nothing is sent until **Send Report** is
+pressed in the form, and there is no setting to send reports by themselves.
+
+The form is then **Report a crash**, in a window of its own. **What were you doing?** and **Your
+email** are optional and start empty, **What will be sent** is always open with the whole report,
+and Send Report works with nothing typed. There are no switches: logs, chats and the usual
+diagnostics (above) can't go with it. A bug report you hadn't sent stays as it was, and a crash
+report closed without sending isn't kept.
+
+**What it holds** (`CrashReport`), each value only if it has the exact form it should:
+
+- Enigma's version and build, the Mac's model code (such as `Mac17,2`) and the macOS version and
+  build.
+- Where the code stopped: for each step of the thread that crashed, a library's name and how far
+  into it, such as `Enigma + 0x1e240`, up to 128. After an Objective-C exception, also where it was
+  thrown.
+- The build IDs of Enigma and of the macOS libraries in those steps, which the addresses are read
+  with. Only Enigma and libraries that come with macOS are named; anything else is `other`.
+
+**What it never holds:** chats, file names, paths, anything you typed before the crash, the crash's
+message or type, the time, the names of threads or other apps, and any ID of you, your Mac or the
+crash. macOS's own file has several of these, so the report is built from the list above and never
+by removing things from the file.
+
+**Where it comes from.** `CrashOffers` reads the crash files macOS writes to
+`~/Library/Logs/DiagnosticReports` (and `Retired` inside it), in the background at launch and once
+more 15 seconds later, as macOS can still be writing one. Only a crash of this copy of Enigma
+counts: not a forced quit, a restart, a hang, or an update replacing Enigma while it ran. Enigma
+saves only the names of the files it has dealt with, and its log only says "Crash report offered".
+
+**When it's offered.** Once for each crash, on the first launch where the card is really on screen,
+so opening at login with no window doesn't use it up. The card then stays until you answer it or
+Enigma quits. Several new crashes make one offer, for the latest. It waits while the welcome, the
+tour or the small panel is open.
+
 ## Sending
 
 `BugReportSender` posts the report as JSON to the form at the
@@ -120,7 +159,7 @@ long a local model took to load or how its server ended instead, model install,
 delete or switch failures, each connection of a model, runtime or Codex download
 (the part, how much came and how fast, the HTTP status and protocol, and the
 error's domain and code) and each check of its checksum, chats and saved file
-changes that couldn't be read or kept, whether a bug report was sent, that Enigma quit, and
+changes that couldn't be read or kept, whether a bug report was sent, that a crash report was offered, that Enigma quit, and
 failed shortcut registration, moves into Applications and memory bandwidth tests. Never chat text, model output, prompts, queries, URLs, file paths or an
 error's description. A model you imported is "imported model", because its name
 is its file's.
@@ -177,11 +216,20 @@ presses Send Report in the real form against a fake connection: a failure
 shows Email Instead and leaves Send Report on for a retry; a success turns it
 off and shows no Email Instead.
 
+`CrashReportAcceptanceTests` puts words that must not get out in every part of a stand-in crash
+file and checks that none does, which files count as a crash, when one is offered, and that the
+form shows exactly what it sends. `CrashReportTests` covers the report's whole text, odd and
+oversized files, the `Retired` folder, a folder that can't be read, the card's two buttons and when
+it waits, that only a card on screen counts as shown, and that a crash and an unsent bug report stay
+apart; its `testScreenshots` renders the card and the form.
+
 ## Limits
 
 - A very long conversation can make a `mailto:` link longer than some mail
   apps accept. The sharing-service path, used with Mail, has no such limit.
-- The form writes nothing to disk; the log file is the only thing Enigma
-  writes for bug reports.
+- The form writes nothing to disk; the log file and the names of the crash files already
+  dealt with are the only things Enigma writes for bug reports.
+- A crash macOS wrote no file for can't be offered, nor one whose file Enigma isn't allowed to
+  read. Crashes from before the first launch of a version with this feature aren't offered.
 - A report goes through Formspree, a third party, which may keep submissions in
   its dashboard as well as emailing them.

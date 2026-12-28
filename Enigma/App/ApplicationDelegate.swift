@@ -9,6 +9,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
   private var shortcutHotKeys: ShortcutHotKeys?
   private var settingsWindowController: SettingsWindowController?
   private(set) var bugReportWindowController: SettingsWindowController?
+  private var crashReportWindowController: SettingsWindowController?
   /// Never saved.
   private var bugReportDraft: BugReport?
   private var subscriptionRefreshTask: Task<Void, Never>?
@@ -116,7 +117,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
       name: .settingsRequested,
       object: nil
     )
-    NotificationCenter.default.addObserver(self, selector: #selector(openBugReport),
+    NotificationCenter.default.addObserver(self, selector: #selector(openRequestedReport(_:)),
       name: .bugReportRequested, object: nil)
 
     let panelController = SpotlightPanelController(welcomeSetup: .shared)
@@ -146,6 +147,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     self.menuBarController = menuBarController
 
     panelController.launch(atLogin: isLogin)
+    Task { await CrashOffers.shared.lookAfterLaunch() }
     // Asks macOS whether Enigma opens at login, for what it does with it at logout.
     Task { LoginItem.shared.refresh() }
   }
@@ -189,9 +191,21 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                  opensAdvanced: SettingsView.SettingsDestination.opensAdvanced(notification.object))
   }
 
+  @objc private func openRequestedReport(_ notification: Notification) {
+    if let crash = notification.object as? CrashReport { openCrashReport(crash) } else { openBugReport() }
+  }
+
+  /// A window of its own, so an unsent bug report stays as it was.
+  private func openCrashReport(_ crash: CrashReport) {
+    guard panelController?.isCapturingScreen != true else { return }
+    crashReportWindowController?.close()
+    crashReportWindowController = makeBugReportWindow(crash: crash)
+    crashReportWindowController?.showSettings()
+  }
+
   /// The bug report form in its own window, like Settings: the open one keeps its draft, and a closed
   /// one's comes back until Enigma quits.
-  @objc func openBugReport() {
+  func openBugReport() {
     guard panelController?.isCapturingScreen != true else { return }
     let window = bugReportWindowController?.window
     if window?.isVisible != true, window?.isMiniaturized != true {
@@ -200,14 +214,14 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     bugReportWindowController?.showSettings()
   }
 
-  /// A new form's window, not shown yet.
-  func makeBugReportWindow() -> SettingsWindowController {
+  /// A new form's window, not shown yet. One about a crash neither starts from the kept draft nor becomes it.
+  func makeBugReportWindow(crash: CrashReport? = nil) -> SettingsWindowController {
     // Each form closes its own window, never a newer one.
     weak var controller: SettingsWindowController?
     let close: @MainActor () -> Void = { controller?.close() }
-    let draft = bugReportDraft ?? BugReport()
+    let draft = crash.map { BugReport(crash: $0) } ?? bugReportDraft ?? BugReport()
     // Made here: inside the content below, `self` would be held to make the weak reference.
-    let keepDraft: (BugReport?) -> Void = { [weak self] in self?.bugReportDraft = $0 }
+    let keepDraft: (BugReport?) -> Void = crash == nil ? { [weak self] in self?.bugReportDraft = $0 } : { _ in }
     let newController = SettingsWindowController(contentView: NSHostingView(
       rootView: SettingsWindowContent(appearance: .shared) {
         BugReportView(chat: .shared, diagnostics: .current(),
@@ -217,7 +231,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                       composed: { controller?.window?.level = .normal },
                       keepDraft: keepDraft)
       }), size: BugReportView.size, heightKey: nil)
-    newController.window?.title = "Report a Bug"
+    newController.window?.title = crash == nil ? "Report a Bug" : "Report a Crash"
     controller = newController
     return newController
   }

@@ -8,6 +8,7 @@ struct AppShellView: View {
   @ObservedObject private var guidedTour = GuidedTour.shared
   @ObservedObject private var whatsNew: WhatsNew
   @ObservedObject private var updater: AppUpdater
+  @ObservedObject private var crashOffers: CrashOffers
   /// System, Paper, or Ink.
   @ObservedObject private var appearance: EnigmaAppearancePreference
   /// The window's character: on the welcome, then on the main page. Owned
@@ -30,6 +31,8 @@ struct AppShellView: View {
   @State private var asksAboutCodex = false
   /// Files or an image are dragged over the window or panel (F4).
   @State private var isDropTargeted = false
+  /// Setup or a tour that a restart interrupted is back, if there was one.
+  @State private var hasStarted = false
   /// Permissions an update cleared, for its one-time card.
   @State private var permissionsAgain: [MacPermission] = []
   @StateObject private var screen: ScreenComposerCoordinator
@@ -81,6 +84,7 @@ struct AppShellView: View {
     welcomeSetup: WelcomeSetup,
     whatsNew: WhatsNew = .shared,
     updater: AppUpdater = .shared,
+    crashOffers: CrashOffers = .shared,
     appearance: EnigmaAppearancePreference = .shared,
     character: EnigmaCharacterController? = nil,
     selectionAccess: SelectionAccessibilityAccess = .shared,
@@ -95,6 +99,7 @@ struct AppShellView: View {
     self.welcomeSetup = welcomeSetup
     self.whatsNew = whatsNew
     self.updater = updater
+    self.crashOffers = crashOffers
     self.appearance = appearance
     self.startPreferences = startPreferences
     _shell = State(initialValue: ShellPresentation(mode: startPreferences.mode, showsSidebar: startPreferences.showsSidebar))
@@ -162,6 +167,11 @@ struct AppShellView: View {
       if let question = files.question { all.append(.fileConfirmation(question)) }
     }
     if !files.visibleChanges.isEmpty { all.append(.fileChanges) }
+    // Last, so a question about the chat keeps its place.
+    if let crash = crashOffers.offer, hasStarted, !shell.isSelectionComposer, !guidedTour.isActive, !guidedTour.isWaiting,
+       !welcomeSetup.isPresented {
+      all.append(.crashReport(crash, file: crashOffers.offeredFile))
+    }
     return all
   }
 
@@ -230,6 +240,12 @@ struct AppShellView: View {
         })
     case .fileChanges:
       FileChangeSummary(files: files, isBusy: localChat.isBusy)
+    case .crashReport(let crash, _):
+      CrashReportCard(shown: crashOffers.shown, look: {
+        crashOffers.dismiss()
+        shell.prepareForSettings()
+        NotificationCenter.default.post(name: .bugReportRequested, object: crash)
+      }, dismiss: crashOffers.dismiss)
     default:
       askCard(accessory).transition(askTransition)
     }
@@ -803,6 +819,7 @@ struct AppShellView: View {
       #endif
       // A restart mid-tour, as for Screen Recording, picks up there.
       if !welcomeSetup.isPresented { guidedTour.resumeIfInterrupted() }
+      hasStarted = true
       await modelAdvisor.start(installedModels: localChat.installedModels, presentOnboarding: false)
     }
     .onChange(of: welcomeSetup.isPresented) { _, presented in

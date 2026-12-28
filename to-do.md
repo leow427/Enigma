@@ -106,20 +106,12 @@ keyboard:
 - [ ] Reach a free Gemini limit: Enigma moves to the next model and says so. The
   tests cover it with a stand-in for Google.
 
-#### R5. Find out when Enigma crashes
+#### R5. ✅ Done: find out when Enigma crashes
 
-Today a crash is known only if the person writes in, and the event log says no
-more than that the last run didn't quit normally.
-
-- After a crash, the next launch offers to send a report through the existing
-  form (`BugReportView`), showing all of it first. Nothing is sent without a
-  click.
-- A report has the crash's code addresses, the version, the Mac and macOS. It
-  never has chats, file names or anything typed.
-- Use what macOS provides (MetricKit, or its own crash files) rather than a new
-  service. `release.sh` already keeps the symbols needed to read one.
-- **Owner to decide:** ask after each crash, or a setting to always send.
-  Recommended: ask each time.
+> **Solved:** after a crash, the next launch offers a report in the bug report form, with all of it
+> shown first. Nothing is sent without a click, and one crash is offered once. It's made from macOS's own
+> crash file and holds only code addresses, the version, the Mac and macOS. It asks each time: there is
+> no setting to always send. See [Bug reports](docs/Bug-Reports.md).
 
 #### R6. Update Sparkle
 
