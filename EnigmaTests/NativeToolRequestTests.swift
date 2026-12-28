@@ -3054,6 +3054,10 @@ actor NativeScriptedInference: LocalToolInference {
 
   func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
     completeCalls += 1
+    if hangsNext() {
+      recordHang(messages: messages, tools: tools)
+      try await Task.sleep(for: .seconds(60))
+    }
     return try next(messages: messages, tools: tools, requiredTool: nil)
   }
 
