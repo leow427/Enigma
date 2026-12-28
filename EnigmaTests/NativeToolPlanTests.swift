@@ -234,6 +234,19 @@ final class NativeToolPlanTests: XCTestCase {
     }
   }
 
+  /// F42: `read_page` does too. A link is a request for that page, so automatic search doesn't decide.
+  func testReadingALinkIsOfferedOnEveryPlanButTheEmptyOne() {
+    for provider in [false, true] {
+      for draft in ["hello", "/search cafes", "/messages Sam", "/maps bookshops"] {
+        XCTAssertTrue(plan(draft, provider: provider).offeredParts.contains(.pages), draft)
+        XCTAssertTrue(plan(draft, provider: provider).remade(.declined).offeredParts.contains(.pages), draft)
+      }
+    }
+    let files = NativeToolPlan.make(.init(typed: ComposerCommands("hello"), hasSelection: false, hasFiles: true, hasScreenshot: false,
+                                          searchesAutomatically: true))
+    XCTAssertEqual(files.offeredParts, [])
+  }
+
   func testMapsRequiresFindPlaces() {
     let maps = plan("/maps bookshops")
     XCTAssertEqual(maps.requiredTool, "find_places")

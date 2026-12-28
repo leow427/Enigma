@@ -390,9 +390,9 @@ final class NativeToolRequestTests: XCTestCase {
     let unloads = await inference.unloads
     XCTAssertEqual(unloads, 0, "A flagged turn keeps the server and its prompt cache")
     XCTAssertTrue(requests[0].messages[0].content?.contains(AssistantToolbox.untrustedDataInstruction) == true)
-    // F29 CP6: find_places and get_weather come with web_search. F39: save_file always comes.
+    // F29 CP6: find_places and get_weather come with web_search. F39 and F42: save_file and read_page always come.
     XCTAssertEqual(Set(requests[0].tools), ["list_conversations", "get_messages", "search_messages", "search_contacts",
-                                            "send_message", "web_search", "find_places", "get_weather", "save_file"])
+                                            "send_message", "web_search", "find_places", "get_weather", "save_file", "read_page"])
     XCTAssertEqual(chat.messages.last?.origin?.mode, .local)
   }
 

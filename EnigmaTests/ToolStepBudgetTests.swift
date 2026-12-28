@@ -198,6 +198,7 @@ final class ToolStepBudgetTests: XCTestCase {
     steps.add(1_000)
     XCTAssertEqual(steps.roomLeft, 2_000, "A result returned to a CLI counts as used")
     XCTAssertEqual(steps.evidenceTokens(cap: 2_048), 1_000)
+    XCTAssertEqual(steps.evidenceTokens(cap: 2_048, sharedBy: 3), 500, "Three to come and the next step")
   }
 
   /// A tool turn trims its chat below the budget, so the chat is full before the budget is.

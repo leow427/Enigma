@@ -121,6 +121,9 @@ route, every message offers the model the tools that apply:
   with the card that opens its settings;
 - `save_file`, on every message without files or a screenshot attached (see
   [Saving files](Saving-Files.md));
+- `read_page`, on the same messages, whether automatic search is on or off: it reads a
+  link you typed or pasted in the chat, and no other (see
+  [Web Search](Web-Search.md#links-you-paste));
 - `propose_edit` and `propose_translation`, when Selection Context is attached.
 
 The model picks a tool, writes its own arguments, or answers without one.

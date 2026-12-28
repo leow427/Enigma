@@ -9,12 +9,18 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case notice(String)
   /// The provider ended the reply early, with this line about it.
   case cutOff(String)
+  /// The site of a linked page being read (F42).
+  case readingPage(String)
+  /// What a linked page couldn't give, for the line above the reply.
+  case pageNote(String)
   /// The free pool answered on a model other than the chosen one (F34): its display name.
   case answeredBy(String)
   /// A tool gave the model what it asked for. One that was refused or failed says nothing.
   case used(AssistantActivity.Phase)
   /// A search left this Mac, or the provider reported one of its own.
   case sent(SentSearch)
+  /// Services a search got nothing from (R10).
+  case searchLimited(SearchLimits)
 }
 
 extension AssistantActivityEvent {
@@ -33,6 +39,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case findingPlaces, checkingWeather
     /// `save_file` (F39).
     case savingFile
+    /// `read_page`, or a link read before a model without tools answers (F42).
+    case readingPage
     case completed, cancelled, failed
 
     var label: String {
@@ -47,6 +55,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       case .findingPlaces: "Finding places…"
       case .checkingWeather: "Checking the weather…"
       case .savingFile: "Saving file…"
+      case .readingPage: "Reading the page…"
       case .awaitingApproval: "Waiting for your approval…"
       case .reconnecting: "Reconnecting…"
       case .summarizing: "Summarizing earlier messages…"
@@ -71,6 +80,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case running(Phase)
     /// Reading this many sources, once they have arrived.
     case reading(Int)
+    case readingPage(String)
     case ended(Phase, during: Phase)
     /// A saved reply, which keeps its sources but not the steps that found them.
     case saved
@@ -83,6 +93,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     switch stage {
     case .running(let phase), .ended(let phase, _): phase
     case .reading: .readingSources
+    case .readingPage: .readingPage
     case .saved: .completed
     }
   }
@@ -96,8 +107,13 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private(set) var sources: [WebSearchSource] = []
   private(set) var selectedSourceIDs: Set<URL>?
   private(set) var line: ReplyNotice?
-  /// What the line above the reply says.
-  var notice: String? { line?.text }
+  private(set) var limits: SearchLimits?
+  /// What the line above the reply says. How search was limited comes last, once, however many searches ran.
+  var notice: String? {
+    let limited = limits?.line(foundAnything: sources.contains { $0.isLinkedPage != true } || used.contains(where: \.isSearching))
+    let parts = [line?.text, limited].compactMap(\.self)
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
+  }
   private(set) var answeredBy: String?
   /// The steps whose tool worked, each once.
   private(set) var used: [Phase] = []
@@ -110,8 +126,12 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private var toolsUsed: String? {
     let steps = (used + searches.map(\.service.step)).reduce(into: [Phase]()) { if !$0.contains($1) { $0.append($1) } }
     let used = steps.compactMap { phase -> String? in
-      switch phase {
+      let failed = limits?.failedSteps.contains(phase) == true && !self.used.contains(phase)
+      return switch phase {
       case .readingMessages: "Checked Messages"
+      case .findingPlaces where sources.isEmpty && failed: "Tried to look up places"
+      case .checkingWeather where sources.isEmpty && failed: "Tried to check the weather"
+      case .searching where sources.isEmpty && failed: "Tried to search the web"
       case .findingPlaces where sources.isEmpty: "Looked up places"
       case .checkingWeather where sources.isEmpty: "Checked the weather"
       case .searching where sources.isEmpty: "Searched the web"
@@ -134,6 +154,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   var status: String {
     if phase == .completed, let toolsUsed { return toolsUsed }
     if case .reading(let count) = stage { return "Reading sources (\(count))…" }
+    if case .readingPage(let site) = stage { return "Reading \(site)…" }
     if phase.isTerminal && !sources.isEmpty { return "\(phase.label) · \(sourceSummary)" }
     return phase.label
   }
@@ -141,10 +162,20 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   mutating func apply(_ event: AssistantActivityEvent) {
     // One can leave this Mac just as the reply is stopped.
     if case .sent(let search) = event { add(search); return }
+    if case .searchLimited(let new) = event {
+      if limits == nil { limits = new } else { limits?.add(new) }
+      return
+    }
     // A notice can arrive once the reply has ended (the local fallback names itself last).
     if case .notice(let text) = event { line = ReplyNotice(text: text, kind: .fromReply); return }
     // The line above a reply may already say why another model answers.
-    if case .cutOff(let text) = event { line = ReplyNotice(text: notice.map { $0 + " " + text } ?? text, kind: .fromReply); return }
+    if case .cutOff(let text) = event { line = ReplyNotice(text: line.map { $0.text + " " + text } ?? text, kind: .fromReply); return }
+    if case .pageNote(let text) = event {
+      // A page read again, as when a reply starts over, says it once.
+      guard line?.text.contains(text) != true else { return }
+      line = ReplyNotice(text: line.map { $0.text + " " + text } ?? text, kind: .fromReply)
+      return
+    }
     if case .answeredBy(let model) = event { answeredBy = model; return }
     if case .used(let step) = event { if !used.contains(step) { used.append(step) }; return }
     guard !phase.isTerminal else { return }
@@ -153,6 +184,9 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       guard phase != next else { return }
       stage = next.isTerminal ? .ended(next, during: currentStep) : .running(next)
       if !steps.contains(next) { steps.append(next) }
+    case .readingPage(let site):
+      apply(.phase(.readingPage))
+      stage = .readingPage(site)
     case .sourcesDiscovered(let found):
       for source in found where source.isSafeWebLink && (selectedSourceIDs?.contains(source.id) ?? true) {
         if let index = sources.firstIndex(where: { $0.id == source.id }) { sources[index] = source }
@@ -166,15 +200,17 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       sources = []
       selectedSourceIDs = Set(selected.filter(\.isSafeWebLink).map(\.id))
       apply(.sourcesDiscovered(selected))
-    case .notice, .cutOff, .answeredBy, .used, .sent: break
+    case .notice, .cutOff, .pageNote, .answeredBy, .used, .sent, .searchLimited: break
     }
   }
 
-  /// A reply that runs again keeps its line, and what its first run sent, which has left this Mac all the same.
-  init(id: UUID, keeping searches: [SentSearch] = [], line: ReplyNotice? = nil) {
+  /// A reply that runs again keeps its line, and what its first run sent, which has left this Mac all the same,
+  /// with what never answered it.
+  init(id: UUID, keeping searches: [SentSearch] = [], line: ReplyNotice? = nil, limits: SearchLimits? = nil) {
     self.id = id
     self.searches = searches
     self.line = line
+    self.limits = limits
   }
 
   /// Fills the line, unless it already says something.

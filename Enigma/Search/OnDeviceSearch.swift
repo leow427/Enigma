@@ -176,43 +176,48 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     fallback.namedPlace = nil
     fallback.query = place.map { "weather " + $0 } ?? request.query
     fallback.isTypedQuestion = place == nil && request.isTypedQuestion
-    let onSent: SentSearchSink = { await onActivity(.sent($0)) }
-    do {
-      let coordinate: SearchCoordinate
-      let name: String
-      if let known = request.coordinate {
-        coordinate = known
-        name = request.city ?? "your area"
-        try Task.checkCancellation()
-        await onSent(SentSearch(text: nil, service: .openMeteo, hasArea: true))
-      } else if let namedPlace = request.namedPlace, let found = try await geocoder.locate(namedPlace, onSent: onSent) {
-        coordinate = found.coordinate
-        name = found.name
-      } else {
-        return try await searchWeb(fallback, assistant: nil, onActivity: onActivity)
-      }
-      let forecast = try await weather.forecast(at: coordinate, units: units())
-      try Task.checkCancellation()
-      let moment = now()
-      var result = WeatherLookup.excerpt(forecast, placeName: name, now: moment)
-      let card = WeatherCardModel(forecast: forecast, placeName: name, isNamed: request.coordinate == nil, days: request.weatherDays,
-                                  now: moment)
-      if card != nil || request.weatherDays.runPast(forecast.daily.time) {
-        // As get_weather tells capable models: the card shows the figures, so the reply needn't recite
-        // them, or the days asked for are past the forecast.
-        var lines = result.snippets.joined(separator: "\n").components(separatedBy: "\n")
-        lines.insert(WeatherTool.cardNote(card, days: request.weatherDays, forecast: forecast), at: min(1, lines.count))
-        result = WebSearchResult(source: result.source, snippets: [lines.joined(separator: "\n")], site: result.site,
-                                 kind: result.kind, weatherCard: card)
-      }
-      await onActivity(.sourcesDiscovered([result.source]))
-      return [result]
-    } catch is CancellationError {
+    let found: WebSearchResult?
+    do { found = try await forecast(request, onSent: { await onActivity(.sent($0)) }) } catch is CancellationError {
       throw CancellationError()
     } catch {
       try Task.checkCancellation()
-      return try await searchWeb(fallback, assistant: nil, onActivity: onActivity)
+      await onActivity(.searchLimited(SearchLimits([.openMeteo])))
+      found = nil
     }
+    // Outside the `do`, so that a web search that fails isn't taken for Open-Meteo's failure and run again.
+    guard let found else { return try await searchWeb(fallback, assistant: nil, onActivity: onActivity) }
+    await onActivity(.sourcesDiscovered([found.source]))
+    return [found]
+  }
+
+  /// Open-Meteo's forecast, or nil without a place it knows.
+  private func forecast(_ request: WebSearchRequest, onSent: @escaping SentSearchSink) async throws -> WebSearchResult? {
+    let coordinate: SearchCoordinate
+    let name: String
+    if let known = request.coordinate {
+      coordinate = known
+      name = request.city ?? "your area"
+      try Task.checkCancellation()
+      await onSent(SentSearch(text: nil, service: .openMeteo, hasArea: true))
+    } else if let namedPlace = request.namedPlace, let found = try await geocoder.locate(namedPlace, onSent: onSent) {
+      coordinate = found.coordinate
+      name = found.name
+    } else {
+      return nil
+    }
+    let forecast = try await weather.forecast(at: coordinate, units: units())
+    try Task.checkCancellation()
+    let moment = now()
+    let result = WeatherLookup.excerpt(forecast, placeName: name, now: moment)
+    let card = WeatherCardModel(forecast: forecast, placeName: name, isNamed: request.coordinate == nil, days: request.weatherDays,
+                                now: moment)
+    guard card != nil || request.weatherDays.runPast(forecast.daily.time) else { return result }
+    // As get_weather tells capable models: the card shows the figures, so the reply needn't recite
+    // them, or the days asked for are past the forecast.
+    var lines = result.snippets.joined(separator: "\n").components(separatedBy: "\n")
+    lines.insert(WeatherTool.cardNote(card, days: request.weatherDays, forecast: forecast), at: min(1, lines.count))
+    return WebSearchResult(source: result.source, snippets: [lines.joined(separator: "\n")], site: result.site,
+                           kind: result.kind, weatherCard: card)
   }
 
   /// Apple Maps and the web route at the same time; the places result comes first. MapKit gets the
@@ -237,9 +242,14 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     } catch {
       webResults = .failure(error)
     }
-    let mapResults = MapKitPlaceSearch.nearest(await found ?? [], from: request.distanceOrigin)
+    let answer = await found
+    let mapResults = MapKitPlaceSearch.nearest(answer ?? [], from: request.distanceOrigin)
     try Task.checkCancellation()
+    if answer == nil, !mapQuery.isEmpty { await onActivity(.searchLimited(SearchLimits([.appleMaps]))) }
     guard !mapResults.isEmpty else { return try webResults.get() }
+    if case .failure(let error) = webResults, let limits = SearchLimits(error, step: .searching) {
+      await onActivity(.searchLimited(SearchLimits(limits.services)))
+    }
     let excerpt = PlaceSearch.excerpt(mapResults, query: mapQuery, units: units())
     await onActivity(.sourcesDiscovered([excerpt.source]))
     return [excerpt] + ((try? webResults.get()) ?? [])
@@ -315,7 +325,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let ordered = evidence.ordered
 
     // Nothing left: when the sites themselves failed, say so rather than "no results" (D77).
-    guard !ordered.isEmpty || !excerpts.isEmpty else { throw found.isEmpty ? Self.failure(found.runs) : WebSearchError.noResults }
+    guard !ordered.isEmpty || !excerpts.isEmpty else { throw await failure(found, siteOutcomes, onActivity) }
+    await reportLimits(found, siteOutcomes, onActivity)
     if !excerpts.isEmpty { await onActivity(.sourcesDiscovered(excerpts.map(\.source))) }
 
     // 10. Results within the budget; Wikidata's facts and the headlines first.
@@ -447,7 +458,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     trace?.recordSites(siteOutcomes)
     try Task.checkCancellation()
     if found.isEmpty, wikipedia == nil, question.plan.entity == nil || side.facts == nil, side.news == nil {
-      throw Self.failure(found.runs)
+      throw await failure(found, siteOutcomes, question.onActivity)
     }
     if let article = wikipedia {
       await question.onActivity(.sourcesDiscovered([WebSearchSource(title: article.title, url: article.url)]))
@@ -944,6 +955,22 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       if let space = text.lastIndex(of: " ") { text = String(text[..<space]) }
     }
     return text.trimmingCharacters(in: .whitespaces)
+  }
+
+  /// Names the sites that gave nothing because they refused, changed or didn't answer (R10).
+  private func reportLimits(_ found: FoundPages, _ siteOutcomes: [String: String], _ onActivity: AssistantActivitySink) async {
+    var services: Set<SearchLimits.Service> = []
+    if found.isEmpty, Self.failure(found.runs) != .noResults { services.insert(.duckDuckGo) }
+    if siteOutcomes["wikipedia"] == "failed" { services.insert(.wikipedia) }
+    if siteOutcomes["googleNews"] == "failed" { services.insert(.googleNews) }
+    if !services.isEmpty { await onActivity(.searchLimited(SearchLimits(services))) }
+  }
+
+  /// Why nothing came back. The error itself covers sites that all failed.
+  private func failure(_ found: FoundPages, _ siteOutcomes: [String: String], _ onActivity: AssistantActivitySink) async -> WebSearchError {
+    let error = found.isEmpty ? Self.failure(found.runs) : .noResults
+    if error == .noResults { await reportLimits(found, siteOutcomes, onActivity) }
+    return error
   }
 
   /// Rate limited if any site was, or asked for a challenge; unavailable if every site failed;

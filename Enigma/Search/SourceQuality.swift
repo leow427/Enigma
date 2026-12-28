@@ -273,7 +273,7 @@ enum PageChecks {
   /// from the length and wall checks.
   static func basic(_ article: ExtractedArticle, isWikipedia: Bool, allowedLanguages: Set<String>) -> PageVerdict {
     if !isWikipedia {
-      if article.wordCount < wallWordLimit, containsWallPhrase(article) { return .wall }
+      if article.wordCount < wallWordLimit, hasPhrase(article) { return .wall }
       let needed = article.isReaderable ? minimumWords : max(minimumWords, minimumWordsWhenNotReaderable)
       if article.wordCount < needed { return .notArticle }
     }
@@ -325,9 +325,10 @@ enum PageChecks {
 
   // MARK: Helpers
 
-  private static func containsWallPhrase(_ article: ExtractedArticle) -> Bool {
+  /// Whether any of `phrases` is on the page, as whole words.
+  static func hasPhrase(of phrases: [String] = wallPhrases, _ article: ExtractedArticle) -> Bool {
     let text = ([article.title] + article.blocks.map(\.text)).joined(separator: "\n").lowercased()
-    return wallPhrases.contains { phrase in
+    return phrases.contains { phrase in
       var searchStart = text.startIndex
       while let range = text.range(of: phrase, range: searchStart..<text.endIndex) {
         // Whole words only: "design in to continue" isn't "sign in to continue".

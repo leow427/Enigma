@@ -466,6 +466,8 @@ final class ChatViewModel: ObservableObject {
     : OpenMeteoWeather()
   var weatherGeocoder: any Geocoding = TestHost.isActive ? OpenMeteoGeocoder(client: OfflineSearchHTTPClient())
     : OpenMeteoGeocoder()
+  /// Reads the links the person pastes (F42); replaceable in tests.
+  var linkedPages = LinkedPageReader.live()
   /// On-device search, the default for everyone (D128).
   private let webSearch: any WebSearchProvider
   /// Brave, used only while a Brave key is saved (D128, D129). Nil in tests unless one injects it,
@@ -1185,7 +1187,7 @@ final class ChatViewModel: ObservableObject {
     let responseID = UUID()
     let remade = local ? plan : plan.remade(providerSearchAccess.providerSearchAllowed(route: route) ? .provider(approved: false) : .enigma)
     // A regenerated reply never searches when the reply it replaces chose not to (F3).
-    let plan = pendingResend?.searched == false ? remade.remade(.declined) : remade
+    let plan = (pendingResend?.searched == false ? remade.remade(.declined) : remade).openingLinks(in: prompt, on: route)
     if let selection {
       activeRequest?.proposals = NativeProposals(messageID: responseID, sessionID: sessionID, contextID: selection.id,
                                                 editRequested: plan.editRequested)
@@ -1371,6 +1373,7 @@ final class ChatViewModel: ObservableObject {
                                       location: location,
                                       offersPlacesAndWeather: plan.offersPlacesAndWeather && !locationDeclined))
     }
+    let onLimited: SearchLimitsSink = { [weak self] in await self?.noteLimits($0, requestID: requestID) }
     if plan.parts.contains(.search(.enigma)) {
       parts.append(WebSearchTool(
         search: { [weak self] query, recency, maximumTokens in
@@ -1388,7 +1391,7 @@ final class ChatViewModel: ObservableObject {
         },
         onSources: { [weak self] sources in
           await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
-        }))
+        }, onLimited: onLimited))
     }
     if plan.offeredParts.contains(.places) || plan.offeredParts.contains(.weather) {
       // Location never goes to a provider's search: these tools look it up on the Mac (spec §6.2).
@@ -1409,14 +1412,14 @@ final class ChatViewModel: ObservableObject {
                                      mayQuery: { await mayLookUp(.placesAfterMessages(place: $0)) }, onSources: onSources,
                                      onPlaces: { @MainActor [weak self] places in
                                        self?.addReplyPlaces(places, messageID: responseID, requestID: requestID)
-                                     }, onSent: onSent))
+                                     }, onSent: onSent, onLimited: onLimited))
       }
       if plan.offeredParts.contains(.weather) {
         parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
                                  mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
-                                 }, onSent: onSent))
+                                 }, onSent: onSent, onLimited: onLimited))
       }
     }
     if plan.parts.contains(.messages),
@@ -1440,6 +1443,13 @@ final class ChatViewModel: ObservableObject {
         await self?.saveForModel(name: name, content: content, folder: folder, reply: responseID, in: sessionID) ?? SaveTools.stopped
       })
     }
+    if plan.offeredParts.contains(.pages) {
+      parts.append(ReadPageTool(
+        pages: linkedPages, ownWords: { @MainActor [weak self] in self?.ownWords(in: sessionID) ?? [] },
+        cap: ReadPageTool.cap(for: activeRequest?.route), stepBudget: stepBudget,
+        onActivity: { [weak self] in await self?.receiveActivity($0, requestID: requestID) },
+        onSource: { [weak self] in await self?.addNativeSources([$0], messageID: responseID, sessionID: sessionID, requestID: requestID) }))
+    }
     if plan.parts.contains(.selection) {
       parts.append(SelectionTools(allowsEdit: plan.selectionAllowsEdit) { [weak self] proposal in
         await self?.receiveNativeProposal(proposal, requestID: requestID)
@@ -1448,6 +1458,29 @@ final class ChatViewModel: ObservableObject {
     var toolbox = AssistantToolbox(parts: parts, requiredTool: plan.requiredTool, extraInstructions: plan.extraInstructions)
     toolbox.stepBudget = stepBudget
     return toolbox
+  }
+
+  /// What the person wrote in a chat, the question being answered last. Only a link in it opens (F42):
+  /// not one in a reply, a tool's result, a file, a picture or attached text.
+  private func ownWords(in sessionID: UUID) -> [String] {
+    let replaced = pendingResend?.replacedIDs ?? []
+    var own = (sessions.first { $0.id == sessionID }?.messages ?? []).filter { $0.role == .user && !replaced.contains($0.id) }
+    if let pending = pendingUserMessage, !own.contains(where: { $0.id == pending.id }) { own.append(pending) }
+    return own.map(\.content)
+  }
+
+  /// The pages linked in a question, for a model that can't open one itself (F42).
+  private func readLinks(in prompt: String, hasMore: Bool, requestID: UUID) async throws -> LinkedEvidence {
+    try await linkedPages.evidence(for: prompt, hasMore: hasMore) { [weak self] in await self?.receiveActivity($0, requestID: requestID) }
+  }
+
+  /// Shows what a grounded question's reply rests on: its sources, and what its links couldn't give.
+  private func showSources(of grounded: GroundedConversation, links: LinkedEvidence, requestID: UUID) {
+    receiveActivity(.sourcesSelected(grounded.sources), requestID: requestID)
+    for line in links.lines + grounded.cutPages.map({ ReadPageTool.partLine(for: $0.url) })
+      + grounded.leftOutPages.map({ ReadPageTool.leftOutLine(for: $0.url) }) {
+      receiveActivity(.pageNote(line), requestID: requestID)
+    }
   }
 
   /// Asks before message text is read in this chat, for a plain message and a typed `/messages` alike.
@@ -1651,7 +1684,8 @@ final class ChatViewModel: ObservableObject {
     request.proposals?.edit = nil
     request.proposals?.endsWithTranslation = false
     request.phase = .preparing
-    request.activity = AssistantActivity(id: requestID, keeping: request.activity.searches, line: request.activity.line)
+    request.activity = AssistantActivity(id: requestID, keeping: request.activity.searches, line: request.activity.line,
+                                         limits: request.activity.limits)
     activeRequest = request
     receiveActivity(.phase(.thinking), requestID: requestID)
   }
@@ -1993,12 +2027,14 @@ final class ChatViewModel: ObservableObject {
       })
     var prepared = compaction.prepared
     var sources: [WebSearchSource]?
-    if turn.searchEnabled {
+    let links = try await readLinks(in: turn.prompt, hasMore: turn.searchEnabled || turn.attachment != nil || turn.question.contexts != nil,
+                                    requestID: turn.requestID)
+    if turn.searchEnabled || !links.isEmpty {
       try checkOwns(turn.requestID)
-      let results: [WebSearchResult]
+      var results = links.results
       if case .results(let found, _) = search {
-        results = found
-      } else {
+        results += found
+      } else if turn.searchEnabled {
         if let attachment = turn.attachment, search.query == nil {
           moveRequest(to: route, modelDisplayName: localModel?.displayName ?? target.id)
           activeRequest?.phase = .refiningSearch
@@ -2018,9 +2054,10 @@ final class ChatViewModel: ObservableObject {
         activeRequest?.phase = .searching
         // Screen queries resolve the user's references with relevant observed facts.
         // Pixels, raw OCR, and conversation history are never attached to a search.
-        results = try await self.search(turn.prompt, writtenQuery: search.query, maximumTokens: WebSearchLimits.evidenceTokens,
-                                        requestID: turn.requestID, assistantModel: turn.attachment == nil ? localModel : nil)
-        search = .results(results, query: search.query)
+        let found = try await self.search(turn.prompt, writtenQuery: search.query, maximumTokens: WebSearchLimits.evidenceTokens,
+                                          requestID: turn.requestID, assistantModel: turn.attachment == nil ? localModel : nil)
+        search = .results(found, query: search.query)
+        results += found
       }
       try checkOwns(turn.requestID)
       activeRequest?.phase = .preparing
@@ -2030,7 +2067,7 @@ final class ChatViewModel: ObservableObject {
           ocr: attachment.ocrText, preferOCR: turn.preferOCR)
           + "\n\nSearch query used to retrieve the evidence: " + query
       }
-      let grounded = try await WebSearchContext.prepare(messages: locationGrounded(messages), results: results) {
+      let grounded = try await WebSearchContext.prepare(messages: locationGrounded(messages), results: results, notes: links.notes) {
         try await prepare($0, turn.image)
       }
       prepared = grounded.prepared
@@ -2039,7 +2076,7 @@ final class ChatViewModel: ObservableObject {
       if activeRequest?.id == turn.requestID { activeRequest?.replyPlaces[turn.responseID] = nil }
       addReplyPlaces(results, kept: grounded.sources, messageID: turn.responseID, requestID: turn.requestID)
       addWeatherCards(results, kept: grounded.sources, messageID: turn.responseID, requestID: turn.requestID)
-      receiveActivity(.sourcesSelected(grounded.sources), requestID: turn.requestID)
+      showSources(of: grounded, links: links, requestID: turn.requestID)
     }
     try checkOwns(turn.requestID)
     receiveActivity(.phase(.thinking), requestID: turn.requestID)
@@ -2053,7 +2090,7 @@ final class ChatViewModel: ObservableObject {
     }
     let output = try await screenOutput(prepared, image: turn.image, target: target,
       localModel: localModel, activeID: turn.requestID, cloudUploadAllowed: turn.cloudUploadAllowed,
-      temperature: turn.searchEnabled ? 0.2 : 0.7,
+      temperature: turn.searchEnabled || !links.isEmpty ? 0.2 : 0.7,
       onCutOff: { [weak self] in await self?.receiveActivity(.lengthLimit, requestID: turn.requestID) })
     show(prepared)
     moveRequest(to: route, modelDisplayName: localModel?.displayName ?? target.id)
@@ -2139,9 +2176,9 @@ final class ChatViewModel: ObservableObject {
       refuse(error)
       return
     }
-    // Searching, a saved summary and a chat compaction could fit need the asynchronous preparation
+    // Searching, a link, a saved summary and a chat compaction could fit need the asynchronous preparation
     // (F35), and the question joins the chat only after it. Any other joins at once.
-    let preparesFirst = searchEnabled || selectedSession?.summary != nil
+    let preparesFirst = searchEnabled || !PastedLinks.asked(in: trimmedPrompt).isEmpty || selectedSession?.summary != nil
       || (!ChatCompactor.keepsEveryTurn(prepared, of: history) && ChatCompactor.canCompact(history))
     let compactedSession = selectedSessionID
     let responseID = UUID()
@@ -2164,20 +2201,24 @@ final class ChatViewModel: ObservableObject {
             summary: { provider.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
           var prepared = compaction.prepared
           var sources: [WebSearchSource]?
-          if searchEnabled {
+          let links = try await owner.readLinks(in: trimmedPrompt, hasMore: searchEnabled || userMessage.contexts != nil, requestID: active.id)
+          if searchEnabled || !links.isEmpty {
             try Task.checkCancellation()
             guard owner.activeRequest?.id == active.id else { return }
-            owner.activeRequest?.phase = .searching
-            let results = try await owner.search(userMessage.content, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id)
+            var results = links.results
+            if searchEnabled {
+              owner.activeRequest?.phase = .searching
+              results += try await owner.search(userMessage.content, maximumTokens: WebSearchLimits.evidenceTokens, requestID: active.id)
+            }
             try Task.checkCancellation()
             guard owner.activeRequest?.id == active.id else { return }
             let grounded = try await WebSearchContext.prepare(
-              messages: owner.locationGrounded(compaction.messages), results: results) { try prepare($0) }
+              messages: owner.locationGrounded(compaction.messages), results: results, notes: links.notes) { try prepare($0) }
             prepared = grounded.prepared
             sources = grounded.sources
             owner.addReplyPlaces(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
             owner.addWeatherCards(results, kept: grounded.sources, messageID: responseID, requestID: active.id)
-            owner.receiveActivity(.sourcesSelected(grounded.sources), requestID: active.id)
+            owner.showSources(of: grounded, links: links, requestID: active.id)
           }
           try Task.checkCancellation()
           guard owner.activeRequest?.id == active.id else { return }
@@ -2298,7 +2339,7 @@ final class ChatViewModel: ObservableObject {
     }
     // One that failed counts: the old reply did search. Nothing says so where the search was only typed.
     let searched = replies.contains {
-      !($0.searchSources?.isEmpty ?? true) || $0.activity.map { !$0.searches.isEmpty || $0.phases.contains(where: \.isSearching) } == true
+      $0.searchSources?.contains { $0.isLinkedPage != true } == true || $0.activity.map { !$0.searches.isEmpty || $0.phases.contains(where: \.isSearching) } == true
     } || (!isFinished && question.asksToSearch == true)
     // Sending an edit closes its editor. Another editor closes only if its message goes too.
     if text != nil, messageEdit?.messageID == id { messageEdit = nil }
@@ -2741,6 +2782,7 @@ final class ChatViewModel: ObservableObject {
         await self?.receiveActivity(.phase(.readingSources), requestID: requestID)
       }
       if case .sent(let search) = event { await self?.noteSent(search, requestID: requestID) }
+      if case .searchLimited(let limits) = event { await self?.noteLimits(limits, requestID: requestID) }
     }
     var results: [WebSearchResult]
     // Brave answers web searches only: places and weather stay on Apple Maps and Open-Meteo (D138).
@@ -2780,6 +2822,14 @@ final class ChatViewModel: ObservableObject {
   /// One of Enigma's own searches, for the list under the reply. Without a network none has gone.
   private func noteSent(_ search: SentSearch, requestID: UUID) {
     if !isOffline() { receiveActivity(.sent(search), requestID: requestID) }
+  }
+
+  /// A search that couldn't use a site (R10), for the line above the reply.
+  private func noteLimits(_ limits: SearchLimits, requestID: UUID) {
+    var limits = limits
+    limits.hasBraveKey = usesBraveSearch
+    limits.isOffline = isOffline()
+    receiveActivity(.searchLimited(limits), requestID: requestID)
   }
 
   private func receiveActivity(_ event: AssistantActivityEvent, requestID: UUID) {
@@ -2857,7 +2907,7 @@ final class ChatViewModel: ObservableObject {
   private func markMoveSaid() {
     let store = CloudPreferencesStore()
     guard pendingResend == nil, let route = activeRequest?.route, let line = store.moveNotice(for: route),
-          activity?.notice == line else { return }
+          activity?.line?.text == line else { return }
     store.takeMoveNotice(for: route)
   }
 
@@ -3000,7 +3050,7 @@ final class ChatViewModel: ObservableObject {
     return .init(route: activeRequest?.route, modelName: activeRequest?.modelDisplayName,
                  isInChat: reply != nil || pendingResend != nil,
                  hasText: reply?.content.allSatisfy(\.isWhitespace) == false, activity: activity,
-                 mayHaveLeft: activeRequest?.mayHaveLeft ?? true)
+                 mayHaveLeft: activeRequest?.mayHaveLeft ?? true, hasBraveKey: usesBraveSearch)
   }
 
   /// Which message a failure now would be about.

@@ -3,17 +3,20 @@ import Foundation
 struct WebSearchSource: Codable, Equatable, Sendable, Identifiable {
   let title: String
   let url: URL
+  /// The person's own link (F42), rather than something a search found; nil for a search's.
+  let isLinkedPage: Bool?
   var id: URL { url }
 
-  init(title: String, url: URL) {
+  init(title: String, url: URL, isLinkedPage: Bool = false) {
     self.title = VisibleText.drawn(title)
     self.url = url
+    self.isLinkedPage = isLinkedPage ? true : nil
   }
 }
 
 /// What a result's text is: a read page, a search snippet, a places or weather excerpt, Wikidata's
-/// facts or Google News's headlines (D111).
-enum EvidenceKind: String, Codable, Sendable { case article, snippet, wikipedia, places, weather, facts, news }
+/// facts, Google News's headlines (D111) or the page at the person's own link (F42).
+enum EvidenceKind: String, Codable, Sendable { case article, snippet, wikipedia, places, weather, facts, news, page }
 
 struct WebSearchResult: Equatable, Sendable {
   let source: WebSearchSource
@@ -25,6 +28,8 @@ struct WebSearchResult: Equatable, Sendable {
   var places: [MapPlace]? = nil
   /// A weather result's card (F36). In memory only, never saved.
   var weatherCard: WeatherCardModel? = nil
+  /// A linked page's passages, so that what's kept of a long one answers the question (F42).
+  var passages: PagePassages? = nil
 }
 
 enum SearchRoute: String, Equatable, Sendable { case web, places, weather }
@@ -136,5 +141,7 @@ enum WebSearchLimits {
   /// 6 read pages, plus Wikipedia, plus one places or weather excerpt.
   static let maximumSources = 8
   static let tokensPerSource = 2_048
+  /// A page the person linked to (F42), which the question is about.
+  static let tokensPerPage = 32_000
   static let evidenceTokens = 8_192
 }

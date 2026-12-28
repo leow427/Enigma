@@ -29,7 +29,7 @@
 
 Enigma is an early beta (reviewed 2026-12-24). These stand between it and a full
 release, in order. Many need the owner or other people rather than code. More
-features don't bring 1.0 closer, apart from the one in R12.
+features don't bring 1.0 closer.
 
 ### Start now
 
@@ -161,11 +161,33 @@ change files. Then meet it, or turn that ability off for the model
 On-device search reads DuckDuckGo's and Google News's pages, which may change or
 block it at any time, and their terms may not allow it.
 
-- Try it with each site blocked. The person should learn that search is limited
-  and what to do, such as adding a Brave key.
-- Read both sites' terms and decide whether to keep them for 1.0.
+- ✅ Try it with each site blocked. The person should learn that search is limited
+  and what to do, such as adding a Brave key. (Done: see "When search is limited"
+  in `docs/Web-Search.md`.)
+- Read both sites' terms (done, below) and decide whether to keep them for 1.0.
 - Open-Meteo's free service is for non-commercial use, so charging for Enigma
   would need another plan or service.
+
+**What the terms say** (read 2026-12-28; a summary by someone who isn't a lawyer):
+
+| Service | What it says | Where |
+| --- | --- | --- |
+| DuckDuckGo | Nothing either way about automated searches. It doesn't allow showing part of its service inside another one, and asks apps not to embed its results, because the rights are largely Bing's. It can cut anyone off at any time. Enigma asks its page for browsers without JavaScript, with Safari's headers. | [Terms](https://duckduckgo.com/terms) (7 January 2025), [acceptable use](https://duckduckgo.com/acceptable-use), [partnerships](https://duckduckgo.com/duckduckgo-help-pages/company/partnerships) |
+| Google News | Automated access must follow `robots.txt`, which doesn't allow the news feed. The feed's own notice allows it only in a personal feed reader, for non-commercial use. | [Terms](https://policies.google.com/terms) (30 July 2026), [robots.txt](https://news.google.com/robots.txt), and the notice inside the feed |
+| Open-Meteo | Apps may use it, free for non-commercial use: no ads, no subscription. Under 10,000 requests a day from one address. It wants a link beside the data (CC BY 4.0), and a credit for GeoNames, which finds the places. | [Terms](https://open-meteo.com/en/terms), [licence](https://open-meteo.com/en/licence), [pricing](https://open-meteo.com/en/pricing) |
+
+**Recommended:**
+
+1. **Drop Google News before 1.0.** Its terms are the clearest against this use, and
+   it only adds headlines to news questions.
+2. **Ask DuckDuckGo for permission.** Until it says yes, don't build 1.0 around it: the
+   terms don't plainly forbid what Enigma does, but they point against it. The safest
+   default is a service that sells or allows this use, such as Brave with a key.
+3. **Keep Open-Meteo while Enigma is free**, and get a paid plan or another service
+   before charging for anything. It's listed with its link as the reply's source, and
+   GeoNames is credited in the app's notices, so the credits are in place.
+
+**Owner to decide:** whether DuckDuckGo and Google News stay in 1.0.
 
 #### R11. Say that Enigma is in English
 
@@ -173,10 +195,10 @@ The interface is English, and so is what it recognizes from your wording: automa
 search, Messages requests, commands and places. Say so on the download page and
 in the README. Other languages can wait until after 1.0.
 
-#### R12. Build one more feature
+#### R12. ✅ Done: Build one more feature
 
-F42 (read a link you paste). People expect it, as they did opening at login (F41,
-done). The other features can wait until after 1.0.
+F42 (read a link you paste). People expect it, as they did opening at login (F41).
+The other features can wait until after 1.0.
 
 #### R13. The last check
 
@@ -1051,61 +1073,6 @@ performance" in Settings still runs one by hand.
 
 ## Features
 
-### F42. Read a link you paste
-
-**Today:** "summarize this: https://…" can't open the page. The model is offered
-`web_search`, which takes a query and returns excerpts from whatever it finds,
-so the answer may come from other pages or from memory. Everything needed to
-read one page exists: `PageReader` (public addresses only, 3 MB, five
-redirects), `ArticleExtractor` and `PassageRanker`.
-
-**Wanted:**
-
-- A question with a link in it is answered from that page: "summarize this",
-  "what does it say about pricing?", "compare these two".
-- Models that choose their own tools get `read_page(url)` in their toolbox
-  (`NativeToolPlan.make`). Other models get the page's text before they start,
-  the way `/search` gives them its results.
-- **Only links the person typed or pasted in this chat.** Any other address is
-  refused, whether the model wrote it or found it in a page, a message or a
-  file. Otherwise hidden instructions in one of those could make the model put
-  private text in an address and send it out (indirect prompt injection).
-- `NetworkGuard` still applies: no local network, checked at every redirect.
-- The page's text is untrusted, like search excerpts, and the instructions say
-  so. After reading a page, sends and file edits still need their usual cards.
-- A long page is read as far as the model's context allows (`ToolStepBudget`):
-  in order for a summary, the best passages for a question. The reply says when
-  only part was read.
-- The activity line shows the page being read, and the page is listed as the
-  reply's source.
-- When a page can't be read (sign-in, paywall, needs scripts, not a page),
-  Enigma says so and suggests pasting the text or `/screen`. It never answers as
-  if it had read it.
-- Nothing about the page is saved or logged, as with search.
-- Links are read even when automatic search is off, because pasting a link with a
-  question asks for that page (owner, 2026-12-24).
-- Web PDFs are read too, with File Mode's PDF limits, since papers and forms are
-  often linked (owner, 2026-12-24). `PageReader` skips them today.
-
-**Files:** a new toolbox in `Enigma/Search/`; `AssistantToolbox.swift` and
-`SearchRouting.swift` for when it's offered; `PageReader.swift` for PDFs;
-`AssistantActivity.swift` for the status line.
-
-**Tests:** offline, with the fake search client: a pasted link is read; an
-address that isn't in the person's messages is refused, including one planted in
-a page; local addresses and redirects to them are refused; a page that can't be
-read gives the honest answer; a long page is cut to the budget and says so;
-a linked PDF is read, and one over the limits says why not.
-
-**Docs:** `docs/Web-Search.md` (a new section, its Privacy section and
-Limitations) and `docs/Slash-Commands.md` → "Models that choose their own
-tools".
-
-**Depends on / blocks:** none.
-
-**Out of scope:** following links from page to page, pages that need the
-person's own sign-in, and reading the browser's open tab.
-
 ### F13. Personalization tab in Settings (custom instructions)
 
 Home after F14: a new **Personalization** page in the sidebar's **Enigma**
@@ -1354,6 +1321,68 @@ Places are done (F29: `find_places`, `/maps` and the map card). Left: travel
 times and directions with `MKDirections`, which needs no API key. Keep the
 location rounded and unsaved as now (so travel times are approximate), say in
 the docs that requests go to Apple, and follow F27's small-model rule.
+
+### F42. ✅ Done: Read a link you paste
+
+> **Solved:** a link you type or paste is opened from this Mac (`LinkedPageReader`), also with
+> automatic search off. Models that choose their own tools have `read_page`, which opens only
+> an address in the person's own messages in that chat; the others get the page before they
+> start. When a page can't be read, or only in part, a line above the reply says so. A link
+> inside code, or in a paste of more than 2,000 characters, isn't opened on its own. See
+> `docs/Web-Search.md` → "Links you paste".
+
+**Today:** "summarize this: https://…" can't open the page. The model is offered
+`web_search`, which takes a query and returns excerpts from whatever it finds,
+so the answer may come from other pages or from memory. Everything needed to
+read one page exists: `PageReader` (public addresses only, 3 MB, five
+redirects), `ArticleExtractor` and `PassageRanker`.
+
+**Wanted:**
+
+- A question with a link in it is answered from that page: "summarize this",
+  "what does it say about pricing?", "compare these two".
+- Models that choose their own tools get `read_page(url)` in their toolbox
+  (`NativeToolPlan.make`). Other models get the page's text before they start,
+  the way `/search` gives them its results.
+- **Only links the person typed or pasted in this chat.** Any other address is
+  refused, whether the model wrote it or found it in a page, a message or a
+  file. Otherwise hidden instructions in one of those could make the model put
+  private text in an address and send it out (indirect prompt injection).
+- `NetworkGuard` still applies: no local network, checked at every redirect.
+- The page's text is untrusted, like search excerpts, and the instructions say
+  so. After reading a page, sends and file edits still need their usual cards.
+- A long page is read as far as the model's context allows (`ToolStepBudget`):
+  in order for a summary, the best passages for a question. The reply says when
+  only part was read.
+- The activity line shows the page being read, and the page is listed as the
+  reply's source.
+- When a page can't be read (sign-in, paywall, needs scripts, not a page),
+  Enigma says so and suggests pasting the text or `/screen`. It never answers as
+  if it had read it.
+- Nothing about the page is saved or logged, as with search.
+- Links are read even when automatic search is off, because pasting a link with a
+  question asks for that page (owner, 2026-12-24).
+- Web PDFs are read too, with File Mode's PDF limits, since papers and forms are
+  often linked (owner, 2026-12-24). `PageReader` skips them today.
+
+**Files:** a new toolbox in `Enigma/Search/`; `AssistantToolbox.swift` and
+`SearchRouting.swift` for when it's offered; `PageReader.swift` for PDFs;
+`AssistantActivity.swift` for the status line.
+
+**Tests:** offline, with the fake search client: a pasted link is read; an
+address that isn't in the person's messages is refused, including one planted in
+a page; local addresses and redirects to them are refused; a page that can't be
+read gives the honest answer; a long page is cut to the budget and says so;
+a linked PDF is read, and one over the limits says why not.
+
+**Docs:** `docs/Web-Search.md` (a new section, its Privacy section and
+Limitations) and `docs/Slash-Commands.md` → "Models that choose their own
+tools".
+
+**Depends on / blocks:** none.
+
+**Out of scope:** following links from page to page, pages that need the
+person's own sign-in, and reading the browser's open tab.
 
 ### F41. ✅ Done: Open at login
 

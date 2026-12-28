@@ -32,11 +32,13 @@ struct PlaceSearchTool: AgentToolbox {
   private let onSources: @Sendable ([WebSearchSource]) async -> Void
   private let onPlaces: @Sendable ([MapPlace]) async -> Void
   private let onSent: SentSearchSink
+  private let onLimited: SearchLimitsSink
 
   init(places: any PlaceSearching, location: @escaping @Sendable () async -> ApproximateLocation?,
        units: @escaping @Sendable () -> MeasurementUnits, mayQuery: @escaping @Sendable (String) async -> Bool,
        onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
-       onPlaces: @escaping @Sendable ([MapPlace]) async -> Void, onSent: @escaping SentSearchSink = { _ in }) {
+       onPlaces: @escaping @Sendable ([MapPlace]) async -> Void, onSent: @escaping SentSearchSink = { _ in },
+       onLimited: @escaping SearchLimitsSink = { _ in }) {
     self.places = places
     self.location = location
     self.units = units
@@ -44,6 +46,7 @@ struct PlaceSearchTool: AgentToolbox {
     self.onSources = onSources
     self.onPlaces = onPlaces
     self.onSent = onSent
+    self.onLimited = onLimited
   }
 
   var instructions: String { PlacesAndWeatherTools.instructions }
@@ -104,7 +107,8 @@ struct PlaceSearchTool: AgentToolbox {
       return PlacesAndWeatherTools.stopped
     } catch {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
-      return AgentToolResult(text: ((error as? PlaceSearchError) ?? .unreachable).localizedDescription, success: false)
+      if let limits = SearchLimits(error, step: .findingPlaces) { await onLimited(limits) }
+      return AgentToolResult(text: SearchLimits.toolResult((error as? PlaceSearchError) ?? .unreachable, isLimited: true), success: false)
     }
     guard !found.isEmpty else { return AgentToolResult(text: PlacesAndWeatherTools.noPlaces, success: false) }
     // Apple Maps searched around the rounded location; the model gets distances from the exact one.
@@ -173,13 +177,14 @@ struct WeatherTool: AgentToolbox {
   private let onSources: @Sendable ([WebSearchSource]) async -> Void
   private let onCard: @Sendable (WeatherCardModel) async -> Void
   private let onSent: SentSearchSink
+  private let onLimited: SearchLimitsSink
   private let now: @Sendable () -> Date
 
   init(weather: any WeatherLooking, geocoder: any Geocoding, location: @escaping @Sendable () async -> ApproximateLocation?,
        units: @escaping @Sendable () -> MeasurementUnits, mayQuery: @escaping @Sendable (String) async -> Bool,
        onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
        onCard: @escaping @Sendable (WeatherCardModel) async -> Void = { _ in }, onSent: @escaping SentSearchSink = { _ in },
-       now: @escaping @Sendable () -> Date = Date.init) {
+       onLimited: @escaping SearchLimitsSink = { _ in }, now: @escaping @Sendable () -> Date = Date.init) {
     self.weather = weather
     self.geocoder = geocoder
     self.location = location
@@ -188,6 +193,7 @@ struct WeatherTool: AgentToolbox {
     self.onSources = onSources
     self.onCard = onCard
     self.onSent = onSent
+    self.onLimited = onLimited
     self.now = now
   }
 
@@ -287,7 +293,8 @@ struct WeatherTool: AgentToolbox {
       return PlacesAndWeatherTools.stopped
     } catch {
       if Task.isCancelled { return PlacesAndWeatherTools.stopped }
-      return AgentToolResult(text: error.localizedDescription, success: false)
+      if let limits = SearchLimits(error, step: .checkingWeather) { await onLimited(limits) }
+      return AgentToolResult(text: SearchLimits.toolResult(error, isLimited: true), success: false)
     }
   }
 

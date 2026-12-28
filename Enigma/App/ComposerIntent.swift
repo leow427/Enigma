@@ -93,9 +93,11 @@ struct ComposerIntent: Equatable, Sendable {
     if typed.translate || typed.edit { candidates.remove(.translate) }
 
     // Message contents must never become a web search query, and files can't be combined
-    // with search. The search check is skipped when its chip couldn't apply.
+    // with search. The search check is skipped when its chip couldn't apply. A question with a link
+    // is answered from that page (F42), so it searches only when asked to.
     if context.searchesAutomatically, !context.nativeTools, !typed.screen, !typed.search, !typed.maps, !typed.messages,
        !candidates.contains(.messages), !context.hasFileSelection, !context.dismissed.contains(.search),
+       PastedLinks.asked(in: typed.prompt).isEmpty,
        WebSearchPolicy.needsFreshInformation(normalized: text, now: now) {
       candidates.insert(.search)
     }

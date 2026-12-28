@@ -205,6 +205,19 @@ enum PageFetchOutcome: Equatable, Sendable {
   case refused
 }
 
+/// Why a page never arrived, for the reader of a link the person pasted (F42), who is told.
+enum PageReadFailure: Error, Equatable, Sendable {
+  /// The local-network guard, the blocklist or a link that isn't a plain web one refused a hop.
+  case refused
+  /// The name has no address, nothing answered, or the connection broke.
+  case unreachable
+  /// A redirect to plain http.
+  case insecure
+  case tooManyRedirects
+  /// An answer other than a page, such as 404.
+  case status(Int)
+}
+
 /// Downloads one result page as Safari would, one GET per hop, never reaching the local network
 /// or a blocked site (spec §4). Nothing is cached, stored or logged.
 struct PageReader: Sendable {
@@ -227,51 +240,61 @@ struct PageReader: Sendable {
     self.acceptLanguage = acceptLanguage
   }
 
+  func fetch(_ url: URL) async -> PageFetchOutcome {
+    switch await read(url) {
+    case .success(let (response, finalURL)): page(from: response, finalURL: finalURL)
+    case .failure(.refused): .refused
+    case .failure: .failed
+    }
+  }
+
+  /// The answer at `url`, whatever its type, and the address it came from after any redirects.
+  ///
   /// Pages are read over https only: App Transport Security blocks plain http, and Enigma doesn't
   /// loosen it (D71). An `http` link is read as `https`, once.
-  func fetch(_ url: URL) async -> PageFetchOutcome {
+  func read(_ url: URL) async -> Result<(response: SearchHTTPResponse, finalURL: URL), PageReadFailure> {
     guard url.scheme?.lowercased() == "http",
           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
       return await follow(url)
     }
     components.scheme = "https"
     if components.port == 80 { components.port = nil }
-    guard let secure = components.url else { return .failed }
+    guard let secure = components.url else { return .failure(.unreachable) }
     return await follow(secure)
   }
 
-  private func follow(_ start: URL) async -> PageFetchOutcome {
+  private func follow(_ start: URL) async -> Result<(response: SearchHTTPResponse, finalURL: URL), PageReadFailure> {
     var current = start
     var redirects = 0
     while true {
       switch await permission(for: current) {
       case .allowed: break
-      case .refused: return .refused
-      case .unresolved: return .failed
+      case .refused: return .failure(.refused)
+      case .unresolved: return .failure(.unreachable)
       }
       // A hop to plain http (a redirect) passes the checks above first, so a blocked or local
       // target is still refused; otherwise ATS would block it, so it's a failure (D71).
-      if current.scheme?.lowercased() != "https" { return .failed }
+      if current.scheme?.lowercased() != "https" { return .failure(.insecure) }
       let response: SearchHTTPResponse
       do {
         response = try await client.send(request(for: current), maximumBytes: Self.maximumBytes)
       } catch {
-        return .failed
+        return .failure(.unreachable)
       }
       // The address the connection really reached, which closes most of the window between the
       // guard's lookup and URLSession's own (DNS rebinding, D69). Unknown (a proxy) is kept.
-      if let remote = response.remoteAddress, !NetworkGuard.isPublicRemoteAddress(remote) { return .refused }
+      if let remote = response.remoteAddress, !NetworkGuard.isPublicRemoteAddress(remote) { return .failure(.refused) }
       switch response.statusCode {
       case 301, 302, 303, 307, 308:
         guard let location = response.headers["location"], !location.isEmpty,
-              let next = URL(string: location, relativeTo: current)?.absoluteURL else { return .failed }
+              let next = URL(string: location, relativeTo: current)?.absoluteURL else { return .failure(.status(response.statusCode)) }
         redirects += 1
-        guard redirects <= Self.maximumRedirects else { return .failed }
+        guard redirects <= Self.maximumRedirects else { return .failure(.tooManyRedirects) }
         current = next
       case 200...299 where response.statusCode != 204 && response.statusCode != 205:
-        return page(from: response, finalURL: current)
+        return .success((response, current))
       default:
-        return .failed
+        return .failure(.status(response.statusCode))
       }
     }
   }
@@ -296,7 +319,7 @@ struct PageReader: Sendable {
     return request
   }
 
-  private func page(from response: SearchHTTPResponse, finalURL: URL) -> PageFetchOutcome {
+  func page(from response: SearchHTTPResponse, finalURL: URL) -> PageFetchOutcome {
     let contentType = response.headers["content-type"]
     let format: FetchedPage.Format
     switch Self.mediaType(contentType) {
@@ -309,7 +332,7 @@ struct PageReader: Sendable {
     return .page(FetchedPage(finalURL: finalURL, format: format, content: content))
   }
 
-  private static func mediaType(_ contentType: String?) -> String? {
+  static func mediaType(_ contentType: String?) -> String? {
     guard let type = contentType?.split(separator: ";", maxSplits: 1).first?
       .trimmingCharacters(in: .whitespaces).lowercased(), !type.isEmpty else { return nil }
     return type
