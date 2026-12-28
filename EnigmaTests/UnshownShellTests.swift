@@ -393,11 +393,11 @@ final class UnshownShellTests: XCTestCase {
 extension XCTestCase {
   /// The app's shell over `fixture`, laid out as the window or as the panel over a selection.
   @MainActor func makeShell(_ fixture: EnigmaMainWindowTests.Fixture, isPanel: Bool = false,
-                            screenSettings: ScreenSettings? = nil) async throws -> UnshownWindow {
+                            screenSettings: ScreenSettings? = nil, crashOffers: CrashOffers = .shared) async throws -> UnshownWindow {
     let shell = UnshownWindow(AnyView(AppShellView(cloudSettings: fixture.cloud, localChat: fixture.chat, screen: fixture.screen,
       screenSettings: screenSettings ?? ScreenSettings(defaults: fixture.defaults), modelAdvisor: fixture.advisor,
       searchSettings: fixture.search, startPreferences: fixture.start, welcomeSetup: fixture.setup, whatsNew: fixture.whatsNew,
-      updater: fixture.updater, appearance: fixture.appearance, character: fixture.character,
+      updater: fixture.updater, crashOffers: crashOffers, appearance: fixture.appearance, character: fixture.character,
       selectionAccess: fixture.selectionAccess, selectionContext: fixture.selectionContext)
       .environment(\.enigmaTestMarker, { AnyView(TestControlMarker(name: $0).allowsHitTesting(false)) })
       .enigmaTestReduceMotion(true)

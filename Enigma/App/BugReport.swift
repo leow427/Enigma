@@ -1,7 +1,8 @@
 import AppKit
 
 /// A bug report (F12): the form's fields, and the report they make. Diagnostics go in
-/// automatically; the chat's text only when the user turns on Include this conversation.
+/// automatically; the chat's text only when the user turns on Include this conversation. After a crash it
+/// holds the crash's own few facts instead, and neither (R5).
 struct BugReport: Equatable {
   static let recipientKey = "EnigmaBugReportEmail"
   static let endpointKey = "EnigmaBugReportURL"
@@ -17,8 +18,9 @@ struct BugReport: Equatable {
   var includesConversation = false
   /// The chat to include: the open one by default. Temporary chats are never offered.
   var chatID: UUID?
+  var crash: CrashReport?
 
-  var canSend: Bool { !Self.trimmed(whatHappened).isEmpty }
+  var canSend: Bool { crash != nil || !Self.trimmed(whatHappened).isEmpty }
 
   /// The draft a reopened form starts from: the words, with the logs switched off (they're read when
   /// it's switched on) and, without a conversation chosen, the chat open then.
@@ -71,6 +73,11 @@ struct BugReport: Equatable {
 
   /// `logs` is the log's text, from `EnigmaLog.text(limit:)`: used only when `includesLogs` is on.
   func body(diagnostics: Diagnostics, chat: ChatSession?, logs: String) -> String {
+    if let crash {
+      let (words, contact) = (Self.trimmed(whatHappened), Self.trimmed(contactEmail))
+      return [words.isEmpty ? nil : "What I was doing\n" + words, contact.isEmpty ? nil : "Contact: " + contact, crash.text]
+        .compactMap(\.self).joined(separator: "\n\n")
+    }
     var sections = ["What happened\n" + Self.trimmed(whatHappened)]
     if !Self.trimmed(steps).isEmpty { sections.append("Steps to reproduce\n" + Self.trimmed(steps)) }
     if !Self.trimmed(contactEmail).isEmpty { sections.append("Contact: " + Self.trimmed(contactEmail)) }
