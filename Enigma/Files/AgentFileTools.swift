@@ -28,6 +28,10 @@ struct AgentToolResult: Sendable, Equatable {
   var canRecoverCompletion = false
   /// An edit of a document that can only be read. There is nothing to correct, so the reply may offer a new file (F44).
   var isReadOnlyDocument = false
+  /// The person said no, or macOS refused the folder: nothing the model can correct.
+  var isRefused = false
+  /// What the person reads about a new file or their own no, whatever the model says.
+  var userNote: String? = nil
   /// Outside File Mode, how this result ends the request; set only with `terminal`.
   var stop: AgentToolStop? = nil
   var codex: CodexValue {
@@ -45,6 +49,8 @@ struct AgentFileTools: Sendable {
   var patchTool = "apply_patch"
   /// Hears which page of a scan is being read (F44).
   var onActivity: AssistantActivitySink = { _ in }
+  /// Where new files go when no folder is attached.
+  var output: FileTaskOutput?
   static let localPageLimit = 2_000
   static let cloudPageLimit = 16_000
 
@@ -53,10 +59,11 @@ struct AgentFileTools: Sendable {
     self.confirm = confirm
   }
 
-  /// The same tools, telling this reply what they do.
-  func reporting(to onActivity: @escaping AssistantActivitySink) -> Self {
+  /// The same tools, telling this reply what they do and saving its new files.
+  func reporting(to onActivity: @escaping AssistantActivitySink, output: FileTaskOutput? = nil) -> Self {
     var tools = self
     tools.onActivity = onActivity
+    tools.output = output
     return tools
   }
 
@@ -67,7 +74,8 @@ struct AgentFileTools: Sendable {
   Do not request shell commands, execute project code, read unrelated locations, or upload an entire project.
   Use apply_patch with a unique old_text match for targeted edits. Parent directories must already exist.
   RTF tools read and edit visible text, never raw RTF markup. Prefer apply_patch to retain surrounding formatting.
-  Word (.docx) and PDF files, scans included, can be read but not edited: offer a new file instead.
+  Word (.docx) and PDF files, scans included, can be read but not edited. To change one, use save_edited_copy at once, without asking: it
+  makes a new file with every word of the document and your change in it. Never write such a document again yourself with create_file.
   Delete only when the user's task explicitly requires it; deletion also needs the user's confirmation.
   Explain what changed in plain language. If a tool reports Read Only, explain that the current workspace grant does not allow changes and propose the edit.
   Local safe-write files can be edited directly. The host classifies protected edits and requests Codex permission when available;
@@ -82,6 +90,18 @@ struct AgentFileTools: Sendable {
   After successful edits, verify the result and finish with a brief summary. Do not quote or reproduce file contents in your answer.
   Never repeat a successful mutation. If the request is ambiguous, ask before editing.
   """
+
+  /// The instructions, with what follows from what is attached.
+  static func instructions(for selection: WorkspaceSelection) -> String {
+    var lines = [instructions]
+    if selection.attachments.count == 1, !selection.attachments[0].isDirectory {
+      lines.append("One file is attached, so \"this\", \"it\" or \"the file\" in the user's message means that file. Open it with read_file instead of asking which one.")
+    }
+    if !selection.attachments.contains(where: \.isDirectory) {
+      lines.append("No folder is attached. For create_file, path is only a file name: Enigma saves the file in the user's folder for saved files.")
+    }
+    return lines.joined(separator: "\n")
+  }
 
   static func definitions(access: FileAccessLevel, pageLimit: Int = localPageLimit) -> [AgentToolDefinition] {
     let string: CodexValue = .object(["type": .string("string")])
@@ -113,6 +133,11 @@ struct AgentFileTools: Sendable {
           properties: ["path": string, "content": string], required: ["path", "content"]),
         AgentToolDefinition(name: "create_file", description: "Create a new file in an existing directory; never overwrite a file. Write .docx and .pdf content as Markdown; other types are saved exactly as written.",
           properties: ["path": string, "content": string], required: ["path", "content"]),
+        AgentToolDefinition(name: "save_edited_copy", description: "Change a Word file or PDF: saves a new file with all its text and old_text replaced by new_text. The document itself stays as it is. Call it again with the same path for another change.",
+          properties: ["path": string, "old_text": oldText, "new_text": newText,
+                       "replace_all": .object(["type": .string("boolean"), "description": .string("Change every match instead of one.")]),
+                       "new_name": .object(["type": .string("string"), "description": .string("Only if the user named the new file.")])],
+          required: ["path", "old_text", "new_text"]),
         AgentToolDefinition(name: "move_file", description: "Move or rename a regular file within attached locations; destination must not exist. Undo restores both paths.",
           properties: ["from": string, "to": string], required: ["from", "to"]),
         AgentToolDefinition(name: "delete_file", description: "Delete a regular file only when explicitly required by the user's task. Waits for user confirmation and retains a recovery copy.",
@@ -171,7 +196,12 @@ struct AgentFileTools: Sendable {
       case "append_file":
         try await workspace.apply([.append(path: path, content: arguments["content"].string!)], confirm: confirm)
         output = try await editReceipt(path: path, status: "appended", fromEnd: true)
+      case "save_edited_copy": return try await saveEditedCopy(path, arguments)
       case "create_file":
+        if await workspace.holdsDocument(path), let refusal = WorkspaceDocument.editRefusal(path: path) { throw refusal }
+        if let files = self.output, !workspace.selection.attachments.contains(where: \.isDirectory) {
+          return try await createFile(path, arguments["content"].string!, in: files)
+        }
         let path = WorkspaceDocument.newFilePath(path)
         try await workspace.apply([.create(path: path, content: arguments["content"].string!)], confirm: confirm)
         output = try await editReceipt(path: path, status: "created")
@@ -213,7 +243,14 @@ struct AgentFileTools: Sendable {
         default: break
         }
       }
+      if let denied = error as? SaveFolderDenied {
+        return AgentToolResult(text: denied.localizedDescription + " " + SaveFolderDenied.advice, success: false, isRefused: true)
+      }
+      if case .notEditable = error as? FileModeError { message = message.replacing("apply_patch", with: patchTool) }
       let failure = error as? FileModeError ?? .inactive
+      if case .declined(let answer) = failure {
+        return AgentToolResult(text: "The user said no to this. \(answer) Don't try it again.", success: false, isRefused: true, userNote: answer)
+      }
       return AgentToolResult(text: message, success: false,
         requiresCloudConsent: error as? FileModeError == .protectedWriteRequiresCloud,
         // A file that can't be read is refused, and the task goes on without it.
@@ -240,6 +277,38 @@ struct AgentFileTools: Sendable {
   private static func isNotEditable(_ error: FileModeError) -> Bool {
     if case .notEditable = error { return true }
     return false
+  }
+
+  /// A new file when no folder is attached.
+  private func createFile(_ path: String, _ content: String, in output: FileTaskOutput) async throws -> AgentToolResult {
+    let name = (path as NSString).lastPathComponent
+    guard !workspace.selection.attachments.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { throw FileModeError.alreadyExists }
+    let file = try await output.save(name: name, content: .text(content))
+    return AgentToolResult(text: SaveTools.result(file), success: true)
+  }
+
+  private func saveEditedCopy(_ asked: String, _ arguments: CodexValue) async throws -> AgentToolResult {
+    let (path, earlier) = await workspace.document(for: asked)
+    let new = arguments["new_text"].string!
+    let copy = try await workspace.changedCopy(of: path, replacing: arguments["old_text"].string!, with: new,
+                                               everywhere: arguments["replace_all"].bool ?? false, onActivity: onActivity)
+    let name = arguments["new_name"].string.flatMap { DocumentCopy.name(asked: $0, for: path) } ?? DocumentCopy.name(for: copy.original)
+    let savedAs: String, place: String
+    if let folder = try await workspace.folder(of: path) {
+      savedAs = try await workspace.saveCopy(copy, of: path, in: folder, named: name, replacing: earlier, confirm: confirm)
+      place = folder.name
+    } else {
+      guard let output else { throw FileModeError.outsideWorkspace }
+      let file = try await output.save(name: name, content: copy.content, replacing: earlier)
+      (savedAs, place) = (file.name, file.folderName)
+    }
+    await workspace.keepCopy(copy, of: path, savedAs: savedAs)
+    let newName = (savedAs as NSString).lastPathComponent
+    let output = CodexValue.object(["status": .string("saved a new file"), "new_file": .string(savedAs), "folder": .string(place),
+      "unchanged_original": .string(path), "not_in_the_new_file": .string(copy.missing), "read_back": .string(copy.excerpt(around: new)),
+      "undo_available": .bool(true)])
+    return AgentToolResult(text: String(decoding: try JSONEncoder(.sortedKeys).encode(output), as: UTF8.self), success: true,
+                           userNote: copy.note(newName: newName))
   }
 
   /// Checks only the files this call changed; the user may be editing the others.
@@ -321,7 +390,7 @@ struct LocalFileAgent: Sendable {
   static let unchangedNotice = "No files were changed.\n\n"
 
   private static func systemPrompt(_ workspace: WorkspaceService) -> String {
-    EnigmaPrompt.base + "\n" + AgentFileTools.instructions + "\n" + AgentFileTools.localInstructions
+    EnigmaPrompt.base + "\n" + AgentFileTools.instructions(for: workspace.selection) + "\n" + AgentFileTools.localInstructions
       + "\nAccess: \(workspace.accessLevel.rawValue)\n" + workspace.selection.context
   }
 
@@ -341,7 +410,9 @@ struct LocalFileAgent: Sendable {
     // `prepare` put the guidance on the message itself.
     if ThinkCommand.enabled(in: messages) { history[0].extendedThinking = true }
     let definitions = AgentFileTools.definitions(access: level)
-    let mutationNames: Set<String> = ["apply_patch", "write_file", "append_file", "create_file", "move_file", "delete_file"]
+    let mutationNames: Set<String> = ["apply_patch", "write_file", "append_file", "create_file", "save_edited_copy", "move_file", "delete_file"]
+    /// What to say about each changed copy, by its document.
+    var notes: [(path: String, text: String)] = []
     /// The last edit of each file that worked. Asked for again with nothing in between, it isn't run twice.
     var lastEdits: [String: Data] = [:]
     var repeatedResults: [Data: Int] = [:]
@@ -380,7 +451,8 @@ struct LocalFileAgent: Sendable {
         }
         try await tools.workspace.verifyChanges()
         let changes = await tools.workspace.changeSet()
-        if changes.count == 0 { await onText(Self.unchangedNotice) }
+        if !notes.isEmpty { await onText(notes.map { $0.text + "\n\n" }.joined()) }
+        else if changes.count == 0, await tools.output?.isEmpty != false { await onText(Self.unchangedNotice) }
         if let content = response.content, !content.isEmpty { await onText(content) }
         return
       }
@@ -433,7 +505,18 @@ struct LocalFileAgent: Sendable {
         await onText("This protected edit is waiting for Codex permission. Choose Use Codex, review the cloud disclosure, then send the prepared request. The protected file has not been changed.")
         return
       }
+      // A no is an answer: a small model asked to go on tries the same thing again.
+      if result.isRefused {
+        await onText(notes.map { $0.text + "\n\n" }.joined() + (result.userNote ?? result.text))
+        return
+      }
       if result.terminal { throw FileModeError.operation(result.text) }
+      if let note = result.userNote {
+        // The last change of a document says it for all of them.
+        let document = await tools.workspace.document(for: path).path
+        notes.removeAll { $0.path == document }
+        notes.append((document, note))
+      }
       if mutating, level == .readWrite {
         // "readme.md" and "README.md" are one file. A new file refused in a missing folder is
         // settled by creating it elsewhere.
@@ -455,6 +538,9 @@ struct LocalFileAgent: Sendable {
       if !result.success, arguments == nil || !AgentFileTools.readingTools.contains(call.function.name) {
         toolErrors += 1
         guard toolErrors <= maximumRecoveries else {
+          if result.isReadOnlyDocument {
+            throw FileModeError.operation("The local model couldn’t make a new file with that change. \((path as NSString).lastPathComponent) is as it was. Try again with the exact words to change, or use a larger model.")
+          }
           throw FileModeError.operation("The local model could not correct its file-tool arguments. No failed calls changed files. Last error: \(String(result.text.prefix(500))) Review and Undo keep earlier edits recoverable.")
         }
       }

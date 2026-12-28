@@ -43,13 +43,15 @@ enum WorkspaceDocument {
     }
   }
 
+  private static let copyAdvice = "To make a new file with the change, call save_edited_copy with this path, the text to replace as old_text and its replacement as new_text. Use create_file only for a document with other contents, such as a .docx, .pdf or .rtf."
+
   /// Why this document can't be edited, or nil if its name isn't one of an Office, iWork or PDF file.
   static func editRefusal(path: String) -> FileModeError? {
     if isWord(path: path) {
-      return .notEditable("No file was changed. A Word file can be read but not edited, because that could lose its formatting. Offer to make a new Word file with create_file instead.")
+      return .notEditable("No file was changed. A Word file can be read but not edited, because that could lose its formatting. \(copyAdvice)")
     }
     if isPDF(path: path) {
-      return .notEditable("No file was changed. A PDF can be read but not edited. Offer to make a new file with create_file instead, such as a .pdf, .docx or .rtf.")
+      return .notEditable("No file was changed. A PDF can be read but not edited. \(copyAdvice)")
     }
     guard exportAdvice(path: path) != nil else { return nil }
     return .notEditable("No file was changed. Enigma can’t edit Office or iWork files. Offer to make a new file with create_file instead, such as a .docx, .pdf, .rtf or .csv.")

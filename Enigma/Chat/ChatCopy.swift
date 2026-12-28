@@ -208,6 +208,15 @@ enum ChatCopy {
     return result
   }
 
+  /// A document's words as they are, in the same type. Characters that draw nothing are left out: they
+  /// can stop a Word file from opening.
+  static func richText(words: String, hasParagraphs: Bool) -> NSAttributedString {
+    let style = NSMutableParagraphStyle()
+    if hasParagraphs { style.paragraphSpacing = blockGap }
+    let shown = String(String.UnicodeScalarView(words.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || $0.properties.generalCategory != .control }))
+    return NSAttributedString(string: shown, attributes: [.font: font(size: bodySize), .paragraphStyle: style])
+  }
+
   /// `richText` as RTF data, or nil if AppKit can't write it.
   static func rtf(_ text: NSAttributedString) -> Data? {
     try? text.data(from: NSRange(location: 0, length: text.length),

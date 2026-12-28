@@ -870,8 +870,9 @@ final class ChatViewModel: ObservableObject {
     append(history.last!, to: sessionID)
     files.consumeSelection(for: fileTools.workspace)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
+    let output = newFileOutput(for: responseID, in: sessionID)
     activeRequest?.task = Task { [weak self, fileInference, fileCodex, files] in
-      let fileTools = fileTools.reporting { [weak self] in await self?.receiveActivity($0, requestID: active.id) }
+      let fileTools = fileTools.reporting(to: { [weak self] in await self?.receiveActivity($0, requestID: active.id) }, output: output)
       var failure: Error?
       do {
         try Task.checkCancellation()
@@ -900,6 +901,7 @@ final class ChatViewModel: ObservableObject {
       } catch { failure = ReplyEndingError.reported(error) }
       // Finish closes the authority before enabling the composer, including Stop and late events.
       let changedFiles = await files.finish(workspace: fileTools.workspace)
+      await self?.showNewFiles(of: output, on: responseID)
       // An edit without a word is still an answer: the files, or the card asking about one, show it.
       await self?.finishGeneration(id: active.id, error: failure,
                                    needsReply: !changedFiles && files.protectedWrite == nil)

@@ -195,7 +195,7 @@ actor WorkspaceService {
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...AgentFileTools.cloudPageLimit).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    let (text, note, realPath) = try await textFile(path, onActivity: onActivity)
+    let (text, leftOut, realPath, _) = try await textFile(path, onActivity: onActivity)
     var start = fromEnd ? max(0, text.count - limit) : min(offset, text.count)
     if let query, !query.isEmpty {
       guard query.count <= 512 else { throw FileModeError.invalidArguments }
@@ -211,7 +211,9 @@ actor WorkspaceService {
     let end = start + excerpt.count
     var fields: [String: CodexValue] = ["path": .string(path), "text": .string(excerpt), "offset": .number(Double(start)),
       "next_offset": .number(Double(end)), "total_characters": .number(Double(text.count)), "has_more": .bool(end < text.count)]
-    if let note { fields["note"] = .string(note) }
+    if !leftOut.isEmpty {
+      fields["note"] = .string("This file’s \(leftOut.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) weren’t read.")
+    }
     return .object(fields)
   }
 
@@ -225,20 +227,22 @@ actor WorkspaceService {
   }
 
   /// The file's text and its real path, under which `observed` now has an entry for these contents.
-  /// `note` says what isn't in the text.
-  private func textFile(_ path: String, onActivity: @escaping AssistantActivitySink = { _ in }) async throws -> (text: String, note: String?, realPath: String) {
+  /// `leftOut` names what isn't in a Word file's text. It isn't whole when a PDF has too many pictures to read.
+  private func textFile(_ path: String, onActivity: @escaping AssistantActivitySink = { _ in }) async throws
+    -> (text: String, leftOut: [String], realPath: String, isWhole: Bool) {
     let file = try downloading(path) {
       do { return try contents(path, limit: WorkspaceDocument.readLimit(path: path)) } catch { throw exportAdvice(path, after: error) ?? error }
     }
-    let result: (text: String, note: String?)
+    let result: (text: String, leftOut: [String], isWhole: Bool)
     do {
       switch try extract(path, file) {
-      case .text(let text, let note): result = (text, note)
-      case .pages(let pages, let pictures): result = (try await scannedText(file, pages: pages, pictures: pictures, onActivity: onActivity), nil)
+      case .text(let text, let leftOut): result = (text, leftOut, true)
+      case .pages(let pages, let pictures):
+        result = (try await scannedText(file, pages: pages, pictures: pictures, onActivity: onActivity), [], pictures.count <= ScannedPages.pageLimit)
       }
     } catch FileModeError.unsupportedText { throw WorkspaceDocument.exportAdvice(path: path) ?? .unsupportedText }
     observe(file)
-    return (result.text, result.note, file.path)
+    return (result.text, result.leftOut, file.path, result.isWhole)
   }
 
   /// A document File Mode can't read says what to export, before it is downloaded or read whole (F44).
@@ -257,9 +261,68 @@ actor WorkspaceService {
     (try? access.info(access.location(path)))?.map { $0.st_mode & S_IFMT == S_IFDIR } ?? false
   }
 
+  // MARK: Changed copies of documents
+
+  /// The changed copy of each document so far, by the document's path: a second change goes on from the first.
+  private var copies: [String: (text: String, savedAs: String)] = [:]
+
+  /// The document a path means, which may name the copy this task made of it, and what that copy is called.
+  func document(for path: String) -> (path: String, savedAs: String?) {
+    let found = copies.first { $0.key == path || $0.value.savedAs.caseInsensitiveCompare(path) == .orderedSame }
+    return (found?.key ?? path, found?.value.savedAs)
+  }
+
+  /// Every word of a Word file or PDF, with one change in it.
+  func changedCopy(of path: String, replacing old: String, with new: String, everywhere: Bool,
+                   onActivity: @escaping AssistantActivitySink = { _ in }) async throws -> DocumentCopy {
+    try checkActive()
+    guard accessLevel == .readWrite else { throw FileModeError.readOnly }
+    let name = (path as NSString).lastPathComponent
+    let isWord = WorkspaceDocument.isWord(path: path)
+    guard isWord || WorkspaceDocument.isPDF(path: path) else {
+      throw WorkspaceDocument.exportAdvice(path: path) ?? .notEditable("No file was made. \(name) can be edited itself: use apply_patch.")
+    }
+    let read = try await textFile(path, onActivity: onActivity)
+    guard read.isWhole else {
+      throw FileModeError.notEditable("No file was made. This PDF has more than \(ScannedPages.pageLimit) pages that are pictures, so a copy would leave their words out. Tell the user so.")
+    }
+    let text = try DocumentCopy.replacing(old, with: new, everywhere: everywhere, in: copies[path]?.text ?? read.text)
+    let missing = (isWord ? ["layout", "tables", "pictures"] : ["layout", "pictures"]) + read.leftOut
+    return DocumentCopy(text: text, original: name, missing: missing.formatted(.list(type: .or).locale(Locale(identifier: "en_GB"))),
+                        hasParagraphs: isWord)
+  }
+
+  /// Remembers a saved copy, whose own path or name is `savedAs`.
+  func keepCopy(_ copy: DocumentCopy, of path: String, savedAs: String) { copies[path] = (copy.text, savedAs) }
+
+  /// The attached folder this file is in, or nil for a file attached by itself.
+  func folder(of path: String) throws -> WorkspaceAttachment? {
+    let attachment = selection.attachments[try access.location(path).mount]
+    return attachment.isDirectory ? attachment : nil
+  }
+
+  /// Saves a changed copy beside its document under a free name, or over the one this task made, and returns its path.
+  func saveCopy(_ copy: DocumentCopy, of path: String, in folder: WorkspaceAttachment, named name: String, replacing earlier: String?,
+                confirm: @escaping @Sendable (WorkspaceConfirmation) async -> Bool) async throws -> String {
+    let plan = try SavePlan(name: name, folder: nil, destination: .attached(folder))
+    let data = try plan.data(for: copy.content, with: SaveDocumentRenderer())
+    let parent = (path as NSString).deletingLastPathComponent
+    let target = earlier ?? (parent.isEmpty ? plan.name : parent + "/" + plan.name)
+    return try await SaveName.firstFree(target) { path in
+      try await apply([.saveData(path: path, data: data, replacingSaved: path == earlier)], confirm: confirm)
+      return path
+    }
+  }
+
+  /// Whether a Word file or PDF has this path. A new file can't take its place.
+  func holdsDocument(_ path: String) -> Bool {
+    guard WorkspaceDocument.isWord(path: path) || WorkspaceDocument.isPDF(path: path), let location = try? access.location(path) else { return false }
+    return (try? access.isTaken(location)) == true
+  }
+
   private struct Contents { let data: Data; let hash: Data; let path: String }
   private enum Extraction {
-    case text(String, note: String?)
+    case text(String, leftOut: [String])
     /// A PDF with pages that have no text, whose indexes are `pictures`.
     case pages([String], pictures: [Int])
   }
@@ -283,20 +346,19 @@ actor WorkspaceService {
   private func extract(_ path: String, _ file: Contents) throws -> Extraction {
     if let known = scannedTexts.text(path: file.path, hash: file.hash) {
       guard let known else { throw ScannedPages.noWords }
-      return .text(known, note: nil)
+      return .text(known, leftOut: [])
     }
     if let extracted, extracted.path == file.path, extracted.hash == file.hash { return extracted.result }
     let result: Extraction
     if WorkspaceDocument.isPDF(path: path) {
       let pages = try PDFText.typedPages(file.data)
       let pictures = pages.indices.filter { !PDFText.hasWords(pages[$0]) }
-      result = pictures.isEmpty ? .text(pages.joined(separator: "\n"), note: nil) : .pages(pages, pictures: pictures)
+      result = pictures.isEmpty ? .text(pages.joined(separator: "\n"), leftOut: []) : .pages(pages, pictures: pictures)
     } else if WorkspaceDocument.isWord(path: path), !WorkspaceDocument.isRTF(path: path, data: file.data) {
       let (text, leftOut) = try WordText.text(file.data)
-      let names = leftOut.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-      result = .text(text, note: leftOut.isEmpty ? nil : "This file’s \(names) weren’t read.")
+      result = .text(text, leftOut: leftOut)
     } else {
-      return .text(try WorkspaceDocument.text(path: path, data: file.data), note: nil)
+      return .text(try WorkspaceDocument.text(path: path, data: file.data), leftOut: [])
     }
     extracted = (file.path, file.hash, result)
     extractionCount += 1
@@ -487,6 +549,11 @@ actor WorkspaceService {
     return path
   }
 
+  /// Whether this task made the file, and nobody has changed it since.
+  private func isOwnNewFile(_ path: String, holding data: Data) -> Bool {
+    journal.changes.contains { $0.path == path && $0.before.data == nil && $0.after.data == data }
+  }
+
   static let editUnderWay = FileModeError.operation("Another file change is still being made, so this one wasn't. Nothing was changed by it. Try it again after that one.")
 
   /// `createdFolder` says that Enigma made the folder the file goes in, which Undo then removes.
@@ -586,8 +653,10 @@ actor WorkspaceService {
         var attributes: [String: Data] = [:]
         if try access.isTaken(location) {
           // A link, a folder or a name in other capitals can't be read here, so it is someone else's.
-          guard replacingSaved, let chat = journal.conversationID, let value = try? current(path), let saved = value.data,
-                store.isUnchangedSave(saved, at: access.absolutePath(location), conversationID: chat) else { throw FileModeError.alreadyExists }
+          guard replacingSaved, let value = try? current(path), let saved = value.data,
+                isOwnNewFile(path, holding: saved) || journal.conversationID.map({
+                  store.isUnchangedSave(saved, at: access.absolutePath(location), conversationID: $0)
+                }) == true else { throw FileModeError.alreadyExists }
           attributes = value.attributes
         } else {
           _ = try current(path)
@@ -626,7 +695,7 @@ actor WorkspaceService {
     if let confirm {
       for case .delete(let path) in mutations {
         guard await confirm(.delete(path: path)) else {
-          throw FileModeError.operation("The user did not approve deleting this file. Keep it.")
+          throw FileModeError.declined("\((path as NSString).lastPathComponent) wasn’t deleted.")
         }
         try checkActive()
       }
@@ -637,7 +706,7 @@ actor WorkspaceService {
         guard let kind = WorkspaceWriteClassifier.settingsKind(path: full), settingsAnswers[full] != true else { continue }
         guard settingsAnswers[full] == nil, await confirm(kind.confirmation(path: path)) else {
           settingsAnswers[full] = false
-          throw FileModeError.operation("The user did not approve changing this file. Keep it as it is.")
+          throw FileModeError.declined("\((path as NSString).lastPathComponent) wasn’t changed.")
         }
         try checkActive()
         settingsAnswers[full] = true

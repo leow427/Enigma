@@ -21,8 +21,8 @@ enum CodexFileMode {
     }
   }
 
-  private static var instructions: String {
-    AgentFileTools.instructions.replacing("apply_patch", with: patchTool)
+  private static func instructions(for selection: WorkspaceSelection) -> String {
+    AgentFileTools.instructions(for: selection).replacing("apply_patch", with: patchTool)
       + "\nCodex's own apply_patch can't reach these files."
   }
 
@@ -35,7 +35,7 @@ enum CodexFileMode {
       "runtimeWorkspaceRoots": .array([]),
       "dynamicTools": .array(definitions.map(\.codex)),
       "baseInstructions": .string(EnigmaPrompt.base),
-      "developerInstructions": .string(instructions + "\nAccess: Read & Edit\n" + selection.context),
+      "developerInstructions": .string(instructions(for: selection) + "\nAccess: Read & Edit\n" + selection.context),
       "config": .object(["project_doc_max_bytes": .number(0), "include_permissions_instructions": .bool(false),
         "features.skip_host_skill_discovery": .bool(true), "features.shell_tool": .bool(false), "features.unified_exec": .bool(false),
         "features.workspace_dependencies": .bool(false), "features.code_mode": .bool(false),

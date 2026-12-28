@@ -7,10 +7,12 @@ enum SaveContent: Equatable, Sendable {
   case text(String, language: String? = nil)
   /// A reply's Markdown.
   case markdown(String)
+  /// A document's words, in which nothing is Markdown. `hasParagraphs` puts space after each line.
+  case words(String, hasParagraphs: Bool)
 
   var raw: String {
     switch self {
-    case .text(let text, _), .markdown(let text): text
+    case .text(let text, _), .markdown(let text), .words(let text, _): text
     }
   }
 }
@@ -182,7 +184,7 @@ struct SavePlan: Equatable, Sendable {
     let tooLarge = FileModeError.operation("This file is too large to save (over 2 MB).")
     guard raw.utf8.count <= WorkspaceAccess.fileLimit else { throw tooLarge }
     let data = switch type {
-    case .docx, .pdf: try SaveDocumentRenderer.document(type, markdown: raw, with: renderer)
+    case .docx, .pdf: try SaveDocumentRenderer.document(type, content, with: renderer)
     case .rtf: try WorkspaceDocument.create(path: name, content: raw)
     case .text, .markdownFallback: Data((fence(for: content).map { Self.fenced(raw, tag: $0) } ?? raw).utf8)
     }
@@ -230,62 +232,81 @@ final class SaveService: ObservableObject {
   func save(name: String, content: SaveContent, folder: String? = nil, destination: SaveDestination,
             conversationID: UUID, replacingSaved: Bool = false, isTemporary: Bool = false) async throws -> SavedFile {
     let plan = try SavePlan(name: name, folder: folder, destination: destination)
-    let renderer = renderer
-    // A long document takes a moment to lay out.
-    let data = try await Task.detached(priority: .userInitiated) { try plan.data(for: content, with: renderer) }.value
-    try Task.checkCancellation()
-    switch destination {
-    case .attached(let attachment):
-      return try await write(data, plan, in: attachment, called: attachment.name, folderNote: nil,
-                             conversationID: conversationID, replacingSaved: replacingSaved, isTemporary: isTemporary)
-    case .enigmaFolder(let note):
-      let (attachment, place) = try await self.folder.open()
-      let folderNote = note?.replacingOccurrences(of: SaveFolder.standardName, with: place)
-      do {
-        return try await write(data, plan, in: attachment, called: place, folderNote: folderNote,
-                               conversationID: conversationID, replacingSaved: replacingSaved, isTemporary: isTemporary)
-      } catch where !(error is CancellationError) && access(attachment.url.path, R_OK | W_OK | X_OK) != 0 {
-        throw SaveFolderDenied(folderName: place)
-      } catch FileModeError.inactive {
-        // macOS refused to open it.
-        throw SaveFolderDenied(folderName: place)
-      }
-    }
-  }
-
-  private func write(_ data: Data, _ plan: SavePlan, in attachment: WorkspaceAttachment, called place: String, folderNote: String?,
-                     conversationID: UUID, replacingSaved: Bool, isTemporary: Bool) async throws -> SavedFile {
-    let journalDirectory = files.journalDirectory
-    let workspace = try await Task.detached(priority: .userInitiated) {
-      try WorkspaceService(selection: WorkspaceSelection(attachments: [attachment]), accessLevel: .readWrite,
-                           journalDirectory: journalDirectory, conversationID: conversationID, isTemporary: isTemporary,
-                           writePolicy: .approved)
-    }.value
+    let data = try await data(for: content, plan)
+    let place = try await open(destination, conversationID: conversationID, isTemporary: isTemporary)
     do {
-      let path = try await writeUnderFreeName(data, plan, in: workspace, replacingSaved: replacingSaved)
-      let change = await workspace.changeSet()
-      await files.finish(workspace: workspace)
-      return SavedFile(name: (path as NSString).lastPathComponent,
-                       folderName: path.contains("/") ? place + " › " + (path as NSString).deletingLastPathComponent : place,
-                       url: attachment.url.appending(path: path, directoryHint: .notDirectory), changeSetID: change.id,
-                       typeNote: plan.typeNote, folderNote: folderNote, isReplacement: change.changes.first?.before.data != nil)
+      let file = try await write(data, plan, to: place, replacingSaved: replacingSaved)
+      await files.finish(workspace: place.workspace)
+      return file
     } catch {
-      await files.finish(workspace: workspace)
+      await files.finish(workspace: place.workspace)
       throw error
     }
   }
 
-  /// `name.ext`, then `name 2.ext` up to `name 99.ext`. Only the name asked for may be replaced.
-  private func writeUnderFreeName(_ data: Data, _ plan: SavePlan, in workspace: WorkspaceService, replacingSaved: Bool) async throws -> String {
-    let suffix = SaveFileType.suffix(of: plan.name)
-    let stem = suffix.isEmpty ? plan.name : (plan.name as NSString).deletingPathExtension
-    for number in 1...99 {
-      let name = number == 1 ? plan.name : "\(stem) \(number)" + (suffix.isEmpty ? "" : "." + suffix)
-      // Taken, or taken by another app a moment ago.
-      do { return try await workspace.save(data, named: name, in: plan.folder, replacingSaved: replacingSaved && number == 1) }
-      catch FileModeError.alreadyExists, FileModeError.conflict { continue }
+  /// A folder open for saving. `files.finish` closes it, and lists what was saved for Undo.
+  struct Place: Sendable {
+    let workspace: WorkspaceService
+    fileprivate let attachment: WorkspaceAttachment
+    fileprivate let name: String
+    fileprivate let folderNote: String?
+    fileprivate let isEnigmas: Bool
+  }
+
+  func open(_ destination: SaveDestination, conversationID: UUID, isTemporary: Bool) async throws -> Place {
+    let attachment: WorkspaceAttachment, name: String, folderNote: String?, isEnigmas: Bool
+    switch destination {
+    case .attached(let folder): (attachment, name, folderNote, isEnigmas) = (folder, folder.name, nil, false)
+    case .enigmaFolder(let note):
+      (attachment, name) = try await folder.open()
+      (folderNote, isEnigmas) = (note?.replacingOccurrences(of: SaveFolder.standardName, with: name), true)
     }
-    throw FileModeError.operation("There are too many files named \(plan.name).")
+    let journalDirectory = files.journalDirectory
+    do {
+      let workspace = try await Task.detached(priority: .userInitiated) {
+        try WorkspaceService(selection: WorkspaceSelection(attachments: [attachment]), accessLevel: .readWrite,
+                             journalDirectory: journalDirectory, conversationID: conversationID, isTemporary: isTemporary,
+                             writePolicy: .approved)
+      }.value
+      return Place(workspace: workspace, attachment: attachment, name: name, folderNote: folderNote, isEnigmas: isEnigmas)
+    } catch { throw isEnigmas ? denied(attachment, name, error) : error }
+  }
+
+  func write(_ content: SaveContent, _ plan: SavePlan, to place: Place, replacingSaved: Bool) async throws -> SavedFile {
+    try await write(data(for: content, plan), plan, to: place, replacingSaved: replacingSaved)
+  }
+
+  private func data(for content: SaveContent, _ plan: SavePlan) async throws -> Data {
+    let renderer = renderer
+    // A long document takes a moment to lay out.
+    let data = try await Task.detached(priority: .userInitiated) { try plan.data(for: content, with: renderer) }.value
+    try Task.checkCancellation()
+    return data
+  }
+
+  private func write(_ data: Data, _ plan: SavePlan, to place: Place, replacingSaved: Bool) async throws -> SavedFile {
+    do {
+      let path = try await writeUnderFreeName(data, plan, in: place.workspace, replacingSaved: replacingSaved)
+      let change = await place.workspace.changeSet()
+      return SavedFile(name: (path as NSString).lastPathComponent,
+                       folderName: path.contains("/") ? place.name + " › " + (path as NSString).deletingLastPathComponent : place.name,
+                       url: place.attachment.url.appending(path: path, directoryHint: .notDirectory), changeSetID: change.id,
+                       typeNote: plan.typeNote, folderNote: place.folderNote, isReplacement: change.changes.first?.before.data != nil)
+    } catch { throw place.isEnigmas ? denied(place.attachment, place.name, error) : error }
+  }
+
+  /// `error`, or that Enigma can't write in its own save folder, if that is why.
+  private func denied(_ folder: WorkspaceAttachment, _ name: String, _ error: any Error) -> any Error {
+    guard !(error is CancellationError) else { return error }
+    // Inactive: macOS refused to open it.
+    return error as? FileModeError == .inactive || access(folder.url.path, R_OK | W_OK | X_OK) != 0 ? SaveFolderDenied(folderName: name) : error
+  }
+
+  /// Only the name asked for may be replaced.
+  private func writeUnderFreeName(_ data: Data, _ plan: SavePlan, in workspace: WorkspaceService, replacingSaved: Bool) async throws -> String {
+    try await SaveName.firstFree(plan.name) { name in
+      try await workspace.save(data, named: name, in: plan.folder, replacingSaved: replacingSaved && name == plan.name)
+    }
   }
 
   // MARK: Asking first
@@ -356,6 +377,19 @@ extension ChatViewModel {
     case .failure(let error):
       return AgentToolResult(text: error.localizedDescription + (error is SaveFolderDenied ? " " + SaveFolderDenied.advice : ""), success: false)
     }
+  }
+
+  /// Where a File Mode task saves new files when no folder is attached.
+  func newFileOutput(for reply: UUID, in sessionID: UUID) -> FileTaskOutput {
+    let destination = sessions.first { $0.id == sessionID }.map { SaveDestination.resolve(for: reply, in: withoutReplacedMessages($0)) }
+    return FileTaskOutput(saves: saves, destination: destination ?? .enigmaFolder(), conversationID: sessionID, isTemporary: isTemporary(sessionID))
+  }
+
+  /// The task is over: a card for each new file.
+  func showNewFiles(of output: FileTaskOutput, on reply: UUID) async {
+    files.onUndo = { [weak self] in self?.showUndone($0) }
+    // As in `save`: Stop can take the reply away after a file was written.
+    for card in await output.finish(keeping: !Task.isCancelled || session(holding: reply) != nil) { showSaveCard(card, on: reply) }
   }
 
   /// A button on a saved-file card.
