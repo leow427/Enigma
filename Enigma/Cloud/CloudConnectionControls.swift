@@ -560,7 +560,7 @@ struct InstallCommandLine: View {
         .foregroundStyle(palette.accentText.color)
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel("Install command: \(command)")
+        .selectableTextLabel("Install command: \(command)")
       Button(didCopy ? "Copied" : "Copy") {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)

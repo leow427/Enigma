@@ -96,6 +96,27 @@ enum WeatherDays: Equatable, Sendable {
     }
   }
 
+  private static let timeWords = try! NSRegularExpression(
+    pattern: #"\b(?:today|tonight|now|tomorrow|days?|week|weekend|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?)\b"#)
+
+  /// The model's days, unless the question names only a weekend or a weekday and they hold no such day: a small
+  /// model called Wednesday and Thursday this weekend. `dates` are the forecast's.
+  func corrected(for question: String, in dates: [String]) -> WeatherDays {
+    let text = question.lowercased()
+    guard Self.timeWords.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) == 1 else { return self }
+    let asked = WeatherDays(question: text), shown = indices(in: dates)
+    switch asked {
+    case .weekend, .nextWeekend:
+      guard let shown, let wanted = asked.indices(in: dates) else { return asked }
+      return shown.overlaps(wanted) ? self : asked
+    case .weekday(let day):
+      // Dates past the forecast may be that day of a later week.
+      guard let shown else { return self }
+      return shown.contains { Self.weekday(of: dates[$0]) == day } ? self : asked
+    default: return self
+    }
+  }
+
   /// Whether some of the days asked for are later than the forecast's last.
   func runPast(_ dates: [String]) -> Bool {
     if case .dates(_, let end) = self { return dates.last.map { end > $0 } ?? false }

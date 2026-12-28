@@ -19,4 +19,17 @@ final class LocalServerStateTests: XCTestCase {
       XCTAssertEqual(state.session === session, isLoaded, "\(state)")
     }
   }
+
+  /// Asked politely, and then again as its session went, llama.cpp crashed on its way out, a crash report each time.
+  func testAClosedServerIsEndedAtOnce() async throws {
+    let session = LocalModelRuntimeSession(model: LocalModel(id: "fixture", displayName: "Fixture", fileURL: URL(fileURLWithPath: "/tmp/model.gguf")),
+                                           port: 1, silenceLimit: 1)
+    session.process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    session.process.arguments = ["20"]
+    try session.process.run()
+    session.close()
+    for _ in 0..<400 where session.process.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertFalse(session.process.isRunning)
+    XCTAssertEqual(session.process.terminationStatus, SIGKILL)
+  }
 }

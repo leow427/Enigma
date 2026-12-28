@@ -136,7 +136,7 @@ final class ShellStateTests: XCTestCase {
     try await waitForUI("Attach again", in: shell.view) { shell.isEnabled("Attach files") == true }
   }
 
-  /// The first hold that applies is the one that counts, and only a running reply and a picture being read leave the window's field open.
+  /// The first hold that applies is the one that counts, and only a running reply, a picture being read and a model at work leave the window's field open.
   func testTheFirstHoldCounts() {
     let all: [ComposerHold] = [.welcome, .capturing, .reading, .picking, .modelAtWork, .asking, .working]
     func hold(from first: Int, onlyFirst: Bool) -> ComposerHold? {
@@ -147,7 +147,7 @@ final class ShellStateTests: XCTestCase {
     for (index, expected) in all.enumerated() {
       XCTAssertEqual(hold(from: index, onlyFirst: true), expected)
       XCTAssertEqual(hold(from: index, onlyFirst: false), expected)
-      XCTAssertEqual(expected.allowsTyping, expected == .working || expected == .reading)
+      XCTAssertEqual(expected.allowsTyping, [.working, .reading, .modelAtWork].contains(expected))
     }
     XCTAssertNil(hold(from: 7, onlyFirst: true))
   }

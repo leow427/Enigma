@@ -1202,7 +1202,7 @@ final class ChatViewModel: ObservableObject {
     let stepBudget = ToolStepBudget()
     let toolbox = nativeToolbox(plan: plan, destination: destination, sessionID: sessionID, responseID: responseID,
                                 requestID: active.id, evidenceTokens: evidenceTokens, stepBudget: stepBudget,
-                                sendLedger: sendLedger)
+                                sendLedger: sendLedger, question: prompt)
     // A summary is asked for without tools, so theirs isn't room it lacks.
     let noTools = nativeToolbox(plan: .empty, destination: destination, sessionID: sessionID, responseID: responseID,
                                 requestID: active.id, evidenceTokens: evidenceTokens)
@@ -1285,7 +1285,7 @@ final class ChatViewModel: ObservableObject {
             var toolbox = chat.nativeToolbox(plan: plan, destination: destination, sessionID: sessionID, responseID: responseID,
                                              requestID: active.id, evidenceTokens: evidenceTokens, stepBudget: stepBudget,
                                              location: plan.searchBackend == .provider ? location : nil,
-                                             locationDeclined: locationDeclined, sendLedger: sendLedger)
+                                             locationDeclined: locationDeclined, sendLedger: sendLedger, question: prompt)
             let providerSearch = plan.searchBackend == .provider
               ? ProviderSearch(blockedDomains: chat.searchSettings?.blockedDomainsMostRecentFirst ?? [], location: location)
               : nil
@@ -1369,7 +1369,7 @@ final class ChatViewModel: ObservableObject {
   private func nativeToolbox(plan: NativeToolPlan, destination: ToolDestination, sessionID: UUID, responseID: UUID,
                              requestID: UUID, evidenceTokens: Int, stepBudget: ToolStepBudget? = nil,
                              location: ProviderSearchLocation? = nil, locationDeclined: Bool = false,
-                             sendLedger: MessagesSendLedger? = nil) -> AssistantToolbox {
+                             sendLedger: MessagesSendLedger? = nil, question: String = "") -> AssistantToolbox {
     var parts: [any AgentToolbox] = []
     if plan.parts.contains(.search(.provider)) {
       parts.append(ProviderSearchPart(blockedDomains: searchSettings?.blockedDomainsMostRecentFirst ?? [],
@@ -1418,11 +1418,13 @@ final class ChatViewModel: ObservableObject {
                                      }, onSent: onSent, onLimited: onLimited))
       }
       if plan.offeredParts.contains(.weather) {
-        parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
+        var weather = WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
                                  mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
-                                 }, onSent: onSent, onLimited: onLimited))
+                                 }, onSent: onSent, onLimited: onLimited)
+        weather.question = question
+        parts.append(weather)
       }
     }
     if plan.parts.contains(.messages),
@@ -1438,6 +1440,7 @@ final class ChatViewModel: ObservableObject {
       messages.onReceipt = { [weak self] id, receipt in await self?.noteReceipt(receipt, id: id, messageID: responseID) }
       messages.stepBudget = stepBudget
       // Every local route runs on the installed model (F27).
+      messages.mayBeAboutMessages = plan.messagesRequested || MessagesIntentPolicy.mayBeRequested(question)
       messages.allowsSending = destination != .thisMac || installedModel?.allowsSensitiveTools == true
       parts.append(messages)
     }

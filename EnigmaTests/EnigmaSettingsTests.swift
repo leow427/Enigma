@@ -1063,7 +1063,9 @@ final class EnigmaSettingsTests: XCTestCase {
     XCTAssertEqual(Section.automaticSubtitle, "When a question needs fresh information. Off, only /search does.")
     XCTAssertTrue(Section.braveSubtitle.contains("your own") && Section.braveSubtitle.contains("bills you") && Section.braveSubtitle.contains("Keychain"))
     XCTAssertEqual(Section.blockedTitle, "Blocked sites")
-    XCTAssertTrue(Section.blockedEmptyNote.contains("Never use this site"), "Names the button that blocks one")
+    let button = SourceBlocking(settings: WebSearchSettings(credentials: FixedCredentials(key: nil), defaults: scratchDefaults())).neverUseLabel(for: URL(string: "https://bbc.co.uk")!)
+    XCTAssertEqual(button, "Never use bbc.co.uk")
+    XCTAssertTrue(Section.blockedEmptyNote.contains("“Never use”"), "Names the button that blocks one")
     XCTAssertTrue(Section.sitesNote.hasPrefix("No account needed."))
     XCTAssertTrue(Section.sitesNote.contains("DuckDuckGo") && Section.sitesNote.contains("Wikipedia"))
     XCTAssertFalse(Section.sitesNote.contains("Mojeek") || Section.sitesNote.contains("Startpage"),

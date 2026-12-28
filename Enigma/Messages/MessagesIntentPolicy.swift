@@ -30,6 +30,12 @@ enum MessagesIntentPolicy {
     return matches(namesMessages, text) || !matches(otherService, text)
   }
 
+  /// Whether a question could be about the person's messages at all, in the widest sense: it names a message,
+  /// or something said, sent or asked. Only a question that can't be answers without them when they can't be read.
+  static func mayBeRequested(_ text: String) -> Bool {
+    matches(aboutMessages, WebSearchPolicy.questionText(text))
+  }
+
   /// The looser cue that carries Messages into a follow-up after a request that
   /// used it: send, reply, text, message, tell her/him/them, "what about …" or
   /// "what else did …". For text already normalized by `WebSearchPolicy.questionText`.
@@ -69,6 +75,7 @@ enum MessagesIntentPolicy {
 
   /// A word that every signal contains.
   private static let messagingWord = expression(#"text|messag|sms|chat|conversation|convo|repl|respond|sen[dt] (?:me|us)|got back|gotten back|get back|answer|write back|wrote back|written back"#)
+  private static let aboutMessages = expression(#"\b(?:i?messag|text|sms|dms?\b|chats?\b|conversation|convo|send|sent|say|said|tell|told|ask|repl(?:y|ie)|respond|answer|write|wrote|written|mention|talk|hear|got back|get back|agree|promise|invit)"#)
   /// Another messaging service, so the request isn't about Messages.
   private static let otherService = expression(#"\b(?:e-?mails?|gmail|outlook|slack|whatsapp|telegram|discord|signal|teams|linkedin|instagram|facebook)\b"#)
   private static let namesMessages = expression(#"\b(?:imessages?|sms)\b"#)

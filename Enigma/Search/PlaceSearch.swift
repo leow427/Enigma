@@ -11,6 +11,8 @@ struct MapPlace: Equatable, Sendable, Identifiable {
   let coordinate: SearchCoordinate
   /// From the user's exact location, computed on the Mac; nil for a named area.
   var distanceMeters: Double?
+  /// Tells one branch from another where a reply gives it.
+  var address: String?
 }
 
 struct PlaceResult: Equatable, Sendable {
@@ -134,9 +136,10 @@ struct MapKitPlaceSearch: PlaceSearching {
       let location = item.location.coordinate
       let coordinate = SearchCoordinate(latitude: location.latitude, longitude: location.longitude)
       let id = item.identifier?.rawValue ?? "\(name)|\(location.latitude)|\(location.longitude)"
-      return PlaceResult(place: MapPlace(id: id, name: name, coordinate: coordinate, distanceMeters: nil),
+      let address = item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true)
+      return PlaceResult(place: MapPlace(id: id, name: name, coordinate: coordinate, distanceMeters: nil, address: address),
                          category: item.pointOfInterestCategory.map { categoryName($0.rawValue) },
-                         address: item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true),
+                         address: address,
                          phone: item.phoneNumber, website: item.url)
     }
   }

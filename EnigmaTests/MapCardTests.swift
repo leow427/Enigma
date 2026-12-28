@@ -248,6 +248,22 @@ final class MapCardTests: XCTestCase {
     XCTAssertEqual(again.map(\.place.id), ["flore", "door"])
   }
 
+  /// The user test: 5 named places had 9 pins, one for each branch.
+  func testBranchesOfOneNameGetOnePinUnlessTheReplyTellsThemApart() {
+    func branch(_ id: String, _ address: String?) -> MapPlace {
+      var place = Self.place(id, "Shoryu Ramen")
+      place.address = address
+      return place
+    }
+    let places = [branch("regent", "9 Regent Street, London"), branch("denman", "3 Denman Street, London"), Self.door, branch("none", nil)]
+    func ids(_ reply: String) -> [String] { MapCard.pins(for: places, reply: reply).map(\.place.id) }
+    XCTAssertEqual(ids("Try Shoryu Ramen, then Blue Door."), ["regent", "door"], "The first the search gave")
+    XCTAssertEqual(ids("Shoryu Ramen is at 3 Denman Street."), ["denman"], "The one whose address the reply gives")
+    XCTAssertEqual(Set(ids("Shoryu Ramen is at 9 Regent Street and 3 Denman Street.")), ["regent", "denman"])
+    XCTAssertEqual(MapCard.pins(for: places, reply: "Try Shoryu Ramen, then Blue Door.").map(\.number), [1, 2])
+    XCTAssertEqual(ids("Nothing fits.").count, 4, "Every place when it names none")
+  }
+
   func testPinsIgnoreCaseDiacriticsAndLeadingThe() {
     let places = [Self.flore, Self.bean]
     XCTAssertEqual(MapCard.pins(for: places, reply: "Try café de flore.").map(\.place.id), ["flore"])

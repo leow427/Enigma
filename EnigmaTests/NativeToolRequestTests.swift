@@ -716,6 +716,36 @@ final class NativeToolRequestTests: XCTestCase {
     } }
   }
 
+  /// The user test: asked about a fete, Claude looked in Messages too, and the whole request ended there.
+  func testAQuestionThatIsNotAboutMessagesIsAnsweredWithoutThem() async throws {
+    let locked = root.appendingPathComponent("locked.db")
+    try Data("x".utf8).write(to: locked)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+    let question = "When does the village fete start and who runs the cake stall?"
+    let call = ("search_messages", #"{"query":"fete"}"#)
+    for route in [Self.localRoute, Self.cloudRoute] {
+      let inference = NativeScriptedInference(steps: [.call(call.0, call.1), .text("I don't know which fete you mean.")])
+      let provider = NativeToolProvider(steps: [[.call(call.0, call.1), .token("I don't know which fete you mean.")]])
+      let chat = makeChat(inference: inference, cloud: provider, messagesDatabase: MessagesDatabase(url: locked), hasFullDiskAccess: false)
+      await chat.refreshInstalledModel()
+      try await send(question, to: chat, route: route)
+      XCTAssertEqual(chat.messages.last?.content, "I don't know which fete you mean.", "\(route.mode)")
+      XCTAssertNil(chat.appleMessages.issue, "\(route.mode)")
+      XCTAssertNil(chat.failure, "\(route.mode)")
+    }
+  }
+
+  func testWhichQuestionsMayBeAboutMessages() {
+    for question in ["What did Sam send me?", "Any new texts?", "What did mum say about dinner?", "Has Alice replied?",
+                     "Did the plumber get back to me?", "Read me the last iMessage from Jo", "Who invited me on Saturday?"] {
+      XCTAssertTrue(MessagesIntentPolicy.mayBeRequested(question), question)
+    }
+    for question in ["When does the village fete start and who runs the cake stall?", "What's the tallest building in Leeds?",
+                     "How long do I boil an egg?", "Plan a day out in York"] {
+      XCTAssertFalse(MessagesIntentPolicy.mayBeRequested(question), question)
+    }
+  }
+
   // MARK: Gates
 
   func testMessagesReadsFitTheRoomLeft() async throws {

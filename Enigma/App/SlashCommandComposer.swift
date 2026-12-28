@@ -646,6 +646,13 @@ enum ComposerFocus {
     return window.contentView.map(containsMessageField) ?? false
   }
 
+  /// True when nothing at all in the window with the message field has the keyboard.
+  static func isNowhere(in window: NSWindow) -> Bool {
+    window.firstResponder === window && window.contentView.map(containsMessageField) == true
+  }
+
+  static var isNowhere: Bool { NSApp.windows.contains(where: isNowhere) }
+
   /// Asks the window with the message field, key or not: the field would take that window's focus
   /// while the person is in Settings or another app, and their next keys once they came back.
   static var isElsewhere: Bool { NSApp.windows.contains { $0.isVisible && isElsewhere(in: $0) } }

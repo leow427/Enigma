@@ -234,7 +234,7 @@ struct SentSearchRow: View {
       .foregroundStyle(palette.textSecondary.color)
       .fixedSize(horizontal: false, vertical: true)
       .textSelection(.enabled)
-      .accessibilityLabel(search.spoken)
+      .selectableTextLabel(search.spoken)
       .enigmaTestMarker(search.title)
   }
 }

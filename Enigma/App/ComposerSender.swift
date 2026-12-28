@@ -262,8 +262,8 @@ struct ComposerSender {
     if case .failed = localChat.state { failed = true }
     // A question typed with no model ready sends nothing, so the details say what's missing.
     let isBlocked = !canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.problem(in: .attachments) != nil
-        || messages.issue != nil {
+    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil
+        || (files.selection == nil && files.problem(in: .attachments) != nil) || messages.issue != nil {
       shell.revealSelectionProblem()
     }
   }

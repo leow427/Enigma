@@ -46,6 +46,15 @@ final class SettingsWindow: NSWindow {
     get { super.appearance }
     set { super.appearance = isAppearanceLocked ? lockedAppearance : newValue }
   }
+
+  /// ⌘W, which has no menu to come from: Enigma has no Window menu.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if super.performKeyEquivalent(with: event) { return true }
+    guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+          event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
+    performClose(nil)
+    return true
+  }
 }
 
 @MainActor

@@ -120,6 +120,9 @@ struct MessagesTools: AgentToolbox {
   var sendConfirmationPause: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(250)) }
   /// False on a local model not reviewed for it (F27): no send_message, and `execute` refuses it.
   var allowsSending = true
+  /// The question may be about the person's messages. For any other, reading them is only a guess, so a missing
+  /// permission leaves the model to answer without them.
+  var mayBeAboutMessages = true
   /// One per turn: a turn that runs again (F30's fallback and restart) keeps the sends it made.
   var ledger = MessagesSendLedger()
   /// The turn's room, which every result but a send's is fitted to (F35).
@@ -131,6 +134,7 @@ struct MessagesTools: AgentToolbox {
     ToolDeadline.hasPassed ? "The user didn't answer in time, so this wasn't done. Say so, and answer without it."
       : "The user declined. Don't ask for this again in this reply: answer without it."
   }
+  static let unavailableResult = "Messages can't be read on this Mac: Enigma doesn't have permission. Answer without it, and don't call a Messages tool again. Only if the answer could be in the user's messages, say that Enigma can look there once they allow it in Settings."
   static let noRoom = "No room is left in this conversation for more from Messages. Answer from what you already have."
   /// With a gate, as every chat has (F32 CP5): every model tried searched all chats for a question about one
   /// person's chat, which asks the user for more than the question needs.
@@ -239,6 +243,9 @@ struct MessagesTools: AgentToolbox {
       // A missing permission ends the request, so the chat can offer its settings pane.
       guard let error = error as? MessagesError, error.privacyPane != nil else {
         return AgentToolResult(text: error.localizedDescription, success: false)
+      }
+      guard mayBeAboutMessages || name == "send_message" else {
+        return AgentToolResult(text: Self.unavailableResult, success: false)
       }
       return AgentToolResult(text: error.localizedDescription, success: false, terminal: true, stop: .messages(error))
     }

@@ -27,6 +27,7 @@ enum ComposerHold {
     else { return nil }
   }
 
-  /// The window's field takes the next message while a reply runs, and the question while its picture is read.
-  var allowsTyping: Bool { self == .working || self == .reading }
+  /// The window's field takes the next message while a reply runs or a model is checked, and the question while its
+  /// picture is read.
+  var allowsTyping: Bool { self == .working || self == .reading || self == .modelAtWork }
 }

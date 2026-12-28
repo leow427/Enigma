@@ -48,6 +48,17 @@ enum EnigmaEdge {
 }
 
 extension View {
+  /// What VoiceOver reads for selectable text, in place of `accessibilityLabel`. On the text itself a label is
+  /// never read, and asking for it makes SwiftUI ask the text again without end, which stops Enigma. So the
+  /// text becomes one element of its own.
+  func selectableTextLabel(_ label: String) -> some View {
+    accessibilityElement(children: .ignore)
+      .accessibilityLabel(label)
+      .accessibilityAddTraits(.isStaticText)
+  }
+}
+
+extension View {
   /// A rounded `accent` ring drawn `outset` points outside the view while
   /// `isVisible`. The gap keeps it visible around an `accent`-filled button.
   func enigmaFocusRing(_ isVisible: Bool, palette: EnigmaPalette,
@@ -920,6 +931,8 @@ struct EnigmaInfoButton: View {
         .frame(width: 280, alignment: .leading)
         .padding(14)
     }
+    // The note has a window of its own, so Escape in this one would go past it.
+    .background { if isShown { Color.clear.enigmaDismissesOnEscape { isShown = false } } }
   }
 }
 
@@ -1167,7 +1180,9 @@ struct EnigmaSwitch: View {
     .enigmaPlainButtonStyle(cornerRadius: Self.trackSize.height / 2)
     .opacity(isEnabled ? 1 : EnigmaControlStyle.disabledOpacity)
     .accessibilityRepresentation {
-      Toggle(label, isOn: $isOn).toggleStyle(.switch)
+      // Without its visible label, so its outline is as big as the switch and lies on it.
+      Toggle(label, isOn: $isOn).toggleStyle(.switch).labelsHidden()
+        .frame(width: Self.trackSize.width, height: Self.trackSize.height)
     }
     .enigmaTestMarker("\(label) switch")
   }
@@ -1196,22 +1211,17 @@ struct EnigmaSegmentedControl<Value: Hashable>: View {
         EnigmaSegment(title: option.title, isSelected: option.value == selection, namespace: underline) {
           selection = option.value
         }
+        // Each choice speaks for itself, so its outline lies on it: a stand-in picker's lay beside it.
+        .accessibilityLabel(option.accessibilityLabel ?? option.title)
+        .accessibilityAddTraits(option.value == selection ? .isSelected : [])
         .enigmaTestMarker("\(label): \(option.title)")
         .disabled(!option.isEnabled)
       }
     }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(label)
     // The underline slides without overshoot; Reduce Motion moves it at once.
     .animation(reduceMotion ? nil : EnigmaMotion.pageChange.animation, value: selection)
-    .accessibilityRepresentation {
-      Picker(label, selection: $selection) {
-        ForEach(options) { option in
-          Text(option.title)
-            .accessibilityLabel((option.accessibilityLabel ?? option.title) + (option.isEnabled ? "" : ", unavailable"))
-            .tag(option.value)
-        }
-      }
-      .pickerStyle(.segmented)
-    }
   }
 }
 

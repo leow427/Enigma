@@ -18,7 +18,8 @@ enum MapCard {
   /// Spec §6.6: places named in the reply, in first-mention order; all places when none match.
   /// A name matches as whole words, ignoring case, diacritics and a leading "The". Where one
   /// name sits inside a longer one the reply names ("Joe's Pizza" in "Joe's Pizza Broadway"),
-  /// only the longer one counts there.
+  /// only the longer one counts there. Of several branches with one name, those whose address the
+  /// reply gives count, or else the first: the name alone names one place.
   static func pins(for places: [MapPlace], reply: String) -> [MapPin] {
     let text = words(reply)
     let occurrences = places.map { place in ranges(of: nameWords(place.name), in: text) }
@@ -32,6 +33,11 @@ enum MapCard {
         }
       }
       if let first { mentions.append((index, first.lowerBound)) }
+    }
+    let branches = Dictionary(grouping: mentions) { nameWords(places[$0.index].name) }
+    mentions = branches.values.flatMap { branch in
+      let given = branch.filter { !ranges(of: street(places[$0.index].address), in: text).isEmpty }
+      return given.isEmpty ? Array(branch.prefix(1)) : given
     }
     guard !mentions.isEmpty else {
       return places.enumerated().map { MapPin(number: $0.offset + 1, place: $0.element) }
@@ -76,6 +82,12 @@ enum MapCard {
   private static func nameWords(_ name: String) -> [Substring] {
     let all = words(name)
     return all.first == "the" ? Array(all.dropFirst()) : all
+  }
+
+  /// An address's first part, such as "84 Wardour Street"; none for one too short to tell places apart.
+  private static func street(_ address: String?) -> [Substring] {
+    let first = words(address.map { String($0.prefix { $0 != "," }) } ?? "")
+    return first.count > 1 ? first : []
   }
 
   private static func ranges(of name: [Substring], in text: [Substring]) -> [Range<Int>] {

@@ -84,7 +84,8 @@ final class LocalModelRuntimeSession: @unchecked Sendable {
   }
   func close() {
     transport.close()
-    process.terminateThenKill()
+    // It keeps nothing to finish, and asked politely, llama.cpp often crashes on its way out: a crash report each time.
+    process.signal(SIGKILL)
   }
   deinit {
     if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }

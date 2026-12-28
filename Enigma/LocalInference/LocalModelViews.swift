@@ -124,7 +124,7 @@ struct LocalModelOperationView: View {
         ModelDownloadLine(name: chat.downloadedModelName ?? "The model", progress: progress) { chat.cancelInstallation() }
       case .downloading(let progress):
         HStack(spacing: 12) {
-          EnigmaStatusLine(.busy, Self.text(for: progress))
+          EnigmaStatusLine(.busy, (chat.downloadedModelName.map { "\($0) · " } ?? "") + Self.text(for: progress))
           EnigmaProgressBar(fraction: progress.fractionCompleted)
           Spacer(minLength: 0)
           Button("Cancel") { chat.cancelInstallation() }.enigmaButtonStyle(.text)
