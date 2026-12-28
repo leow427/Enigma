@@ -76,9 +76,10 @@ their scanned pages.
 **Asked to change** a Word file or a PDF, the model gets a new file made and leaves yours as it is. It names only
 the words to replace and the new ones (`save_edited_copy`); Enigma copies all the other words itself, so a small
 model can't lose any. The new file is called `Plan edited.docx`, or what you asked for, and may be another type,
-such as a Word file from a PDF. It has the words only: no layout, tables, pictures, headers, footnotes or
-comments, and a line above the reply says what is missing. More changes in the same request go into the same
-file. With a folder attached it's saved beside the document; with only files attached, in the
+such as a Word file from a PDF. It has the words only: no layout, tables, pictures, equations, list numbers,
+headers, footnotes or comments, nor the words of a scanned page that couldn't be read. A line above the reply says
+what is missing, with ChatGPT too. More changes in the same request go into the same file. With a folder attached
+it's saved beside the document; with only files attached, in the
 [save folder](Saving-Files.md#where-files-go). Its card has **Open**, **Show in Finder** and **Undo**.
 
 **One attached file** is named to the local model beside your question, so "Summarize this" and "What does it

@@ -173,7 +173,7 @@ and the welcome tour.
 
 **The map card.** A finished reply that used places shows a small map under it,
 with a numbered pin for each place the reply names (every place when it names
-none). A name with several branches gets the one whose address the reply gives, or else the first. Click a pin to open that place in Apple Maps, or **Open in Maps** for all
+none). A name with several branches gets the one whose house number and street the reply gives, or else the first. Click a pin to open that place in Apple Maps, or **Open in Maps** for all
 of them. Scrolling over the map scrolls the chat. A reply stopped after it has
 text keeps its card. The card is for this session only: it isn't saved, so a
 chat reopened from Recents has none.
@@ -203,7 +203,8 @@ example reply (`TourScript.weather`), so the character dresses for it there too.
 
 Capable models pick the days with `get_weather`'s dates. Where your question names only a weekend or a weekday
 and those dates hold no such day, Enigma shows the day you asked for (`WeatherDays.corrected`): a small model can
-take Wednesday for the weekend. On the wording route
+take Wednesday for the weekend. It never does so for another weekend or weekday, such as "last weekend" or "a
+weekend in March". On the wording route
 they come from the question's time words: "tomorrow", "this weekend", "this
 week", "next week", "next weekend", a weekday, "in 3 days", "the next 3 days" or
 a date ("December 25", "on the 25th"), and otherwise today. Each place looked up

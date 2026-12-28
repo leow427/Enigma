@@ -31,7 +31,7 @@ struct AgentToolResult: Sendable, Equatable {
   var isReadOnlyDocument = false
   /// The person said no, or macOS refused the folder: nothing the model can correct.
   var isRefused = false
-  /// What the person reads about a new file or their own no, whatever the model says.
+  /// What the person reads about their own no, whatever the model says.
   var userNote: String? = nil
   /// Outside File Mode, how this result ends the request; set only with `terminal`.
   var stop: AgentToolStop? = nil
@@ -315,12 +315,11 @@ struct AgentFileTools: Sendable {
       (savedAs, place) = (file.name, file.folderName)
     }
     await workspace.keepCopy(copy, of: path, savedAs: savedAs)
-    let newName = (savedAs as NSString).lastPathComponent
+    await output?.noteCopy(copy.note(newName: (savedAs as NSString).lastPathComponent), of: path)
     let output = CodexValue.object(["status": .string("saved a new file"), "new_file": .string(savedAs), "folder": .string(place),
       "unchanged_original": .string(path), "not_in_the_new_file": .string(copy.missing), "read_back": .string(copy.excerpt(around: new)),
       "undo_available": .bool(true)])
-    return AgentToolResult(text: String(decoding: try JSONEncoder(.sortedKeys).encode(output), as: UTF8.self), success: true,
-                           userNote: copy.note(newName: newName))
+    return AgentToolResult(text: String(decoding: try JSONEncoder(.sortedKeys).encode(output), as: UTF8.self), success: true)
   }
 
   /// Checks only the files this call changed; the user may be editing the others.
@@ -426,8 +425,6 @@ struct LocalFileAgent: Sendable {
     if ThinkCommand.enabled(in: messages) { history[0].extendedThinking = true }
     let definitions = AgentFileTools.definitions(access: level)
     let mutationNames: Set<String> = ["apply_patch", "write_file", "append_file", "create_file", "save_edited_copy", "move_file", "delete_file"]
-    /// What to say about each changed copy, by its document.
-    var notes: [(path: String, text: String)] = []
     /// The last edit of each file that worked. Asked for again with nothing in between, it isn't run twice.
     var lastEdits: [String: Data] = [:]
     var repeatedResults: [Data: Int] = [:]
@@ -466,8 +463,7 @@ struct LocalFileAgent: Sendable {
         }
         try await tools.workspace.verifyChanges()
         let changes = await tools.workspace.changeSet()
-        if !notes.isEmpty { await onText(notes.map { $0.text + "\n\n" }.joined()) }
-        else if changes.count == 0, await tools.output?.isEmpty != false { await onText(Self.unchangedNotice) }
+        if changes.count == 0, await tools.output?.isEmpty != false { await onText(Self.unchangedNotice) }
         if let content = response.content, !content.isEmpty { await onText(content) }
         return
       }
@@ -522,23 +518,19 @@ struct LocalFileAgent: Sendable {
       }
       // A no is an answer: a small model asked to go on tries the same thing again.
       if result.isRefused {
-        await onText(notes.map { $0.text + "\n\n" }.joined() + (result.userNote ?? result.text))
+        await onText(result.userNote ?? result.text)
         return
       }
       if result.terminal { throw FileModeError.operation(result.text) }
-      if let note = result.userNote {
-        // The last change of a document says it for all of them.
-        let document = await tools.workspace.document(for: path).path
-        notes.removeAll { $0.path == document }
-        notes.append((document, note))
-      }
       if mutating, level == .readWrite {
+        // A change to a document may name it or its copy: both are the same edit.
+        let target = call.function.name == "save_edited_copy" ? await tools.workspace.document(for: path).path : path
         // "readme.md" and "README.md" are one file. A new file refused in a missing folder is
         // settled by creating it elsewhere.
         let created = "new:" + (path as NSString).lastPathComponent.lowercased()
-        let key = call.function.name == "create_file" ? created : path.lowercased()
+        let key = call.function.name == "create_file" ? created : target.lowercased()
         if result.success {
-          unresolvedWrites.subtract([key, path.lowercased(), "*"])
+          unresolvedWrites.subtract([key, target.lowercased(), "*"])
           // Asked for report.docx, which can't be written, the model saved report.rtf instead.
           if call.function.name == "create_file" {
             let stem = (created as NSString).deletingPathExtension

@@ -128,7 +128,7 @@ actor WorkspaceService {
   /// Apart from `extracted`, which a search replaces: reading pictures takes much longer (F44).
   private var scannedTexts = ScannedTextCache()
   /// One PDF's pictures are read at a time. A second request waits, and may find what it needs.
-  private var scanning: Task<String?, any Error>?
+  private var scanning: Task<DocumentText?, any Error>?
   private(set) var extractionCount = 0
   /// Whether the user let this task change a settings file. Asked once each in a task: asking again
   /// after "no" would only wear them down.
@@ -185,7 +185,7 @@ actor WorkspaceService {
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...32_000).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    return String(try await textFile(path).text.dropFirst(offset).prefix(limit))
+    return String(try await textFile(path).read.text.dropFirst(offset).prefix(limit))
   }
 
   /// A bounded, query-centered excerpt keeps small-model histories independent of file size.
@@ -195,7 +195,8 @@ actor WorkspaceService {
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...AgentFileTools.cloudPageLimit).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    let (text, leftOut, realPath, _) = try await textFile(path, onActivity: onActivity)
+    let (read, realPath) = try await textFile(path, onActivity: onActivity)
+    let text = read.text
     var start = fromEnd ? max(0, text.count - limit) : min(offset, text.count)
     if let query, !query.isEmpty {
       guard query.count <= 512 else { throw FileModeError.invalidArguments }
@@ -211,8 +212,8 @@ actor WorkspaceService {
     let end = start + excerpt.count
     var fields: [String: CodexValue] = ["path": .string(path), "text": .string(excerpt), "offset": .number(Double(start)),
       "next_offset": .number(Double(end)), "total_characters": .number(Double(text.count)), "has_more": .bool(end < text.count)]
-    if !leftOut.isEmpty {
-      fields["note"] = .string("This file’s \(leftOut.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) weren’t read.")
+    if !read.leftOut.isEmpty {
+      fields["note"] = .string("This file’s \(read.leftOut.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) weren’t read.")
     }
     return .object(fields)
   }
@@ -227,22 +228,20 @@ actor WorkspaceService {
   }
 
   /// The file's text and its real path, under which `observed` now has an entry for these contents.
-  /// `leftOut` names what isn't in a Word file's text. It isn't whole when a PDF has too many pictures to read.
   private func textFile(_ path: String, onActivity: @escaping AssistantActivitySink = { _ in }) async throws
-    -> (text: String, leftOut: [String], realPath: String, isWhole: Bool) {
+    -> (read: DocumentText, realPath: String) {
     let file = try downloading(path) {
       do { return try contents(path, limit: WorkspaceDocument.readLimit(path: path)) } catch { throw exportAdvice(path, after: error) ?? error }
     }
-    let result: (text: String, leftOut: [String], isWhole: Bool)
+    let read: DocumentText
     do {
       switch try extract(path, file) {
-      case .text(let text, let leftOut): result = (text, leftOut, true)
-      case .pages(let pages, let pictures):
-        result = (try await scannedText(file, pages: pages, pictures: pictures, onActivity: onActivity), [], pictures.count <= ScannedPages.pageLimit)
+      case .text(let text): read = text
+      case .pages(let pages, let pictures): read = try await scannedText(file, pages: pages, pictures: pictures, onActivity: onActivity)
       }
     } catch FileModeError.unsupportedText { throw WorkspaceDocument.exportAdvice(path: path) ?? .unsupportedText }
     observe(file)
-    return (result.text, result.leftOut, file.path, result.isWhole)
+    return (read, file.path)
   }
 
   /// A document File Mode can't read says what to export, before it is downloaded or read whole (F44).
@@ -267,7 +266,9 @@ actor WorkspaceService {
   private var copies: [String: (text: String, savedAs: String)] = [:]
 
   /// The document a path means, which may name the copy this task made of it, and what that copy is called.
-  func document(for path: String) -> (path: String, savedAs: String?) {
+  func document(for asked: String) -> (path: String, savedAs: String?) {
+    // "./Plan.docx" is Plan.docx too.
+    let path = (try? access.location(asked)) == nil ? asked : asked.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
     let found = copies.first { $0.key == path || $0.value.savedAs.caseInsensitiveCompare(path) == .orderedSame }
     return (found?.key ?? path, found?.value.savedAs)
   }
@@ -282,12 +283,12 @@ actor WorkspaceService {
     guard isWord || WorkspaceDocument.isPDF(path: path) else {
       throw WorkspaceDocument.exportAdvice(path: path) ?? .notEditable("No file was made. \(name) can be edited itself: use apply_patch.")
     }
-    let read = try await textFile(path, onActivity: onActivity)
-    guard read.isWhole else {
+    let read = try await textFile(path, onActivity: onActivity).read
+    guard let words = read.ownWords else {
       throw FileModeError.notEditable("No file was made. This PDF has more than \(ScannedPages.pageLimit) pages that are pictures, so a copy would leave their words out. Tell the user so.")
     }
-    let text = try DocumentCopy.replacing(old, with: new, everywhere: everywhere, in: copies[path]?.text ?? read.text)
-    let missing = (isWord ? ["layout", "tables", "pictures"] : ["layout", "pictures"]) + read.leftOut
+    let text = try DocumentCopy.replacing(old, with: new, everywhere: everywhere, in: copies[path]?.text ?? words)
+    let missing = (isWord ? ["layout", "tables", "pictures", "equations", "list numbers"] : ["layout", "pictures"]) + read.leftOut
     return DocumentCopy(text: text, original: name, missing: missing.formatted(.list(type: .or).locale(Locale(identifier: "en_GB"))),
                         hasParagraphs: isWord)
   }
@@ -322,7 +323,7 @@ actor WorkspaceService {
 
   private struct Contents { let data: Data; let hash: Data; let path: String }
   private enum Extraction {
-    case text(String, leftOut: [String])
+    case text(DocumentText)
     /// A PDF with pages that have no text, whose indexes are `pictures`.
     case pages([String], pictures: [Int])
   }
@@ -346,19 +347,19 @@ actor WorkspaceService {
   private func extract(_ path: String, _ file: Contents) throws -> Extraction {
     if let known = scannedTexts.text(path: file.path, hash: file.hash) {
       guard let known else { throw ScannedPages.noWords }
-      return .text(known, leftOut: [])
+      return .text(known)
     }
     if let extracted, extracted.path == file.path, extracted.hash == file.hash { return extracted.result }
     let result: Extraction
     if WorkspaceDocument.isPDF(path: path) {
       let pages = try PDFText.typedPages(file.data)
       let pictures = pages.indices.filter { !PDFText.hasWords(pages[$0]) }
-      result = pictures.isEmpty ? .text(pages.joined(separator: "\n"), leftOut: []) : .pages(pages, pictures: pictures)
+      result = pictures.isEmpty ? .text(DocumentText(pages.joined(separator: "\n"))) : .pages(pages, pictures: pictures)
     } else if WorkspaceDocument.isWord(path: path), !WorkspaceDocument.isRTF(path: path, data: file.data) {
       let (text, leftOut) = try WordText.text(file.data)
-      result = .text(text, leftOut: leftOut)
+      result = .text(DocumentText(text, leftOut: leftOut))
     } else {
-      return .text(try WorkspaceDocument.text(path: path, data: file.data), leftOut: [])
+      return .text(DocumentText(try WorkspaceDocument.text(path: path, data: file.data)))
     }
     extracted = (file.path, file.hash, result)
     extractionCount += 1
@@ -366,16 +367,16 @@ actor WorkspaceService {
   }
 
   /// A PDF's text with its pictures read on this Mac, once in a task (F44).
-  private func scannedText(_ file: Contents, pages: [String], pictures: [Int], onActivity: @escaping AssistantActivitySink) async throws -> String {
+  private func scannedText(_ file: Contents, pages: [String], pictures: [Int], onActivity: @escaping AssistantActivitySink) async throws -> DocumentText {
     guard pictures.count <= ScannedPages.pageLimit else {
       guard pictures.count < pages.count else { throw ScannedPages.overLimit(pages: pages.count) }
-      return ScannedPages.typedText(pages, leavingOut: pictures)
+      return DocumentText(text: ScannedPages.typedText(pages, leavingOut: pictures), ownWords: nil)
     }
     while let scanning {
       _ = await scanning.result
       try checkActive()
     }
-    let text: String?
+    let text: DocumentText?
     if let known = scannedTexts.text(path: file.path, hash: file.hash) { text = known } else {
       text = try await scan(file, pages: pages, pictures: pictures, onActivity: onActivity)
       await onActivity(.phase(.thinking))
@@ -385,7 +386,7 @@ actor WorkspaceService {
     return text
   }
 
-  private func scan(_ file: Contents, pages: [String], pictures: [Int], onActivity: @escaping AssistantActivitySink) async throws -> String? {
+  private func scan(_ file: Contents, pages: [String], pictures: [Int], onActivity: @escaping AssistantActivitySink) async throws -> DocumentText? {
     let reader = scanReader
     let task = Task {
       // Both before anyone waiting for the result goes on.
@@ -487,7 +488,7 @@ actor WorkspaceService {
         do {
           let file = try contents(entry, limit: WorkspaceAccess.fileLimit) { result.bytesRead += $0 }
           switch try extract(entry, file) {
-          case .text(let found, _): text = found
+          case .text(let found): text = found.text
           case .pages(let pages, let pictures):
             guard pictures.count < pages.count else { result.scansSkipped += 1; continue }
             text = pages.joined(separator: "\n")

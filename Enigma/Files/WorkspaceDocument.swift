@@ -207,3 +207,21 @@ enum WorkspaceDocument {
     return data
   }
 }
+
+/// What File Mode reads from a file.
+struct DocumentText: Equatable, Sendable {
+  /// For the model. It also says which pages of a scan have no words or weren't read.
+  let text: String
+  /// What isn't in it, such as "footnotes".
+  var leftOut: [String] = []
+  /// Only what the document itself says, for a copy of it. Nil when too many of its pages are pictures to read.
+  let ownWords: String?
+
+  init(_ text: String, leftOut: [String] = []) { self.init(text: text, leftOut: leftOut, ownWords: text) }
+
+  init(text: String, leftOut: [String] = [], ownWords: String?) {
+    self.text = text
+    self.leftOut = leftOut
+    self.ownWords = ownWords
+  }
+}

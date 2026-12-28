@@ -209,6 +209,27 @@ extension ComposerSenderTests {
     XCTAssertEqual(screen.draft, "")
   }
 
+  func testThePanelsFieldTakesTheQuestionWhileItsPictureIsRead() async throws {
+    let gate = Gate()
+    let setup = try await Setup(self, isPanel: true, reading: gate)
+    let screen = setup.fixture.screen
+    let png = try ScreenCaptureTests.png()
+    let reading = Task { await screen.attach(imageData: png) }
+    try await waitForUI("reading", in: setup.shell.view) { screen.isReading && screen.attachment != nil }
+    try await letItSettle(setup.shell)
+    XCTAssertEqual(setup.editor?.isEditable, true)
+    try await setup.type("What is this?")
+    setup.pressReturn()
+    try await letItSettle(setup.shell)
+    XCTAssertEqual(setup.editor?.string, "What is this?", "The words stay in sight")
+    XCTAssertNil(setup.fixture.chat.activeRequest)
+    await gate.open()
+    await reading.value
+    try await answer(setup, requests: 1, messages: 2)
+    XCTAssertEqual(setup.fixture.chat.messages.first?.content, "What is this?")
+    XCTAssertEqual(setup.fixture.chat.messages.first?.turnKind, .screen, "with the picture")
+  }
+
   /// What was asked to go waits in the field if anything changed before the picture was read.
   func testAnEarlySendIsDroppedOnceAnythingChanges() async throws {
     let sessions = [Fixture.savedSession("Tides"), Fixture.savedSession("Boats")]

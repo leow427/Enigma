@@ -385,11 +385,13 @@ extension ChatViewModel {
     return FileTaskOutput(saves: saves, destination: destination ?? .enigmaFolder(), conversationID: sessionID, isTemporary: isTemporary(sessionID))
   }
 
-  /// The task is over: a card for each new file.
+  /// The task is over: what its changed copies lack, above the reply, and a card for each new file.
   func showNewFiles(of output: FileTaskOutput, on reply: UUID) async {
     files.onUndo = { [weak self] in self?.showUndone($0) }
     // As in `save`: Stop can take the reply away after a file was written.
-    for card in await output.finish(keeping: !Task.isCancelled || session(holding: reply) != nil) { showSaveCard(card, on: reply) }
+    let cards = await output.finish(keeping: !Task.isCancelled || session(holding: reply) != nil)
+    if let note = output.note { putAbove(note, in: reply) }
+    for card in cards { showSaveCard(card, on: reply) }
   }
 
   /// A button on a saved-file card.

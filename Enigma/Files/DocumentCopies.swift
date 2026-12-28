@@ -25,11 +25,11 @@ struct DocumentCopy: Sendable {
     return stem + " edited." + (original as NSString).pathExtension.lowercased()
   }
 
-  /// The name the person asked for, with the document's own type if they gave none.
+  /// The name the person asked for, with the document's own type if they gave none, as in "Plan v2.1".
   static func name(asked: String, for path: String) -> String? {
     guard asked.contains(where: { !$0.isWhitespace }) else { return nil }
     let name = SaveName.cleaned(asked)
-    return SaveFileType.suffix(of: name).isEmpty ? name + "." + (path as NSString).pathExtension.lowercased() : name
+    return SaveFileType.endsInKnownType(name) ? name : name + "." + (path as NSString).pathExtension.lowercased()
   }
 
   /// The new file's text where the change is, to check it.
@@ -76,6 +76,8 @@ final class FileTaskOutput {
   /// A save that macOS or the disk refused, whose card offers another folder.
   private var refused: SaveCard?
   private var isFinished = false
+  /// What to say about each changed copy, by its document.
+  private var copyNotes: [(document: String, text: String)] = []
 
   init(saves: SaveService, destination: SaveDestination, conversationID: UUID, isTemporary: Bool) {
     self.saves = saves
@@ -85,6 +87,15 @@ final class FileTaskOutput {
   }
 
   var isEmpty: Bool { made.isEmpty }
+
+  /// What the person reads above the reply about the changed copies, whichever model made them. Nil if there are none.
+  var note: String? { copyNotes.isEmpty ? nil : copyNotes.map(\.text).joined(separator: "\n\n") }
+
+  /// The last change of a document says it for all of them.
+  func noteCopy(_ text: String, of document: String) {
+    copyNotes.removeAll { $0.document == document }
+    copyNotes.append((document, text))
+  }
 
   /// Saves a new file under a free name. `earlier` names one this task made before, which this replaces.
   func save(name: String, content: SaveContent, replacing earlier: String? = nil) async throws -> SavedFile {
@@ -100,10 +111,18 @@ final class FileTaskOutput {
       let place = if let index { made[index].place } else {
         try await saves.open(destination, conversationID: conversationID, isTemporary: isTemporary)
       }
+      // ChatGPT's calls run on their own, so Stop or a lost connection can end the task during one.
+      guard !isFinished || index != nil else { throw FileModeError.inactive }
       let file: SavedFile
       do { file = try await saves.write(content, plan, to: place, replacingSaved: index != nil) } catch {
         if index == nil { await saves.files.finish(workspace: place.workspace) }
         throw error
+      }
+      if isFinished, index == nil {
+        // No card will show this file.
+        await saves.files.finish(workspace: place.workspace)
+        await undo(file)
+        throw FileModeError.inactive
       }
       if let index, made[index].file.name == file.name { made[index].file = file } else { made.append(Made(place: place, file: file)) }
       refused = nil
@@ -123,8 +142,12 @@ final class FileTaskOutput {
     for item in made {
       if workspaces.insert(ObjectIdentifier(item.place.workspace)).inserted { await saves.files.finish(workspace: item.place.workspace) }
       if keeping { cards.append(SaveCard(item.file)) }
-      else if let change = saves.files.changes.first(where: { $0.id == item.file.changeSetID }) { await saves.files.undo(change) }
+      else { await undo(item.file) }
     }
     return cards + (keeping ? [refused].compactMap(\.self) : [])
+  }
+
+  private func undo(_ file: SavedFile) async {
+    if let change = saves.files.changes.first(where: { $0.id == file.changeSetID }) { await saves.files.undo(change) }
   }
 }

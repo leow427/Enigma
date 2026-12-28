@@ -1628,6 +1628,13 @@ final class ChatViewModel: ObservableObject {
     if let sessionID = updateMessage(message.id, { $0.content = text }) { persistSessions(changed: sessionID) }
   }
 
+  /// Puts Enigma's own words above what the model wrote.
+  func putAbove(_ text: String, in messageID: UUID) {
+    showHeldText()
+    let sessionID = updateMessage(messageID) { $0.content = $0.content.allSatisfy(\.isWhitespace) ? text : text + "\n\n" + $0.content }
+    if let sessionID { persistSessions(changed: sessionID) }
+  }
+
   /// Puts a saved-file card on its reply, or in the place of an earlier card (F39). Not only while the
   /// reply's request runs: a button works later, and Stop can come after the file is written.
   func showSaveCard(_ card: SaveCard, on messageID: UUID, replacing earlier: UUID? = nil) {

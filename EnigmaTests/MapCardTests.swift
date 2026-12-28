@@ -259,6 +259,8 @@ final class MapCardTests: XCTestCase {
     func ids(_ reply: String) -> [String] { MapCard.pins(for: places, reply: reply).map(\.place.id) }
     XCTAssertEqual(ids("Try Shoryu Ramen, then Blue Door."), ["regent", "door"], "The first the search gave")
     XCTAssertEqual(ids("Shoryu Ramen is at 3 Denman Street."), ["denman"], "The one whose address the reply gives")
+    XCTAssertEqual(ids("Shoryu Ramen, 3 Denman St, is good."), ["denman"], "Shortened as people do")
+    XCTAssertEqual(ids("Shoryu Ramen is near Denman Street."), ["regent"], "Not without the number")
     XCTAssertEqual(Set(ids("Shoryu Ramen is at 9 Regent Street and 3 Denman Street.")), ["regent", "denman"])
     XCTAssertEqual(MapCard.pins(for: places, reply: "Try Shoryu Ramen, then Blue Door.").map(\.number), [1, 2])
     XCTAssertEqual(ids("Nothing fits.").count, 4, "Every place when it names none")

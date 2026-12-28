@@ -49,6 +49,12 @@ enum SaveFileType: Equatable, Sendable {
     return suffix.count > 20 || suffix.contains(where: \.isWhitespace) ? "" : suffix
   }
 
+  /// Whether a name ends in a type Enigma knows, also one it can't make. `Plan v2.1` doesn't.
+  static func endsInKnownType(_ name: String) -> Bool {
+    let suffix = suffix(of: name).folding(options: .caseInsensitive, locale: nil)
+    return !suffix.isEmpty && resolve(name: name, in: .enigmaFolder) != .markdownFallback(reason: unknownReason(suffix))
+  }
+
   static func resolve(name: String, in location: Location) -> SaveFileType {
     // As a case-insensitive disk compares it, where `.ſcpt` opens like `.scpt`.
     let suffix = suffix(of: name).folding(options: .caseInsensitive, locale: nil)

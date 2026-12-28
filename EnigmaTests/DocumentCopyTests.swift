@@ -39,7 +39,7 @@ final class DocumentCopyTests: XCTestCase {
     XCTAssertEqual(Folders.names(in: folders.outside), ["Plan.docx", "keep.txt"])
     XCTAssertNil(chat.model.failure)
     let reply = try chat.reply.content
-    XCTAssertEqual(reply, "Made a new file, Plan edited.docx, with this change. It has the words of Plan.docx, but not its layout, tables or pictures. "
+    XCTAssertEqual(reply, "Made a new file, Plan edited.docx, with this change. It has the words of Plan.docx, but not its layout, tables, pictures, equations or list numbers. "
       + "Plan.docx wasn't changed.\n\nIt opens on 4 March now.")
     let card = try XCTUnwrap(chat.cards.first)
     XCTAssertEqual(chat.cards.count, 1)
@@ -81,6 +81,47 @@ final class DocumentCopyTests: XCTestCase {
     XCTAssertEqual(Folders.names(in: folders.enigma), [], "One Undo takes it all back")
   }
 
+  /// A small model misses the words once and then names the new file: the change it asked for was made.
+  func testAChangeTriedAgainOnTheCopyIsSettled() async throws {
+    let folders = try Folders(self)
+    let (url, _) = try plan(in: folders.outside)
+    let chat = await SaveTestChat(folders, self, steps: [
+      change("Plan.docx", "3 March", to: "4 March"), change("Plan.docx", "Lantern", to: "Light"),
+      change("Plan edited.docx", "Lamp", to: "Light"), .text("Done.")])
+    try await chat.sendFiles([url], prompt: "Change two things")
+    XCTAssertNil(chat.model.failure)
+    let reply = try chat.reply.content
+    XCTAssertTrue(reply.hasSuffix("Done."), reply)
+    let text = try words(folders.enigma.appending(path: "Plan edited.docx"))
+    XCTAssertTrue(text.contains("4 March") && text.contains("Light"), text)
+  }
+
+  func testTwoWaysToWriteOnePathMeanOneDocument() async throws {
+    let folders = try Folders(self)
+    let (url, _) = try plan(in: folders.outside)
+    let (_, original) = try plan(in: folders.project)
+    let wanted = try WordText.text(original).text.replacing("3 March", with: "4 March").replacing("Lamp", with: "Light")
+    for (attached, folder) in [(url, folders.enigma), (folders.project, folders.project)] {
+      let chat = await SaveTestChat(folders, self, steps: [
+        change("./Plan.docx", "3 March", to: "4 March"), change("Plan.docx", "Lamp", to: "Light"), .text("Done.")])
+      try await chat.sendFiles([attached], prompt: "Change two things")
+      XCTAssertEqual(Folders.names(in: folder).filter { $0.contains("edited") }, ["Plan edited.docx"], folder.lastPathComponent)
+      XCTAssertEqual(try words(folder.appending(path: "Plan edited.docx")), wanted, folder.lastPathComponent)
+    }
+  }
+
+  /// The new file is there, so what it lacks is said even when the reply fails after it.
+  func testAFailedReplyStillSaysWhatTheCopyLacks() async throws {
+    let folders = try Folders(self)
+    let (url, _) = try plan(in: folders.outside)
+    let chat = await SaveTestChat(folders, self, steps: [change("Plan.docx", "3 March", to: "4 March"), .fail])
+    try await chat.sendFiles([url], prompt: "Change it")
+    XCTAssertNotNil(chat.model.failure)
+    XCTAssertEqual(chat.cards.map(\.title), ["Saved Plan edited.docx"])
+    let reply = try chat.reply.content
+    XCTAssertTrue(reply.hasPrefix("Made a new file, Plan edited.docx,") && reply.contains("but not its layout"), reply)
+  }
+
   func testAChangedCopyInAnAttachedFolderGoesBesideTheDocument() async throws {
     let folders = try Folders(self)
     let inner = folders.project.appending(path: "Papers", directoryHint: .isDirectory)
@@ -102,7 +143,9 @@ final class DocumentCopyTests: XCTestCase {
   func testTheNewFileTakesTheNameAndTypeAskedFor() async throws {
     let folders = try Folders(self)
     let (url, _) = try plan(in: folders.outside)
-    for (asked, name) in [("New plan", "New plan.docx"), ("Final.pdf", "Final.pdf"), (" ", "Plan edited.docx")] {
+    // What follows the dot in a version or a date is no type.
+    for (asked, name) in [("New plan", "New plan.docx"), ("Final.pdf", "Final.pdf"), (" ", "Plan edited.docx"),
+                          ("Plan v2.1", "Plan v2.1.docx"), ("Plan 28.12.2026", "Plan 28.12.2026.docx")] {
       let chat = await SaveTestChat(folders, self, steps: [change("Plan.docx", "3 March", to: "4 March", ["new_name": .string(asked)]), .text("Done.")])
       try await chat.sendFiles([url], prompt: "Change it")
       XCTAssertTrue(try words(folders.enigma.appending(path: name)).contains("4 March"), asked)
@@ -203,6 +246,22 @@ final class DocumentCopyTests: XCTestCase {
     try await chat.finish()
     let isShown = chat.cards.contains { $0.file != nil }
     XCTAssertEqual(Folders.exists(folders.enigma.appending(path: "Plan edited.docx")), isShown)
+  }
+
+  /// ChatGPT's calls don't end with the task, so Stop can come at any moment of a save.
+  func testATaskThatEndsDuringASaveLeavesNoFileThatNothingShows() async throws {
+    let folders = try Folders(self)
+    for pause in 0..<25 {
+      let output = FileTaskOutput(saves: folders.saves, destination: .enigmaFolder(), conversationID: Folders.chat, isTemporary: false)
+      let saving = Task { try? await output.save(name: "Late.docx", content: .text("Words")) }
+      try await Task.sleep(for: .milliseconds(pause))
+      let cards = await output.finish(keeping: true)
+      _ = await saving.value
+      XCTAssertEqual(Folders.names(in: folders.enigma).count, cards.count, "ended after \(pause) ms")
+      XCTAssertEqual(folders.files.changes.count, cards.count, "ended after \(pause) ms")
+      for change in folders.files.changes { await folders.files.undo(change) }
+      XCTAssertEqual(Folders.names(in: folders.enigma), [])
+    }
   }
 
   /// "This" is the one file attached.

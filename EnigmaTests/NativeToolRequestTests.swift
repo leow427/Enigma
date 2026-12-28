@@ -2236,6 +2236,25 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertTrue(notices.contains { $0.contains("earlier messages were omitted") }, "\(notices)")
   }
 
+  /// Enigma says it, not the model: ChatGPT only says that it's done.
+  func testAChangedCopyMadeWithChatGPTSaysWhatItLacks() async throws {
+    let folders = try SaveTestFolders(self)
+    let plan = folders.outside.appending(path: "Plan.docx")
+    try SaveDocumentRenderer.document(.docx, markdown: "It opens on 3 March.").write(to: plan)
+    let codex = SilentCodexTransport(reply: "Done.", calling: ("save_edited_copy", .object([
+      "path": .string("Plan.docx"), "old_text": .string("3 March"), "new_text": .string("4 March")])))
+    let chat = makeChat(files: folders.files, fileCodex: CodexSubscriptionClient(transport: codex))
+    chat.saves = folders.saves
+    await chat.refreshInstalledModel()
+    try folders.files.attach([plan])
+    chat.submitFiles("Change 3 March to 4 March", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-5.6-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertNil(chat.failure)
+    XCTAssertEqual(chat.messages.last?.content, "Made a new file, Plan edited.docx, with this change. It has the words of Plan.docx, "
+      + "but not its layout, tables, pictures, equations or list numbers. Plan.docx wasn't changed.\n\nDone.")
+    XCTAssertEqual(chat.messages.last?.saveCards?.map(\.title), ["Saved Plan edited.docx"])
+  }
+
   /// V2-15: a File Mode turn that wrote nothing and changed nothing has no answer to show.
   func testAFileTurnWithNeitherTextNorChangesFails() async throws {
     let project = root.appendingPathComponent("Project")
@@ -3189,10 +3208,14 @@ private actor SilentCodexTransport: CodexRPCTransport {
   private let turnError: CodexValue?
   private let refused: String?
   private let reply: String?
-  init(turnError: CodexValue? = nil, refusing refused: String? = nil, reply: String? = nil) {
+  private let call: (tool: String, arguments: CodexValue)?
+  private var handler: CodexServerRequestHandler?
+  init(turnError: CodexValue? = nil, refusing refused: String? = nil, reply: String? = nil,
+       calling call: (tool: String, arguments: CodexValue)? = nil) {
     self.turnError = turnError
     self.refused = refused
     self.reply = reply
+    self.call = call
   }
   func request(_ method: String, params: CodexValue) async throws -> CodexValue {
     switch method {
@@ -3203,6 +3226,10 @@ private actor SilentCodexTransport: CodexRPCTransport {
     case "turn/start":
       Task {
         try? await Task.sleep(for: .milliseconds(50))
+        if let call {
+          _ = await handler?("item/tool/call", .object(["threadId": .string("thread-one"), "turnId": .string("turn-one"),
+            "callId": .string("call-one"), "tool": .string(call.tool), "arguments": call.arguments]))
+        }
         for o in observers {
           if let reply {
             o.yield(CodexNotification(method: "item/agentMessage/delta", params: .object(["threadId": .string("thread-one"),
@@ -3218,7 +3245,7 @@ private actor SilentCodexTransport: CodexRPCTransport {
     }
   }
   func prepareFileMode() async throws {}
-  func setFileHandler(threadID: String, handler: CodexServerRequestHandler?) async throws {}
+  func setFileHandler(threadID: String, handler: CodexServerRequestHandler?) async throws { self.handler = handler }
   func disconnect() async {}
   func notifications() async throws -> CodexNotificationSubscription {
     let (stream, continuation) = AsyncThrowingStream<CodexNotification, Error>.makeStream()

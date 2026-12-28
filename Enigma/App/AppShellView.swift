@@ -1272,7 +1272,7 @@ struct AppShellView: View {
 
   private var compactComposer: some View {
     EnigmaCompactComposer(
-      controls: composerControls(isEnabled: composerIsEnabled), files: files,
+      controls: composerControls(isEnabled: composerIsReady), files: files,
       placeholder: CompactPanelLayout.placeholder(hasSelection: !localChat.attachedContexts.isEmpty),
       opensSuggestionsAbove: compactOpensOverlaysAbove,
       chip: CompactRouteChip.text(mode: shell.selectedMode, route: routeIndicator,
@@ -1482,9 +1482,10 @@ struct AppShellView: View {
             set: { shell.isComposerFocused = $0 })
   }
 
-  /// Whether the compact panel's field takes input. A panel send moves to the
-  /// window as soon as its request starts, so there's no queue there.
-  private var composerIsEnabled: Bool { composerHold == nil }
+  /// Whether the draft can be written and sent now. Send waits for a picture that is still being read. The
+  /// compact panel's field takes input only then: a panel send moves to the window as soon as its request
+  /// starts, so there's no queue there.
+  private var composerIsReady: Bool { composerHold == nil || composerHold == .reading }
 
   /// Whether the window's field takes typing: during a reply too, including
   /// a File Mode run, so the next message can be queued. A capture, the file
@@ -1502,9 +1503,9 @@ struct AppShellView: View {
     SlashCommand.available(hasSelection: sender.hasSelectedText, hasChat: !localChat.presentationMessages.isEmpty)
   }
 
-  /// Send is available for a draft the selected route can take, also while its picture is read, which it waits for.
+  /// Send is available for a draft the selected route can take.
   private var canSendDraft: Bool {
-    (composerHold == nil || composerHold == .reading) && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    composerIsReady && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !SlashCommand.isUnfinished(draft)
   }
 
@@ -1687,7 +1688,7 @@ struct AppShellView: View {
 
   /// Whether files or an image can be attached now, as with the Attach button.
   private var canAttach: Bool {
-    composerIsEnabled && !guidedTour.isActive
+    composerHold == nil && !guidedTour.isActive
   }
 
   /// Files or an image dropped on the window, the panel or the field, or

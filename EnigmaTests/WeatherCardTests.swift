@@ -313,6 +313,14 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(shown, ["Thu 29 Oct"])
     shown = await captions("Tomorrow, or this weekend?", start: "2026-10-28")
     XCTAssertEqual(shown, ["Tomorrow · Wed 28 Oct"])
+    // Another weekend isn't this one, and without its days there is no card.
+    for question in ["What will the weather be in Chicago for a weekend in March?", "Did it rain last weekend?", "And the weekend after?",
+                     "How about the weekend of the 14th?", "And the weekend of 5 Dec?", "What's Easter weekend like?"] {
+      shown = await captions(question, start: "2027-03-06", end: "2027-03-07")
+      XCTAssertEqual(shown, [], question)
+    }
+    shown = await captions("Was it warm last Friday?", start: "2026-10-28")
+    XCTAssertEqual(shown, ["Tomorrow · Wed 28 Oct"], "Not next Friday")
   }
 
   func testGetWeatherPastTheForecastShowsNoCard() async throws {

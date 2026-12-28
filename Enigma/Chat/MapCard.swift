@@ -84,10 +84,12 @@ enum MapCard {
     return all.first == "the" ? Array(all.dropFirst()) : all
   }
 
-  /// An address's first part, such as "84 Wardour Street"; none for one too short to tell places apart.
+  /// What tells an address from another: a house number and the next word, since a reply may shorten the rest
+  /// ("84 Wardour St"), or else its whole first part. None for one too short to tell places apart.
   private static func street(_ address: String?) -> [Substring] {
     let first = words(address.map { String($0.prefix { $0 != "," }) } ?? "")
-    return first.count > 1 ? first : []
+    guard first.count > 1 else { return [] }
+    return first[0].first?.isNumber == true ? Array(first.prefix(2)) : first
   }
 
   private static func ranges(of name: [Substring], in text: [Substring]) -> [Range<Int>] {

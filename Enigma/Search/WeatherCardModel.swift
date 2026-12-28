@@ -99,16 +99,24 @@ enum WeatherDays: Equatable, Sendable {
   private static let timeWords = try! NSRegularExpression(
     pattern: #"\b(?:today|tonight|now|tomorrow|days?|week|weekend|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?)\b"#)
 
+  private static let otherTimes = try! NSRegularExpression(
+    pattern: #"\b(?:last|past|previous|ago|before|after|following|weeks|months?|years?|20\d\d|\d{1,2}(?:st|nd|rd|th)|(?:in|of|early|mid|late) may|"#
+      + #"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"#)
+
   /// The model's days, unless the question names only a weekend or a weekday and they hold no such day: a small
-  /// model called Wednesday and Thursday this weekend. `dates` are the forecast's.
+  /// model called Wednesday and Thursday this weekend. `dates` are the forecast's. Never for another weekend or
+  /// weekday than the coming one, such as last weekend or one in March.
   func corrected(for question: String, in dates: [String]) -> WeatherDays {
     let text = question.lowercased()
-    guard Self.timeWords.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) == 1 else { return self }
+    guard Self.timeWords.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) == 1,
+          Self.otherTimes.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil else { return self }
     let asked = WeatherDays(question: text), shown = indices(in: dates)
     switch asked {
     case .weekend, .nextWeekend:
-      guard let shown, let wanted = asked.indices(in: dates) else { return asked }
-      return shown.overlaps(wanted) ? self : asked
+      guard let wanted = asked.indices(in: dates) else { return asked }
+      if let shown { return shown.overlaps(wanted) ? self : asked }
+      // Dates past the forecast may be right for any other weekend.
+      return text.contains(/\b(?:this|the|coming|next|upcoming) weekend\b/.wordBoundaryKind(.simple)) ? asked : self
     case .weekday(let day):
       // Dates past the forecast may be that day of a later week.
       guard let shown else { return self }
