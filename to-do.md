@@ -139,6 +139,8 @@ the way an attacker would.
 - A privacy policy: what stays on the Mac, what goes to which company and when,
   what a bug report holds, and how to delete everything. It must match the code
   and **Settings → Privacy**.
+  A draft is in `docs/Privacy-Policy.md`, checked against the code of 0.13.6. The
+  owner reads it before it goes on the page.
 - One web page with what Enigma does, who it's for, screenshots, the download,
   the policy and how to get help. Say that it's a beta.
 - A description on the GitHub page, which has none.
