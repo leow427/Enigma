@@ -26,6 +26,7 @@ struct SelectionRevisionCard: View {
   @State private var marks = SelectionChangeMarks()
   @State private var copied = 0
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.chatTextSize) private var size
   @Environment(\.enigmaPasteboard) private var pasteboard
 
   /// What the marks compare. Typing changes nothing until it's done.
@@ -92,8 +93,8 @@ struct SelectionRevisionCard: View {
   private var text: some View {
     ScrollView {
       Text(showsOriginal ? AttributedString(original ?? "") : marks.marked(revision.text, with: palette.userBubble.color))
-        .font(EnigmaTypography.reply)
-        .lineSpacing(ChatMarkdownStyle.lineSpacing)
+        .font(size.reply)
+        .lineSpacing(size.lineSpacing)
         .foregroundStyle((showsOriginal ? palette.textSecondary : palette.textPrimary).color)
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
@@ -106,7 +107,7 @@ struct SelectionRevisionCard: View {
   private var editor: some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     return TextEditor(text: Binding(get: { revision.text }, set: { update($0) }))
-      .font(EnigmaTypography.reply)
+      .font(size.reply)
       .foregroundStyle(palette.textPrimary.color)
       .scrollContentBackground(.hidden)
       .padding(6)
