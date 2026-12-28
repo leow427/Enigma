@@ -1472,7 +1472,8 @@ struct AppShellView: View {
   private var composerCanType: Bool { composerHold?.allowsTyping ?? true }
 
   private var composerHold: ComposerHold? {
-    ComposerHold(isWelcomeOpen: welcomeSetup.isPresented, isCapturing: screen.isBusy, isPicking: files.isPicking,
+    ComposerHold(isWelcomeOpen: welcomeSetup.isPresented, isCapturing: screen.isBusy && !screen.isReadingAttachment,
+                 isReading: screen.isReadingAttachment, isPicking: files.isPicking,
                  isModelAtWork: localChat.modelOperation?.blocksChat == true, isAsking: draftQuestion != nil,
                  isWorking: localChat.isBusy || files.isWorking)
   }
@@ -1481,9 +1482,9 @@ struct AppShellView: View {
     SlashCommand.available(hasSelection: sender.hasSelectedText, hasChat: !localChat.presentationMessages.isEmpty)
   }
 
-  /// Send is available for a draft the selected route can take.
+  /// Send is available for a draft the selected route can take, also while its picture is read, which it waits for.
   private var canSendDraft: Bool {
-    composerHold == nil && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    (composerHold == nil || composerHold == .reading) && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !SlashCommand.isUnfinished(draft)
   }
 

@@ -51,6 +51,11 @@ struct ComposerSender {
       draft = ""
       return
     }
+    if screen.isReading, !localChat.isBusy {
+      let chat = localChat.selectedSessionID
+      screen.sendOnceRead { if localChat.selectedSessionID == chat { submitAgain(recognizesCommands) } }
+      return
+    }
     guard !localChat.isBusy, !screen.isBusy, !files.isWorking, !files.isPicking else {
       // A model being installed holds the panel's question; its details show the progress.
       if localChat.modelOperation?.blocksChat == true { shell.revealSelectionProblem() }

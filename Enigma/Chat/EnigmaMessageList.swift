@@ -322,7 +322,11 @@ struct EnigmaUserMessage: View {
           .padding(.horizontal, 13)
           .padding(.vertical, 8)
           .background(palette.userBubble.color, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          // An element of its own: with the label on the selectable text itself, SwiftUI asks that text for its
+          // label to answer the same question, without end, and Enigma stops as soon as VoiceOver reads it.
+          .accessibilityElement(children: .ignore)
           .accessibilityLabel("You: " + message.content)
+          .accessibilityAddTraits(.isStaticText)
           .enigmaTestMarker("Your message")
           // In the bubble's left margin, as a queued message's x is, so a message is no taller for it.
           .overlay(alignment: .leading) {

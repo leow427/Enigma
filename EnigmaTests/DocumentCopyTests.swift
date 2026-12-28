@@ -163,6 +163,21 @@ final class DocumentCopyTests: XCTestCase {
     XCTAssertEqual(Folders.names(in: folders.outside), ["Plan.docx", "keep.txt"])
   }
 
+  /// Writing to a file that isn't there is another way to ask for a new one, not the end of the request.
+  func testWritingToAFileThatIsNotAttachedPointsToANewOne() async throws {
+    let folders = try Folders(self)
+    let (url, _) = try plan(in: folders.outside)
+    let words: CodexValue = .string("It costs 250.")
+    let chat = await SaveTestChat(folders, self, steps: [
+      call("write_file", ["path": .string("Summary.docx"), "content": words]),
+      call("create_file", ["path": .string("~/Documents/Summary.docx"), "content": words]), .text("I wrote a summary.")])
+    try await chat.sendFiles([url], prompt: "Write a summary as a Word file called Summary")
+    XCTAssertNil(chat.model.failure)
+    XCTAssertEqual(chat.cards.map(\.title), ["Saved Summary.docx"])
+    let told = await chat.inference.requests.last?.messages.filter { $0.role == "tool" }.compactMap(\.content).first ?? ""
+    XCTAssertTrue(told.contains("Nothing was changed") && told.contains("create_file"), told)
+  }
+
   func testAFolderEnigmaMayNotUseOffersAnotherOne() async throws {
     let folders = try Folders(self)
     try folders.makeEnigmaFolder()

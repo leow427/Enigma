@@ -2,8 +2,10 @@
 enum ComposerHold {
   /// The welcome is open.
   case welcome
-  /// A screenshot is being taken, or a picture's text read.
+  /// A screenshot is being taken, or its text read for the command that took it.
   case capturing
+  /// An attached picture's text is being read. Send waits for it.
+  case reading
   /// The file picker is open.
   case picking
   /// A model is being installed, deleted or checked.
@@ -14,9 +16,10 @@ enum ComposerHold {
   case working
 
   /// The first that applies.
-  init?(isWelcomeOpen: Bool, isCapturing: Bool, isPicking: Bool, isModelAtWork: Bool, isAsking: Bool, isWorking: Bool) {
+  init?(isWelcomeOpen: Bool, isCapturing: Bool, isReading: Bool, isPicking: Bool, isModelAtWork: Bool, isAsking: Bool, isWorking: Bool) {
     if isWelcomeOpen { self = .welcome }
     else if isCapturing { self = .capturing }
+    else if isReading { self = .reading }
     else if isPicking { self = .picking }
     else if isModelAtWork { self = .modelAtWork }
     else if isAsking { self = .asking }
@@ -24,6 +27,6 @@ enum ComposerHold {
     else { return nil }
   }
 
-  /// The window's field takes the next message while a reply runs.
-  var allowsTyping: Bool { self == .working }
+  /// The window's field takes the next message while a reply runs, and the question while its picture is read.
+  var allowsTyping: Bool { self == .working || self == .reading }
 }

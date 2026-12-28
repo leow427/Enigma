@@ -2523,6 +2523,8 @@ final class ChatViewModel: ObservableObject {
   /// Everything not yet written, on this thread: the app quits as soon as this returns.
   func saveBeforeQuit() {
     showHeldText()
+    // A question joins its chat with its reply's first words. Quitting before then keeps it too.
+    if let question = pendingUserMessage, pendingResend == nil { append(question, to: ensureSelectedSession()) }
     sessionWriter.flushSynchronously()
     if let temporarySessionID { files.discardChanges(inTemporaryChat: temporarySessionID) }
     files.saveBeforeQuit()

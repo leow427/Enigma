@@ -26,7 +26,8 @@ struct AgentToolResult: Sendable, Equatable {
   var requiresCloudConsent = false
   var terminal = false
   var canRecoverCompletion = false
-  /// An edit of a document that can only be read. There is nothing to correct, so the reply may offer a new file (F44).
+  /// An edit of a document that can only be read, or of a file that isn't attached. There is nothing to correct,
+  /// so the reply may offer a new file (F44).
   var isReadOnlyDocument = false
   /// The person said no, or macOS refused the folder: nothing the model can correct.
   var isRefused = false
@@ -253,6 +254,12 @@ struct AgentFileTools: Sendable {
       }
       if case .notEditable = error as? FileModeError { message = message.replacing("apply_patch", with: patchTool) }
       let failure = error as? FileModeError ?? .inactive
+      // Only files are attached, so a file that isn't there is a new one the model means to write.
+      if failure == .outsideWorkspace, ["write_file", "append_file", "create_file"].contains(name), self.output != nil,
+         !workspace.selection.attachments.contains(where: \.isDirectory) {
+        return AgentToolResult(text: "Nothing was changed: no file with this path is attached. To make a new file, call create_file with only a file name as its path.",
+                               success: false, isReadOnlyDocument: true)
+      }
       if case .declined(let answer) = failure {
         return AgentToolResult(text: "The user said no to this. \(answer) Don't try it again.", success: false, isRefused: true, userNote: answer)
       }
