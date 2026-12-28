@@ -51,13 +51,32 @@ final class LinkedPageTests: XCTestCase {
     let pasted = String(repeating: "Notes from a meeting about nothing. ", count: 80)
     XCTAssertEqual(PastedLinks.asked(in: "Fix the grammar: \(pasted) \(link)"), [], "A long paste is something to work on")
     for offline in ["Without browsing the internet, what might \(link) be?", "Don't open the link: what might \(link) be?",
-                    "Stay offline. What is \(link)?", "From your own knowledge, what is \(link)?"] {
+                    "Stay offline. What is \(link)?", "From your own knowledge, what is \(link)?", "Please don't automatically open it: \(link)",
+                    "What might \(link) be? Never click on that link.", "Guess what \(link) says without you opening it",
+                    "Don't use the internet. What might \(link) be?", "Without the internet, what might \(link) be?",
+                    "I don't want you opening the link, is \(link) a phishing address?", "I do not want you to visit the site. What is \(link)?",
+                    "I don’t want Enigma opening it: \(link)", "You don't need to open the link, what does \(link) look like to you?",
+                    "I would rather we don't open it. What is \(link)?", "I'd rather you didn't open the link \(link)", "No need to open the page, what is \(link)?",
+                    "Don't use the web to look at it: \(link)", "Don't use web search or open any links. What might \(link) be?",
+                    "Don't search the web or open the link. What might \(link) be?", "Don't use web search or the internet. What might \(link) be?",
+                    "Don't open \(link), what might it be?", "What can you tell without opening \(link)?", "Avoid opening \(link)"] {
       XCTAssertEqual(PastedLinks.asked(in: offline), [], offline)
     }
     // Ruling out a search isn't ruling out the page.
     for noSearch in ["Don't search the web, what is \(link)?", "No web search needed, just summarize \(link)",
-                     "Without searching, what does \(link) say?", "Why are there no search results on \(link)?"] {
+                     "Without searching, what does \(link) say?", "Why are there no search results on \(link)?",
+                     "Don't use web search, just summarize \(link)", "Don’t use the web search tool. What is \(link)?",
+                     "Without using web search, how long does a refund take, per \(link)?", "Don't use the web to search, summarize \(link)",
+                     "Don't do any web searches, only open \(link)", "You don't need to search, just open \(link)"] {
       XCTAssertEqual(PastedLinks.asked(in: noSearch).map(\.absoluteString), [link], noSearch)
+    }
+    // Someone who'd rather not open it themselves is asking for just that.
+    for forMe in ["Summarize \(link) so I don't have to open it", "I don't want to open the link, what does it say? \(link)",
+                  "What does \(link) say? I don't need to click the link, do I?", "Summarize \(link) without me opening it",
+                  "Summarize \(link) without having to visit the page", "I don't open links from strangers. What's \(link)?",
+                  "Summarize \(link) without me having to search or open it", "I don't want to open \(link), what does it say?",
+                  "Tell us what \(link) says so we don't have to open it"] {
+      XCTAssertEqual(PastedLinks.asked(in: forMe).map(\.absoluteString), [link], forMe)
     }
     let long = "https://acme.example/" + String(repeating: "x", count: 3_000)
     XCTAssertEqual(PastedLinks.asked(in: "Summarize \(long)").map(\.absoluteString), [long], "All of it, and its own length doesn't count")
@@ -188,6 +207,35 @@ final class LinkedPageTests: XCTestCase {
     await client.waitForRequests(1)
     task.cancel()
     do { _ = try await task.value; XCTFail("Not stopped") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+  }
+
+  /// PDFKit can't be stopped, and some PDFs keep it busy for minutes. Neither the limit nor Stop waits for it.
+  func testASlowPDFHoldsUpNeitherTheLimitNorStop() async throws {
+    let client = FakeSearchHTTPClient(), isReading = LockedBox(false), finish = DispatchSemaphore(value: 0)
+    client.stub(link, .response(status: 200, headers: ["Content-Type": "application/pdf"], body: Data("%PDF-1.7".utf8)))
+    defer { for _ in 0..<2 { finish.signal() } }
+    func read(limit: Duration) async -> (any Error)? {
+      let reader = LinkedPageReader(client: client, networkGuard: NetworkGuard(resolver: FakeHostResolver(table: [:])), extractor: ArticleExtractor(),
+                                    pdfLimit: limit, pdfPages: { _ in
+        isReading.update { $0 = true }
+        _ = finish.wait(timeout: .now() + 10)
+        return (nil, ["Words"])
+      })
+      do { _ = try await reader.read(link, for: LinkQuestion("Summarize")); return nil } catch { return error }
+    }
+    var started = ContinuousClock.now
+    let slow = await read(limit: .milliseconds(50))
+    XCTAssertEqual(slow as? LinkedPageFailure, .pdfTooSlow)
+    XCTAssertLessThan(started.duration(to: .now), .seconds(5))
+
+    isReading.update { $0 = false }
+    started = .now
+    let reading = Task { await read(limit: .seconds(60)) }
+    for _ in 0..<5_000 where !isReading.value { try await Task.sleep(for: .milliseconds(1)) }
+    reading.cancel()
+    let stopped = await reading.value
+    XCTAssertTrue(stopped is CancellationError, "\(String(describing: stopped))")
+    XCTAssertLessThan(started.duration(to: .now), .seconds(5))
   }
 
   /// A PDF gets File Mode's limit, and only from a client that reads PDFs.

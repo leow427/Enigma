@@ -1,8 +1,8 @@
 import Foundation
 import zlib
 
-/// Just enough of the zip format to take named files out of a Word document and to pack a few into a new
-/// one (F44). The file comes from anywhere, so no number in it is trusted.
+/// Just enough of the zip format to take named files out of a Word document (F44). The file comes from
+/// anywhere, so no number in it is trusted.
 struct ZipFile {
   enum Problem: Error, Equatable { case damaged, encrypted, tooLarge }
 
@@ -53,7 +53,8 @@ struct ZipFile {
   /// Every name in it, in small letters.
   var names: [String] { entries.keys.sorted() }
 
-  /// The unpacked file with this name, or nil without one. What it takes comes off `allowance`.
+  /// The unpacked file with this name, or nil without one. What it takes comes off `allowance`, also when
+  /// it turns out to be damaged, so a file full of damaged parts can't keep this Mac busy.
   func contents(_ name: String, allowance: inout Int) throws -> Data? {
     guard let named = entries[name.lowercased()] else { return nil }
     guard named.count == 1 else { throw Problem.damaged }
@@ -68,17 +69,17 @@ struct ZipFile {
     switch entry.method {
     case 0:
       guard packed.count <= allowance else { throw Problem.tooLarge }
+      allowance -= packed.count
       data = Data(packed)
-    case 8: data = try Self.inflated(packed, limit: allowance)
+    case 8: data = try Self.inflated(packed, allowance: &allowance)
     default: throw Problem.damaged
     }
     guard Self.checksum(data) == entry.checksum else { throw Problem.damaged }
-    allowance -= data.count
     return data
   }
 
-  /// Unpacks in pieces and stops at the limit, whatever size the file says it has.
-  private static func inflated(_ packed: ArraySlice<UInt8>, limit: Int) throws -> Data {
+  /// Unpacks in pieces and stops when the allowance is used up, whatever size the file says it has.
+  private static func inflated(_ packed: ArraySlice<UInt8>, allowance: inout Int) throws -> Data {
     var stream = z_stream()
     guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw Problem.damaged }
     defer { inflateEnd(&stream) }
@@ -95,7 +96,8 @@ struct ZipFile {
           let status = inflate(&stream, Z_NO_FLUSH)
           return (status, output.count - Int(stream.avail_out))
         }
-        guard written <= limit - result.count else { throw Problem.tooLarge }
+        guard written <= allowance else { throw Problem.tooLarge }
+        allowance -= written
         result.append(contentsOf: piece[..<written])
         if status == Z_STREAM_END { return }
         // Data that ends early leaves zlib with nothing to do, which is an error too.
@@ -105,22 +107,6 @@ struct ZipFile {
     return result
   }
 
-  /// A new zip of these files, uncompressed: it only passes from here to AppKit.
-  static func packed(_ files: [(name: String, data: Data)]) -> Data {
-    var file = Data(), directory = Data()
-    for (name, data) in files {
-      let name = Data(name.utf8)
-      let shared = field(20, 2) + field(0x0800, 2) + field(0, 2) + field(0, 2) + field(0x0021, 2) + field(Int(checksum(data)), 4)
-        + field(data.count, 4) + field(data.count, 4) + field(name.count, 2) + field(0, 2)
-      directory += field(0x0201_4B50, 4) + field(20, 2) + shared + field(0, 2) + field(0, 2) + field(0, 2) + field(0, 4)
-        + field(file.count, 4) + name
-      file += field(0x0403_4B50, 4) + shared + name + data
-    }
-    let start = file.count
-    return file + directory + field(0x0605_4B50, 4) + field(0, 2) + field(0, 2) + field(files.count, 2) + field(files.count, 2)
-      + field(directory.count, 4) + field(start, 4) + field(0, 2)
-  }
-
   private static func checksum(_ data: Data) -> UInt32 {
     data.withUnsafeBytes { UInt32(crc32_z(0, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)) }
   }
@@ -128,9 +114,5 @@ struct ZipFile {
   /// At most four bytes, so every sum of these fits in an `Int`. The caller checks that they are there.
   private static func number(_ bytes: [UInt8], _ place: Int, _ count: Int) -> Int {
     (0..<count).reduce(0) { $0 | Int(bytes[place + $1]) << (8 * $1) }
-  }
-
-  private static func field(_ value: Int, _ count: Int) -> Data {
-    Data((0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) })
   }
 }

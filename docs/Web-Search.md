@@ -331,7 +331,7 @@ then says **Only part of example.com was read**, and the model is told to say so
 page there was no room for at all gets a line as well.
 
 **PDFs** are read with File Mode's limits: 20 MB, 200 pages, no password, and text that
-can be selected.
+can be selected. Enigma gives up on one that takes more than 30 seconds to read.
 
 **When a page can't be read,** the line above the reply says why, and suggests pasting the
 text or opening the page and typing `/screen`. The reasons are a sign-in or subscription, a

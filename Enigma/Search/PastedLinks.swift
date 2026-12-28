@@ -37,18 +37,38 @@ enum PastedLinks {
 
   /// Ruling out a search isn't ruling out the page: "no web search needed, just summarize https://…".
   private static func asksToStayOffline(_ question: String) -> Bool {
-    let text = WebSearchPolicy.questionText(question)
+    // "Don't open https://…" says it as "don't open this link" does.
+    let text = WebSearchPolicy.questionText(replacingLinks(in: question, with: " this link "))
     return matches(offline, text) || (matches(withoutTheWeb, text) && !LinkQuestion(question).needsPage)
   }
 
-  private static let offline = try! NSRegularExpression(pattern:
-    #"\b(?:(?:do not|don't|dont|never|without) (?:\w+ ){0,2}(?:(?:open|visit|click|fetch)(?:ing)? (?:on )?(?:(?:the|this|that|these|those|any|my) )?(?:links?|pages?|sites?|urls?|it)|brows(?:e|ing)|go(?:ing)? online|us(?:e|ing) (?:the )?(?:web|internet))|(?:stay|answer|respond|keep (?:this|it)) offline|(?:use|using|from) (?:only )?(?:your (?:own |existing )?knowledge|memory only))\b"#)
-  private static let withoutTheWeb = try! NSRegularExpression(pattern: #"\bwithout (?:\w+ ){0,2}(?:web|internet)\b"#)
+  private static let offline: NSRegularExpression = {
+    let not = "(?:do not|don't|dont|never|without|avoid)"
+    // Someone who'd rather not open it themselves is asking Enigma to: "so I don't have to open it".
+    let themselves = #"(?!(?:have|having|need|needing|want|wanting|wanna|like|feel|care|dare|me|my|us|people|anyone)\b)"#
+    let open = #"(?:(?:open|visit|click|fetch)(?:ing)? (?:on )?(?:(?:the|this|that|these|those|any|my) )?(?:links?|pages?|sites?|urls?|it|anything)\b"#
+      + #"|brows(?:e|ing)\b|go(?:ing)? online\b|us(?:e|ing) (?:the )?(?:web|internet)"# + notToSearch + ")"
+    let phrases = [
+      // "Don't open it", "don't search or open the link".
+      #"(?<!\b(?:i|they) )\b"# + not + " " + themselves + #"(?:[\w ]{0,40}\bor )?(?:"# + themselves + #"\w+ ){0,2}"# + open,
+      // "I don't want you to open it", "you don't need to open it", "I'd rather you didn't open it".
+      #"\b(?:(?:i|we) "# + not + #" (?:want|need|like) (?:you|enigma|it) (?:to )?|you "# + not + " (?:have|need) to |no need to "
+        + #"|(?:rather|prefer) (?:that )?(?:you|enigma) (?:didn't|did not|don't|do not|not) )(?:\w+ )?"# + open,
+      #"\b(?:stay|answer|respond|keep (?:this|it)) offline\b"#,
+      #"\b(?:use|using|from) (?:only )?(?:your (?:own |existing )?knowledge|memory only)\b"#,
+    ]
+    return try! NSRegularExpression(pattern: phrases.joined(separator: "|"))
+  }()
+  private static let withoutTheWeb = try! NSRegularExpression(pattern: #"\bwithout (?:\w+ ){0,2}(?:web|internet)"# + notToSearch)
+  /// "Don't use web search" is only about searching. "Don't use web search or the internet" isn't.
+  private static let notToSearch = #"\b(?![ -](?:to )?(?:search(?:es|ing)?|results?)\b(?! or\b))"#
 
   /// `text` with a space in place of each link.
-  static func removed(from text: String) -> String {
+  static func removed(from text: String) -> String { replacingLinks(in: text, with: " ") }
+
+  private static func replacingLinks(in text: String, with replacement: String) -> String {
     let result = NSMutableString(string: text)
-    for link in found(in: text).reversed() { result.replaceCharacters(in: link.range, with: " ") }
+    for link in found(in: text).reversed() { result.replaceCharacters(in: link.range, with: replacement) }
     return result as String
   }
 

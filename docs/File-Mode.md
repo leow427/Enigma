@@ -59,9 +59,9 @@ notes.md" or "Summarize what this project does".
 | PDF | its text, up to 200 pages | no | 20 MiB |
 | Scanned PDF, or scanned pages in a PDF | the words in up to 50 pictures of pages | no | 20 MiB |
 
-**Word files.** The text comes in order, with each table cell on its own line. Headers, footers,
-footnotes, endnotes, comments, list numbers and pictures aren't read; when a file has words in any of
-the first five, the model is told that they weren't read. Words in a text box can appear twice.
+**Word files.** The text comes in order, with each table cell and text box on its own line. Headers, footers,
+footnotes, endnotes, comments, list numbers, equations and pictures aren't read; when a file has words in any of
+the first five, the model is told that they weren't read. With tracked changes, deleted text is left out.
 Nothing the document links to is loaded.
 
 **Scans.** A page without selectable text is read from its picture with the text recognition
@@ -282,9 +282,10 @@ flowchart TD
 - `Enigma/Files/WorkspaceDocument.swift`: reading and editing UTF-8 and text-only
   RTF, making new Word and PDF files, and what to say about formats that can't be read or edited. RTF tools work on the visible text and keep the formatting of unchanged
   text; Undo restores the original bytes.
-- `Enigma/Files/WordText.swift` and `ZipFile.swift`: the text of a Word file. AppKit turns it into text, but
-  from a new package made in memory that holds only the document's own XML: no pictures, embedded
-  objects or links. The zip reader trusts no size or offset in the file and stops at 32 MiB unpacked.
+- `Enigma/Files/WordText.swift` and `ZipFile.swift`: the text of a Word file, taken from the document's own
+  XML in one pass, so no pictures, embedded objects or links are opened. AppKit's own Word reader isn't used: a
+  file of 560 bytes can crash it. The zip reader trusts no size or offset in the file and stops at 32 MiB
+  unpacked, damaged parts included.
 - `Enigma/Files/PDFText.swift` and `ScannedPages.swift`: the typed text of a PDF, and its pages that are
   pictures, drawn one at a time at 200 dpi (at most 3,456 pixels long) for `ScreenOCRService`. What was read
   from scans is kept in memory for the task (the last 16, or 16 MiB).
