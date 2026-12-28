@@ -1684,7 +1684,8 @@ final class ChatViewModel: ObservableObject {
     request.proposals?.edit = nil
     request.proposals?.endsWithTranslation = false
     request.phase = .preparing
-    request.activity = AssistantActivity(id: requestID, keeping: request.activity.searches, line: request.activity.line)
+    request.activity = AssistantActivity(id: requestID, keeping: request.activity.searches, line: request.activity.line,
+                                         limits: request.activity.limits)
     activeRequest = request
     receiveActivity(.phase(.thinking), requestID: requestID)
   }

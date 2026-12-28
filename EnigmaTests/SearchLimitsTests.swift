@@ -60,10 +60,49 @@ final class SearchLimitsTests: XCTestCase {
     XCTAssertEqual(activity.notice, "Answered on this Mac. Cut off. Only part of example.com was read. " + limited)
     // The words chosen before the reply stay apart, for what counts as announced.
     XCTAssertEqual(activity.line?.text, "Answered on this Mac. Cut off. Only part of example.com was read.")
-    // Starting over searches again, and says again only what is true then.
-    let again = AssistantActivity(id: UUID(), keeping: activity.searches, line: activity.line)
-    XCTAssertEqual(again.notice, activity.line?.text)
     XCTAssertNil(AssistantActivity(id: UUID()).notice)
+  }
+
+  /// A reply that starts over still lists what its first run sent, so it also keeps that it got nothing back.
+  func testAReplyThatStartsOverKeepsWhatFailed() throws {
+    var first = AssistantActivity(id: UUID())
+    first.apply(.sent(SentSearch(text: "Paris", service: .openMeteo)))
+    first.apply(.searchLimited(try XCTUnwrap(SearchLimits(WeatherLookupError.unreachable, step: .checkingWeather))))
+    var again = AssistantActivity(id: UUID(), keeping: first.searches, line: first.line, limits: first.limits)
+    again.apply(.used(.readingMessages))
+    again.apply(.phase(.completed))
+    XCTAssertEqual(again.status, "Checked Messages, tried to check the weather")
+    XCTAssertEqual(again.notice, "This reply isn’t based on a search: Open-Meteo wasn’t available. Try again later.")
+  }
+
+  /// A page the person linked to isn't something a search found (F42).
+  func testALinkedPageIsNoSearchResult() throws {
+    var activity = AssistantActivity(id: UUID())
+    let url = try XCTUnwrap(URL(string: "https://example.com/a"))
+    activity.apply(.sourcesDiscovered([WebSearchSource(title: "A", url: url, isLinkedPage: true)]))
+    activity.apply(.searchLimited(try XCTUnwrap(SearchLimits(WebSearchError.rateLimited, step: .searching))))
+    XCTAssertTrue(activity.notice?.hasPrefix("This reply isn’t based on a search: ") == true, activity.notice ?? "")
+    activity.apply(.sourcesDiscovered([WebSearchSource(title: "B", url: url.appending(path: "b"))]))
+    XCTAssertTrue(activity.notice?.hasPrefix("Search was limited: ") == true, activity.notice ?? "")
+  }
+
+  /// The web stands in for a place Open-Meteo doesn't know. When that search fails, Open-Meteo isn't to
+  /// blame, and no site is asked twice.
+  func testAFailedStandInIsNotBlamedOnTheWeatherService() async throws {
+    for (geocoder, blamed) in [(FakeGeocoder(), false), (FakeGeocoder(error: WeatherLookupError.timedOut), true)] {
+      let harness = OnDeviceSearchTests.Harness([], engineOutcome: .blocked)
+      harness.weather = FakeWeather()
+      harness.geocoder = geocoder
+      harness.client.stub(where: { $0.url?.host()?.hasSuffix("wikipedia.org") == true },
+                          .response(status: 200, body: Data(#"{"batchcomplete":""}"#.utf8)))
+      do {
+        _ = try await harness.search("weather in atlantis tomorrow", route: .weather, namedPlace: "atlantis")
+        XCTFail("Nothing was found")
+      } catch { XCTAssertEqual(error as? WebSearchError, .rateLimited) }
+      XCTAssertEqual(harness.engine.queries.map(\.text), ["weather atlantis"])
+      let named = harness.activity.value.contains { if case .searchLimited(let limits) = $0 { limits.services.contains(.openMeteo) } else { false } }
+      XCTAssertEqual(named, blamed)
+    }
   }
 
   func testAFailedStepIsNeverShownAsDone() throws {

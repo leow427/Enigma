@@ -176,44 +176,48 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     fallback.namedPlace = nil
     fallback.query = place.map { "weather " + $0 } ?? request.query
     fallback.isTypedQuestion = place == nil && request.isTypedQuestion
-    let onSent: SentSearchSink = { await onActivity(.sent($0)) }
-    do {
-      let coordinate: SearchCoordinate
-      let name: String
-      if let known = request.coordinate {
-        coordinate = known
-        name = request.city ?? "your area"
-        try Task.checkCancellation()
-        await onSent(SentSearch(text: nil, service: .openMeteo, hasArea: true))
-      } else if let namedPlace = request.namedPlace, let found = try await geocoder.locate(namedPlace, onSent: onSent) {
-        coordinate = found.coordinate
-        name = found.name
-      } else {
-        return try await searchWeb(fallback, assistant: nil, onActivity: onActivity)
-      }
-      let forecast = try await weather.forecast(at: coordinate, units: units())
-      try Task.checkCancellation()
-      let moment = now()
-      var result = WeatherLookup.excerpt(forecast, placeName: name, now: moment)
-      let card = WeatherCardModel(forecast: forecast, placeName: name, isNamed: request.coordinate == nil, days: request.weatherDays,
-                                  now: moment)
-      if card != nil || request.weatherDays.runPast(forecast.daily.time) {
-        // As get_weather tells capable models: the card shows the figures, so the reply needn't recite
-        // them, or the days asked for are past the forecast.
-        var lines = result.snippets.joined(separator: "\n").components(separatedBy: "\n")
-        lines.insert(WeatherTool.cardNote(card, days: request.weatherDays, forecast: forecast), at: min(1, lines.count))
-        result = WebSearchResult(source: result.source, snippets: [lines.joined(separator: "\n")], site: result.site,
-                                 kind: result.kind, weatherCard: card)
-      }
-      await onActivity(.sourcesDiscovered([result.source]))
-      return [result]
-    } catch is CancellationError {
+    let found: WebSearchResult?
+    do { found = try await forecast(request, onSent: { await onActivity(.sent($0)) }) } catch is CancellationError {
       throw CancellationError()
     } catch {
       try Task.checkCancellation()
       await onActivity(.searchLimited(SearchLimits([.openMeteo])))
-      return try await searchWeb(fallback, assistant: nil, onActivity: onActivity)
+      found = nil
     }
+    // Outside the `do`, so that a web search that fails isn't taken for Open-Meteo's failure and run again.
+    guard let found else { return try await searchWeb(fallback, assistant: nil, onActivity: onActivity) }
+    await onActivity(.sourcesDiscovered([found.source]))
+    return [found]
+  }
+
+  /// Open-Meteo's forecast, or nil without a place it knows.
+  private func forecast(_ request: WebSearchRequest, onSent: @escaping SentSearchSink) async throws -> WebSearchResult? {
+    let coordinate: SearchCoordinate
+    let name: String
+    if let known = request.coordinate {
+      coordinate = known
+      name = request.city ?? "your area"
+      try Task.checkCancellation()
+      await onSent(SentSearch(text: nil, service: .openMeteo, hasArea: true))
+    } else if let namedPlace = request.namedPlace, let found = try await geocoder.locate(namedPlace, onSent: onSent) {
+      coordinate = found.coordinate
+      name = found.name
+    } else {
+      return nil
+    }
+    let forecast = try await weather.forecast(at: coordinate, units: units())
+    try Task.checkCancellation()
+    let moment = now()
+    let result = WeatherLookup.excerpt(forecast, placeName: name, now: moment)
+    let card = WeatherCardModel(forecast: forecast, placeName: name, isNamed: request.coordinate == nil, days: request.weatherDays,
+                                now: moment)
+    guard card != nil || request.weatherDays.runPast(forecast.daily.time) else { return result }
+    // As get_weather tells capable models: the card shows the figures, so the reply needn't recite
+    // them, or the days asked for are past the forecast.
+    var lines = result.snippets.joined(separator: "\n").components(separatedBy: "\n")
+    lines.insert(WeatherTool.cardNote(card, days: request.weatherDays, forecast: forecast), at: min(1, lines.count))
+    return WebSearchResult(source: result.source, snippets: [lines.joined(separator: "\n")], site: result.site,
+                           kind: result.kind, weatherCard: card)
   }
 
   /// Apple Maps and the web route at the same time; the places result comes first. MapKit gets the

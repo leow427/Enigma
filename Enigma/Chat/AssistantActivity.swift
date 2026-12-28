@@ -107,10 +107,10 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   private(set) var sources: [WebSearchSource] = []
   private(set) var selectedSourceIDs: Set<URL>?
   private(set) var line: ReplyNotice?
-  private var limits: SearchLimits?
+  private(set) var limits: SearchLimits?
   /// What the line above the reply says. How search was limited comes last, once, however many searches ran.
   var notice: String? {
-    let limited = limits?.line(foundAnything: !sources.isEmpty || used.contains(where: \.isSearching))
+    let limited = limits?.line(foundAnything: sources.contains { $0.isLinkedPage != true } || used.contains(where: \.isSearching))
     let parts = [line?.text, limited].compactMap(\.self)
     return parts.isEmpty ? nil : parts.joined(separator: " ")
   }
@@ -204,11 +204,13 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     }
   }
 
-  /// A reply that runs again keeps its line, and what its first run sent, which has left this Mac all the same.
-  init(id: UUID, keeping searches: [SentSearch] = [], line: ReplyNotice? = nil) {
+  /// A reply that runs again keeps its line, and what its first run sent, which has left this Mac all the same,
+  /// with what never answered it.
+  init(id: UUID, keeping searches: [SentSearch] = [], line: ReplyNotice? = nil, limits: SearchLimits? = nil) {
     self.id = id
     self.searches = searches
     self.line = line
+    self.limits = limits
   }
 
   /// Fills the line, unless it already says something.
