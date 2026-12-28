@@ -136,7 +136,7 @@ struct ReplyFailure: Equatable, Sendable {
          WebSearchError.rateLimited, WebSearchError.braveRateLimited, CodexError.notInstalled,
          is LocationError, is LinkedPageError, AgentToolError.stepLimit,
          FileModeError.readOnly, FileModeError.tooLarge, FileModeError.contextExhausted, FileModeError.tooManyAttachments,
-         FileModeError.notDownloaded, FileModeError.unsupportedText, FileModeError.unsupportedNewFile,
+         FileModeError.notDownloaded, FileModeError.unsupportedText, FileModeError.unsupportedNewFile, FileModeError.notEditable,
          FileModeError.protectedWriteRequiresCloud: true
     // The plans report a limit only in words.
     case CodexError.server(let message), CodexError.refused(let message), ClaudeCodeError.server(let message),

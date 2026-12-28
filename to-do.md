@@ -1126,30 +1126,21 @@ group, after General.
 - No `/calendar` command: every catalogue model can choose tools (owner,
   2026-12-24).
 
-### F44. Read Word, Excel, PowerPoint and scanned PDFs
+### F44. Read Excel and PowerPoint files
 
-- File Mode reads UTF-8 text, RTF and PDFs with selectable text. A Word, Excel or
-  PowerPoint file is refused (`WorkspaceDocument.text`), and a scanned PDF only
-  says it's "probably a scan" (`WorkspaceService.pdfText`). These are what many
-  students and office workers would attach first.
+- **Done:** File Mode reads Word files (`.docx`) and scanned PDFs; see
+  [What it can read](docs/File-Mode.md#what-it-can-read). Excel and PowerPoint
+  remain: today they say what to export instead (`WorkspaceDocument.exportAdvice`).
 - **Read only.** Changing one could lose its formatting, so a request to edit
-  offers a new file instead (F39 already makes Word and PDF files).
-- **Word** (`.docx`): AppKit reads it (`NSAttributedString`'s Office Open XML
-  type). Never load anything the document links to.
+  offers a new file instead, as for Word.
 - **Excel** (`.xlsx`): sheet names and cells in rows, with the saved results of
   formulas. **PowerPoint** (`.pptx`): the text and notes of each slide, in order.
-  Both are zipped XML, which macOS has no public reader for, so this needs a
-  small one of our own or a dependency (ask the owner first). Limit the unpacked
-  size, so a small file can't fill memory.
-- **Scanned PDFs:** read each page with the Vision text recognition `/screen`
-  uses (`ScreenOCRService`), on this Mac. The first use can be slow, so show
-  progress by page, allow Stop, and set a page limit well under today's 200.
-- Raise the 2 MiB limit for these files, as PDFs already have 20 MiB.
-- The older `.doc`, `.xls` and `.ppt`, and Pages, Numbers and Keynote, keep a
-  clear message that says what to export instead.
-- Word and scanned PDFs can ship first; Excel and PowerPoint take more work.
-- Update `docs/File-Mode.md`'s limitations, and add small sample files as test
-  fixtures.
+  Both are zipped XML. `ZipFile` already unpacks them safely with a limit; their
+  XML needs a small reader of our own or a dependency (ask the owner first).
+- Give them the 20 MiB limit Word files and PDFs have.
+- The older `.doc`, `.xls` and `.ppt`, and Pages, Numbers and Keynote, keep their
+  message that says what to export instead.
+- Update `docs/File-Mode.md`, and add small sample files as test fixtures.
 
 ### F40. Chat text in three sizes
 

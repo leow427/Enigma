@@ -509,6 +509,28 @@ final class FileModeUITests: XCTestCase {
     XCTAssertFalse(files.isWorking)
   }
 
+  /// The line under the reply hears which page is being read (F44). The page is empty, so the model is told so.
+  func testAReplyShowsThatItReadsAScan() async throws {
+    let data = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 300, height: 300)
+    let context = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &box, nil))
+    context.beginPDFPage(nil)
+    context.endPDFPage()
+    context.closePDF()
+    try (data as Data).write(to: project.appendingPathComponent("scan.pdf"))
+    let files = coordinator(FileTestPicker([project]))
+    let chat = ChatViewModel(engine: FileTestEngine(), files: files, fileInference: ScanReadingInference(),
+      sessionStore: .init(applicationSupportDirectory: root))
+    sessionWriters.append(chat.sessionWriter)
+    await chat.refreshInstalledModel()
+    await files.activate(from: .menu)
+    chat.submitFiles("What does scan.pdf say?", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+    let deadline = ContinuousClock.now + .seconds(20)
+    while chat.isBusy || chat.activeRequest != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertTrue(chat.messages.last?.content.hasSuffix("It has no words.") == true, chat.messages.last?.content ?? "")
+    XCTAssertEqual(chat.messages.last?.activity?.phases.contains(.readingScan), true)
+  }
+
   /// The chat, not only the file mode it drives: leaving, keeping and quitting each reach the saved copies.
   func testATemporaryChatsSavedCopiesGoWithItUnlessItIsKept() async throws {
     let recovery = root.appendingPathComponent("Recovery")
@@ -1023,6 +1045,17 @@ private actor SummarizingFileInference: LocalToolInference {
     if tools.isEmpty { return AgentInferenceMessage(role: "assistant", content: "Notes.") }
     sent.append(messages)
     return AgentInferenceMessage(role: "assistant", content: "It says Hello.")
+  }
+}
+
+/// Reads scan.pdf, then answers.
+private actor ScanReadingInference: LocalToolInference {
+  func completeTools(messages: [AgentInferenceMessage], tools: [AgentToolDefinition], model: LocalModel) async throws -> AgentInferenceMessage {
+    guard messages.last?.role == "tool" else {
+      return AgentInferenceMessage(role: "assistant", content: nil, toolCalls: [AgentToolCall(id: "read",
+        function: .init(name: "read_file", arguments: #"{"path":"scan.pdf"}"#))])
+    }
+    return AgentInferenceMessage(role: "assistant", content: "It has no words.")
   }
 }
 

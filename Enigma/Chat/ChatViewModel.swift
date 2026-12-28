@@ -871,6 +871,7 @@ final class ChatViewModel: ObservableObject {
     files.consumeSelection(for: fileTools.workspace)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
     activeRequest?.task = Task { [weak self, fileInference, fileCodex, files] in
+      let fileTools = fileTools.reporting { [weak self] in await self?.receiveActivity($0, requestID: active.id) }
       var failure: Error?
       do {
         try Task.checkCancellation()

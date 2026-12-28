@@ -49,6 +49,34 @@ notes.md" or "Summarize what this project does".
   first web search, places lookup or weather check in a later message asks before
   it goes out; **Allow** covers the rest of that chat.
 
+## What it can read
+
+| File | Read | Edited | Size |
+| --- | --- | --- | --- |
+| UTF-8 text, such as notes, CSV and source code | yes | yes | 2 MiB |
+| RTF | its text | text-only RTF | 2 MiB |
+| Word (`.docx`) | its text | no | 20 MiB |
+| PDF | its text, up to 200 pages | no | 20 MiB |
+| Scanned PDF, or scanned pages in a PDF | the words in up to 50 pictures of pages | no | 20 MiB |
+
+**Word files.** The text comes in order, with each table cell on its own line. Footnotes, endnotes,
+comments, list numbers and pictures aren't read; when a file has footnotes, endnotes or comments, the
+model is told that they weren't. Words in a text box can appear twice. Nothing the document links to is
+loaded.
+
+**Scans.** A page without selectable text is read from its picture with the text recognition
+[/screen](Screen-Skill.md) uses, on this Mac. The line under the reply counts these pages, "Reading page
+2 of 3…", and **Stop** works between pages. Each page is read once in a task. A dense page takes up
+to a third of a second on a recent Mac, and longer on an older one. A scan of more than 50 pages is refused before any page
+is read; a PDF that also has typed pages gives those, and says which pages it left out. A search
+doesn't start reading pictures: it says how many scans it left out, and how many PDFs it searched without
+their scanned pages.
+
+**Asked to edit** a Word file or a PDF, the model can only offer a new file.
+
+**Other Office and iWork files** say what to export: Word's older `.doc` as `.docx` or PDF, Excel and
+Numbers as CSV or PDF, PowerPoint and Keynote as PDF, Pages as Word or PDF.
+
 ## Local, Auto and Cloud
 
 | Mode | Who does the work | Access |
@@ -252,8 +280,14 @@ flowchart TD
   safe or protected; `WorkspaceWritePolicy` checks Codex availability once per
   task and raises the notices.
 - `Enigma/Files/WorkspaceDocument.swift`: reading and editing UTF-8 and text-only
-  RTF, and making new Word and PDF files. RTF tools work on the visible text and keep the formatting of unchanged
+  RTF, making new Word and PDF files, and what to say about formats that can't be read or edited. RTF tools work on the visible text and keep the formatting of unchanged
   text; Undo restores the original bytes.
+- `Enigma/Files/WordText.swift` and `ZipFile.swift`: the text of a Word file. AppKit turns it into text, but
+  from a new package made in memory that holds only the document's own XML: no pictures, embedded
+  objects or links. The zip reader trusts no size or offset in the file and stops at 32 MiB unpacked.
+- `Enigma/Files/PDFText.swift` and `ScannedPages.swift`: the typed text of a PDF, and its pages that are
+  pictures, drawn one at a time at 200 dpi (at most 3,456 pixels long) for `ScreenOCRService`. What was read
+  from scans is kept in memory for the task (the last 16, or 16 MiB).
 - `Enigma/Files/CodexFileMode.swift`: Codex File Mode settings. It uses its own
   app-server connection with built-in file and shell environments turned off
   (`environments: []`), so every file operation arrives as a dynamic tool call to
@@ -299,10 +333,12 @@ with their date.
 
 ## Limitations
 
-- Files up to 2 MiB, or 20 MiB for a PDF. UTF-8 text and text-only RTF can be
-  edited; PDF text (up to 200 pages) can be read but not edited, and searched up to
-  2 MiB; a search says how many larger files it left out. A PDF that is locked, damaged, too long or only a scan says so. Office and
-  other binary formats aren't supported; attach a text export instead.
+- Files up to 2 MiB, or 20 MiB for a Word file or PDF; see [What it can read](#what-it-can-read). A search
+  reads files up to 2 MiB, and says how many larger ones it left out. A Word file or PDF that is locked,
+  damaged or too long says so, as does a scan without words, and a Word file whose text unpacks to more
+  than 32 MiB.
+- Excel, PowerPoint, Pages, Numbers, Keynote and older Word files can't be read, nor can pictures.
+- A PDF page with any selectable text counts as typed, even if the rest of it is a picture.
 - A new `.docx` or `.pdf` is made from Markdown, and can't be edited afterwards. Other Office,
   iWork and image files can't be made: a new one is saved as Markdown (`Budget.xlsx` as
   `Budget.md`), and so is a file that would open or run something when double-clicked, such as a
@@ -331,6 +367,8 @@ with their date.
 - `EnigmaTests/WorkspaceTests.swift` and `WorkspaceDocumentTests.swift`: access
   boundaries, links, transactions, rollback, Undo after restart, metadata,
   conflicts and RTF.
+- `EnigmaTests/WordAndScanTests.swift` and `Acceptance/WordAndScanAcceptanceTests.swift`: Word files,
+  damaged and hostile zips, scans, and what other Office files say.
 - `EnigmaTests/WorkspaceWritePolicyTests.swift`: safe and protected
   classification, Codex permission, local fallback and created-file provenance.
 - `EnigmaTests/FileAgentTests.swift`: the local tool loop, recovery limits, read

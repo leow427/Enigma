@@ -11,6 +11,8 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case cutOff(String)
   /// The site of a linked page being read (F42).
   case readingPage(String)
+  /// A page of a scanned PDF being read as a picture, of all that are (F44).
+  case readingScan(page: Int, of: Int)
   /// What a linked page couldn't give, for the line above the reply.
   case pageNote(String)
   /// The free pool answered on a model other than the chosen one (F34): its display name.
@@ -39,6 +41,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case savingFile
     /// `read_page`, or a link read before a model without tools answers (F42).
     case readingPage
+    /// The pages of a scanned PDF (F44).
+    case readingScan
     case completed, cancelled, failed
 
     var label: String {
@@ -54,6 +58,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       case .checkingWeather: "Checking the weather…"
       case .savingFile: "Saving file…"
       case .readingPage: "Reading the page…"
+      case .readingScan: "Reading scanned pages…"
       case .awaitingApproval: "Waiting for your approval…"
       case .reconnecting: "Reconnecting…"
       case .summarizing: "Summarizing earlier messages…"
@@ -79,6 +84,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     /// Reading this many sources, once they have arrived.
     case reading(Int)
     case readingPage(String)
+    case readingScan(page: Int, of: Int)
     case ended(Phase, during: Phase)
     /// A saved reply, which keeps its sources but not the steps that found them.
     case saved
@@ -92,6 +98,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case .running(let phase), .ended(let phase, _): phase
     case .reading: .readingSources
     case .readingPage: .readingPage
+    case .readingScan: .readingScan
     case .saved: .completed
     }
   }
@@ -144,6 +151,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     if phase == .completed, let toolsUsed { return toolsUsed }
     if case .reading(let count) = stage { return "Reading sources (\(count))…" }
     if case .readingPage(let site) = stage { return "Reading \(site)…" }
+    if case .readingScan(let page, let count) = stage { return "Reading page \(page) of \(count)…" }
     if phase.isTerminal && !sources.isEmpty { return "\(phase.label) · \(sourceSummary)" }
     return phase.label
   }
@@ -172,6 +180,9 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case .readingPage(let site):
       apply(.phase(.readingPage))
       stage = .readingPage(site)
+    case .readingScan(let page, let count):
+      apply(.phase(.readingScan))
+      stage = .readingScan(page: page, of: count)
     case .sourcesDiscovered(let found):
       for source in found where source.isSafeWebLink && (selectedSourceIDs?.contains(source.id) ?? true) {
         if let index = sources.firstIndex(where: { $0.id == source.id }) { sources[index] = source }

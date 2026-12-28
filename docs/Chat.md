@@ -281,7 +281,7 @@ leaves the chat exactly as it was.
 
 While a request runs, a monospace status line under its reply shows the current
 step and where it runs, such as **Analyzing query…**,
-**Searching…**, **Reading sources (3)…**, **Thinking… · in the cloud** or
+**Searching…**, **Reading sources (3)…**, **Reading page 2 of 3…** (a scanned PDF), **Thinking… · in the cloud** or
 **Generating response… · on this Mac**, or **Reconnecting…** while ChatGPT or
 Claude Code tries a lost connection again. Click it for the steps so far. A
 request that only wrote its reply leaves no line behind. Otherwise the line then

@@ -7,6 +7,8 @@ enum FileModeError: LocalizedError, Equatable {
   case protectedWriteRequiresCloud, tooManyAttachments
   case notDownloaded, unsupportedNewFile
   case nameMismatch(String)
+  /// An edit of a format that can only be read, or not even that. Says what to offer instead (F44).
+  case notEditable(String)
   case operation(String)
 
   var errorDescription: String? {
@@ -33,7 +35,7 @@ enum FileModeError: LocalizedError, Equatable {
     case .inactive: "File access has ended. Attach the location again to continue."
     case .protectedWriteRequiresCloud: "This protected edit requires the user's Codex cloud permission. No protected file was changed."
     case .tooManyAttachments: "You can attach up to \(WorkspaceSelection.attachmentLimit) files or folders."
-    case .operation(let message): message
+    case .notEditable(let message), .operation(let message): message
     }
   }
 }
@@ -148,7 +150,7 @@ final class WorkspaceAccess: @unchecked Sendable {
   let selection: WorkspaceSelection
   private let mounts: [Mount]
   static let fileLimit = 2 * 1_024 * 1_024
-  /// PDFs are only read, never edited or journaled.
+  /// PDFs and Word files are only read, never edited or journaled.
   static let pdfLimit = 20 * 1_024 * 1_024
   /// What a new file may allow: like any other app's, never executable. Read once; the stricter
   /// mask meanwhile can't open up a file another thread creates.

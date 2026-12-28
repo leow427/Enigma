@@ -93,6 +93,10 @@ struct WorkspaceSearchResult: Equatable, Sendable {
   var notDownloaded = 0
   /// Files over the size a search reads.
   var tooLarge = 0
+  /// PDFs with no typed text, whose pictures a search doesn't read (F44).
+  var scansSkipped = 0
+  /// PDFs searched without their pages that are pictures.
+  var scansPartlySearched = 0
   var bytesRead = 0
 }
 
@@ -119,14 +123,20 @@ actor WorkspaceService {
   private var phase = Phase.open
   /// What the task has seen, by a file's real path: two names for one file are one entry.
   private var observed: [String: WorkspaceObservation] = [:]
-  /// The last PDF's text, so its next page doesn't extract it all again.
-  private var extracted: (path: String, hash: Data, text: String)?
+  /// The last PDF's or Word file's text, so its next page doesn't extract it all again.
+  private var extracted: (path: String, hash: Data, result: Extraction)?
+  /// Apart from `extracted`, which a search replaces: reading pictures takes much longer (F44).
+  private var scannedTexts = ScannedTextCache()
+  /// One PDF's pictures are read at a time. A second request waits, and may find what it needs.
+  private var scanning: Task<String?, any Error>?
   private(set) var extractionCount = 0
   /// Whether the user let this task change a settings file. Asked once each in a task: asking again
   /// after "no" would only wear them down.
   private var settingsAnswers: [String: Bool] = [:]
   private var searchReadHandler: (@Sendable () -> Void)?
   private let writePolicy: WorkspaceWritePolicy
+  /// Reads the pages of a scanned PDF on this Mac (F44).
+  private let scanReader: any ScreenOCRReading
   /// Read from earlier records at the first write.
   private var knownOrigins: [String: Set<Data>]?
   private let failureAfterWrite: (@Sendable (Int) throws -> Void)?
@@ -135,6 +145,7 @@ actor WorkspaceService {
        journalDirectory: URL = WorkspaceService.defaultJournalDirectory,
        conversationID: UUID? = nil, isTemporary: Bool = false,
        writePolicy: WorkspaceWritePolicy = .cloud,
+       scanReader: any ScreenOCRReading = ScreenOCRService(),
        failureAfterWrite: (@Sendable (Int) throws -> Void)? = nil) throws {
     self.selection = selection
     self.accessLevel = accessLevel
@@ -144,6 +155,7 @@ actor WorkspaceService {
       isTemporary: isTemporary ? true : nil)
     self.failureAfterWrite = failureAfterWrite
     self.writePolicy = writePolicy
+    self.scanReader = scanReader
   }
 
   static var defaultJournalDirectory: URL {
@@ -152,9 +164,12 @@ actor WorkspaceService {
   }
 
   func changeSet() -> WorkspaceChangeSet { journal }
-  func revoke() { phase = .closed }
-  func finish() -> WorkspaceChangeSet {
+  func revoke() {
     phase = .closed
+    scanning?.cancel()
+  }
+  func finish() -> WorkspaceChangeSet {
+    revoke()
     // An unfinished record is still listed, so failing here loses nothing.
     if stored != nil { try? persist(finished: true) }
     return journal
@@ -165,21 +180,22 @@ actor WorkspaceService {
     try Task.checkCancellation()
   }
 
-  func readFile(_ path: String, offset: Int = 0, limit: Int = 16_000) throws -> String {
+  func readFile(_ path: String, offset: Int = 0, limit: Int = 16_000) async throws -> String {
     try checkActive()
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...32_000).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    return String(try textFile(path).text.dropFirst(offset).prefix(limit))
+    return String(try await textFile(path).text.dropFirst(offset).prefix(limit))
   }
 
   /// A bounded, query-centered excerpt keeps small-model histories independent of file size.
-  func readExcerpt(_ path: String, offset: Int = 0, limit: Int = 2_000, query: String? = nil, fromEnd: Bool = false) throws -> CodexValue {
+  func readExcerpt(_ path: String, offset: Int = 0, limit: Int = 2_000, query: String? = nil, fromEnd: Bool = false,
+                   onActivity: @escaping AssistantActivitySink = { _ in }) async throws -> CodexValue {
     try checkActive()
     guard offset >= 0, offset <= WorkspaceAccess.pdfLimit, (1...AgentFileTools.cloudPageLimit).contains(limit) else {
       throw FileModeError.invalidArguments
     }
-    let (text, realPath) = try textFile(path)
+    let (text, note, realPath) = try await textFile(path, onActivity: onActivity)
     var start = fromEnd ? max(0, text.count - limit) : min(offset, text.count)
     if let query, !query.isEmpty {
       guard query.count <= 512 else { throw FileModeError.invalidArguments }
@@ -193,8 +209,10 @@ actor WorkspaceService {
     let excerpt = String(text.dropFirst(start).prefix(limit))
     observed[realPath]?.show(excerpt, at: start)
     let end = start + excerpt.count
-    return .object(["path": .string(path), "text": .string(excerpt), "offset": .number(Double(start)),
-      "next_offset": .number(Double(end)), "total_characters": .number(Double(text.count)), "has_more": .bool(end < text.count)])
+    var fields: [String: CodexValue] = ["path": .string(path), "text": .string(excerpt), "offset": .number(Double(start)),
+      "next_offset": .number(Double(end)), "total_characters": .number(Double(text.count)), "has_more": .bool(end < text.count)]
+    if let note { fields["note"] = .string(note) }
+    return .object(fields)
   }
 
   /// Check actual bytes and metadata through the same authorized descriptors before reporting success
@@ -207,10 +225,43 @@ actor WorkspaceService {
   }
 
   /// The file's text and its real path, under which `observed` now has an entry for these contents.
-  private func textFile(_ path: String) throws -> (text: String, realPath: String) {
-    try downloading(path) {
-      try textFile(path, limit: path.lowercased().hasSuffix(".pdf") ? WorkspaceAccess.pdfLimit : WorkspaceAccess.fileLimit)
+  /// `note` says what isn't in the text.
+  private func textFile(_ path: String, onActivity: @escaping AssistantActivitySink = { _ in }) async throws -> (text: String, note: String?, realPath: String) {
+    let file = try downloading(path) {
+      do { return try contents(path, limit: WorkspaceDocument.readLimit(path: path)) } catch { throw exportAdvice(path, after: error) ?? error }
     }
+    let result: (text: String, note: String?)
+    do {
+      switch try extract(path, file) {
+      case .text(let text, let note): result = (text, note)
+      case .pages(let pages, let pictures): result = (try await scannedText(file, pages: pages, pictures: pictures, onActivity: onActivity), nil)
+      }
+    } catch FileModeError.unsupportedText { throw WorkspaceDocument.exportAdvice(path: path) ?? .unsupportedText }
+    observe(file)
+    return (result.text, result.note, file.path)
+  }
+
+  /// A document File Mode can't read says what to export, before it is downloaded or read whole (F44).
+  /// A text file with such a name opens, which only its first bytes can tell.
+  private func exportAdvice(_ path: String, after error: any Error) -> FileModeError? {
+    switch error as? FileModeError {
+    case .unsupportedText, .tooLarge: WorkspaceDocument.exportAdvice(path: path)
+    case .notDownloaded where !path.lowercased().hasSuffix(".key"): WorkspaceDocument.exportAdvice(path: path)
+    // Pages, Numbers and Keynote can save a document as a folder.
+    case .unsafeFile where isFolder(path): WorkspaceDocument.exportAdvice(path: path)
+    default: nil
+    }
+  }
+
+  private func isFolder(_ path: String) -> Bool {
+    (try? access.info(access.location(path)))?.map { $0.st_mode & S_IFMT == S_IFDIR } ?? false
+  }
+
+  private struct Contents { let data: Data; let hash: Data; let path: String }
+  private enum Extraction {
+    case text(String, note: String?)
+    /// A PDF with pages that have no text, whose indexes are `pictures`.
+    case pages([String], pictures: [Int])
   }
 
   /// Asks for a file that is only in the cloud, so a later try finds it.
@@ -222,24 +273,76 @@ actor WorkspaceService {
     }
   }
 
-  private func textFile(_ path: String, limit: Int, onRead: ((Int) -> Void)? = nil) throws -> (text: String, realPath: String) {
-    let isPDF = path.lowercased().hasSuffix(".pdf")
+  private func contents(_ path: String, limit: Int, onRead: ((Int) -> Void)? = nil) throws -> Contents {
+    let isDocument = WorkspaceDocument.isPDF(path: path) || WorkspaceDocument.isWord(path: path)
     let found = try access.readWithPath(access.location(path), limit: limit,
-      skipsBinary: !isPDF && !WorkspaceDocument.isRTF(path: path), onRead: onRead)
-    let data = found.data
-    let hash = Data(SHA256.hash(data: data))
-    let text: String
-    if isPDF {
-      if let extracted, extracted.path == found.path, extracted.hash == hash { text = extracted.text } else {
-        text = try PDFText.text(data)
-        extracted = (found.path, hash, text)
-        extractionCount += 1
-      }
-    } else {
-      text = try WorkspaceDocument.text(path: path, data: data)
+      skipsBinary: !isDocument && !WorkspaceDocument.isRTF(path: path), onRead: onRead)
+    return Contents(data: found.data, hash: Data(SHA256.hash(data: found.data)), path: found.path)
+  }
+
+  private func extract(_ path: String, _ file: Contents) throws -> Extraction {
+    if let known = scannedTexts.text(path: file.path, hash: file.hash) {
+      guard let known else { throw ScannedPages.noWords }
+      return .text(known, note: nil)
     }
-    if observed[found.path]?.hash != hash { observed[found.path] = WorkspaceObservation(hash: hash) }
-    return (text, found.path)
+    if let extracted, extracted.path == file.path, extracted.hash == file.hash { return extracted.result }
+    let result: Extraction
+    if WorkspaceDocument.isPDF(path: path) {
+      let pages = try PDFText.typedPages(file.data)
+      let pictures = pages.indices.filter { !PDFText.hasWords(pages[$0]) }
+      result = pictures.isEmpty ? .text(pages.joined(separator: "\n"), note: nil) : .pages(pages, pictures: pictures)
+    } else if WorkspaceDocument.isWord(path: path), !WorkspaceDocument.isRTF(path: path, data: file.data) {
+      let (text, leftOut) = try WordText.text(file.data)
+      let names = leftOut.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+      result = .text(text, note: leftOut.isEmpty ? nil : "This file’s \(names) weren’t read.")
+    } else {
+      return .text(try WorkspaceDocument.text(path: path, data: file.data), note: nil)
+    }
+    extracted = (file.path, file.hash, result)
+    extractionCount += 1
+    return result
+  }
+
+  /// A PDF's text with its pictures read on this Mac, once in a task (F44).
+  private func scannedText(_ file: Contents, pages: [String], pictures: [Int], onActivity: @escaping AssistantActivitySink) async throws -> String {
+    guard pictures.count <= ScannedPages.pageLimit else {
+      guard pictures.count < pages.count else { throw ScannedPages.overLimit(pages: pages.count) }
+      return ScannedPages.typedText(pages, leavingOut: pictures)
+    }
+    while let scanning {
+      _ = await scanning.result
+      try checkActive()
+    }
+    let text: String?
+    if let known = scannedTexts.text(path: file.path, hash: file.hash) { text = known } else {
+      text = try await scan(file, pages: pages, pictures: pictures, onActivity: onActivity)
+      await onActivity(.phase(.thinking))
+      try checkActive()
+    }
+    guard let text else { throw ScannedPages.noWords }
+    return text
+  }
+
+  private func scan(_ file: Contents, pages: [String], pictures: [Int], onActivity: @escaping AssistantActivitySink) async throws -> String? {
+    let reader = scanReader
+    let task = Task {
+      // Both before anyone waiting for the result goes on.
+      defer { scanning = nil }
+      let text = try await ScannedPages.text(file.data, pages: pages, pictures: pictures, reader: reader) { page in
+        try await self.checkActive()
+        await onActivity(.readingScan(page: page, of: pictures.count))
+      }
+      scannedTexts.keep(text, path: file.path, hash: file.hash)
+      return text
+    }
+    scanning = task
+    let text = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    try checkActive()
+    return text
+  }
+
+  private func observe(_ file: Contents) {
+    if observed[file.path]?.hash != file.hash { observed[file.path] = WorkspaceObservation(hash: file.hash) }
   }
 
   func metadata(_ path: String) throws -> CodexValue {
@@ -319,9 +422,20 @@ actor WorkspaceService {
         guard result.bytesRead < byteLimit else { result.isTruncated = true; continue }
         let text: String, realPath: String
         searchReadHandler?()
-        do { (text, realPath) = try textFile(entry, limit: WorkspaceAccess.fileLimit) { result.bytesRead += $0 } }
+        do {
+          let file = try contents(entry, limit: WorkspaceAccess.fileLimit) { result.bytesRead += $0 }
+          switch try extract(entry, file) {
+          case .text(let found, _): text = found
+          case .pages(let pages, let pictures):
+            guard pictures.count < pages.count else { result.scansSkipped += 1; continue }
+            text = pages.joined(separator: "\n")
+            result.scansPartlySearched += 1
+          }
+          realPath = file.path
+          observe(file)
+        }
         catch FileModeError.notDownloaded { result.notDownloaded += 1; continue }
-        catch FileModeError.tooLarge { result.tooLarge += 1; continue }
+        catch let error as FileModeError where error == .tooLarge || error == WordText.tooLarge { result.tooLarge += 1; continue }
         catch { continue }
         for (index, line) in text.components(separatedBy: "\n").enumerated()
           where line.localizedCaseInsensitiveContains(query) {
@@ -338,6 +452,15 @@ actor WorkspaceService {
     let count = try WorkspaceDocument.text(path: path, data: data).count
     let key = access.absolutePath(try access.location(path, writing: true))
     return count == 0 || observed[key]?.covers(length: count) == true
+  }
+
+  /// Before its size is checked or it is read: a large one is no reason to end the task (F44). A `.doc` or
+  /// `.key` that small may still hold text, which `checkEditable` finds out.
+  private func refuseDocument(_ path: String) throws {
+    guard let refusal = WorkspaceDocument.editRefusal(path: path) else { return }
+    let location = try access.location(path, writing: true)
+    if WorkspaceDocument.isPDF(path: path) || WorkspaceDocument.isWord(path: path) || isFolder(path) { throw refusal }
+    if let info = try access.info(location), info.st_size > WorkspaceAccess.fileLimit { throw refusal }
   }
 
   static let oneFolderOnly = FileModeError.operation("Enigma can save into one new folder at most.")
@@ -394,6 +517,12 @@ actor WorkspaceService {
       }
       before[path] = value
       return value
+    }
+    for mutation in mutations {
+      switch mutation {
+      case .write(let path, _), .append(let path, _), .patch(let path, _, _): try refuseDocument(path)
+      default: break
+      }
     }
     var fullyRead: Set<String> = []
     /// Where these changes move each file that is on the disk now.
