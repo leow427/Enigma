@@ -118,7 +118,8 @@ route, every message offers the model the tools that apply:
   search is on or `/maps` is typed (see
   [Web Search](Web-Search.md#places-and-weather));
 - the Messages tools; without Full Disk Access, a call to one ends the request
-  with the card that opens its settings;
+  with the card that opens its settings if the question could be about your messages ("What did Sam send me?",
+  `MessagesIntentPolicy.mayBeRequested`), and for any other question the model is told to answer without them;
 - `save_file`, on every message without files or a screenshot attached (see
   [Saving files](Saving-Files.md));
 - `read_page`, on the same messages, whether automatic search is on or off: it reads a

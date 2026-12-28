@@ -79,6 +79,9 @@ model reads the image. Recognition keeps running in the background so later
 captures are fast, and its late result is ignored. Captures taken while that
 read still runs go straight to the image rather than starting another one.
 
+While an attached picture's text is read you can go on typing. **Send** or Return waits for it, and the question goes
+with the picture once it's read, unless you change either first.
+
 If you open another chat while the text is read, nothing is sent: your question and
 the picture wait in the field.
 
