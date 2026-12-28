@@ -25,6 +25,7 @@ enum ComposerAccessory: Identifiable {
   case codexFiles(WorkspaceSelection)
   case fileConfirmation(FileQuestion)
   case fileChanges
+  case crashReport(CrashReport, file: String?)
 
   /// A question is a new card for each request, so one never takes a click meant for the last.
   var id: AnyHashable {
@@ -51,6 +52,7 @@ enum ComposerAccessory: Identifiable {
     case .codexFiles: "codexFiles"
     case .fileConfirmation(let question): question.id
     case .fileChanges: "fileChanges"
+    case .crashReport(_, let file): "crash \(file ?? "")"
     }
   }
 }
