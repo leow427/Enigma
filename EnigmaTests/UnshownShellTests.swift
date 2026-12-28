@@ -203,7 +203,7 @@ final class UnshownShellTests: XCTestCase {
       shell.window.makeFirstResponder(nil)
       try await shell.press("Mode and model")
       try await waitForUI("\(name): the open menu", in: shell.view) { shell.shows("Menu item Auto") }
-      try await shell.press("Auto", role: .button)
+      try await shell.pressMenuItem("Auto")
       try await waitForUI("\(name): Auto", in: shell.view) {
         !shell.shows("Menu item Auto") && shell.value("Mode and model") == "Auto"
           && shell.shows(isPanel ? "Route chip auto · local" : "Route ● local")
@@ -491,15 +491,27 @@ final class UnshownWindow {
     XCTAssertEqual(element.object.accessibilityPerformPress?(), true, label, file: file, line: line)
   }
 
-  /// A switch has no label of its own here: its title is the text just before it.
-  func pressSwitch(_ title: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-    func control() -> Element? {
-      let all = elements()
-      guard let text = all.lastIndex(where: { $0.value == title }), text + 1 < all.count, all[text + 1].role == .checkBox else { return nil }
-      return all[text + 1]
+  /// Chooses from an open menu. The empty page has a row of its own with the same modes.
+  func pressMenuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+    guard let marker = EnigmaMainWindowTests.Host.marker("Menu item \(title)", in: view) else {
+      return XCTFail("No menu item \(title)", file: file, line: line)
     }
+    let row = window.convertToScreen(marker.convert(marker.bounds, to: nil))
+    func distance(_ element: Element) -> CGFloat {
+      guard let frame = element.object.accessibilityFrame?() else { return .infinity }
+      return hypot(frame.midX - row.midX, frame.midY - row.midY)
+    }
+    let element = elements().filter { $0.label == title && $0.role == .button }.min { distance($0) < distance($1) }
+    XCTAssertEqual(element?.object.accessibilityPerformPress?(), true, title, file: file, line: line)
+  }
+
+  /// A switch says its own name.
+  func pressSwitch(_ title: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+    func control() -> Element? { find(title, role: .checkBox) }
     try? await waitForUI(title, in: view, timeout: .seconds(3)) { control() != nil }
-    guard let element = control() else { return XCTFail("No \(title) switch", file: file, line: line) }
+    guard let element = control() else {
+      return XCTFail("No \(title) switch among \(elements().filter { $0.role == .checkBox }.map(\.label))", file: file, line: line)
+    }
     // It says no even when it switches, so check what the switch did.
     _ = element.object.accessibilityPerformPress?()
   }

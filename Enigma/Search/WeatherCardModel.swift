@@ -100,7 +100,7 @@ enum WeatherDays: Equatable, Sendable {
     pattern: #"\b(?:today|tonight|now|tomorrow|days?|week|weekend|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?)\b"#)
 
   private static let otherTimes = try! NSRegularExpression(
-    pattern: #"\b(?:last|past|previous|ago|before|after|following|weeks|months?|years?|20\d\d|\d{1,2}(?:st|nd|rd|th)|(?:in|of|early|mid|late) may|"#
+    pattern: #"\b(?:was|were|did|last|past|previous|ago|before|after|following|weeks|months?|years?|20\d\d|\d{1,2}(?:st|nd|rd|th)|(?:in|of|early|mid|late) may|"#
       + #"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"#)
 
   /// The model's days, unless the question names only a weekend or a weekday and they hold no such day: a small

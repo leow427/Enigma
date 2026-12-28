@@ -120,8 +120,7 @@ final class FileTaskOutput {
       }
       if isFinished, index == nil {
         // No card will show this file.
-        await saves.files.finish(workspace: place.workspace)
-        await undo(file)
+        await saves.files.discard(workspace: place.workspace)
         throw FileModeError.inactive
       }
       if let index, made[index].file.name == file.name { made[index].file = file } else { made.append(Made(place: place, file: file)) }
@@ -140,14 +139,14 @@ final class FileTaskOutput {
     var cards: [SaveCard] = []
     var workspaces: Set<ObjectIdentifier> = []
     for item in made {
-      if workspaces.insert(ObjectIdentifier(item.place.workspace)).inserted { await saves.files.finish(workspace: item.place.workspace) }
-      if keeping { cards.append(SaveCard(item.file)) }
-      else { await undo(item.file) }
+      let isNew = workspaces.insert(ObjectIdentifier(item.place.workspace)).inserted
+      guard keeping else {
+        if isNew { await saves.files.discard(workspace: item.place.workspace) }
+        continue
+      }
+      if isNew { await saves.files.finish(workspace: item.place.workspace) }
+      cards.append(SaveCard(item.file))
     }
     return cards + (keeping ? [refused].compactMap(\.self) : [])
-  }
-
-  private func undo(_ file: SavedFile) async {
-    if let change = saves.files.changes.first(where: { $0.id == file.changeSetID }) { await saves.files.undo(change) }
   }
 }

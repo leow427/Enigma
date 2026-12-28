@@ -205,8 +205,8 @@ background, deleting each only once its new form has been read back and matches.
 Records it can't read stay on disk, and Settings says how many there are.
 
 **Stop** ends the task's file access at once and cancels a pending delete
-confirmation. Edits made before Stop remain and can be undone. A new file made in the save folder goes when Stop
-leaves no reply to show it.
+confirmation. Edits made before Stop remain and can be undone. A new file made in the save folder goes when Stop,
+or leaving a temporary chat during the reply, leaves no reply to show it.
 
 **Keep File**, **Don't Change** and **Don't Create** are answers, not errors: the reply ends with what was left alone, such as
 "notes.md wasn’t deleted."

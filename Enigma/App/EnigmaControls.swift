@@ -1182,6 +1182,7 @@ struct EnigmaSwitch: View {
     .accessibilityRepresentation {
       // Without its visible label, so its outline is as big as the switch and lies on it.
       Toggle(label, isOn: $isOn).toggleStyle(.switch).labelsHidden()
+        .accessibilityLabel(label)
         .frame(width: Self.trackSize.width, height: Self.trackSize.height)
     }
     .enigmaTestMarker("\(label) switch")

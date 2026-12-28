@@ -1444,8 +1444,13 @@ final class EnigmaMainWindowTests: XCTestCase {
   func testEditorTakesFocusWhenThePanelIsPresented() async throws {
     let fixture = try await Fixture(test: self)
     let host = Host(fixture, size: CGSize(width: 1000, height: 660), test: self)
-    try await waitForUI("the composer", in: host.view) { composerEditor(in: host.view)?.isEditable == true }
+    try await waitForUI("the field in focus at launch", in: host.view) {
+      composerEditor(in: host.view).map { $0.isEditable && host.window.firstResponder === $0 } == true
+    }
     host.window.makeFirstResponder(nil)
+    // The field says it lost the keyboard a moment later.
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertTrue(host.window.firstResponder === host.window)
     NotificationCenter.default.post(name: .panelPresented, object: nil)
     try await waitForUI("the field to take focus", in: host.view) {
       host.window.firstResponder === composerEditor(in: host.view) && composerAcceptsClicks(in: host.view)

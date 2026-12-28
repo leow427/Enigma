@@ -269,7 +269,8 @@ actor WorkspaceService {
   func document(for asked: String) -> (path: String, savedAs: String?) {
     // "./Plan.docx" is Plan.docx too.
     let path = (try? access.location(asked)) == nil ? asked : asked.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
-    let found = copies.first { $0.key == path || $0.value.savedAs.caseInsensitiveCompare(path) == .orderedSame }
+    // As the disk compares names.
+    let found = copies.first { [$0.key, $0.value.savedAs].contains { $0.caseInsensitiveCompare(path) == .orderedSame } }
     return (found?.key ?? path, found?.value.savedAs)
   }
 
@@ -283,14 +284,14 @@ actor WorkspaceService {
     guard isWord || WorkspaceDocument.isPDF(path: path) else {
       throw WorkspaceDocument.exportAdvice(path: path) ?? .notEditable("No file was made. \(name) can be edited itself: use apply_patch.")
     }
-    let read = try await textFile(path, onActivity: onActivity).read
+    let (read, realPath) = try await textFile(path, onActivity: onActivity)
     guard let words = read.ownWords else {
       throw FileModeError.notEditable("No file was made. This PDF has more than \(ScannedPages.pageLimit) pages that are pictures, so a copy would leave their words out. Tell the user so.")
     }
     let text = try DocumentCopy.replacing(old, with: new, everywhere: everywhere, in: copies[path]?.text ?? words)
     let missing = (isWord ? ["layout", "tables", "pictures", "equations", "list numbers"] : ["layout", "pictures"]) + read.leftOut
-    return DocumentCopy(text: text, original: name, missing: missing.formatted(.list(type: .or).locale(Locale(identifier: "en_GB"))),
-                        hasParagraphs: isWord)
+    return DocumentCopy(text: text, original: (realPath as NSString).lastPathComponent,
+                        missing: missing.formatted(.list(type: .or).locale(Locale(identifier: "en_GB"))), hasParagraphs: isWord)
   }
 
   /// Remembers a saved copy, whose own path or name is `savedAs`.
@@ -550,6 +551,11 @@ actor WorkspaceService {
     return path
   }
 
+  /// The file's own name. With several attachments, a path to one starts with a number of Enigma's.
+  private func name(of path: String) throws -> String {
+    (access.absolutePath(try access.location(path)) as NSString).lastPathComponent
+  }
+
   /// Whether this task made the file, and nobody has changed it since.
   private func isOwnNewFile(_ path: String, holding data: Data) -> Bool {
     journal.changes.contains { $0.path == path && $0.before.data == nil && $0.after.data == data }
@@ -671,20 +677,16 @@ actor WorkspaceService {
     guard after.values.allSatisfy({ ($0.data?.count ?? 0) <= WorkspaceAccess.fileLimit }) else {
       throw FileModeError.tooLarge
     }
-    let created = Set(mutations.compactMap { mutation -> String? in
-      switch mutation {
-      case .create(let path, _), .saveData(let path, _, _): path
-      default: nil
-      }
-    })
+    let created = Set(mutations.compactMap { if case .create(let path, _) = $0 { path } else { nil } })
+    let saved = Set(mutations.compactMap { if case .saveData(let path, _, _) = $0 { path } else { nil } })
     let protectedPaths = try after.keys.sorted().filter { path in
       let classificationPath = access.absolutePath(try access.location(path, writing: true))
       let original = before[path]!
       let proposed = after[path]!
       // Classify both versions. A note cannot be rewritten as structured data, or moved into
       // a source/config path, to bypass a protected-write decision. A file created here replaces
-      // nothing, so only its name counts.
-      if original.data == nil, created.contains(path) {
+      // nothing, or a saved one that Enigma made and nobody changed, so only its name counts.
+      if saved.contains(path) || (original.data == nil && created.contains(path)) {
         return WorkspaceWriteClassifier.classifyNewFile(path: classificationPath) == .protectedWrite
       }
       let versions = [original.data, proposed.data].compactMap { $0 }
@@ -696,7 +698,7 @@ actor WorkspaceService {
     if let confirm {
       for case .delete(let path) in mutations {
         guard await confirm(.delete(path: path)) else {
-          throw FileModeError.declined("\((path as NSString).lastPathComponent) wasn’t deleted.")
+          throw FileModeError.declined("\(try name(of: path)) wasn’t deleted.")
         }
         try checkActive()
       }
@@ -707,7 +709,7 @@ actor WorkspaceService {
         guard let kind = WorkspaceWriteClassifier.settingsKind(path: full), settingsAnswers[full] != true else { continue }
         guard settingsAnswers[full] == nil, await confirm(kind.confirmation(path: path)) else {
           settingsAnswers[full] = false
-          throw FileModeError.declined("\((path as NSString).lastPathComponent) wasn’t changed.")
+          throw FileModeError.declined("\(try name(of: path)) wasn’t changed.")
         }
         try checkActive()
         settingsAnswers[full] = true

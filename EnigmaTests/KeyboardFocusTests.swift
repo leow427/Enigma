@@ -97,7 +97,7 @@ final class KeyboardFocusTests: XCTestCase {
       XCTAssertTrue(frames.last.map { $0.maxX <= frame.minX } ?? true, "\(label) comes after the one before")
       frames.append(frame)
     }
-    let toggle = try XCTUnwrap(window.elements().first { $0.role == .checkBox })
+    let toggle = try XCTUnwrap(window.find("Show in the Dock", role: .checkBox), "A switch says its own name")
     let frame = try XCTUnwrap(toggle.object.accessibilityFrame?())
     XCTAssertTrue(bounds.contains(frame), "The switch: \(frame) in \(bounds)")
   }

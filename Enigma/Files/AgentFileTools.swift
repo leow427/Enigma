@@ -294,7 +294,8 @@ struct AgentFileTools: Sendable {
   /// A new file when no folder is attached.
   private func createFile(_ path: String, _ content: String, in output: FileTaskOutput) async throws -> AgentToolResult {
     let name = (path as NSString).lastPathComponent
-    guard !workspace.selection.attachments.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { throw FileModeError.alreadyExists }
+    let attached = workspace.selection.attachments.indices.flatMap { [workspace.selection.attachments[$0].name, workspace.selection.mountName(at: $0)] }
+    guard !attached.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { throw FileModeError.alreadyExists }
     let file = try await output.save(name: name, content: .text(content))
     return AgentToolResult(text: SaveTools.result(file), success: true)
   }

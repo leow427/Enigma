@@ -110,6 +110,64 @@ final class DocumentCopyTests: XCTestCase {
     }
   }
 
+  func testOtherCapitalsMeanTheSameDocument() async throws {
+    let folders = try Folders(self)
+    let (_, original) = try plan(in: folders.project)
+    let chat = await SaveTestChat(folders, self, steps: [
+      change("plan.docx", "3 March", to: "4 March"), change("Plan.docx", "Lamp", to: "Light"), .text("Done.")])
+    try await chat.sendFiles([folders.project], prompt: "Change two things")
+    XCTAssertEqual(Folders.names(in: folders.project).filter { $0.contains("edited") }, ["Plan edited.docx"])
+    XCTAssertEqual(try words(folders.project.appending(path: "Plan edited.docx")),
+                   try WordText.text(original).text.replacing("3 March", with: "4 March").replacing("Lamp", with: "Light"))
+  }
+
+  /// With several attachments, a path to one starts with a number that is no part of its name.
+  func testACopyAmongSeveralAttachmentsHasTheDocumentsOwnName() async throws {
+    let folders = try Folders(self)
+    let (url, _) = try plan(in: folders.outside)
+    let chat = await SaveTestChat(folders, self, steps: [change("1-Plan.docx", "3 March", to: "4 March"), .text("Done.")])
+    try await chat.sendFiles([url, folders.outside.appending(path: "keep.txt")], prompt: "Change the date in the plan")
+    XCTAssertEqual(Folders.names(in: folders.enigma), ["Plan edited.docx"])
+    let reply = try chat.reply.content
+    XCTAssertTrue(reply.hasPrefix("Made a new file, Plan edited.docx,") && reply.contains(" Plan.docx wasn't changed."), reply)
+    XCTAssertFalse(reply.contains("1-Plan"), reply)
+  }
+
+  /// A Word file's bytes aren't text, but this one is Enigma's own, so changing it again doesn't ask for Codex.
+  func testASecondChangeToACopyIsNoProtectedEdit() async throws {
+    for cloud in [FileEditingCloudAvailability.available(modelID: "gpt-5.6-luna"), .unavailable(reason: "Offline")] {
+      let folders = try Folders(self)
+      _ = try plan(in: folders.project)
+      try folders.files.attach([folders.project])
+      let tools = try folders.files.begin(access: .readWrite, isLocal: true, cloudAvailability: { cloud })
+      for (old, new) in [("3 March", "4 March"), ("Lamp", "Light")] {
+        let result = await tools.execute(name: "save_edited_copy", arguments: .object([
+          "path": .string("Plan.docx"), "old_text": .string(old), "new_text": .string(new)]))
+        XCTAssertTrue(result.success, result.text)
+      }
+      XCTAssertNil(folders.files.protectedWrite)
+      await folders.files.finish(workspace: tools.workspace)
+      let text = try words(folders.project.appending(path: "Plan edited.docx"))
+      XCTAssertTrue(text.contains("4 March") && text.contains("Light"), text)
+    }
+  }
+
+  /// Its card goes with the chat, so nothing would show the file.
+  func testLeavingATemporaryChatDuringTheReplyTakesItsNewFileAway() async throws {
+    let folders = try Folders(self)
+    let (url, original) = try plan(in: folders.outside)
+    let chat = await SaveTestChat(folders, self, steps: [change("Plan.docx", "3 March", to: "4 March"), .hang])
+    chat.model.startGhostChat()
+    XCTAssertTrue(chat.model.isTemporaryChat)
+    try folders.files.attach([url])
+    chat.model.submitFiles("Change it", mode: .local, cloudProvider: .chatGPT, cloudModelID: "unused")
+    try await chat.wait(for: "the new file") { Folders.names(in: folders.enigma) == ["Plan edited.docx"] }
+    chat.model.newChat()
+    try await chat.wait(for: "the new file to go") { Folders.names(in: folders.enigma).isEmpty }
+    XCTAssertEqual(folders.files.changes.count, 0)
+    XCTAssertEqual(try Data(contentsOf: url), original)
+  }
+
   /// The new file is there, so what it lacks is said even when the reply fails after it.
   func testAFailedReplyStillSaysWhatTheCopyLacks() async throws {
     let folders = try Folders(self)
