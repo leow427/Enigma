@@ -84,9 +84,9 @@ struct ConversationTranscript: Equatable {
     /// The weather cards (F36), one per place, shown as soon as the forecast arrives.
     var weatherCards: [WeatherCardModel] { message?.weatherCards ?? [] }
 
-    /// The reply used web sources.
+    /// The reply used what a search found. Reading the person's own link isn't one (F42).
     var searched: Bool {
-      !(activity?.sources.isEmpty ?? true) || !(message?.searchSources?.isEmpty ?? true)
+      [activity?.sources, message?.searchSources].contains { $0?.contains { $0.isLinkedPage != true } == true }
     }
   }
 

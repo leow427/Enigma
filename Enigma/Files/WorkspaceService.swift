@@ -1,6 +1,5 @@
 import Foundation
 import CryptoKit
-import PDFKit
 
 struct WorkspaceFileState: Codable, Equatable, Sendable {
   var data: Data?
@@ -232,7 +231,7 @@ actor WorkspaceService {
     let text: String
     if isPDF {
       if let extracted, extracted.path == found.path, extracted.hash == hash { text = extracted.text } else {
-        text = try Self.pdfText(data)
+        text = try PDFText.text(data)
         extracted = (found.path, hash, text)
         extractionCount += 1
       }
@@ -241,20 +240,6 @@ actor WorkspaceService {
     }
     if observed[found.path]?.hash != hash { observed[found.path] = WorkspaceObservation(hash: hash) }
     return (text, found.path)
-  }
-
-  private static func pdfText(_ data: Data) throws -> String {
-    guard let document = PDFDocument(data: data) else { throw FileModeError.operation("This PDF can’t be opened. It may be damaged.") }
-    guard !document.isLocked else {
-      throw FileModeError.operation("This PDF is locked with a password. It can be read once it’s saved without one.")
-    }
-    guard document.pageCount <= 200 else {
-      throw FileModeError.operation("This PDF has \(document.pageCount) pages, and the limit is 200. A copy with only the pages needed can be read.")
-    }
-    guard let text = document.string, text.contains(where: { !$0.isWhitespace }) else {
-      throw FileModeError.operation("This PDF has no selectable text. It’s probably a scan, so its pages are pictures.")
-    }
-    return text
   }
 
   func metadata(_ path: String) throws -> CodexValue {

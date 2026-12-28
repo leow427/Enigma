@@ -223,7 +223,7 @@ extension LocalToolAgent {
       if let error = result.stopError { throw error }
       if result.success { await onActivity(.used(toolbox.phase(for: call.function.name))) }
       history.append(try Self.resultMessage(result, callID: call.id))
-      if call.function.name == WebSearchTool.name { searches.append(history.count - 1) }
+      if ToolStepBudget.shrinkable.contains(call.function.name) { searches.append(history.count - 1) }
       await onActivity(.phase(.thinking))
     }
     throw AgentToolError.stepLimit

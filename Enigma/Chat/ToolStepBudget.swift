@@ -36,9 +36,13 @@ final class ToolStepBudget: Sendable {
     state.withLock { $0.map { $0.budget.availableInputTokens - $0.used } ?? .max }
   }
 
-  /// min(cap, roomLeft / 2), or nil when that is below the smallest result.
-  func evidenceTokens(cap: Int) -> Int? {
-    let tokens = min(cap, roomLeft / 2)
+  /// The tools whose earlier results shrink when a later step needs their room.
+  static let shrinkable: Set<String> = [WebSearchTool.name, ReadPageTool.name]
+
+  /// min(cap, roomLeft / 2), or nil when that is below the smallest result. `sharedBy` results still to
+  /// come take equal shares, with one more left for the next step.
+  func evidenceTokens(cap: Int, sharedBy results: Int = 1) -> Int? {
+    let tokens = min(cap, roomLeft / (results + 1))
     return tokens < Self.smallestResult ? nil : tokens
   }
 
@@ -70,7 +74,7 @@ final class ToolStepBudget: Sendable {
     return .answerWithoutTools
   }
 
-  /// A `web_search` result with each source's excerpt text replaced, keeping its title, site and
+  /// A `web_search` or `read_page` result with each source's excerpt text replaced, keeping its title, site and
   /// URL. Reads the local loop's `{"result":…}` wrapper too. Anything else comes back unchanged,
   /// and so does a result shrunk before.
   static func shrunkSearchResult(_ text: String) -> String {

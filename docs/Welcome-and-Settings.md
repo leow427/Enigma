@@ -253,7 +253,8 @@ a moment. Return opens the best match. Esc or the ✕ clears the search.
 searches. A line goes to whoever gets it, stops where Enigma or macOS asks first, or stays on this Mac, and
 a sentence says when. The drawing follows the settings that decide it: who answers new chats, the account
 in use, and the switches for pictures, location and automatic search, which are on their lines. ChatGPT
-and Claude Code run their own search, so Web searches names them when one of them is in use. Only the text of
+and Claude Code run their own search, so Web searches names them when one of them is in use. Its sentence
+also says that a [link you paste](Web-Search.md#links-you-paste) is opened from this Mac. Only the text of
 messages asks first: Messages' line says that names, numbers and times don't (see [Messages.md](Messages.md)).
 
 **What macOS lets Enigma do** has every macOS permission Enigma uses, those that are off first. One that's off has

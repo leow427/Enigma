@@ -15,9 +15,9 @@ enum TurnSearch: Hashable, Sendable {
 
 /// A group of tools a capable model may get on a turn (F32).
 /// `places` and `weather` (F29) come with search on either backend, or with a typed /maps, and
-/// `saving` (F39's `save_file`) with every plan but the empty one; they're in `offeredParts`, not
-/// `parts`, which stays F32's and F30's.
-enum NativeToolPart: Hashable, Sendable { case search(SearchBackend), messages, saving, selection, places, weather }
+/// `saving` (F39's `save_file`) and `pages` (F42's `read_page`) with every plan but the empty one;
+/// they're in `offeredParts`, not `parts`, which stays F32's and F30's.
+enum NativeToolPart: Hashable, Sendable { case search(SearchBackend), messages, saving, pages, selection, places, weather }
 
 /// Which tool parts a flagged turn gets, from the typed commands, what is attached and the
 /// settings. Requests with files or a screenshot keep today's paths and get an empty plan.
@@ -33,7 +33,7 @@ struct NativeToolPlan: Equatable, Sendable {
   }
 
   var parts: Set<NativeToolPart>
-  /// The tool the model must call first: typed /search, /edit or /translate.
+  /// The tool the model must call first: typed /search, /edit or /translate, or a link on this Mac.
   var requiredTool: String?
   /// `/messages` was typed, so the model is told the user asked for Messages.
   var messagesRequested: Bool
@@ -79,10 +79,11 @@ struct NativeToolPlan: Equatable, Sendable {
   /// `find_places` and `get_weather` are offered with it (spec §6.2).
   var offersPlacesAndWeather = false
 
-  /// Every part the turn's toolbox gets: `parts`, plus saving, places and weather.
+  /// Every part the turn's toolbox gets: `parts`, plus saving, linked pages, places and weather. A
+  /// link is a request for that page, so automatic search doesn't decide about it.
   var offeredParts: Set<NativeToolPart> {
     guard inputs != nil else { return parts }
-    return parts.union(offersPlacesAndWeather ? [.saving, .places, .weather] : [.saving])
+    return parts.union(offersPlacesAndWeather ? [.saving, .pages, .places, .weather] : [.saving, .pages])
   }
 
   /// The search backend, if the plan searches.

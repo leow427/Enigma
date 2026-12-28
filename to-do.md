@@ -29,7 +29,7 @@
 
 Enigma is an early beta (reviewed 2026-12-24). These stand between it and a full
 release, in order. Many need the owner or other people rather than code. More
-features don't bring 1.0 closer, apart from the one in R12.
+features don't bring 1.0 closer.
 
 ### Start now
 
@@ -181,10 +181,10 @@ The interface is English, and so is what it recognizes from your wording: automa
 search, Messages requests, commands and places. Say so on the download page and
 in the README. Other languages can wait until after 1.0.
 
-#### R12. Build one more feature
+#### R12. ✅ Done: Build one more feature
 
-F42 (read a link you paste). People expect it, as they did opening at login (F41,
-done). The other features can wait until after 1.0.
+F42 (read a link you paste). People expect it, as they did opening at login (F41).
+The other features can wait until after 1.0.
 
 #### R13. The last check
 
@@ -1059,61 +1059,6 @@ performance" in Settings still runs one by hand.
 
 ## Features
 
-### F42. Read a link you paste
-
-**Today:** "summarize this: https://…" can't open the page. The model is offered
-`web_search`, which takes a query and returns excerpts from whatever it finds,
-so the answer may come from other pages or from memory. Everything needed to
-read one page exists: `PageReader` (public addresses only, 3 MB, five
-redirects), `ArticleExtractor` and `PassageRanker`.
-
-**Wanted:**
-
-- A question with a link in it is answered from that page: "summarize this",
-  "what does it say about pricing?", "compare these two".
-- Models that choose their own tools get `read_page(url)` in their toolbox
-  (`NativeToolPlan.make`). Other models get the page's text before they start,
-  the way `/search` gives them its results.
-- **Only links the person typed or pasted in this chat.** Any other address is
-  refused, whether the model wrote it or found it in a page, a message or a
-  file. Otherwise hidden instructions in one of those could make the model put
-  private text in an address and send it out (indirect prompt injection).
-- `NetworkGuard` still applies: no local network, checked at every redirect.
-- The page's text is untrusted, like search excerpts, and the instructions say
-  so. After reading a page, sends and file edits still need their usual cards.
-- A long page is read as far as the model's context allows (`ToolStepBudget`):
-  in order for a summary, the best passages for a question. The reply says when
-  only part was read.
-- The activity line shows the page being read, and the page is listed as the
-  reply's source.
-- When a page can't be read (sign-in, paywall, needs scripts, not a page),
-  Enigma says so and suggests pasting the text or `/screen`. It never answers as
-  if it had read it.
-- Nothing about the page is saved or logged, as with search.
-- Links are read even when automatic search is off, because pasting a link with a
-  question asks for that page (owner, 2026-12-24).
-- Web PDFs are read too, with File Mode's PDF limits, since papers and forms are
-  often linked (owner, 2026-12-24). `PageReader` skips them today.
-
-**Files:** a new toolbox in `Enigma/Search/`; `AssistantToolbox.swift` and
-`SearchRouting.swift` for when it's offered; `PageReader.swift` for PDFs;
-`AssistantActivity.swift` for the status line.
-
-**Tests:** offline, with the fake search client: a pasted link is read; an
-address that isn't in the person's messages is refused, including one planted in
-a page; local addresses and redirects to them are refused; a page that can't be
-read gives the honest answer; a long page is cut to the budget and says so;
-a linked PDF is read, and one over the limits says why not.
-
-**Docs:** `docs/Web-Search.md` (a new section, its Privacy section and
-Limitations) and `docs/Slash-Commands.md` → "Models that choose their own
-tools".
-
-**Depends on / blocks:** none.
-
-**Out of scope:** following links from page to page, pages that need the
-person's own sign-in, and reading the browser's open tab.
-
 ### F13. Personalization tab in Settings (custom instructions)
 
 Home after F14: a new **Personalization** page in the sidebar's **Enigma**
@@ -1362,6 +1307,68 @@ Places are done (F29: `find_places`, `/maps` and the map card). Left: travel
 times and directions with `MKDirections`, which needs no API key. Keep the
 location rounded and unsaved as now (so travel times are approximate), say in
 the docs that requests go to Apple, and follow F27's small-model rule.
+
+### F42. ✅ Done: Read a link you paste
+
+> **Solved:** a link you type or paste is opened from this Mac (`LinkedPageReader`), also with
+> automatic search off. Models that choose their own tools have `read_page`, which opens only
+> an address in the person's own messages in that chat; the others get the page before they
+> start. When a page can't be read, or only in part, a line above the reply says so. A link
+> inside code, or in a paste of more than 2,000 characters, isn't opened on its own. See
+> `docs/Web-Search.md` → "Links you paste".
+
+**Today:** "summarize this: https://…" can't open the page. The model is offered
+`web_search`, which takes a query and returns excerpts from whatever it finds,
+so the answer may come from other pages or from memory. Everything needed to
+read one page exists: `PageReader` (public addresses only, 3 MB, five
+redirects), `ArticleExtractor` and `PassageRanker`.
+
+**Wanted:**
+
+- A question with a link in it is answered from that page: "summarize this",
+  "what does it say about pricing?", "compare these two".
+- Models that choose their own tools get `read_page(url)` in their toolbox
+  (`NativeToolPlan.make`). Other models get the page's text before they start,
+  the way `/search` gives them its results.
+- **Only links the person typed or pasted in this chat.** Any other address is
+  refused, whether the model wrote it or found it in a page, a message or a
+  file. Otherwise hidden instructions in one of those could make the model put
+  private text in an address and send it out (indirect prompt injection).
+- `NetworkGuard` still applies: no local network, checked at every redirect.
+- The page's text is untrusted, like search excerpts, and the instructions say
+  so. After reading a page, sends and file edits still need their usual cards.
+- A long page is read as far as the model's context allows (`ToolStepBudget`):
+  in order for a summary, the best passages for a question. The reply says when
+  only part was read.
+- The activity line shows the page being read, and the page is listed as the
+  reply's source.
+- When a page can't be read (sign-in, paywall, needs scripts, not a page),
+  Enigma says so and suggests pasting the text or `/screen`. It never answers as
+  if it had read it.
+- Nothing about the page is saved or logged, as with search.
+- Links are read even when automatic search is off, because pasting a link with a
+  question asks for that page (owner, 2026-12-24).
+- Web PDFs are read too, with File Mode's PDF limits, since papers and forms are
+  often linked (owner, 2026-12-24). `PageReader` skips them today.
+
+**Files:** a new toolbox in `Enigma/Search/`; `AssistantToolbox.swift` and
+`SearchRouting.swift` for when it's offered; `PageReader.swift` for PDFs;
+`AssistantActivity.swift` for the status line.
+
+**Tests:** offline, with the fake search client: a pasted link is read; an
+address that isn't in the person's messages is refused, including one planted in
+a page; local addresses and redirects to them are refused; a page that can't be
+read gives the honest answer; a long page is cut to the budget and says so;
+a linked PDF is read, and one over the limits says why not.
+
+**Docs:** `docs/Web-Search.md` (a new section, its Privacy section and
+Limitations) and `docs/Slash-Commands.md` → "Models that choose their own
+tools".
+
+**Depends on / blocks:** none.
+
+**Out of scope:** following links from page to page, pages that need the
+person's own sign-in, and reading the browser's open tab.
 
 ### F41. ✅ Done: Open at login
 
