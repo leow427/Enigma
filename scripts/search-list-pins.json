@@ -1,9 +1,9 @@
 {
-  "checked": "2026-12-26",
+  "checked": "2026-12-28",
   "repositories": {
     "Phishing-Database/Phishing.Database": {
-      "commit": "b7c9da956188299a3ff7651cb7bab499d0f7655f",
-      "committed": "2026-12-25"
+      "commit": "164a3ac7735b5fa568b85b61cceefedfe131a2f3",
+      "committed": "2026-12-26"
     },
     "blocklistproject/Lists": {
       "commit": "ee3bdbaddf49c756cf3340bb2e6a9dee5282d1c6",
