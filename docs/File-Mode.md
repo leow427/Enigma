@@ -59,10 +59,10 @@ notes.md" or "Summarize what this project does".
 | PDF | its text, up to 200 pages | no | 20 MiB |
 | Scanned PDF, or scanned pages in a PDF | the words in up to 50 pictures of pages | no | 20 MiB |
 
-**Word files.** The text comes in order, with each table cell on its own line. Footnotes, endnotes,
-comments, list numbers and pictures aren't read; when a file has footnotes, endnotes or comments, the
-model is told that they weren't. Words in a text box can appear twice. Nothing the document links to is
-loaded.
+**Word files.** The text comes in order, with each table cell on its own line. Headers, footers,
+footnotes, endnotes, comments, list numbers and pictures aren't read; when a file has words in any of
+the first five, the model is told that they weren't read. Words in a text box can appear twice.
+Nothing the document links to is loaded.
 
 **Scans.** A page without selectable text is read from its picture with the text recognition
 [/screen](Screen-Skill.md) uses, on this Mac. The line under the reply counts these pages, "Reading page

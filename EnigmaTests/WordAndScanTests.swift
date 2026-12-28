@@ -106,6 +106,15 @@ final class WordTextTests: XCTestCase {
       ("word/comments.xml", "<w:t xml:space=\"preserve\"> Really?</w:t>")])).leftOut, ["endnotes", "comments"])
   }
 
+  /// A letter's address or number can be there and nowhere else. Word writes up to three of each for a section.
+  func testHeadersAndFootersAreNamedOnceHoweverManyThereAre() throws {
+    let body = "<w:p><w:r><w:t>Words</w:t></w:r></w:p>", blank = "<w:hdr><w:p/></w:hdr>", words = "<w:hdr><w:p><w:r><w:t>Ref. 1234</w:t></w:r></w:p></w:hdr>"
+    XCTAssertEqual(try WordText.text(Self.word(body, extra: [("word/header1.xml", blank), ("word/footer1.xml", blank)])).leftOut, [])
+    XCTAssertEqual(try WordText.text(Self.word(body, extra: [("word/header1.xml", blank), ("word/header2.xml", words), ("word/header12.xml", words)])).leftOut, ["headers"])
+    XCTAssertEqual(try WordText.text(Self.word(body, extra: [("word/Footer3.xml", words), ("word/header1.xml", words), ("word/comments.xml", words),
+      ("word/headerless.xml", words), ("word/old/footnotes.xml", words)])).leftOut, ["headers", "footers", "comments"])
+  }
+
   func testOtherWordProblemsSayWhatTheyAre() throws {
     let container = Data([0xD0, 0xCF, 0x11, 0xE0]) + Data(count: 100)
     for (data, problem) in [(container, WordText.locked), (container + "WordDocument".data(using: .utf16LittleEndian)!, WordText.olderFormat),

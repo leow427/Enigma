@@ -50,6 +50,9 @@ struct ZipFile {
     directoryStart = start
   }
 
+  /// Every name in it, in small letters.
+  var names: [String] { entries.keys.sorted() }
+
   /// The unpacked file with this name, or nil without one. What it takes comes off `allowance`.
   func contents(_ name: String, allowance: inout Int) throws -> Data? {
     guard let named = entries[name.lowercased()] else { return nil }

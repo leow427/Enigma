@@ -42,22 +42,26 @@ enum WordText {
     return (text, leftOut)
   }
 
-  /// AppKit gives the same text with or without the styles, numbering, footnotes and endnotes, so only
-  /// the document itself goes in.
+  /// AppKit gives the same text with or without the styles, numbering, headers, footers, footnotes and
+  /// endnotes, so only the document itself goes in.
   static func cleanPackage(_ data: Data, unpackedLimit: Int = unpackedLimit) throws -> (data: Data, leftOut: [String]) {
     let file = try ZipFile(data)
     var allowance = unpackedLimit
     guard let links = try file.contents("_rels/.rels", allowance: &allowance), let path = MainPart.path(in: try xml(links)),
           let part = try file.contents(path, allowance: &allowance) else { throw ZipFile.Problem.damaged }
     let document = try xml(part)
-    let folder = (path as NSString).deletingLastPathComponent
-    let leftOut = try ["footnotes", "endnotes", "comments"].filter { name in
-      do {
-        let part = try file.contents((folder as NSString).appendingPathComponent(name + ".xml"), allowance: &allowance)
-        return part.map(hasWords) ?? false
-      } catch ZipFile.Problem.tooLarge { return true }
-      // The document can be read all the same.
-      catch is ZipFile.Problem { return false }
+    let folder = (path.lowercased() as NSString).deletingLastPathComponent
+    let names = file.names.filter { ($0 as NSString).deletingLastPathComponent == folder && $0.hasSuffix(".xml") }
+    let leftOut = try ["headers", "footers", "footnotes", "endnotes", "comments"].filter { kind in
+      try names.contains { name in
+        // Word numbers headers and footers, such as header2.xml.
+        let part = ((name as NSString).lastPathComponent as NSString).deletingPathExtension.trimmingCharacters(in: .decimalDigits)
+        guard part == kind || part + "s" == kind else { return false }
+        do { return try file.contents(name, allowance: &allowance).map(hasWords) ?? false }
+        catch ZipFile.Problem.tooLarge { return true }
+        // The document can be read all the same.
+        catch is ZipFile.Problem { return false }
+      }
     }
     let package = "http://schemas.openxmlformats.org/package/2006/"
     let types = Data((declaration + """
