@@ -438,7 +438,7 @@ final class ComposerIntentChipsTests: XCTestCase {
     XCTAssertNil(Host.marker("Commands", in: view))
     XCTAssertNil(Host.marker("Recognize commands from your wording switch", in: view))
     XCTAssertEqual(SettingsEntry.all.filter { $0.page == .general }.map(\.title),
-                   ["How Enigma looks", "What the shortcut opens", "Open at login", "Show in the Dock", "Show the sidebar", "Welcome and tour"],
+                   ["How Enigma looks", "Text size", "What the shortcut opens", "Open at login", "Show in the Dock", "Show the sidebar", "Welcome and tour"],
                    "Search offers only rows the page has")
     for row in ["Open at login", "Show in the Dock"] { XCTAssertNotNil(Host.marker("\(row) switch", in: view), row) }
     XCTAssertTrue(SettingsEntry.matches("commands from your wording").isEmpty, "On no page")

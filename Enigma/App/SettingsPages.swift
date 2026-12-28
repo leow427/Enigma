@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: General
 
-/// How Enigma looks, what its shortcut opens, how it starts, the sidebar, and the welcome.
+/// How Enigma looks, the size of its chat's text, what its shortcut opens, how it starts, the sidebar, and the welcome.
 struct GeneralSettingsPage: View {
   @ObservedObject var appearance: EnigmaAppearancePreference
   @ObservedObject var startPreferences: StartPreferences
@@ -26,6 +26,11 @@ struct GeneralSettingsPage: View {
         }
       }
       .padding(.top, 6)
+      EnigmaRow("Text size", subtitle: "For messages and replies.") {
+        EnigmaSegmentedControl("Text size", selection: $appearance.textSize,
+                               options: ChatTextSize.allCases.map { .init($0, $0.title) })
+      }
+      .padding(.top, 12)
 
       SettingsHeading(summonKeys.map { "What \($0) opens for a new question" } ?? "What Enigma opens for a new question",
                       target: "What the shortcut opens")
