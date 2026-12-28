@@ -159,11 +159,13 @@ struct OpenMeteoGeocoder: Geocoding {
 
   private func matches(_ name: String, language: String) async throws -> [Match] {
     let data = try await LookupTimeLimit.get(url(for: name, language: language), client: client, maximumBytes: Self.maximumBytes)
-    do {
-      return try JSONDecoder().decode(Response.self, from: data).results?.compactMap(\.match) ?? []
-    } catch {
+    guard let entries = (try? JSONDecoder().decode(Response.self, from: data)).map({ $0.results ?? [] }) else {
       throw WeatherLookupError.invalidResponse
     }
+    let found = entries.compactMap(\.match)
+    // Matches that can't be read are a changed answer, not a place nobody knows.
+    guard entries.isEmpty || !found.isEmpty else { throw WeatherLookupError.invalidResponse }
+    return found
   }
 
   /// Among the matches in every named state or country, or nil when there is none: an exact name,

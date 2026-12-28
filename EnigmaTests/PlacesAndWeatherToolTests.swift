@@ -100,7 +100,7 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     XCTAssertEqual(empty.text, "No places found.")
     let offline = await placeTool(FakePlaces(error: URLError(.notConnectedToInternet)), location: chicago, recorder: Recorder())
       .execute(name: "find_places", arguments: .object(["query": .string("coffee")]))
-    XCTAssertEqual(offline.text, "Apple Maps couldn't be reached, so nothing is known about places there.",
+    XCTAssertEqual(offline.text, "Apple Maps couldn't be reached, so nothing is known about places there. Nothing was looked up. Say so in your reply, and don’t present what you already know as found just now.",
                    "A failure isn't an empty town")
   }
 
@@ -122,7 +122,7 @@ final class PlacesAndWeatherToolTests: XCTestCase {
     XCTAssertEqual(unavailable.text, PlacesAndWeatherTools.locationUnavailable)
     let failed = await weatherTool(FakeWeather(error: WeatherLookupError.timedOut), location: chicago, recorder: Recorder())
       .execute(name: "get_weather", arguments: .object([:]))
-    XCTAssertEqual(failed.text, "Open-Meteo didn't answer in time.")
+    XCTAssertEqual(failed.text, "Open-Meteo didn't answer in time. Nothing was looked up. Say so in your reply, and don’t present what you already know as found just now.")
   }
 
   func testGetWeatherUnknownPlace() async {

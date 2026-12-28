@@ -211,6 +211,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       throw CancellationError()
     } catch {
       try Task.checkCancellation()
+      await onActivity(.searchLimited(SearchLimits([.openMeteo])))
       return try await searchWeb(fallback, assistant: nil, onActivity: onActivity)
     }
   }
@@ -237,9 +238,14 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     } catch {
       webResults = .failure(error)
     }
-    let mapResults = MapKitPlaceSearch.nearest(await found ?? [], from: request.distanceOrigin)
+    let answer = await found
+    let mapResults = MapKitPlaceSearch.nearest(answer ?? [], from: request.distanceOrigin)
     try Task.checkCancellation()
+    if answer == nil, !mapQuery.isEmpty { await onActivity(.searchLimited(SearchLimits([.appleMaps]))) }
     guard !mapResults.isEmpty else { return try webResults.get() }
+    if case .failure(let error) = webResults, let limits = SearchLimits(error, step: .searching) {
+      await onActivity(.searchLimited(SearchLimits(limits.services)))
+    }
     let excerpt = PlaceSearch.excerpt(mapResults, query: mapQuery, units: units())
     await onActivity(.sourcesDiscovered([excerpt.source]))
     return [excerpt] + ((try? webResults.get()) ?? [])
@@ -315,7 +321,8 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     let ordered = evidence.ordered
 
     // Nothing left: when the sites themselves failed, say so rather than "no results" (D77).
-    guard !ordered.isEmpty || !excerpts.isEmpty else { throw found.isEmpty ? Self.failure(found.runs) : WebSearchError.noResults }
+    guard !ordered.isEmpty || !excerpts.isEmpty else { throw await failure(found, siteOutcomes, onActivity) }
+    await reportLimits(found, siteOutcomes, onActivity)
     if !excerpts.isEmpty { await onActivity(.sourcesDiscovered(excerpts.map(\.source))) }
 
     // 10. Results within the budget; Wikidata's facts and the headlines first.
@@ -447,7 +454,7 @@ struct OnDeviceSearchProvider: WebSearchProvider {
     trace?.recordSites(siteOutcomes)
     try Task.checkCancellation()
     if found.isEmpty, wikipedia == nil, question.plan.entity == nil || side.facts == nil, side.news == nil {
-      throw Self.failure(found.runs)
+      throw await failure(found, siteOutcomes, question.onActivity)
     }
     if let article = wikipedia {
       await question.onActivity(.sourcesDiscovered([WebSearchSource(title: article.title, url: article.url)]))
@@ -944,6 +951,22 @@ struct OnDeviceSearchProvider: WebSearchProvider {
       if let space = text.lastIndex(of: " ") { text = String(text[..<space]) }
     }
     return text.trimmingCharacters(in: .whitespaces)
+  }
+
+  /// Names the sites that gave nothing because they refused, changed or didn't answer (R10).
+  private func reportLimits(_ found: FoundPages, _ siteOutcomes: [String: String], _ onActivity: AssistantActivitySink) async {
+    var services: Set<SearchLimits.Service> = []
+    if found.isEmpty, Self.failure(found.runs) != .noResults { services.insert(.duckDuckGo) }
+    if siteOutcomes["wikipedia"] == "failed" { services.insert(.wikipedia) }
+    if siteOutcomes["googleNews"] == "failed" { services.insert(.googleNews) }
+    if !services.isEmpty { await onActivity(.searchLimited(SearchLimits(services))) }
+  }
+
+  /// Why nothing came back. The error itself covers sites that all failed.
+  private func failure(_ found: FoundPages, _ siteOutcomes: [String: String], _ onActivity: AssistantActivitySink) async -> WebSearchError {
+    let error = found.isEmpty ? Self.failure(found.runs) : .noResults
+    if error == .noResults { await reportLimits(found, siteOutcomes, onActivity) }
+    return error
   }
 
   /// Rate limited if any site was, or asked for a challenge; unavailable if every site failed;
