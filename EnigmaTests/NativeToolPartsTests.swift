@@ -67,7 +67,7 @@ final class NativeToolPartsTests: XCTestCase {
     let result = await tool.execute(name: "web_search", jsonArguments: #"{"query":"news"}"#)
     XCTAssertFalse(result.success)
     XCTAssertFalse(result.terminal)
-    XCTAssertEqual(result.text, WebSearchError.rateLimited.localizedDescription)
+    XCTAssertEqual(result.text, "Search sites are limiting requests right now. Try again shortly. Nothing was looked up. Say so in your reply, and don’t present what you already know as found just now.")
   }
 
   func testWebSearchRejectsBadArgumentsWithoutSearching() async {

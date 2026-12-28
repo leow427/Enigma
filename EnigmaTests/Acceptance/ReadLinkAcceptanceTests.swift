@@ -345,11 +345,13 @@ final class LinkTestChat {
 
   init(_ test: XCTestCase, steps: [NativeScriptedInference.Step] = [], isPlain: Bool = false,
        cloud: (any ChatProvider & ToolCallingChatProvider)? = nil, codex: SearchCodexTransport? = nil, searchesAutomatically: Bool = false,
-       hosts: [String: [String]] = [:]) async throws {
+       hosts: [String: [String]] = [:], webSearch: (any WebSearchProvider)? = nil, brave: (any WebSearchProvider)? = nil) async throws {
     root = try test.scratchFolder()
     inference = NativeScriptedInference(steps: steps)
     engine = LinkTestEngine(model: isPlain ? NativeToolRequestTests.unflaggedModel : NativeToolRequestTests.flaggedModel)
-    let settings = WebSearchSettings.offline(defaults: test.scratchDefaults())
+    // A saved key is what makes Brave search.
+    let settings = brave == nil ? WebSearchSettings.offline(defaults: test.scratchDefaults())
+      : WebSearchSettings(credentials: MemorySearchCredentials("fixture"), defaults: test.scratchDefaults())
     settings.automaticallySearch = searchesAutomatically
     let provider: any ChatProvider = cloud ?? plainCloud
     model = ChatViewModel(
@@ -360,7 +362,7 @@ final class LinkTestChat {
       fileCodex: codex.map { CodexSubscriptionClient(transport: $0) } ?? .fileMode,
       fileCloudAvailability: { .unavailable(reason: "Offline") },
       cloudProviders: CloudProviderRegistry(openAI: provider, anthropic: provider, chatGPT: provider, gemini: provider, claudeCode: provider),
-      webSearch: search, searchSettings: settings,
+      webSearch: webSearch ?? search, braveSearch: brave, searchSettings: settings,
       sessionStore: ChatSessionStore(applicationSupportDirectory: root),
       nativeToolsEnabled: true, nativeWebSearchProviders: cloud == nil && codex == nil ? [] : [.chatGPT, .claudeCode, .anthropic],
       writesTitles: false)

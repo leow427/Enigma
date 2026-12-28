@@ -484,6 +484,26 @@ in the model's context for sources. With a saved Brave key, the messages name
 Brave, and a rejected key says so. **Stop** cancels the search, the page reading
 and the answer.
 
+### When search is limited
+
+A site can refuse Enigma, ask it to prove it's a person, change its page or not
+answer. Enigma doesn't try to get round that. It uses what the others gave, and one
+line above the reply says what was missing and what to do:
+
+> Search was limited: DuckDuckGo wasn’t available. Try again later, or add a Brave key
+> in Settings → Abilities.
+
+It names DuckDuckGo, Google News, Wikipedia, Apple Maps, Open-Meteo or Brave, once per
+reply however many searches ran. A Brave key is only suggested to someone without one,
+and only when it would help. A missing Wikidata fact isn't mentioned.
+
+- **When every site fails,** a model that doesn't choose its own tools never answers:
+  the error keeps your draft, offers **Try again** and opens the search settings. A model
+  that does choose its own tools is told to say it couldn't look anything up. The line
+  then starts "This reply isn’t based on a search", and the activity line says **Tried to
+  search the web**, not **Searched the web**.
+- **Without internet,** the line says that instead of blaming a site.
+
 ## Privacy
 
 **What leaves the Mac:**
@@ -804,7 +824,8 @@ The files:
   workflows off after 60 days without activity in the repository; re-enable it
   from the Actions tab.
 - **Warning sign.** A site's `unrecognized` outcome in Console (category
-  `search`). Search keeps running on the other sites meanwhile.
+  `search`), or people seeing "Search was limited". Search keeps running on the other
+  sites meanwhile.
 
 ## Tests
 
@@ -825,6 +846,8 @@ The files:
   checks, downloads and the local-address guard, extraction and passages.
 - `SearchRoutingTests`, `PlacesAndWeatherTests` and `PlacesAndWeatherToolTests`:
   the three routes, Apple Maps and Open-Meteo, and the two tools.
+- `Acceptance/BlockedSearchAcceptanceTests` and `SearchLimitsTests`: each site refusing,
+  asking for a challenge, changing its page or not answering, alone and all together.
 - `LinkedPageTests` and `Acceptance/ReadLinkAcceptanceTests`: links you paste: which
   ones open, what's kept of a long page, PDFs and pages that can't be read.
 - `MapCardTests`: the card's pins, opening Maps and the session-only places.
