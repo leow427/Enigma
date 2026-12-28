@@ -25,15 +25,25 @@ enum PastedLinks {
   }
 
   /// The links a question asks about, for a model that can't open one itself: none in code, in a long
-  /// paste, or when the person said to stay off the web. More than `maximumAsked` come back too.
+  /// paste, or when the person said to stay offline. More than `maximumAsked` come back too.
   static func asked(in question: String) -> [URL] {
     // Every keystroke of a draft comes through here.
     guard question.contains("://") || question.localizedCaseInsensitiveContains("www.") else { return [] }
     let links = all(in: question).filter(\.isWrittenOut)
-    guard !links.isEmpty, removed(from: question).count <= maximumPastedCharacters, !WebSearchPolicy.asksToStayOffline(question) else { return [] }
+    guard !links.isEmpty, removed(from: question).count <= maximumPastedCharacters, !asksToStayOffline(question) else { return [] }
     var seen = Set<String>()
     return links.map(\.url).filter { seen.insert(key($0)).inserted }
   }
+
+  /// Ruling out a search isn't ruling out the page: "no web search needed, just summarize https://…".
+  private static func asksToStayOffline(_ question: String) -> Bool {
+    let text = WebSearchPolicy.questionText(question)
+    return matches(offline, text) || (matches(withoutTheWeb, text) && !LinkQuestion(question).needsPage)
+  }
+
+  private static let offline = try! NSRegularExpression(pattern:
+    #"\b(?:(?:do not|don't|dont|never|without) (?:\w+ ){0,2}(?:(?:open|visit|click|fetch)(?:ing)? (?:on )?(?:(?:the|this|that|these|those|any|my) )?(?:links?|pages?|sites?|urls?|it)|brows(?:e|ing)|go(?:ing)? online|us(?:e|ing) (?:the )?(?:web|internet))|(?:stay|answer|respond|keep (?:this|it)) offline|(?:use|using|from) (?:only )?(?:your (?:own |existing )?knowledge|memory only))\b"#)
+  private static let withoutTheWeb = try! NSRegularExpression(pattern: #"\bwithout (?:\w+ ){0,2}(?:web|internet)\b"#)
 
   /// `text` with a space in place of each link.
   static func removed(from text: String) -> String {
@@ -111,7 +121,7 @@ enum PastedLinks {
     return link
   }
 
-  private static let written = try! NSRegularExpression(pattern: #"(?i)(?<![a-z0-9])(?:https?://|www\.)[^\s<>"“”„«»`]+"#)
+  private static let written = try! NSRegularExpression(pattern: #"(?i)(?<![a-z0-9])(?:https?://|www\.)[^\s<>"“”„«»`。，、；：！？（）【】《》「」『』]+"#)
   // The detector is thread-safe, and never changed after this.
   private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
   private static let code = try! NSRegularExpression(pattern: #"(?s)```.*?(?:```|$)|`[^`\n]*`"#)

@@ -18,8 +18,11 @@ struct LinkedPageError: LocalizedError, Equatable {
 }
 
 extension LinkedPageReader {
+  /// More words than this beside the links hold the page's text, as a line about one that couldn't be read suggests.
+  private static let maximumQuestionCharacters = 300
+
   /// Reads the links `prompt` asks about, in order. Throws a `LinkedPageError` when none could be read
-  /// and there's nothing else to answer from, such as a screenshot.
+  /// and there's nothing else to answer from. `hasMore` is a screenshot, attached text or a search.
   func evidence(for prompt: String, hasMore: Bool = false, onActivity: AssistantActivitySink) async throws -> LinkedEvidence {
     let links = PastedLinks.asked(in: prompt)
     var evidence = LinkedEvidence()
@@ -36,7 +39,8 @@ extension LinkedPageReader {
       evidence.notes.append("Only the first \(PastedLinks.maximumAsked) of the user's \(links.count) links were opened. Say so.")
       evidence.lines.append("Only the first \(PastedLinks.maximumAsked) links were opened.")
     }
-    if evidence.results.isEmpty, question.needsPage, !hasMore { throw LinkedPageError(lines: evidence.lines) }
+    let hasText = PastedLinks.removed(from: prompt).count > Self.maximumQuestionCharacters
+    if evidence.results.isEmpty, question.needsPage, !hasMore, !hasText { throw LinkedPageError(lines: evidence.lines) }
     return evidence
   }
 }

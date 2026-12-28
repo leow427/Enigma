@@ -1469,8 +1469,8 @@ final class ChatViewModel: ObservableObject {
   }
 
   /// The pages linked in a question, for a model that can't open one itself (F42).
-  private func readLinks(in prompt: String, hasScreenshot: Bool = false, requestID: UUID) async throws -> LinkedEvidence {
-    try await linkedPages.evidence(for: prompt, hasMore: hasScreenshot) { [weak self] in await self?.receiveActivity($0, requestID: requestID) }
+  private func readLinks(in prompt: String, hasMore: Bool, requestID: UUID) async throws -> LinkedEvidence {
+    try await linkedPages.evidence(for: prompt, hasMore: hasMore) { [weak self] in await self?.receiveActivity($0, requestID: requestID) }
   }
 
   /// Shows what a grounded question's reply rests on: its sources, and what its links couldn't give.
@@ -2025,7 +2025,8 @@ final class ChatViewModel: ObservableObject {
       })
     var prepared = compaction.prepared
     var sources: [WebSearchSource]?
-    let links = try await readLinks(in: turn.prompt, hasScreenshot: turn.attachment != nil, requestID: turn.requestID)
+    let links = try await readLinks(in: turn.prompt, hasMore: turn.searchEnabled || turn.attachment != nil || turn.question.contexts != nil,
+                                    requestID: turn.requestID)
     if turn.searchEnabled || !links.isEmpty {
       try checkOwns(turn.requestID)
       var results = links.results
@@ -2198,7 +2199,7 @@ final class ChatViewModel: ObservableObject {
             summary: { provider.textStream(ChatRequest(sessionID: UUID(), messages: $0.messages, route: route)) })
           var prepared = compaction.prepared
           var sources: [WebSearchSource]?
-          let links = try await owner.readLinks(in: trimmedPrompt, requestID: active.id)
+          let links = try await owner.readLinks(in: trimmedPrompt, hasMore: searchEnabled || userMessage.contexts != nil, requestID: active.id)
           if searchEnabled || !links.isEmpty {
             try Task.checkCancellation()
             guard owner.activeRequest?.id == active.id else { return }

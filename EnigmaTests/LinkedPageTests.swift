@@ -32,6 +32,9 @@ final class LinkedPageTests: XCTestCase {
       ("HTTPS://ACME.example/a", ["HTTPS://ACME.example/a"], [true]),
       ("http://localhost:3000/x https://[::1]/ www. https://", ["http://localhost:3000/x", "https://[::1]/"], [true, true]),
       ("Look at `acme.com/plans`", ["https://acme.com/plans"], [false]),
+      ("总结 https://acme.example/a。谢谢", ["https://acme.example/a"], [true]),
+      ("（https://acme.example/a）、https://acme.example/b！", ["https://acme.example/a", "https://acme.example/b"], [true, true]),
+      ("https://zh.wikipedia.example/wiki/中文", ["https://zh.wikipedia.example/wiki/%E4%B8%AD%E6%96%87"], [true]),
       ("Compare https://a.example/ and https://b.example/", ["https://a.example/", "https://b.example/"], [true, true]),
     ]
     for (text, links, writtenOut) in cases {
@@ -47,8 +50,14 @@ final class LinkedPageTests: XCTestCase {
     XCTAssertEqual(PastedLinks.asked(in: (1...5).map { "https://acme.example/\($0)" }.joined(separator: " ")).count, 5)
     let pasted = String(repeating: "Notes from a meeting about nothing. ", count: 80)
     XCTAssertEqual(PastedLinks.asked(in: "Fix the grammar: \(pasted) \(link)"), [], "A long paste is something to work on")
-    for offline in ["Don't search the web, what is \(link)?", "Without browsing the internet, what might \(link) be?"] {
+    for offline in ["Without browsing the internet, what might \(link) be?", "Don't open the link: what might \(link) be?",
+                    "Stay offline. What is \(link)?", "From your own knowledge, what is \(link)?"] {
       XCTAssertEqual(PastedLinks.asked(in: offline), [], offline)
+    }
+    // Ruling out a search isn't ruling out the page.
+    for noSearch in ["Don't search the web, what is \(link)?", "No web search needed, just summarize \(link)",
+                     "Without searching, what does \(link) say?", "Why are there no search results on \(link)?"] {
+      XCTAssertEqual(PastedLinks.asked(in: noSearch).map(\.absoluteString), [link], noSearch)
     }
     let long = "https://acme.example/" + String(repeating: "x", count: 3_000)
     XCTAssertEqual(PastedLinks.asked(in: "Summarize \(long)").map(\.absoluteString), [long], "All of it, and its own length doesn't count")
@@ -192,6 +201,36 @@ final class LinkedPageTests: XCTestCase {
     sent.stub(URL(string: "https://acme.example/login?next=/a")!, html("<p>\(words)</p>"))
     let found = await failure(sent)
     XCTAssertEqual(found, .needsSignIn, "Sent on to the site's sign-in page")
+    sent.stub(link, .response(status: 302, headers: ["Location": "https://login.acme.example/"], body: Data()))
+    sent.stub(URL(string: "https://login.acme.example/")!, html("<p>Welcome back to Acme, the place for gardens and everything that grows in them.</p>"))
+    let short = await failure(sent)
+    XCTAssertEqual(short, .needsSignIn, "Its front page")
+  }
+
+  /// Moved to a page about signing in, which isn't one to sign in on.
+  func testAPageAboutSigningInIsRead() async throws {
+    let client = FakeSearchHTTPClient(), moved = "https://acme.example/identity/protocols/oauth2"
+    client.stub(link, .response(status: 301, headers: ["Location": moved], body: Data()))
+    client.stub(URL(string: moved)!, html("<article><p>\(String(repeating: "How apps get a token without a password. ", count: 40))</p></article>"))
+    let page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
+    XCTAssertTrue(page.result.snippets.joined().contains("get a token"))
+  }
+
+  /// "Paste its text here" has to work, and so does whatever else there is to answer from.
+  func testAPageThatCannotBeReadStopsOnlyAQuestionWithNothingElse() async throws {
+    let client = FakeSearchHTTPClient()
+    client.stub(link, .response(status: 403, body: Data()))
+    let reader = reader(client)
+    do {
+      _ = try await reader.evidence(for: "Summarize the article at \(link)") { _ in }
+      XCTFail("Nothing to answer from")
+    } catch { XCTAssertTrue(error is LinkedPageError, "\(error)") }
+    let pasted = String(repeating: "You can read about the plan on this page. ", count: 12)
+    let withText = try await reader.evidence(for: "Summarize \(link). It says: \(pasted)") { _ in }
+    XCTAssertEqual(withText.notes.count, 1)
+    XCTAssertEqual(withText.lines.count, 1)
+    let withMore = try await reader.evidence(for: "Summarize \(link)", hasMore: true) { _ in }
+    XCTAssertEqual(withMore.notes.count, 1)
   }
 
   func testASlowSiteIsGivenUpOn() async {

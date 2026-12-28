@@ -320,7 +320,7 @@ address that opens is always the one you wrote, never the model's.
 | Model | How it reads the link |
 | --- | --- |
 | Models that choose their own tools | They call `read_page` with one of your links, also later in the chat. A model on this Mac has to open the link before it answers, except where the link is only part of something to write or fix. |
-| Other models, and any model with a screenshot attached | Enigma reads up to 3 links before the model starts, as it does for search results. The link has to start with `https://`, `http://` or `www.`. Links in code, in a long paste (2,000 characters besides the links) or in a question that says not to search the web are left alone. |
+| Other models, and any model with a screenshot attached | Enigma reads up to 3 links before the model starts, as it does for search results. The link has to start with `https://`, `http://` or `www.`. Links in code, in a long paste (2,000 characters besides the links) or in a question that says to stay offline or not to open them are left alone. |
 
 **Long pages.** The model gets as much of the page as there's room for: up to 32,000
 tokens on cloud models, 12,000 on ChatGPT and Claude Code, 16,000 for local models that
@@ -339,7 +339,8 @@ site that turns Enigma away or checks for people, a page that's empty until its 
 run, something that isn't a page or a PDF, a missing page, a site that doesn't answer
 within a minute, plain `http`, and an address on this Mac or your own network. The model is told not to answer as if it had read
 the page. With a model that doesn't choose its own tools, a question that needs the page stops there
-and keeps your draft.
+and keeps your draft, unless there's something else to answer from: text you pasted with the
+link, attached text, a screenshot or a `/search`.
 
 ## What was searched for
 

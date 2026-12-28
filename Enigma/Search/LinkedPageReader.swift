@@ -126,7 +126,8 @@ struct LinkedPageReader: Sendable {
       guard !response.truncated else { throw LinkedPageFailure.pdfTooLarge }
       return try Self.pdf(response.body, at: url, for: question)
     }
-    if Self.isSignIn(finalURL), PastedLinks.key(finalURL) != PastedLinks.key(url) { throw LinkedPageFailure.needsSignIn }
+    let isSentToSignIn = Self.isSignIn(finalURL) && PastedLinks.key(finalURL) != PastedLinks.key(url)
+    if isSentToSignIn, Self.namesAWayBack(finalURL) { throw LinkedPageFailure.needsSignIn }
     guard let page = Self.decoded(response, finalURL: finalURL, client: client) else { throw LinkedPageFailure.notAPage }
     guard page.format == .html else {
       // Code, a table of values or a list keeps its lines.
@@ -142,6 +143,8 @@ struct LinkedPageReader: Sendable {
       throw LinkedPageFailure.notReadable
     }
     let hasWall = PageChecks.hasPhrase(of: Self.signInPhrases, article)
+    // A page about signing in has plenty of text, and nothing to fill in.
+    if isSentToSignIn, article.wordCount < Self.fewWords || Self.hasPasswordField(page.content) { throw LinkedPageFailure.needsSignIn }
     if article.wordCount < PageChecks.wallWordLimit, hasWall { throw LinkedPageFailure.needsSignIn }
     if article.wordCount < Self.fewWords {
       if PageChecks.hasPhrase(of: Self.scriptPhrases, article) { throw LinkedPageFailure.needsScripts }
@@ -184,7 +187,13 @@ struct LinkedPageReader: Sendable {
     }
   }
 
-  /// Where a site sends a visitor who isn't signed in.
+  /// `?next=/report`, as a sign-in page has for afterwards.
+  private static func namesAWayBack(_ url: URL) -> Bool {
+    URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?
+      .contains { $0.value?.hasPrefix("/") == true || $0.value?.lowercased().hasPrefix("http") == true } == true
+  }
+
+  /// Where a site sends a visitor who isn't signed in, or a page about that.
   private static func isSignIn(_ url: URL) -> Bool {
     let host = url.host(percentEncoded: false)?.lowercased() ?? ""
     return ["login.", "signin.", "auth.", "accounts.", "sso."].contains(where: host.hasPrefix)
