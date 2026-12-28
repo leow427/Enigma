@@ -1508,6 +1508,7 @@ struct AppShellView: View {
       revisionCard($0)
     }
     .id(localChat.selectedSessionID)
+    .environment(\.chatTextSize, appearance.textSize)
     .environment(\.characterIsAsking, (isCharacterAsking || failureSlot != nil) && !shell.isSelectionComposer)
   }
 

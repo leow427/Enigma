@@ -5,7 +5,7 @@ import XCTest
 /// F42: a question with a link in it is answered from that page. Offline: a fake network answers every
 /// request, and scripted models answer every question.
 @MainActor
-final class ReadLinkAcceptanceTests: XCTestCase {
+extension ArticleExtractorTests {
   private static let pricing = "https://acme.example/pricing"
   private static let words = String(repeating: "The Acme plan covers storage, seats and support for a whole team. ", count: 12)
 

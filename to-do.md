@@ -1142,11 +1142,13 @@ group, after General.
   message that says what to export instead.
 - Update `docs/File-Mode.md`, and add small sample files as test fixtures.
 
-### F40. Chat text in three sizes
+### F40. ✅ Done: Chat text in three sizes
 
-All text sizes are fixed today. Add **Text size** (Small, Default, Large) to
-Settings → General → Look, for the text of messages and replies only: the rest of
-the interface keeps its sizes. Check code blocks, tables and cards at each size.
+> **Solved:** **Text size** is in Settings → General → Look, and open chats change at
+> once. Replies are 13, 15 or 18 pt, and your messages, headings, tables, code and the
+> `/edit` card follow in step (`ChatTextSize`). The composer, the sidebar, the lines under
+> a reply, weather and map cards and the small preview of attached text keep their sizes.
+> Checked in pictures at each size; VoiceOver and a live map weren't tried.
 
 ### F28. See the model's thinking while it answers
 

@@ -255,6 +255,7 @@ struct EnigmaUserMessage: View {
   /// Under the editor: what editing this message won't undo.
   var editNote: String? = nil
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.chatTextSize) private var size
   @State private var isHovered = false
   @FocusState private var isEditorFocused: Bool
   /// Only the pencil takes focus: an edit handed back mustn't take the keys from the composer.
@@ -313,8 +314,8 @@ struct EnigmaUserMessage: View {
         editor(editedText)
       } else if !message.content.isEmpty {
         Text(verbatim: message.content)
-          .font(EnigmaTypography.ui(14))
-          .lineSpacing(3)
+          .font(size.message)
+          .lineSpacing(size.tightLineSpacing)
           .foregroundStyle(palette.textPrimary.color)
           .textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
@@ -355,8 +356,8 @@ struct EnigmaUserMessage: View {
       if editedText != nil { editedText = text }
     }), axis: .vertical)
       .textFieldStyle(.plain)
-      .font(EnigmaTypography.ui(14))
-      .lineSpacing(3)
+      .font(size.message)
+      .lineSpacing(size.tightLineSpacing)
       .foregroundStyle(palette.textPrimary.color)
       .tint(palette.accent.color)
       .focused($isEditorFocused)
@@ -417,13 +418,14 @@ struct EnigmaQueuedMessage: View {
   let sendNow: () -> Void
   let cancel: () -> Void
   @Environment(\.enigmaPalette) private var palette
+  @Environment(\.chatTextSize) private var size
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     VStack(alignment: .trailing, spacing: 4) {
       Text(verbatim: message.text)
-        .font(EnigmaTypography.ui(14))
-        .lineSpacing(3)
+        .font(size.message)
+        .lineSpacing(size.tightLineSpacing)
         .foregroundStyle(palette.textSecondary.color)
         // Selectable, as a sent message is: editing one means copying it before cancelling.
         .textSelection(.enabled)

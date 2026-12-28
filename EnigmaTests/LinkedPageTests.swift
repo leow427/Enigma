@@ -154,68 +154,6 @@ final class LinkedPageTests: XCTestCase {
 
   // MARK: Reading
 
-  private let link = URL(string: "https://acme.example/a")!
-
-  private func reader(_ client: FakeSearchHTTPClient, limit: Duration = .seconds(60)) -> LinkedPageReader {
-    LinkedPageReader(client: client, networkGuard: NetworkGuard(resolver: FakeHostResolver(table: [:])),
-                     extractor: ArticleExtractor(timeout: .seconds(20)), limit: limit)
-  }
-
-  private func failure(_ client: FakeSearchHTTPClient, limit: Duration = .seconds(60)) async -> LinkedPageFailure? {
-    do { _ = try await reader(client, limit: limit).read(link, for: LinkQuestion("Summarize")); return nil }
-    catch { return error as? LinkedPageFailure }
-  }
-
-  private func html(_ body: String, status: Int = 200) -> FakeSearchHTTPClient.Reply {
-    .response(status: status, headers: ["Content-Type": "text/html"], body: Data("<html><head><title>T</title></head><body>\(body)</body></html>".utf8))
-  }
-
-  func testWhyALinkCannotBeRead() async {
-    let words = String(repeating: "Plenty of words about a garden in spring. ", count: 30)
-    let cases: [(String, FakeSearchHTTPClient.Reply, LinkedPageFailure)] = [
-      ("payment", .response(status: 402, body: Data()), .needsSignIn),
-      ("forbidden", .response(status: 403, body: Data()), .turnedAway(403)),
-      ("LinkedIn's own", .response(status: 999, body: Data()), .turnedAway(999)),
-      ("gone", .response(status: 410, body: Data()), .missing(410)),
-      ("busy", .response(status: 429, body: Data()), .siteError(429)),
-      ("broken", .response(status: 503, body: Data()), .siteError(503)),
-      ("http only", .response(status: 301, headers: ["Location": "http://acme.example/a"], body: Data()), .insecure),
-      ("round and round", .response(status: 302, headers: ["Location": link.absoluteString], body: Data()), .redirects),
-      ("a wall", html("<p>Sign in to continue reading this story.</p>"), .needsSignIn),
-      ("a check", html("<p>Checking your browser before you go on to the site, which takes a few seconds.</p>"), .checksVisitors),
-      ("a form", html("<h1>Welcome back</h1><p>Use the account your company gave you to reach the shared drive and its files.</p><form><input name=u><input type=\"password\"></form>"), .needsSignIn),
-      ("a zip", .response(status: 200, headers: ["Content-Type": "application/zip"], body: Data("PK".utf8)), .notAPage),
-      ("a broken PDF", .response(status: 200, headers: ["Content-Type": "application/pdf"], body: Data("%PDF-1.7 nope".utf8)),
-       .pdf("This PDF can’t be opened. It may be damaged.")),
-      ("this Mac", .response(status: 200, headers: ["Content-Type": "text/html"], body: Data(words.utf8), remoteAddress: "10.0.0.2"), .localNetwork),
-    ]
-    for (name, answer, expected) in cases {
-      let client = FakeSearchHTTPClient()
-      client.stub(link, answer)
-      let found = await failure(client)
-      XCTAssertEqual(found, expected, name)
-    }
-
-    let sent = FakeSearchHTTPClient()
-    sent.stub(link, .response(status: 302, headers: ["Location": "https://acme.example/login?next=/a"], body: Data()))
-    sent.stub(URL(string: "https://acme.example/login?next=/a")!, html("<p>\(words)</p>"))
-    let found = await failure(sent)
-    XCTAssertEqual(found, .needsSignIn, "Sent on to the site's sign-in page")
-    sent.stub(link, .response(status: 302, headers: ["Location": "https://login.acme.example/"], body: Data()))
-    sent.stub(URL(string: "https://login.acme.example/")!, html("<p>Welcome back to Acme, the place for gardens and everything that grows in them.</p>"))
-    let short = await failure(sent)
-    XCTAssertEqual(short, .needsSignIn, "Its front page")
-  }
-
-  /// Moved to a page about signing in, which isn't one to sign in on.
-  func testAPageAboutSigningInIsRead() async throws {
-    let client = FakeSearchHTTPClient(), moved = "https://acme.example/identity/protocols/oauth2"
-    client.stub(link, .response(status: 301, headers: ["Location": moved], body: Data()))
-    client.stub(URL(string: moved)!, html("<article><p>\(String(repeating: "How apps get a token without a password. ", count: 40))</p></article>"))
-    let page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
-    XCTAssertTrue(page.result.snippets.joined().contains("get a token"))
-  }
-
   /// "Paste its text here" has to work, and so does whatever else there is to answer from.
   func testAPageThatCannotBeReadStopsOnlyAQuestionWithNothingElse() async throws {
     let client = FakeSearchHTTPClient()
@@ -252,31 +190,6 @@ final class LinkedPageTests: XCTestCase {
     do { _ = try await task.value; XCTFail("Not stopped") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
   }
 
-  func testWhatIsRead() async throws {
-    let words = String(repeating: "Plenty of words about a garden in spring. ", count: 30)
-    let client = FakeSearchHTTPClient()
-    client.stub(link, html("<article><p>\(words)</p></article>"))
-    var page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
-    XCTAssertEqual(page.title, "T")
-    XCTAssertNil(page.note)
-    XCTAssertEqual(page.source.isLinkedPage, true)
-
-    client.stub(link, html("<article><p>Opening hours are nine to five on weekdays, and ten to two on a Saturday in summer.</p></article>"))
-    page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
-    XCTAssertTrue(page.note?.contains("very little text") == true, "\(page.note ?? "nothing")")
-
-    client.stub(link, html("<article><p>\(String(repeating: words, count: 3))</p><p>Subscribe to continue reading.</p></article>"))
-    page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
-    XCTAssertTrue(page.note?.contains("only the start") == true, "\(page.note ?? "nothing")")
-
-    for (type, body) in [("text/plain", "First.\r\n\r\n  let x = 1\n  let y = 2"), ("application/json", "{\"answer\": 42}"), ("text/markdown", "# Title\n\nWords.")] {
-      client.stub(link, .response(status: 200, headers: ["Content-Type": type], body: Data(body.utf8)))
-      page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
-      XCTAssertEqual(page.passages.text(bytes: .max).text, body.replacingOccurrences(of: "\r\n", with: "\n"), type)
-      XCTAssertNil(page.note, type)
-    }
-  }
-
   /// A PDF gets File Mode's limit, and only from a client that reads PDFs.
   func testTheClientReadsAPDFOnlyForALink() async throws {
     defer { SearchStubProtocol.reset() }
@@ -298,52 +211,6 @@ final class LinkedPageTests: XCTestCase {
 
   // MARK: The tool
 
-  private func tool(_ client: FakeSearchHTTPClient, _ question: String, cap: Int = 2_000, budget: ToolStepBudget? = nil,
-                    events: LockedBox<[AssistantActivityEvent]> = LockedBox([])) -> ReadPageTool {
-    ReadPageTool(pages: reader(client), ownWords: { [question] }, cap: cap, stepBudget: budget,
-                 onActivity: { event in events.update { $0.append(event) } }, onSource: { _ in })
-  }
-
-  private func longPage(_ name: String) -> FakeSearchHTTPClient.Reply {
-    html("<article>" + (0..<400).map { "<p>\(name) \($0) is a paragraph about gardens, weather and seasons in the north.</p>" }.joined() + "</article>")
-  }
-
-  /// Two links to compare: the first doesn't take the room the second needs.
-  func testTwoLinksShareTheRoom() async throws {
-    let budget = ContextBudget(contextWindow: 16_384, outputTokens: 1_024, overheadTokens: 1_024)
-    let steps = ToolStepBudget()
-    steps.measure(budget, usedTokens: 14_336 - 6_000)
-    let client = FakeSearchHTTPClient(), other = URL(string: "https://b.example/b")!
-    client.stub(link, longPage("First"))
-    client.stub(other, longPage("Second"))
-    let tool = tool(client, "Compare \(link) and \(other)", cap: 16_000, budget: steps)
-    var sizes: [Int] = []
-    for url in [link, other] {
-      let result = await tool.execute(name: "read_page", arguments: .object(["url": .string(url.absoluteString)]))
-      XCTAssertTrue(result.success, result.text)
-      let size = result.text.utf8.count / 3
-      sizes.append(size)
-      steps.add(size)
-    }
-    XCTAssertGreaterThan(sizes[0], 1_500)
-    XCTAssertLessThanOrEqual(sizes[0], 2_000, "A third: one for each page and one for the reply's next step")
-    XCTAssertGreaterThan(sizes[1], 1_500, "\(sizes)")
-  }
-
-  func testAResultFitsItsSizeAndShrinksLater() async throws {
-    let client = FakeSearchHTTPClient()
-    client.stub(link, longPage("Line"))
-    let events = LockedBox<[AssistantActivityEvent]>([])
-    let result = await tool(client, "Summarize \(link)", cap: 1_000, events: events)
-      .execute(name: "read_page", arguments: .object(["url": .string(link.absoluteString)]))
-    XCTAssertLessThanOrEqual(result.text.utf8.count, 3_000)
-    XCTAssertGreaterThan(result.text.utf8.count, 2_000)
-    let shrunk = ToolStepBudget.shrunkSearchResult(result.text)
-    XCTAssertFalse(shrunk.contains("Line 1 "))
-    XCTAssertTrue(shrunk.contains(link.absoluteString))
-    XCTAssertEqual(events.value, [.readingPage("acme.example"), .pageNote(ReadPageTool.partLine(for: link))])
-  }
-
   func testNoRoomAndWrongArguments() async {
     let client = FakeSearchHTTPClient()
     let steps = ToolStepBudget()
@@ -359,25 +226,6 @@ final class LinkedPageTests: XCTestCase {
   }
 
   // MARK: Models without tools
-
-  func testOnlySomeOfTheLinksCouldBeRead() async throws {
-    let client = FakeSearchHTTPClient()
-    client.stub(where: { $0.url?.path == "/1" || $0.url?.path == "/3" }, longPage("Line"))
-    client.stub(where: { $0.url?.path == "/2" }, .response(status: 404, body: Data()))
-    let evidence = try await reader(client).evidence(for: "Summarize " + (1...4).map { "https://acme.example/\($0)" }.joined(separator: " "), onActivity: { _ in })
-    XCTAssertEqual(evidence.results.map(\.source.url.path), ["/1", "/3"])
-    XCTAssertEqual(evidence.notes.count, 2)
-    XCTAssertTrue(evidence.notes[0].contains("404") && evidence.notes[1].contains("first 3"), "\(evidence.notes)")
-    XCTAssertEqual(evidence.lines.count, 2)
-    XCTAssertEqual(client.requests.count, 3)
-    let prompt = "Summarize https://acme.example/2"
-    do { _ = try await reader(client).evidence(for: prompt, onActivity: { _ in }); XCTFail("Nothing to answer from") }
-    catch { XCTAssertTrue(error.localizedDescription.hasSuffix("Your draft has been kept."), "\(error)") }
-    let beside = try await reader(client).evidence(for: prompt, hasMore: true, onActivity: { _ in })
-    XCTAssertEqual(beside.notes.count, 1, "A screenshot is still there to answer from")
-    let none = try await reader(client).evidence(for: "Hello", onActivity: { _ in })
-    XCTAssertTrue(none.isEmpty)
-  }
 
   /// Room for fewer pages than were linked: the model and the person hear which one it didn't get.
   func testAPageThereIsNoRoomForIsNamed() async throws {
@@ -424,4 +272,166 @@ final class LinkedPageTests: XCTestCase {
     let own = WebSearchSource(title: "A", url: link, isLinkedPage: true)
     XCTAssertEqual(try JSONDecoder().decode(WebSearchSource.self, from: JSONEncoder().encode(own)), own)
   }
+}
+
+/// Those that read a page of HTML: the extractor needs the app around it, as `ArticleExtractorTests` does.
+extension ArticleExtractorTests {
+  func testWhyALinkCannotBeRead() async {
+    let words = String(repeating: "Plenty of words about a garden in spring. ", count: 30)
+    let cases: [(String, FakeSearchHTTPClient.Reply, LinkedPageFailure)] = [
+      ("payment", .response(status: 402, body: Data()), .needsSignIn),
+      ("forbidden", .response(status: 403, body: Data()), .turnedAway(403)),
+      ("LinkedIn's own", .response(status: 999, body: Data()), .turnedAway(999)),
+      ("gone", .response(status: 410, body: Data()), .missing(410)),
+      ("busy", .response(status: 429, body: Data()), .siteError(429)),
+      ("broken", .response(status: 503, body: Data()), .siteError(503)),
+      ("http only", .response(status: 301, headers: ["Location": "http://acme.example/a"], body: Data()), .insecure),
+      ("round and round", .response(status: 302, headers: ["Location": link.absoluteString], body: Data()), .redirects),
+      ("a wall", htmlPage("<p>Sign in to continue reading this story.</p>"), .needsSignIn),
+      ("a check", htmlPage("<p>Checking your browser before you go on to the site, which takes a few seconds.</p>"), .checksVisitors),
+      ("a form", htmlPage("<h1>Welcome back</h1><p>Use the account your company gave you to reach the shared drive and its files.</p><form><input name=u><input type=\"password\"></form>"), .needsSignIn),
+      ("a zip", .response(status: 200, headers: ["Content-Type": "application/zip"], body: Data("PK".utf8)), .notAPage),
+      ("a broken PDF", .response(status: 200, headers: ["Content-Type": "application/pdf"], body: Data("%PDF-1.7 nope".utf8)),
+       .pdf("This PDF can’t be opened. It may be damaged.")),
+      ("this Mac", .response(status: 200, headers: ["Content-Type": "text/html"], body: Data(words.utf8), remoteAddress: "10.0.0.2"), .localNetwork),
+    ]
+    for (name, answer, expected) in cases {
+      let client = FakeSearchHTTPClient()
+      client.stub(link, answer)
+      let found = await failure(client)
+      XCTAssertEqual(found, expected, name)
+    }
+
+    let sent = FakeSearchHTTPClient()
+    sent.stub(link, .response(status: 302, headers: ["Location": "https://acme.example/login?next=/a"], body: Data()))
+    sent.stub(URL(string: "https://acme.example/login?next=/a")!, htmlPage("<p>\(words)</p>"))
+    let found = await failure(sent)
+    XCTAssertEqual(found, .needsSignIn, "Sent on to the site's sign-in page")
+    sent.stub(link, .response(status: 302, headers: ["Location": "https://login.acme.example/"], body: Data()))
+    sent.stub(URL(string: "https://login.acme.example/")!, htmlPage("<p>Welcome back to Acme, the place for gardens and everything that grows in them.</p>"))
+    let short = await failure(sent)
+    XCTAssertEqual(short, .needsSignIn, "Its front page")
+  }
+
+  /// Moved to a page about signing in, which isn't one to sign in on.
+  func testAPageAboutSigningInIsRead() async throws {
+    let client = FakeSearchHTTPClient(), moved = "https://acme.example/identity/protocols/oauth2"
+    client.stub(link, .response(status: 301, headers: ["Location": moved], body: Data()))
+    client.stub(URL(string: moved)!, htmlPage("<article><p>\(String(repeating: "How apps get a token without a password. ", count: 40))</p></article>"))
+    let page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
+    XCTAssertTrue(page.result.snippets.joined().contains("get a token"))
+  }
+
+  func testWhatIsRead() async throws {
+    let words = String(repeating: "Plenty of words about a garden in spring. ", count: 30)
+    let client = FakeSearchHTTPClient()
+    client.stub(link, htmlPage("<article><p>\(words)</p></article>"))
+    var page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
+    XCTAssertEqual(page.title, "T")
+    XCTAssertNil(page.note)
+    XCTAssertEqual(page.source.isLinkedPage, true)
+
+    client.stub(link, htmlPage("<article><p>Opening hours are nine to five on weekdays, and ten to two on a Saturday in summer.</p></article>"))
+    page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
+    XCTAssertTrue(page.note?.contains("very little text") == true, "\(page.note ?? "nothing")")
+
+    client.stub(link, htmlPage("<article><p>\(String(repeating: words, count: 3))</p><p>Subscribe to continue reading.</p></article>"))
+    page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
+    XCTAssertTrue(page.note?.contains("only the start") == true, "\(page.note ?? "nothing")")
+
+    for (type, body) in [("text/plain", "First.\r\n\r\n  let x = 1\n  let y = 2"), ("application/json", "{\"answer\": 42}"), ("text/markdown", "# Title\n\nWords.")] {
+      client.stub(link, .response(status: 200, headers: ["Content-Type": type], body: Data(body.utf8)))
+      page = try await reader(client).read(link, for: LinkQuestion("Summarize"))
+      XCTAssertEqual(page.passages.text(bytes: .max).text, body.replacingOccurrences(of: "\r\n", with: "\n"), type)
+      XCTAssertNil(page.note, type)
+    }
+  }
+
+  /// Two links to compare: the first doesn't take the room the second needs.
+  func testTwoLinksShareTheRoom() async throws {
+    let budget = ContextBudget(contextWindow: 16_384, outputTokens: 1_024, overheadTokens: 1_024)
+    let steps = ToolStepBudget()
+    steps.measure(budget, usedTokens: 14_336 - 6_000)
+    let client = FakeSearchHTTPClient(), other = URL(string: "https://b.example/b")!
+    client.stub(link, longPage("First"))
+    client.stub(other, longPage("Second"))
+    let tool = tool(client, "Compare \(link) and \(other)", cap: 16_000, budget: steps)
+    var sizes: [Int] = []
+    for url in [link, other] {
+      let result = await tool.execute(name: "read_page", arguments: .object(["url": .string(url.absoluteString)]))
+      XCTAssertTrue(result.success, result.text)
+      let size = result.text.utf8.count / 3
+      sizes.append(size)
+      steps.add(size)
+    }
+    XCTAssertGreaterThan(sizes[0], 1_500)
+    XCTAssertLessThanOrEqual(sizes[0], 2_000, "A third: one for each page and one for the reply's next step")
+    XCTAssertGreaterThan(sizes[1], 1_500, "\(sizes)")
+  }
+
+  func testAResultFitsItsSizeAndShrinksLater() async throws {
+    let client = FakeSearchHTTPClient()
+    client.stub(link, longPage("Line"))
+    let events = LockedBox<[AssistantActivityEvent]>([])
+    let result = await tool(client, "Summarize \(link)", cap: 1_000, events: events)
+      .execute(name: "read_page", arguments: .object(["url": .string(link.absoluteString)]))
+    XCTAssertLessThanOrEqual(result.text.utf8.count, 3_000)
+    XCTAssertGreaterThan(result.text.utf8.count, 2_000)
+    let shrunk = ToolStepBudget.shrunkSearchResult(result.text)
+    XCTAssertFalse(shrunk.contains("Line 1 "))
+    XCTAssertTrue(shrunk.contains(link.absoluteString))
+    XCTAssertEqual(events.value, [.readingPage("acme.example"), .pageNote(ReadPageTool.partLine(for: link))])
+  }
+
+  func testOnlySomeOfTheLinksCouldBeRead() async throws {
+    let client = FakeSearchHTTPClient()
+    client.stub(where: { $0.url?.path == "/1" || $0.url?.path == "/3" }, longPage("Line"))
+    client.stub(where: { $0.url?.path == "/2" }, .response(status: 404, body: Data()))
+    let evidence = try await reader(client).evidence(for: "Summarize " + (1...4).map { "https://acme.example/\($0)" }.joined(separator: " "), onActivity: { _ in })
+    XCTAssertEqual(evidence.results.map(\.source.url.path), ["/1", "/3"])
+    XCTAssertEqual(evidence.notes.count, 2)
+    XCTAssertTrue(evidence.notes[0].contains("404") && evidence.notes[1].contains("first 3"), "\(evidence.notes)")
+    XCTAssertEqual(evidence.lines.count, 2)
+    XCTAssertEqual(client.requests.count, 3)
+    let prompt = "Summarize https://acme.example/2"
+    do { _ = try await reader(client).evidence(for: prompt, onActivity: { _ in }); XCTFail("Nothing to answer from") }
+    catch { XCTAssertTrue(error.localizedDescription.hasSuffix("Your draft has been kept."), "\(error)") }
+    let beside = try await reader(client).evidence(for: prompt, hasMore: true, onActivity: { _ in })
+    XCTAssertEqual(beside.notes.count, 1, "A screenshot is still there to answer from")
+    let none = try await reader(client).evidence(for: "Hello", onActivity: { _ in })
+    XCTAssertTrue(none.isEmpty)
+  }
+}
+
+// MARK: What both use
+
+private let link = URL(string: "https://acme.example/a")!
+
+@MainActor
+private func reader(_ client: FakeSearchHTTPClient, limit: Duration = .seconds(60)) -> LinkedPageReader {
+  LinkedPageReader(client: client, networkGuard: NetworkGuard(resolver: FakeHostResolver(table: [:])),
+                   extractor: ArticleExtractor(timeout: .seconds(20)), limit: limit)
+}
+
+@MainActor
+private func failure(_ client: FakeSearchHTTPClient, limit: Duration = .seconds(60)) async -> LinkedPageFailure? {
+  do { _ = try await reader(client, limit: limit).read(link, for: LinkQuestion("Summarize")); return nil }
+  catch { return error as? LinkedPageFailure }
+}
+
+@MainActor
+private func htmlPage(_ body: String, status: Int = 200) -> FakeSearchHTTPClient.Reply {
+  .response(status: status, headers: ["Content-Type": "text/html"], body: Data("<html><head><title>T</title></head><body>\(body)</body></html>".utf8))
+}
+
+@MainActor
+private func tool(_ client: FakeSearchHTTPClient, _ question: String, cap: Int = 2_000, budget: ToolStepBudget? = nil,
+                  events: LockedBox<[AssistantActivityEvent]> = LockedBox([])) -> ReadPageTool {
+  ReadPageTool(pages: reader(client), ownWords: { [question] }, cap: cap, stepBudget: budget,
+               onActivity: { event in events.update { $0.append(event) } }, onSource: { _ in })
+}
+
+@MainActor
+private func longPage(_ name: String) -> FakeSearchHTTPClient.Reply {
+  htmlPage("<article>" + (0..<400).map { "<p>\(name) \($0) is a paragraph about gardens, weather and seasons in the north.</p>" }.joined() + "</article>")
 }

@@ -46,6 +46,12 @@ character, and the conversation is saved to the sidebar's **Recents**.
   under it; while it shows on the latest reply the character wears something
   for the weather, with a puff of smoke and a hop as it changes. Weather cards
   aren't saved either. See [Web Search](Web-Search.md#places-and-weather).
+- **Text size.** **Settings → General → Text size** (**Small**, **Default** or
+  **Large**) sets how large the words of messages and replies are: your bubbles,
+  sent, queued or being edited, and a reply's text, headings, lists, code, tables
+  and `/edit` card. The open chat changes at once. The composer, the sidebar,
+  buttons, the lines under a reply, the preview of a selection you sent, and
+  weather and map cards keep their sizes.
 - **Over the composer.** Any notices and cards:
   a trimmed-context notice, attached selection, screenshot, files, a Messages
   send approval, or a request that [failed](#when-a-request-fails) before it had a
@@ -706,6 +712,12 @@ their own paths.
   lines fall back to parsing everything. `ChatMarkdownStyle.parts` turns the
   blocks into what is drawn and copied: tables with every cell in its column,
   and list items with their markers.
+- `ChatTextSize` (`Enigma/Chat/ChatTextSize.swift`) has the three text sizes and
+  the fonts and line spacing of each. `EnigmaAppearancePreference` saves the
+  choice, and `AppShellView` puts it in the `chatTextSize` environment value on
+  the message list only, so What's new?, which also uses `ChatMarkdownView`,
+  stays at Default. Text that belongs to a message or a reply takes its font from
+  there.
 - `CodeHighlighter` (`Enigma/Chat/CodeHighlighter.swift`) is a small built-in
   tokenizer: it reads a code block one line at a time, carrying an open block
   comment or multi-line string to the next line. `CodeHighlightCache`, kept by
@@ -1062,6 +1074,9 @@ only.
   tokens, terminal sessions, redirects, here-documents and strings across
   lines, the palette colours, and the streaming cache matching a fresh
   highlight and reading only new lines.
+- `EnigmaTests/ChatTextSizeTests.swift`: what follows the text size and what
+  keeps its own, a kept code block changing size, the end of the chat staying in
+  view, a chat started in the panel, and screenshots at each size.
 - `EnigmaTests/ChatPersistenceTests.swift`: retention, archive loading, excluded
   fields, and `ChatSessionWriter` coalescing and write ordering;
   (`ChatTitleTests`) the first-question placeholder, a model title replacing

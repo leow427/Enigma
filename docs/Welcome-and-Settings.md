@@ -213,7 +213,8 @@ a moment. Return opens the best match. Esc or the ✕ clears the search.
 ![Settings, General](design/ui-revamp/screenshots/f14/settings-general-paper.png)
 
 - **General:** pictures to choose from: how Enigma looks (**Light**, **Dark**, or **Match your Mac**, the default; see
-  [design/UI-Style.md](design/UI-Style.md)) and what the ⌥⌃ shortcut opens for a new question
+  [design/UI-Style.md](design/UI-Style.md)), with **Text size** (**Small**, **Default** or **Large**) under them for
+  the words of messages and replies (see [Chat.md](Chat.md#the-main-window)), and what the ⌥⌃ shortcut opens for a new question
   (**A small panel** or **The full window**; see [Opening Enigma](#opening-enigma)). Then
   **Open at login**, **Show in the Dock**, **Show the sidebar** beside every new chat, and
   **Welcome and tour → Replay**.
@@ -401,7 +402,7 @@ Preferences are stored in `UserDefaults`: `welcomeSetup.completed.v1` and
 `welcomeSetup.step.v1` for setup, `guidedTour.stop.v1` (the stop to resume at)
 and `guidedTour.invite.v1` for the tour, `enigma.shortcuts.overrides.v1` and
 `enigma.shortcuts.selectionSameAsSummon.v1` for shortcuts, `enigma.appearance`,
-`startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`, `startup.showsInDock`,
+`enigma.chatTextSize`, `startup.preferredMode`, `startup.showSidebar`, `startup.summonOpens`, `startup.showsInDock`,
 `settings.window.height`, and `location.enabled`. Invalid saved values fall back to the defaults.
 Open at login isn't among them: macOS keeps it.
 Settings pages can be opened programmatically by posting `.settingsRequested`
