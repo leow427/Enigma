@@ -76,11 +76,15 @@ unexpectedly** and offers a report (`CrashReportCard`). **Look at the Report…*
 the crash in it; **Don't Send** puts the card away. Nothing is sent until **Send Report** is
 pressed in the form, and there is no setting to send reports by themselves.
 
+![The card after a crash, over the composer](images/crash-card-paper.png)
+
 The form is then **Report a crash**, in a window of its own. **What were you doing?** and **Your
 email** are optional and start empty, **What will be sent** is always open with the whole report,
 and Send Report works with nothing typed. There are no switches: logs, chats and the usual
 diagnostics (above) can't go with it. A bug report you hadn't sent stays as it was, and a crash
 report closed without sending isn't kept.
+
+![The crash report, showing everything it would send](images/crash-report-paper.png)
 
 **What it holds** (`CrashReport`), each value only if it has the exact form it should:
 
