@@ -10,6 +10,7 @@ struct WebSearchTool: AgentToolbox {
   let stepBudget: ToolStepBudget?
   private let mayQuery: @Sendable (String) async -> Bool
   private let onSources: @Sendable ([WebSearchSource]) async -> Void
+  private let onLimited: SearchLimitsSink
   private let today: String
   private let timeZone: TimeZone
 
@@ -24,12 +25,14 @@ struct WebSearchTool: AgentToolbox {
        evidenceCap: Int, stepBudget: ToolStepBudget?,
        mayQuery: @escaping @Sendable (String) async -> Bool,
        onSources: @escaping @Sendable ([WebSearchSource]) async -> Void,
+       onLimited: @escaping SearchLimitsSink = { _ in },
        today: Date = Date(), timeZone: TimeZone = .current) {
     self.search = search
     self.evidenceCap = evidenceCap
     self.stepBudget = stepBudget
     self.mayQuery = mayQuery
     self.onSources = onSources
+    self.onLimited = onLimited
     self.today = Self.formattedDate(today, timeZone: timeZone)
     self.timeZone = timeZone
   }
@@ -97,7 +100,9 @@ struct WebSearchTool: AgentToolbox {
     } catch is CancellationError {
       return Self.stopped
     } catch {
-      return AgentToolResult(text: error.localizedDescription, success: false)
+      let limits = SearchLimits(error, step: .searching)
+      if let limits { await onLimited(limits) }
+      return AgentToolResult(text: SearchLimits.toolResult(error, isLimited: limits != nil), success: false)
     }
   }
 

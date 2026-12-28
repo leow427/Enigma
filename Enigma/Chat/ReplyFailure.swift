@@ -42,9 +42,12 @@ struct ReplyFailure: Equatable, Sendable {
     var hasText = false
     /// A search, a look-up, a summary, another model or an earlier try may already have sent words somewhere.
     var mayHaveSentElsewhere = false
+    /// Brave runs the web searches already.
+    var hasBraveKey = false
 
     init(route: Route? = nil, modelName: String? = nil, isInChat: Bool = false, hasText: Bool = false,
-         activity: AssistantActivity? = nil, mayHaveLeft: Bool = false) {
+         activity: AssistantActivity? = nil, mayHaveLeft: Bool = false, hasBraveKey: Bool = false) {
+      self.hasBraveKey = hasBraveKey
       self.isInChat = isInChat
       self.route = route
       self.modelName = modelName
@@ -117,6 +120,11 @@ struct ReplyFailure: Equatable, Sendable {
     case is ChatContextError where !context.isInChat: answers = []
     case WebSearchError.contextTooSmall where !context.isInChat, WebSearchError.emptyQuery where !context.isInChat: answers = []
     case WebSearchError.missingAPIKey, WebSearchError.invalidAPIKey: answers = [.openSearchSettings]
+    // A Brave key searches without the sites that turned this away (R10).
+    case WebSearchError.rateLimited where !context.hasBraveKey, WebSearchError.unavailable where !context.hasBraveKey:
+      note = (error as? WebSearchError == .rateLimited ? "Try again later, or add a Brave key in Settings → Abilities."
+        : "Check your connection and try again. If it keeps happening, add a Brave key in Settings → Abilities.") + Self.draftKept
+      answers = [.tryAgain, .openSearchSettings]
     default: break
     }
     // Codex and Claude Code don't report whether a message left. Only part of a reply shows it did.
@@ -145,7 +153,7 @@ struct ReplyFailure: Equatable, Sendable {
     }
   }
 
-  private static let draftKept = " Your draft has been kept."
+  static let draftKept = " Your draft has been kept."
   /// Under an earlier question's card, while it offers to ask again.
   static let removesLater = "Asking again removes the messages after this one."
 

@@ -169,11 +169,33 @@ change files. Then meet it, or turn that ability off for the model
 On-device search reads DuckDuckGo's and Google News's pages, which may change or
 block it at any time, and their terms may not allow it.
 
-- Try it with each site blocked. The person should learn that search is limited
-  and what to do, such as adding a Brave key.
-- Read both sites' terms and decide whether to keep them for 1.0.
+- ✅ Try it with each site blocked. The person should learn that search is limited
+  and what to do, such as adding a Brave key. (Done: see "When search is limited"
+  in `docs/Web-Search.md`.)
+- Read both sites' terms (done, below) and decide whether to keep them for 1.0.
 - Open-Meteo's free service is for non-commercial use, so charging for Enigma
   would need another plan or service.
+
+**What the terms say** (read 2026-12-28; a summary by someone who isn't a lawyer):
+
+| Service | What it says | Where |
+| --- | --- | --- |
+| DuckDuckGo | Nothing either way about automated searches. It doesn't allow showing part of its service inside another one, and asks apps not to embed its results, because the rights are largely Bing's. It can cut anyone off at any time. Enigma asks its page for browsers without JavaScript, with Safari's headers. | [Terms](https://duckduckgo.com/terms) (7 January 2025), [acceptable use](https://duckduckgo.com/acceptable-use), [partnerships](https://duckduckgo.com/duckduckgo-help-pages/company/partnerships) |
+| Google News | Automated access must follow `robots.txt`, which doesn't allow the news feed. The feed's own notice allows it only in a personal feed reader, for non-commercial use. | [Terms](https://policies.google.com/terms) (30 July 2026), [robots.txt](https://news.google.com/robots.txt), and the notice inside the feed |
+| Open-Meteo | Apps may use it, free for non-commercial use: no ads, no subscription. Under 10,000 requests a day from one address. It wants a link beside the data (CC BY 4.0), and a credit for GeoNames, which finds the places. | [Terms](https://open-meteo.com/en/terms), [licence](https://open-meteo.com/en/licence), [pricing](https://open-meteo.com/en/pricing) |
+
+**Recommended:**
+
+1. **Drop Google News before 1.0.** Its terms are the clearest against this use, and
+   it only adds headlines to news questions.
+2. **Ask DuckDuckGo for permission.** Until it says yes, don't build 1.0 around it: the
+   terms don't plainly forbid what Enigma does, but they point against it. The safest
+   default is a service that sells or allows this use, such as Brave with a key.
+3. **Keep Open-Meteo while Enigma is free**, and get a paid plan or another service
+   before charging for anything. It's listed with its link as the reply's source, and
+   GeoNames is credited in the app's notices, so the credits are in place.
+
+**Owner to decide:** whether DuckDuckGo and Google News stay in 1.0.
 
 #### R11. Say that Enigma is in English
 
