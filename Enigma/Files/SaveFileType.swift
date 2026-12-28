@@ -49,6 +49,12 @@ enum SaveFileType: Equatable, Sendable {
     return suffix.count > 20 || suffix.contains(where: \.isWhitespace) ? "" : suffix
   }
 
+  /// Whether a name ends in a type Enigma knows, also one it can't make. `Plan v2.1` doesn't.
+  static func endsInKnownType(_ name: String) -> Bool {
+    let suffix = suffix(of: name).folding(options: .caseInsensitive, locale: nil)
+    return !suffix.isEmpty && resolve(name: name, in: .enigmaFolder) != .markdownFallback(reason: unknownReason(suffix))
+  }
+
   static func resolve(name: String, in location: Location) -> SaveFileType {
     // As a case-insensitive disk compares it, where `.ſcpt` opens like `.scpt`.
     let suffix = suffix(of: name).folding(options: .caseInsensitive, locale: nil)
@@ -107,6 +113,18 @@ enum SaveName {
   private static let limit = 100
   /// A disk allows 255 bytes; this leaves room for " 99".
   private static let byteLimit = 240
+
+  /// Tries `name.ext`, then `name 2.ext` up to `name 99.ext`, until `save` finds one that isn't taken.
+  static func firstFree<T>(_ name: String, isolation: isolated (any Actor)? = #isolation, save: (String) async throws -> T) async throws -> T {
+    let suffix = SaveFileType.suffix(of: name)
+    let stem = suffix.isEmpty ? name : (name as NSString).deletingPathExtension
+    for number in 1...99 {
+      // Taken, or taken by another app a moment ago.
+      do { return try await save(number == 1 ? name : "\(stem) \(number)" + (suffix.isEmpty ? "" : "." + suffix)) }
+      catch FileModeError.alreadyExists, FileModeError.conflict { continue }
+    }
+    throw FileModeError.operation("There are too many files named \(name).")
+  }
 
   /// Any name as a file name that is only a name: no path, nothing invisible, and not too long.
   static func cleaned(_ name: String) -> String {

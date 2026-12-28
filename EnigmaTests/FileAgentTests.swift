@@ -171,7 +171,7 @@ final class FileAgentTests: XCTestCase {
       fileURL: model.fileURL, catalogDescriptor: large).fileAccess
     XCTAssertEqual(access, .readWrite)
     XCTAssertEqual(Set(AgentFileTools.definitions(access: access).map(\.name)),
-      Set(["list_files", "read_file", "search_files", "get_file_metadata", "apply_patch", "write_file", "append_file", "create_file", "move_file", "delete_file"]))
+      Set(["list_files", "read_file", "search_files", "get_file_metadata", "apply_patch", "write_file", "append_file", "create_file", "save_edited_copy", "move_file", "delete_file"]))
   }
 
   func testAssistantTextWithJSONNeverExecutesAFileOperation() async throws {
@@ -214,7 +214,7 @@ final class FileAgentTests: XCTestCase {
     XCTAssertEqual(start["cwd"].string, CodexToolMode.workspace.path)
     XCTAssertEqual(start["runtimeWorkspaceRoots"].array, [])
     XCTAssertEqual(start["environments"].array, [])
-    XCTAssertEqual(start["dynamicTools"].array?.count, 10)
+    XCTAssertEqual(start["dynamicTools"].array?.count, 11)
     let turn = try XCTUnwrap(requests.first { $0.0 == "turn/start" }?.1)
     XCTAssertEqual(turn["cwd"].string, CodexToolMode.workspace.path)
     // Without a writable root, Codex tells the model it can only read. Enigma's instructions say what it may do.
@@ -259,7 +259,7 @@ final class FileAgentTests: XCTestCase {
     let thread = CodexFileMode.threadParameters(model: "m", selection: workspace.selection)
     let offered = thread["dynamicTools"].array?.compactMap { $0["name"].string } ?? []
     XCTAssertEqual(Set(offered), ["list_files", "read_file", "search_files", "get_file_metadata", "edit_file", "write_file",
-                                  "append_file", "create_file", "move_file", "delete_file"])
+                                  "append_file", "create_file", "save_edited_copy", "move_file", "delete_file"])
     let instructions = try XCTUnwrap(thread["developerInstructions"].string)
     XCTAssertTrue(instructions.contains("Use edit_file with a unique old_text match"), instructions)
     XCTAssertTrue(instructions.contains("Codex's own apply_patch can't reach these files."), instructions)

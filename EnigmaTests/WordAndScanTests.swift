@@ -206,15 +206,15 @@ final class WordTextTests: XCTestCase {
   func testTheScanCacheForgetsChangedAndOldFiles() {
     var cache = ScannedTextCache()
     let first = Data([1]), second = Data([2])
-    cache.keep("one", path: "/a", hash: first)
+    cache.keep(DocumentText("one"), path: "/a", hash: first)
     cache.keep(nil, path: "/b", hash: first)
-    XCTAssertEqual(cache.text(path: "/a", hash: first), .some("one"))
+    XCTAssertEqual(cache.text(path: "/a", hash: first), .some(DocumentText("one")))
     XCTAssertEqual(cache.text(path: "/b", hash: first), .some(nil), "Known to have no words")
     XCTAssertNil(cache.text(path: "/a", hash: second))
     XCTAssertNil(cache.text(path: "/a", hash: first), "The changed file's old text is gone")
-    for index in 0...ScannedTextCache.scanLimit { cache.keep("x", path: "/\(index)", hash: first) }
+    for index in 0...ScannedTextCache.scanLimit { cache.keep(DocumentText("x"), path: "/\(index)", hash: first) }
     XCTAssertNil(cache.text(path: "/0", hash: first))
-    cache.keep(String(repeating: "x", count: ScannedTextCache.sizeLimit), path: "/big", hash: first)
+    cache.keep(DocumentText(String(repeating: "x", count: ScannedTextCache.sizeLimit)), path: "/big", hash: first)
     XCTAssertNil(cache.text(path: "/5", hash: first))
     XCTAssertNotNil(cache.text(path: "/big", hash: first), "The newest stays")
   }
@@ -382,6 +382,21 @@ extension WorkspaceDocumentTests {
     let (_, tools) = try attached(["Scan.pdf": pages([nil, nil, nil, nil])], reader: reader)
     let result = try JSONDecoder().decode(CodexValue.self, from: Data(await Self.read("Scan.pdf", tools).text.utf8))
     XCTAssertEqual(result["text"].string, "One\n[Page 2: no words found]\n[Page 3 couldn’t be read]\nFour")
+  }
+
+  /// What Enigma tells the model about a page isn't part of the document.
+  func testAChangedCopyOfAScanHasOnlyTheDocumentsOwnWords() async throws {
+    let (project, tools) = try attached(["Report.pdf": pages(["Typed on 3 March", nil, nil, nil])], reader: PageWords([" ", nil, "Read words"]))
+    // The second change comes after the pages were read, and goes into the same file.
+    for (old, new) in [("3 March", "4 March"), ("Read", "Scanned")] {
+      let result = await tools.execute(name: "save_edited_copy", arguments: .object([
+        "path": .string("Report.pdf"), "old_text": .string(old), "new_text": .string(new)]))
+      XCTAssertTrue(result.success, result.text)
+      let told = try JSONDecoder().decode(CodexValue.self, from: Data(result.text.utf8))
+      XCTAssertEqual(told["not_in_the_new_file"].string, "layout, pictures or words on page 3")
+    }
+    let made = try XCTUnwrap(PDFDocument(url: project.appendingPathComponent("Report edited.pdf"))?.string)
+    XCTAssertEqual(made.split(whereSeparator: \.isWhitespace).joined(separator: " "), "Typed on 4 March Scanned words")
   }
 
   func testAScanWithNoWordsAtAllSaysSoOnce() async throws {

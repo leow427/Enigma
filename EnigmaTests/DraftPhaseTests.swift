@@ -182,6 +182,82 @@ extension ComposerSenderTests {
     XCTAssertNotNil(setup.fixture.screen.attachment, "with its picture")
   }
 
+  // MARK: A picture still being read
+
+  /// Return before the picture is read keeps the words in the field, and sends them once it is.
+  func testAPictureQuestionSentEarlyGoesOnceThePictureIsRead() async throws {
+    let gate = Gate()
+    let setup = try await Setup(self, reading: gate)
+    let screen = setup.fixture.screen
+    let png = try ScreenCaptureTests.png()
+    let reading = Task { await screen.attach(imageData: png) }
+    try await waitForUI("reading", in: setup.shell.view) { screen.isReading && screen.attachment != nil }
+    try await waitForUI("a field to type in", in: setup.shell.view) { setup.editor?.isEditable == true }
+    try await setup.type("What is this?")
+    setup.pressReturn()
+    setup.pressReturn()
+    try await letItSettle(setup.shell)
+    XCTAssertEqual(screen.draft, "What is this?")
+    XCTAssertEqual(setup.editor?.string, "What is this?", "The words stay in sight")
+    XCTAssertNil(setup.fixture.chat.activeRequest)
+    await gate.open()
+    await reading.value
+    try await answer(setup, requests: 1, messages: 2)
+    XCTAssertEqual(setup.fixture.chat.messages.first?.content, "What is this?")
+    XCTAssertEqual(setup.fixture.chat.messages.first?.turnKind, .screen, "with the picture")
+    XCTAssertEqual(setup.fixture.engine.requestCount, 1, "once")
+    XCTAssertEqual(screen.draft, "")
+  }
+
+  func testThePanelsFieldTakesTheQuestionWhileItsPictureIsRead() async throws {
+    let gate = Gate()
+    let setup = try await Setup(self, isPanel: true, reading: gate)
+    let screen = setup.fixture.screen
+    let png = try ScreenCaptureTests.png()
+    let reading = Task { await screen.attach(imageData: png) }
+    try await waitForUI("reading", in: setup.shell.view) { screen.isReading && screen.attachment != nil }
+    try await letItSettle(setup.shell)
+    XCTAssertEqual(setup.editor?.isEditable, true)
+    try await setup.type("What is this?")
+    setup.pressReturn()
+    try await letItSettle(setup.shell)
+    XCTAssertEqual(setup.editor?.string, "What is this?", "The words stay in sight")
+    XCTAssertNil(setup.fixture.chat.activeRequest)
+    await gate.open()
+    await reading.value
+    try await answer(setup, requests: 1, messages: 2)
+    XCTAssertEqual(setup.fixture.chat.messages.first?.content, "What is this?")
+    XCTAssertEqual(setup.fixture.chat.messages.first?.turnKind, .screen, "with the picture")
+  }
+
+  /// What was asked to go waits in the field if anything changed before the picture was read.
+  func testAnEarlySendIsDroppedOnceAnythingChanges() async throws {
+    let sessions = [Fixture.savedSession("Tides"), Fixture.savedSession("Boats")]
+    let changes: [(String, @MainActor (Setup) async throws -> Void)] = [
+      ("more words", { try await $0.type("What is this? And why?") }),
+      ("another chat", { $0.fixture.chat.selectSession(id: sessions[1].id) }),
+      ("no picture", { $0.fixture.screen.removeAttachment() }),
+    ]
+    for (name, change) in changes {
+      let gate = Gate()
+      let setup = try await Setup(self, reading: gate, sessions: sessions)
+      setup.fixture.chat.selectSession(id: sessions[0].id)
+      let screen = setup.fixture.screen
+      let png = try ScreenCaptureTests.png()
+      let reading = Task { await screen.attach(imageData: png) }
+      try await waitForUI("\(name): reading", in: setup.shell.view) { screen.isReading && screen.attachment != nil }
+      try await setup.type("What is this?")
+      setup.pressReturn()
+      try await change(setup)
+      await gate.open()
+      await reading.value
+      try await letItSettle(setup.shell)
+      XCTAssertNil(setup.fixture.chat.activeRequest, name)
+      XCTAssertEqual(setup.fixture.engine.requestCount, 0, name)
+      XCTAssertTrue(screen.draft.hasPrefix("What is this?"), name)
+    }
+  }
+
   // MARK: The tour
 
   /// X2-01: the tour types its examples in the field, so what was there is offered again afterwards.

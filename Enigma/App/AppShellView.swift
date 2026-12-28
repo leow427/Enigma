@@ -119,9 +119,9 @@ struct AppShellView: View {
   /// details leave out the screenshot that sits under its input, so the
   /// screenshot's consent sheet has one home.
   /// `showsStatus` is for a page too short for its header, which says it otherwise.
-  private func composerAccessories(showsScreenshot: Bool = true, showsStatus: Bool = false) -> some View {
+  private func composerAccessories(showsAttachments: Bool = true, showsStatus: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      ForEach(accessories(showsScreenshot: showsScreenshot, showsStatus: showsStatus)) { accessoryView($0) }
+      ForEach(accessories(showsAttachments: showsAttachments, showsStatus: showsStatus)) { accessoryView($0) }
     }
     // Notices fade in and out; Reduce Motion keeps them still.
     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: localChat.contextNotice)
@@ -130,7 +130,7 @@ struct AppShellView: View {
   }
 
   /// Every notice and card there is now, in order. The panel's details also ask it whether they hold anything.
-  private func accessories(showsScreenshot: Bool, showsStatus: Bool = false) -> [ComposerAccessory] {
+  private func accessories(showsAttachments: Bool, showsStatus: Bool = false) -> [ComposerAccessory] {
     var all: [ComposerAccessory] = []
     // The empty page shows the status under its greeting instead. The panel has no page.
     if showsStatus || !isChatEmpty || shell.isSelectionComposer, let status = routeStatusSummary { all.append(.status(status)) }
@@ -148,7 +148,7 @@ struct AppShellView: View {
     // Above the selection, so its button is in view: the panel's details scroll.
     if let problem = screen.problem { all.append(.screenProblem(problem)) }
     if let notice = selectionContext.notice, localChat.isSelectionChat { all.append(.selectionNotice(notice)) }
-    if showsScreenshot, let attachment = screen.attachment, !screen.isDraftSent { all.append(.screenshot(attachment)) }
+    if showsAttachments, let attachment = screen.attachment, !screen.isDraftSent { all.append(.screenshot(attachment)) }
     if asksAboutUploads { all.append(.uploadsOff) }
     // The person has just clicked a link, so its card goes first. What waits is still waiting after it.
     if let link = replyLinks.pending {
@@ -161,7 +161,9 @@ struct AppShellView: View {
       if let approval = saves.approval { all.append(.saveApproval(approval)) }
     }
     if let issue = messages.issue { all.append(.messagesIssue(issue)) }
-    if files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil { all.append(.files) }
+    // The panel shows the attached files' card itself, as it does a picture's.
+    if showsAttachments || files.selection == nil,
+       files.selection != nil || files.problem(in: .attachments) != nil || files.protectedWrite != nil { all.append(.files) }
     if replyLinks.pending == nil {
       if case .files(let selection) = draftQuestion { all.append(.codexFiles(selection)) }
       if let question = files.question { all.append(.fileConfirmation(question)) }
@@ -237,6 +239,8 @@ struct AppShellView: View {
           // One question at a time about the draft: the newer one.
           messages.withdrawDisclosure()
           asksAboutCodex = true
+          // The panel's questions are in its details.
+          shell.revealSelectionProblem()
         })
     case .fileChanges:
       FileChangeSummary(files: files, isBusy: localChat.isBusy)
@@ -598,6 +602,15 @@ struct AppShellView: View {
       if !welcomeSetup.isPresented { guidedTour.windowOpened() }
       shell.windowPresented(isFocusElsewhere: !shell.isSelectionComposer && ComposerFocus.isElsewhere)
     }
+    // Back from Settings or the bug report form, which took the keyboard: what is typed next goes in the field.
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+      if let window = notification.object as? NSWindow, ComposerFocus.isNowhere(in: window) { shell.isComposerFocused = true }
+    }
+    // A closed editor leaves the keyboard to the message field, once its own field is gone.
+    .onChange(of: isEditingMessage) { _, isEditing in
+      guard !isEditing, !shell.isSelectionComposer else { return }
+      Task { if ComposerFocus.isNowhere { shell.isComposerFocused = true } }
+    }
     .onReceive(NotificationCenter.default.publisher(for: .panelHidden)) { _ in
       localChat.applicationBecameInactive()
       // An open menu or the details don't outlive the panel.
@@ -665,7 +678,7 @@ struct AppShellView: View {
     }
     .onChange(of: files.problem) { _, problem in
       SpokenStatus.announce(problem?.text)
-      if shell.isSelectionComposer, let problem, problem.place != .settings { shell.revealSelectionProblem() }
+      if shell.isSelectionComposer, let problem, problem.place != .settings, files.selection == nil { shell.revealSelectionProblem() }
     }
     .onChange(of: messages.issue) { _, issue in
       SpokenStatus.announce(issue?.message)
@@ -780,6 +793,8 @@ struct AppShellView: View {
       }
       localChat.keepsEditText = { [weak screen] in screen?.holdFailed($0, attachment: nil) }
       localChat.cloudModelName = { [weak cloudSettings] in cloudSettings?.modelName($0) }
+      // At launch the window was shown before this view could hear of it.
+      shell.isComposerFocused = true
     }
     // The sender holds this view, which holds the chat: let go with the view.
     .onDisappear { localChat.queuedMessageSender = nil }
@@ -1236,10 +1251,15 @@ struct AppShellView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
         }
+        if files.selection != nil {
+          accessoryView(.files)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+        }
       },
       details: {
         if shell.isSelectionDetailsPresented {
-          EnigmaCompactDetails { composerAccessories(showsScreenshot: false) }
+          EnigmaCompactDetails { composerAccessories(showsAttachments: false) }
             // Escape closes the details first, before the panel.
             .enigmaDismissesOnEscape(isOpen: { shell.isSelectionDetailsPresented }) { shell.isSelectionDetailsPresented = false }
             .transition(.opacity)
@@ -1252,7 +1272,7 @@ struct AppShellView: View {
 
   private var compactComposer: some View {
     EnigmaCompactComposer(
-      controls: composerControls(isEnabled: composerIsEnabled), files: files,
+      controls: composerControls(isEnabled: composerIsReady), files: files,
       placeholder: CompactPanelLayout.placeholder(hasSelection: !localChat.attachedContexts.isEmpty),
       opensSuggestionsAbove: compactOpensOverlaysAbove,
       chip: CompactRouteChip.text(mode: shell.selectedMode, route: routeIndicator,
@@ -1261,7 +1281,7 @@ struct AppShellView: View {
 
   /// Whether the panel's details would show anything. The selection isn't one, since the panel's first line shows it. The tour's demo takes no clicks.
   private var detailsHoldSomething: Bool {
-    !guidedTour.isActive && !accessories(showsScreenshot: false).isEmpty
+    !guidedTour.isActive && !accessories(showsAttachments: false).isEmpty
   }
 
   /// The context ring's usage: hidden on the empty page and in the tour (F35).
@@ -1462,9 +1482,10 @@ struct AppShellView: View {
             set: { shell.isComposerFocused = $0 })
   }
 
-  /// Whether the compact panel's field takes input. A panel send moves to the
-  /// window as soon as its request starts, so there's no queue there.
-  private var composerIsEnabled: Bool { composerHold == nil }
+  /// Whether the draft can be written and sent now. Send waits for a picture that is still being read. The
+  /// compact panel's field takes input only then: a panel send moves to the window as soon as its request
+  /// starts, so there's no queue there.
+  private var composerIsReady: Bool { composerHold == nil || composerHold == .reading }
 
   /// Whether the window's field takes typing: during a reply too, including
   /// a File Mode run, so the next message can be queued. A capture, the file
@@ -1472,7 +1493,8 @@ struct AppShellView: View {
   private var composerCanType: Bool { composerHold?.allowsTyping ?? true }
 
   private var composerHold: ComposerHold? {
-    ComposerHold(isWelcomeOpen: welcomeSetup.isPresented, isCapturing: screen.isBusy, isPicking: files.isPicking,
+    ComposerHold(isWelcomeOpen: welcomeSetup.isPresented, isCapturing: screen.isBusy && !screen.isReadingAttachment,
+                 isReading: screen.isReadingAttachment, isPicking: files.isPicking,
                  isModelAtWork: localChat.modelOperation?.blocksChat == true, isAsking: draftQuestion != nil,
                  isWorking: localChat.isBusy || files.isWorking)
   }
@@ -1483,7 +1505,7 @@ struct AppShellView: View {
 
   /// Send is available for a draft the selected route can take.
   private var canSendDraft: Bool {
-    composerHold == nil && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    composerIsReady && sender.canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !SlashCommand.isUnfinished(draft)
   }
 
@@ -1666,7 +1688,7 @@ struct AppShellView: View {
 
   /// Whether files or an image can be attached now, as with the Attach button.
   private var canAttach: Bool {
-    composerIsEnabled && !guidedTour.isActive
+    composerHold == nil && !guidedTour.isActive
   }
 
   /// Files or an image dropped on the window, the panel or the field, or

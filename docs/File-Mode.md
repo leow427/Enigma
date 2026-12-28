@@ -27,7 +27,8 @@ read, or the picker is open: the pointer shows no copy badge, and a paste says
 
 A card above the composer has a row for each attachment. It says where the contents go (`●` stays
 on this Mac, `○` goes to Codex when you send) and its access, **read & edit**
-or **read only**, and an **×** to remove it. Removing the last one returns to
+or **read only**, and an **×** to remove it. The compact panel shows the same card under its field.
+Removing the last one returns to
 ordinary chat. Then type what you want and send, for example "Fix the typos in
 notes.md" or "Summarize what this project does".
 
@@ -55,9 +56,9 @@ notes.md" or "Summarize what this project does".
 | --- | --- | --- | --- |
 | UTF-8 text, such as notes, CSV and source code | yes | yes | 2 MiB |
 | RTF | its text | text-only RTF | 2 MiB |
-| Word (`.docx`) | its text | no | 20 MiB |
-| PDF | its text, up to 200 pages | no | 20 MiB |
-| Scanned PDF, or scanned pages in a PDF | the words in up to 50 pictures of pages | no | 20 MiB |
+| Word (`.docx`) | its text | as a new file | 20 MiB |
+| PDF | its text, up to 200 pages | as a new file | 20 MiB |
+| Scanned PDF, or scanned pages in a PDF | the words in up to 50 pictures of pages | as a new file | 20 MiB |
 
 **Word files.** The text comes in order, with each table cell and text box on its own line. Headers, footers,
 footnotes, endnotes, comments, list numbers, equations and pictures aren't read; when a file has words in any of
@@ -72,7 +73,17 @@ is read; a PDF that also has typed pages gives those, and says which pages it le
 doesn't start reading pictures: it says how many scans it left out, and how many PDFs it searched without
 their scanned pages.
 
-**Asked to edit** a Word file or a PDF, the model can only offer a new file.
+**Asked to change** a Word file or a PDF, the model gets a new file made and leaves yours as it is. It names only
+the words to replace and the new ones (`save_edited_copy`); Enigma copies all the other words itself, so a small
+model can't lose any. The new file is called `Plan edited.docx`, or what you asked for, and may be another type,
+such as a Word file from a PDF. It has the words only: no layout, tables, pictures, equations, list numbers,
+headers, footnotes or comments, nor the words of a scanned page that couldn't be read. A line above the reply says
+what is missing, with ChatGPT too. More changes in the same request go into the same file. With a folder attached
+it's saved beside the document; with only files attached, in the
+[save folder](Saving-Files.md#where-files-go). Its card has **Open**, **Show in Finder** and **Undo**.
+
+**One attached file** is named to the local model beside your question, so "Summarize this" and "What does it
+say?" mean that file. The chat shows only what you typed.
 
 **Other Office and iWork files** say what to export: Word's older `.doc` as `.docx` or PDF, Excel and
 Numbers as CSV or PDF, PowerPoint and Keynote as PDF, Pages as Word or PDF.
@@ -194,7 +205,11 @@ background, deleting each only once its new form has been read back and matches.
 Records it can't read stay on disk, and Settings says how many there are.
 
 **Stop** ends the task's file access at once and cancels a pending delete
-confirmation. Edits made before Stop remain and can be undone.
+confirmation. Edits made before Stop remain and can be undone. A new file made in the save folder goes when Stop,
+or leaving a temporary chat during the reply, leaves no reply to show it.
+
+**Keep File**, **Don't Change** and **Don't Create** are answers, not errors: the reply ends with what was left alone, such as
+"notes.md wasn’t deleted."
 
 ## Privacy and permissions
 
@@ -262,11 +277,11 @@ flowchart TD
 - `Enigma/Files/FileProblem.swift`: a file problem's text and the one place that shows it.
 - `Enigma/Files/FileCards.swift` and `FileModeControls.swift`: the attachment card,
   the changed-files line, the review sheet, and the Codex, delete and settings alerts.
-- `Enigma/Files/AgentFileTools.swift`: the ten tools (`list_files`, `read_file`,
+- `Enigma/Files/AgentFileTools.swift`: the eleven tools (`list_files`, `read_file`,
   `search_files`, `get_file_metadata`, `apply_patch`, `write_file`,
-  `append_file`, `create_file`, `move_file`, `delete_file`) and their
+  `append_file`, `create_file`, `save_edited_copy`, `move_file`, `delete_file`) and their
   instructions. `LocalFileAgent` is the local tool loop. With read-only access
-  it offers only the first four. Codex is always offered all ten, and the service
+  it offers only the first four. Codex is always offered all eleven, and the service
   rejects its writes.
 - `Enigma/Files/WorkspaceService.swift`: `WorkspaceService` applies changes as a
   transaction. It saves the journal before writing, writes atomically, rolls back
@@ -282,6 +297,8 @@ flowchart TD
 - `Enigma/Files/WorkspaceDocument.swift`: reading and editing UTF-8 and text-only
   RTF, making new Word and PDF files, and what to say about formats that can't be read or edited. RTF tools work on the visible text and keep the formatting of unchanged
   text; Undo restores the original bytes.
+- `Enigma/Files/DocumentCopies.swift`: a changed copy of a Word file or PDF, and where a task's new files go
+  when no folder is attached (`FileTaskOutput`, through [Saving files](Saving-Files.md)' `SaveService`).
 - `Enigma/Files/WordText.swift` and `ZipFile.swift`: the text of a Word file, taken from the document's own
   XML in one pass, so no pictures, embedded objects or links are opened. AppKit's own Word reader isn't used: a
   file of 560 bytes can crash it. The zip reader trusts no size or offset in the file and stops at 32 MiB
@@ -340,7 +357,7 @@ with their date.
   than 32 MiB.
 - Excel, PowerPoint, Pages, Numbers, Keynote and older Word files can't be read, nor can pictures.
 - A PDF page with any selectable text counts as typed, even if the rest of it is a picture.
-- A new `.docx` or `.pdf` is made from Markdown, and can't be edited afterwards. Other Office,
+- A new `.docx` or `.pdf` is made from Markdown, or from a document's words for a changed copy, and can only be changed by another copy. Other Office,
   iWork and image files can't be made: a new one is saved as Markdown (`Budget.xlsx` as
   `Budget.md`), and so is a file that would open or run something when double-clicked, such as a
   `.command`. A name without an extension, such as `.prettierignore`, is kept. The model is told the name that was written. See
@@ -370,6 +387,8 @@ with their date.
   conflicts and RTF.
 - `EnigmaTests/WordAndScanTests.swift` and `Acceptance/WordAndScanAcceptanceTests.swift`: Word files,
   damaged and hostile zips, scans, and what other Office files say.
+- `EnigmaTests/DocumentCopyTests.swift`: changed copies of Word files and PDFs, new files with only a file
+  attached, and refusals.
 - `EnigmaTests/WorkspaceWritePolicyTests.swift`: safe and protected
   classification, Codex permission, local fallback and created-file provenance.
 - `EnigmaTests/FileAgentTests.swift`: the local tool loop, recovery limits, read

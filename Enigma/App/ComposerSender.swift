@@ -51,6 +51,11 @@ struct ComposerSender {
       draft = ""
       return
     }
+    if screen.isReading, !localChat.isBusy {
+      let chat = localChat.selectedSessionID
+      screen.sendOnceRead { if localChat.selectedSessionID == chat { submitAgain(recognizesCommands) } }
+      return
+    }
     guard !localChat.isBusy, !screen.isBusy, !files.isWorking, !files.isPicking else {
       // A model being installed holds the panel's question; its details show the progress.
       if localChat.modelOperation?.blocksChat == true { shell.revealSelectionProblem() }
@@ -257,8 +262,8 @@ struct ComposerSender {
     if case .failed = localChat.state { failed = true }
     // A question typed with no model ready sends nothing, so the details say what's missing.
     let isBlocked = !canSubmit && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil || files.problem(in: .attachments) != nil
-        || messages.issue != nil {
+    if failed || isBlocked || localChat.autoRouteDecision?.limitation != nil || screen.error != nil
+        || (files.selection == nil && files.problem(in: .attachments) != nil) || messages.issue != nil {
       shell.revealSelectionProblem()
     }
   }

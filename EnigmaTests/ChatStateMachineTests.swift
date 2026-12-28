@@ -8,6 +8,27 @@ import XCTest
 extension NativeToolRequestTests {
   private static var sendCall: String { #"{"recipient":"\#(MessagesFixture.aliceChat)","text":"On my way"}"# }
 
+  // MARK: Quitting before the reply begins
+
+  /// The question is in its chat when Enigma opens again, on this Mac's model and a cloud one, in a new
+  /// chat and an old one. A temporary chat's isn't written.
+  func testAQuestionWhoseReplyHasNotBegunIsSavedByQuitting() async throws {
+    for (name, isTemporary, hasChat) in [("new", false, false), ("old", false, true), ("temporary", true, false)] {
+      let folder = root.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let store = ChatSessionStore(applicationSupportDirectory: folder)
+      let chat = makeChat(cloud: ScriptedSearchProvider(runs: (hasChat ? [[.token("Hello.")]] : []) + [[.hang]]), sessionStore: store)
+      if isTemporary { chat.startTemporaryChat(context: nil) }
+      if hasChat { try await send("Hi", to: chat, route: Self.cloudRoute) }
+      chat.submitNative("When is high tide?", route: Self.cloudRoute, plan: plan("When is high tide?", chat: chat))
+      XCTAssertNotNil(chat.pendingUserMessage, name)
+      chat.saveBeforeQuit()
+      XCTAssertEqual(store.load().map { $0.messages.map(\.content) },
+                     isTemporary ? [] : [(hasChat ? ["Hi", "Hello."] : []) + ["When is high tide?"]], name)
+      await chat.stopStreaming()?.value
+    }
+  }
+
   // MARK: A turn that may have sent an iMessage (F7-17)
 
   private enum Send: CaseIterable { case refused, failed, sent, stoppedBefore, stoppedDuring }

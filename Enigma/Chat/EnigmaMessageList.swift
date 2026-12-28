@@ -322,7 +322,7 @@ struct EnigmaUserMessage: View {
           .padding(.horizontal, 13)
           .padding(.vertical, 8)
           .background(palette.userBubble.color, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-          .accessibilityLabel("You: " + message.content)
+          .selectableTextLabel("You: " + message.content)
           .enigmaTestMarker("Your message")
           // In the bubble's left margin, as a queued message's x is, so a message is no taller for it.
           .overlay(alignment: .leading) {
@@ -345,6 +345,18 @@ struct EnigmaUserMessage: View {
     .onHover { isHovered = $0 }
     // An edit that failed, or was stopped, before its reply started comes back to be sent again.
     .onChange(of: editedText == nil) { _, isClosed in if isClosed { focusesEditor = false } }
+  }
+
+  /// Asked again until it holds: the first ask is lost while the message field gives the keyboard up.
+  /// Typing then goes on from the message's end.
+  private func takeKeyboard() async {
+    for _ in 0..<25 where !isEditorFocused && !Task.isCancelled {
+      isEditorFocused = true
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    if isEditorFocused, let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.isFieldEditor {
+      field.moveToEndOfDocument(nil)
+    }
   }
 
   /// The message's text in its bubble, editable, with Cancel and Send under it. Return sends,
@@ -376,7 +388,7 @@ struct EnigmaUserMessage: View {
       .enigmaFocusRing(isEditorFocused, palette: palette, cornerRadius: 16, outset: 0)
       .accessibilityLabel("Edit your message")
       .enigmaTestMarker("Message editor")
-      .onAppear { if focusesEditor { isEditorFocused = true } }
+      .task { if focusesEditor { await takeKeyboard() } }
     if let editNote {
       Text(editNote)
         .font(EnigmaTypography.mono(11))
@@ -433,7 +445,7 @@ struct EnigmaQueuedMessage: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 8)
         .overlay { EnigmaEdgeStroke(shape: shape, isDashed: true) }
-        .accessibilityLabel("Queued: " + message.text)
+        .selectableTextLabel("Queued: " + message.text)
         .enigmaTestMarker("Queued message")
         // In the bubble's left margin, so the bubble is as wide as it will be once sent.
         .overlay(alignment: .leading) {

@@ -14,8 +14,9 @@ prints ten random numbers", "save that as a Word document". Nothing needs to be 
 - **Ask for a file.** Cloud models, and the local models that
   [choose their own tools](Slash-Commands.md#models-that-choose-their-own-tools), have a `save_file`
   tool. The line above the reply says **Saving file…**. Other local models have the two buttons only,
-  and so does a message with files or a screenshot attached; with a folder attached, the model writes
-  through [File Mode](File-Mode.md) instead.
+  and so does a message with a screenshot attached. With files or a folder attached, the model writes
+  through [File Mode](File-Mode.md) instead: into the attached folder, or with only files attached, into the save
+  folder below, with the same card.
 
 A card under the reply says **Saved random_numbers.py** and where, with **Open**, **Show in Finder**
 and **Undo**. A reply that saved a file without writing anything says so in its text, also when it was

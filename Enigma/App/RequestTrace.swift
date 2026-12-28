@@ -186,6 +186,7 @@ extension EnigmaLog {
     case .partlyRead: "files-partlyRead"
     case .unsupportedText: "files-unsupportedText"
     case .notEditable: "files-notEditable"
+    case .declined: "files-declined"
     case .nameMismatch: "files-nameMismatch"
     case .patchAmbiguous: "files-patchAmbiguous"
     case .patchUnobserved: "files-patchUnobserved"

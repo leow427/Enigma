@@ -24,14 +24,18 @@ final class ScreenComposerCoordinator: ObservableObject {
   /// The sheet that asks before a cloud model sees the attached picture. It goes when the picture does.
   @Published var uploadConsent: ScreenUploadConsent?
   var isEnabled: Bool { attachment != nil }
-  private enum Work {
+  private enum Work: Equatable {
     case idle, capturing
-    /// A picture is being loaded, or its text read.
-    case reading
+    /// A picture is being loaded, or its text read, `forCommand` when a typed /screen sends itself after it.
+    case reading(forCommand: Bool)
   }
-  @Published private var work = Work.idle
+  @Published private var work = Work.idle {
+    didSet { if work == .idle { sendAfterReading() } }
+  }
   var isCapturing: Bool { work == .capturing }
-  var isReading: Bool { work == .reading }
+  var isReading: Bool { if case .reading = work { true } else { false } }
+  /// A picture put in the composer is being read, and the question about it can be typed meanwhile.
+  var isReadingAttachment: Bool { work == .reading(forCommand: false) }
   var isBusy: Bool { work != .idle }
   @Published var problem: ScreenProblem?
   var error: String? {
@@ -58,6 +62,22 @@ final class ScreenComposerCoordinator: ObservableObject {
     self.ocrTimeout = ocrTimeout
   }
 
+  /// Send, pressed while a picture was being read.
+  private var waitingSend: (draft: String, revision: UUID, send: @MainActor () -> Void)?
+
+  /// Sends the draft once its picture has been read, unless either changes meanwhile or it can't be read.
+  func sendOnceRead(_ send: @escaping @MainActor () -> Void) {
+    guard isReading else { return }
+    waitingSend = (draft, revision, send)
+  }
+
+  private func sendAfterReading() {
+    guard let waiting = waitingSend else { return }
+    waitingSend = nil
+    guard waiting.draft == draft, waiting.revision == revision, attachment != nil, problem == nil else { return }
+    waiting.send()
+  }
+
   /// Consume capture commands only; search stays visible and editable until this turn is accepted.
   func capture(submittedCommand: Bool = false) async -> String? {
     guard !isBusy else { return nil }
@@ -79,7 +99,7 @@ final class ScreenComposerCoordinator: ObservableObject {
       guard revision == operation else { return nil }
       place(captured)
       lastCaptureWasDesktop = desktop
-      work = .reading
+      work = .reading(forCommand: submittedCommand)
       guard await readText(of: image, operation: operation) else { return nil }
       guard draft == originalDraft else { return nil }
       if let remainder { draft = remainder }
@@ -109,7 +129,7 @@ final class ScreenComposerCoordinator: ObservableObject {
     let operation = UUID()
     revision = operation
     problem = nil
-    work = .reading
+    work = .reading(forCommand: false)
     defer { work = .idle }
     do {
       let image = try await Task.detached(priority: .userInitiated, operation: load).value
@@ -287,7 +307,7 @@ final class ScreenComposerCoordinator: ObservableObject {
     guard let held = held.attachment, held.status == .reading else { return }
     let operation = UUID()
     revision = operation
-    work = .reading
+    work = .reading(forCommand: false)
     Task {
       defer { work = .idle }
       _ = await readText(of: held.originalImage, operation: operation)

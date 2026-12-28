@@ -2,20 +2,31 @@ import AppKit
 
 /// Makes a document from Markdown (F39 spec §4), styled as Copy styles it: no colours, so it reads on paper.
 struct SaveDocumentRenderer: Sendable {
-  var word: @Sendable (_ markdown: String) throws -> Data = { markdown in
-    let text = ChatCopy.richText(ChatMarkdown.blocks(markdown))
-    return try text.data(from: NSRange(location: 0, length: text.length),
-                         documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
-  }
+  var word: @Sendable (_ markdown: String) throws -> Data = { markdown in try wordFile(ChatCopy.richText(ChatMarkdown.blocks(markdown))) }
   var pdf: @Sendable (_ markdown: String) throws -> Data = { markdown in
     try pages(ChatCopy.richText(ChatMarkdown.blocks(markdown)), paper: paperSize)
   }
 
   static func document(_ type: SaveFileType, markdown: String, with renderer: Self = Self()) throws -> Data {
+    try document(type, .markdown(markdown), with: renderer)
+  }
+
+  static func document(_ type: SaveFileType, _ content: SaveContent, with renderer: Self = Self()) throws -> Data {
     let isWord = type == .docx
-    do { return try isWord ? renderer.word(markdown) : renderer.pdf(markdown) } catch {
+    do {
+      if case .words(let words, let hasParagraphs) = content {
+        let text = ChatCopy.richText(words: words, hasParagraphs: hasParagraphs)
+        return try isWord ? wordFile(text) : pages(text, paper: paperSize)
+      }
+      return try isWord ? renderer.word(content.raw) : renderer.pdf(content.raw)
+    } catch {
       throw FileModeError.operation("Enigma couldn't make this \(isWord ? "Word document" : "PDF").")
     }
+  }
+
+  private static func wordFile(_ text: NSAttributedString) throws -> Data {
+    try text.data(from: NSRange(location: 0, length: text.length),
+                  documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
   }
 
   private struct Failed: Error {}

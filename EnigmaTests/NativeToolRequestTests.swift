@@ -716,6 +716,36 @@ final class NativeToolRequestTests: XCTestCase {
     } }
   }
 
+  /// The user test: asked about a fete, Claude looked in Messages too, and the whole request ended there.
+  func testAQuestionThatIsNotAboutMessagesIsAnsweredWithoutThem() async throws {
+    let locked = root.appendingPathComponent("locked.db")
+    try Data("x".utf8).write(to: locked)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+    let question = "When does the village fete start and who runs the cake stall?"
+    let call = ("search_messages", #"{"query":"fete"}"#)
+    for route in [Self.localRoute, Self.cloudRoute] {
+      let inference = NativeScriptedInference(steps: [.call(call.0, call.1), .text("I don't know which fete you mean.")])
+      let provider = NativeToolProvider(steps: [[.call(call.0, call.1), .token("I don't know which fete you mean.")]])
+      let chat = makeChat(inference: inference, cloud: provider, messagesDatabase: MessagesDatabase(url: locked), hasFullDiskAccess: false)
+      await chat.refreshInstalledModel()
+      try await send(question, to: chat, route: route)
+      XCTAssertEqual(chat.messages.last?.content, "I don't know which fete you mean.", "\(route.mode)")
+      XCTAssertNil(chat.appleMessages.issue, "\(route.mode)")
+      XCTAssertNil(chat.failure, "\(route.mode)")
+    }
+  }
+
+  func testWhichQuestionsMayBeAboutMessages() {
+    for question in ["What did Sam send me?", "Any new texts?", "What did mum say about dinner?", "Has Alice replied?",
+                     "Did the plumber get back to me?", "Read me the last iMessage from Jo", "Who invited me on Saturday?"] {
+      XCTAssertTrue(MessagesIntentPolicy.mayBeRequested(question), question)
+    }
+    for question in ["When does the village fete start and who runs the cake stall?", "What's the tallest building in Leeds?",
+                     "How long do I boil an egg?", "Plan a day out in York"] {
+      XCTAssertFalse(MessagesIntentPolicy.mayBeRequested(question), question)
+    }
+  }
+
   // MARK: Gates
 
   func testMessagesReadsFitTheRoomLeft() async throws {
@@ -2206,6 +2236,25 @@ final class NativeToolRequestTests: XCTestCase {
     XCTAssertTrue(notices.contains { $0.contains("earlier messages were omitted") }, "\(notices)")
   }
 
+  /// Enigma says it, not the model: ChatGPT only says that it's done.
+  func testAChangedCopyMadeWithChatGPTSaysWhatItLacks() async throws {
+    let folders = try SaveTestFolders(self)
+    let plan = folders.outside.appending(path: "Plan.docx")
+    try SaveDocumentRenderer.document(.docx, markdown: "It opens on 3 March.").write(to: plan)
+    let codex = SilentCodexTransport(reply: "Done.", calling: ("save_edited_copy", .object([
+      "path": .string("Plan.docx"), "old_text": .string("3 March"), "new_text": .string("4 March")])))
+    let chat = makeChat(files: folders.files, fileCodex: CodexSubscriptionClient(transport: codex))
+    chat.saves = folders.saves
+    await chat.refreshInstalledModel()
+    try folders.files.attach([plan])
+    chat.submitFiles("Change 3 March to 4 March", mode: .cloud, cloudProvider: .chatGPT, cloudModelID: "gpt-5.6-luna")
+    try await waitUntil { chat.activeRequest == nil && !chat.isBusy }
+    XCTAssertNil(chat.failure)
+    XCTAssertEqual(chat.messages.last?.content, "Made a new file, Plan edited.docx, with this change. It has the words of Plan.docx, "
+      + "but not its layout, tables, pictures, equations or list numbers. Plan.docx wasn't changed.\n\nDone.")
+    XCTAssertEqual(chat.messages.last?.saveCards?.map(\.title), ["Saved Plan edited.docx"])
+  }
+
   /// V2-15: a File Mode turn that wrote nothing and changed nothing has no answer to show.
   func testAFileTurnWithNeitherTextNorChangesFails() async throws {
     let project = root.appendingPathComponent("Project")
@@ -3159,10 +3208,14 @@ private actor SilentCodexTransport: CodexRPCTransport {
   private let turnError: CodexValue?
   private let refused: String?
   private let reply: String?
-  init(turnError: CodexValue? = nil, refusing refused: String? = nil, reply: String? = nil) {
+  private let call: (tool: String, arguments: CodexValue)?
+  private var handler: CodexServerRequestHandler?
+  init(turnError: CodexValue? = nil, refusing refused: String? = nil, reply: String? = nil,
+       calling call: (tool: String, arguments: CodexValue)? = nil) {
     self.turnError = turnError
     self.refused = refused
     self.reply = reply
+    self.call = call
   }
   func request(_ method: String, params: CodexValue) async throws -> CodexValue {
     switch method {
@@ -3173,6 +3226,10 @@ private actor SilentCodexTransport: CodexRPCTransport {
     case "turn/start":
       Task {
         try? await Task.sleep(for: .milliseconds(50))
+        if let call {
+          _ = await handler?("item/tool/call", .object(["threadId": .string("thread-one"), "turnId": .string("turn-one"),
+            "callId": .string("call-one"), "tool": .string(call.tool), "arguments": call.arguments]))
+        }
         for o in observers {
           if let reply {
             o.yield(CodexNotification(method: "item/agentMessage/delta", params: .object(["threadId": .string("thread-one"),
@@ -3188,7 +3245,7 @@ private actor SilentCodexTransport: CodexRPCTransport {
     }
   }
   func prepareFileMode() async throws {}
-  func setFileHandler(threadID: String, handler: CodexServerRequestHandler?) async throws {}
+  func setFileHandler(threadID: String, handler: CodexServerRequestHandler?) async throws { self.handler = handler }
   func disconnect() async {}
   func notifications() async throws -> CodexNotificationSubscription {
     let (stream, continuation) = AsyncThrowingStream<CodexNotification, Error>.makeStream()

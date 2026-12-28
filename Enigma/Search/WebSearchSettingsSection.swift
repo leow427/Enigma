@@ -14,7 +14,7 @@ struct WebSearchSettingsSection: View {
   static let braveTitle = "Search with Brave instead"
   static let braveSubtitle = "Needs your own Brave Search key with LLM Context access. Brave bills you for it, and it’s kept in your Mac’s Keychain."
   static let blockedTitle = "Blocked sites"
-  static let blockedEmptyNote = "None yet. Choose “Never use this site” in a reply’s sources."
+  static let blockedEmptyNote = "None yet. Right-click a web source in a reply and choose “Never use” with its address."
   static let blockedCloudNote = "ChatGPT and Claude Code, when they use their own search, are asked to avoid these sites, but Enigma can't enforce it."
   static let sitesNote = "No account needed. Queries go to DuckDuckGo and Wikipedia, to Wikidata for facts, and to Google News for headlines. Pages are read on this Mac, up to six at a time, without scripts or images."
 

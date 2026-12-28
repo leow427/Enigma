@@ -68,7 +68,7 @@ struct FileAttachmentCard: View {
             }
           }
         } else {
-          note("Notes and text change at once. Code asks first.")
+          note("Text changes at once. Code asks first when ChatGPT is set up.")
         }
       }
       if let notice = files.notice { note(notice) }

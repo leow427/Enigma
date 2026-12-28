@@ -29,7 +29,7 @@ struct AbilitiesSettingsPage: View {
         ScreenSettingsRows(screen: screen)
       }
       ability(.files, "Attach, change and save files", lead: attachKeys ?? "+") {
-        SettingsNote("Attach with + in the composer. Notes and text change at once; code asks first. Every change can be undone.")
+        SettingsNote("Attach with + in the composer. Text changes at once, and code asks first when ChatGPT is set up; both can be undone. A Word file or PDF gets a changed copy.")
         FilesSettingsPage()
         FileRecoveryRow(files: files)
       }

@@ -7,8 +7,10 @@ enum FileModeError: LocalizedError, Equatable {
   case protectedWriteRequiresCloud, tooManyAttachments
   case notDownloaded, unsupportedNewFile
   case nameMismatch(String)
-  /// An edit of a format that can only be read, or not even that. Says what to offer instead (F44).
+  /// An edit of a format that can only be read, or not even that. Says what to do instead (F44).
   case notEditable(String)
+  /// The person answered no. The text is for them, once the task ends there.
+  case declined(String)
   case operation(String)
 
   var errorDescription: String? {
@@ -35,7 +37,7 @@ enum FileModeError: LocalizedError, Equatable {
     case .inactive: "File access has ended. Attach the location again to continue."
     case .protectedWriteRequiresCloud: "This protected edit requires the user's Codex cloud permission. No protected file was changed."
     case .tooManyAttachments: "You can attach up to \(WorkspaceSelection.attachmentLimit) files or folders."
-    case .notEditable(let message), .operation(let message): message
+    case .notEditable(let message), .declined(let message), .operation(let message): message
     }
   }
 }

@@ -870,8 +870,9 @@ final class ChatViewModel: ObservableObject {
     append(history.last!, to: sessionID)
     files.consumeSelection(for: fileTools.workspace)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
+    let output = newFileOutput(for: responseID, in: sessionID)
     activeRequest?.task = Task { [weak self, fileInference, fileCodex, files] in
-      let fileTools = fileTools.reporting { [weak self] in await self?.receiveActivity($0, requestID: active.id) }
+      let fileTools = fileTools.reporting(to: { [weak self] in await self?.receiveActivity($0, requestID: active.id) }, output: output)
       var failure: Error?
       do {
         try Task.checkCancellation()
@@ -900,6 +901,7 @@ final class ChatViewModel: ObservableObject {
       } catch { failure = ReplyEndingError.reported(error) }
       // Finish closes the authority before enabling the composer, including Stop and late events.
       let changedFiles = await files.finish(workspace: fileTools.workspace)
+      await self?.showNewFiles(of: output, on: responseID)
       // An edit without a word is still an answer: the files, or the card asking about one, show it.
       await self?.finishGeneration(id: active.id, error: failure,
                                    needsReply: !changedFiles && files.protectedWrite == nil)
@@ -1200,7 +1202,7 @@ final class ChatViewModel: ObservableObject {
     let stepBudget = ToolStepBudget()
     let toolbox = nativeToolbox(plan: plan, destination: destination, sessionID: sessionID, responseID: responseID,
                                 requestID: active.id, evidenceTokens: evidenceTokens, stepBudget: stepBudget,
-                                sendLedger: sendLedger)
+                                sendLedger: sendLedger, question: prompt)
     // A summary is asked for without tools, so theirs isn't room it lacks.
     let noTools = nativeToolbox(plan: .empty, destination: destination, sessionID: sessionID, responseID: responseID,
                                 requestID: active.id, evidenceTokens: evidenceTokens)
@@ -1283,7 +1285,7 @@ final class ChatViewModel: ObservableObject {
             var toolbox = chat.nativeToolbox(plan: plan, destination: destination, sessionID: sessionID, responseID: responseID,
                                              requestID: active.id, evidenceTokens: evidenceTokens, stepBudget: stepBudget,
                                              location: plan.searchBackend == .provider ? location : nil,
-                                             locationDeclined: locationDeclined, sendLedger: sendLedger)
+                                             locationDeclined: locationDeclined, sendLedger: sendLedger, question: prompt)
             let providerSearch = plan.searchBackend == .provider
               ? ProviderSearch(blockedDomains: chat.searchSettings?.blockedDomainsMostRecentFirst ?? [], location: location)
               : nil
@@ -1367,7 +1369,7 @@ final class ChatViewModel: ObservableObject {
   private func nativeToolbox(plan: NativeToolPlan, destination: ToolDestination, sessionID: UUID, responseID: UUID,
                              requestID: UUID, evidenceTokens: Int, stepBudget: ToolStepBudget? = nil,
                              location: ProviderSearchLocation? = nil, locationDeclined: Bool = false,
-                             sendLedger: MessagesSendLedger? = nil) -> AssistantToolbox {
+                             sendLedger: MessagesSendLedger? = nil, question: String = "") -> AssistantToolbox {
     var parts: [any AgentToolbox] = []
     if plan.parts.contains(.search(.provider)) {
       parts.append(ProviderSearchPart(blockedDomains: searchSettings?.blockedDomainsMostRecentFirst ?? [],
@@ -1416,11 +1418,13 @@ final class ChatViewModel: ObservableObject {
                                      }, onSent: onSent, onLimited: onLimited))
       }
       if plan.offeredParts.contains(.weather) {
-        parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
+        var weather = WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
                                  mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
-                                 }, onSent: onSent, onLimited: onLimited))
+                                 }, onSent: onSent, onLimited: onLimited)
+        weather.question = question
+        parts.append(weather)
       }
     }
     if plan.parts.contains(.messages),
@@ -1436,6 +1440,7 @@ final class ChatViewModel: ObservableObject {
       messages.onReceipt = { [weak self] id, receipt in await self?.noteReceipt(receipt, id: id, messageID: responseID) }
       messages.stepBudget = stepBudget
       // Every local route runs on the installed model (F27).
+      messages.mayBeAboutMessages = plan.messagesRequested || MessagesIntentPolicy.mayBeRequested(question)
       messages.allowsSending = destination != .thisMac || installedModel?.allowsSensitiveTools == true
       parts.append(messages)
     }
@@ -1621,6 +1626,13 @@ final class ChatViewModel: ObservableObject {
     guard !files.isEmpty, message.content.allSatisfy(\.isWhitespace) else { return }
     let text = files.map { "Saved \($0.name) in \($0.folderName)." }.joined(separator: " ")
     if let sessionID = updateMessage(message.id, { $0.content = text }) { persistSessions(changed: sessionID) }
+  }
+
+  /// Puts Enigma's own words above what the model wrote.
+  func putAbove(_ text: String, in messageID: UUID) {
+    showHeldText()
+    let sessionID = updateMessage(messageID) { $0.content = $0.content.allSatisfy(\.isWhitespace) ? text : text + "\n\n" + $0.content }
+    if let sessionID { persistSessions(changed: sessionID) }
   }
 
   /// Puts a saved-file card on its reply, or in the place of an earlier card (F39). Not only while the
@@ -2521,6 +2533,8 @@ final class ChatViewModel: ObservableObject {
   /// Everything not yet written, on this thread: the app quits as soon as this returns.
   func saveBeforeQuit() {
     showHeldText()
+    // A question joins its chat with its reply's first words. Quitting before then keeps it too.
+    if let question = pendingUserMessage, pendingResend == nil { append(question, to: ensureSelectedSession()) }
     sessionWriter.flushSynchronously()
     if let temporarySessionID { files.discardChanges(inTemporaryChat: temporarySessionID) }
     files.saveBeforeQuit()

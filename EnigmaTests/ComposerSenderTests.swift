@@ -76,7 +76,9 @@ final class ComposerSenderTests: XCTestCase {
         XCTAssertEqual(setup.fixture.screen.attachment?.id, picture, name)
         XCTAssertEqual(setup.fixture.files.selection, files, name)
         XCTAssertFalse(setup.shell.shows("Recognized think"), "\(name): still dismissed")
-        XCTAssertEqual(setup.detailsAreOpen, isPanel, name)
+        // The attached files' card says why itself, on the panel too. Any other reason is in the panel's details.
+        XCTAssertEqual(setup.shell.shows("Dismiss file problem"), refusal.hasFiles, name)
+        XCTAssertEqual(setup.detailsAreOpen, isPanel && !refusal.hasFiles, name)
       }
     }
   }
@@ -784,7 +786,7 @@ final class ComposerSenderTests: XCTestCase {
     func choose(_ mode: String) async throws {
       try await shell.press("Mode and model")
       try await waitForUI("the open menu", in: shell.view) { shell.shows("Menu item \(mode)") }
-      try await shell.press(mode, role: .button)
+      try await shell.pressMenuItem(mode)
       try await waitForUI("the menu closed", in: shell.view) { !shell.shows("Menu item \(mode)") }
     }
 

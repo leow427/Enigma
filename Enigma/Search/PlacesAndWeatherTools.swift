@@ -166,7 +166,7 @@ struct PlaceSearchTool: AgentToolbox {
 
 /// `get_weather(place?, start_date?, end_date?)` for capable models (spec §6.2): Open-Meteo for the
 /// user's rounded location or a place Open-Meteo geocodes. The card asks first in a chat that holds
-/// message text (gate 3). The model only picks the days; the weather card above the reply (F36)
+/// message text (gate 3). The model only picks the days, which `question` can correct; the weather card above the reply (F36)
 /// is filled from the forecast itself.
 struct WeatherTool: AgentToolbox {
   private let weather: any WeatherLooking
@@ -179,6 +179,8 @@ struct WeatherTool: AgentToolbox {
   private let onSent: SentSearchSink
   private let onLimited: SearchLimitsSink
   private let now: @Sendable () -> Date
+  /// What the person typed.
+  var question = ""
 
   init(weather: any WeatherLooking, geocoder: any Geocoding, location: @escaping @Sendable () async -> ApproximateLocation?,
        units: @escaping @Sendable () -> MeasurementUnits, mayQuery: @escaping @Sendable (String) async -> Bool,
@@ -253,7 +255,7 @@ struct WeatherTool: AgentToolbox {
           case .some(let place) = PlacesAndWeatherTools.optionalText(fields["place"]),
           case .some(let start) = PlacesAndWeatherTools.optionalText(fields["start_date"]),
           case .some(let end) = PlacesAndWeatherTools.optionalText(fields["end_date"]),
-          let days = Self.days(start: start, end: end) else {
+          let chosen = Self.days(start: start, end: end) else {
       return Self.invalidArguments
     }
     var near: ApproximateLocation?
@@ -284,6 +286,7 @@ struct WeatherTool: AgentToolbox {
       try Task.checkCancellation()
       await onSources([WeatherLookup.source])
       let moment = now()
+      let days = chosen.corrected(for: question, in: forecast.daily.time)
       let card = WeatherCardModel(forecast: forecast, placeName: placeName, isNamed: near == nil, days: days, now: moment)
       if let card { await onCard(card) }
       let report = WeatherLookup.report(forecast, placeName: placeName, now: moment)

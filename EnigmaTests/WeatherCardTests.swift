@@ -286,6 +286,43 @@ final class WeatherCardTests: XCTestCase {
     XCTAssertEqual(single.values.map(\.caption), ["Tomorrow · Wed 28 Oct"])
   }
 
+  /// The user test: the smallest model called Wednesday and Thursday this weekend. The question's own words win.
+  func testDaysThatContradictTheQuestionAreCorrected() async throws {
+    func captions(_ question: String, start: String, end: String? = nil) async -> [String] {
+      let cards = LockedBox<[WeatherCardModel]>()
+      var tool = weatherTool(cards: cards)
+      tool.question = question
+      var arguments: [String: CodexValue] = ["place": .string("Chicago"), "start_date": .string(start)]
+      if let end { arguments["end_date"] = .string(end) }
+      _ = await tool.execute(name: "get_weather", arguments: .object(arguments))
+      return cards.values.map(\.caption)
+    }
+    let weekend = "This weekend · Sat 31 Oct – Sun 1 Nov"
+    var shown = await captions("What's the weather in Chicago this weekend?", start: "2026-10-28", end: "2026-10-29")
+    XCTAssertEqual(shown, [weekend])
+    shown = await captions("What's the weather in Chicago this weekend?", start: "2026-11-07", end: "2026-11-08")
+    XCTAssertEqual(shown, [weekend], "Dates past the forecast")
+    shown = await captions("Will it rain on Friday?", start: "2026-10-28")
+    XCTAssertEqual(shown, ["Fri 30 Oct"])
+    // The model's days stay where they fit, or where the question names no day, or more than one.
+    shown = await captions("Is Sunday this weekend any good?", start: "2026-11-01")
+    XCTAssertEqual(shown, ["Sun 1 Nov"])
+    shown = await captions("What about this weekend?", start: "2026-10-31")
+    XCTAssertEqual(shown, ["Sat 31 Oct"])
+    shown = await captions("And in Chicago?", start: "2026-10-29")
+    XCTAssertEqual(shown, ["Thu 29 Oct"])
+    shown = await captions("Tomorrow, or this weekend?", start: "2026-10-28")
+    XCTAssertEqual(shown, ["Tomorrow · Wed 28 Oct"])
+    // Another weekend isn't this one, and without its days there is no card.
+    for question in ["What will the weather be in Chicago for a weekend in March?", "Did it rain last weekend?", "And the weekend after?",
+                     "How about the weekend of the 14th?", "And the weekend of 5 Dec?", "How was the weather over the weekend?", "What's Easter weekend like?"] {
+      shown = await captions(question, start: "2027-03-06", end: "2027-03-07")
+      XCTAssertEqual(shown, [], question)
+    }
+    shown = await captions("Was it warm last Friday?", start: "2026-10-28")
+    XCTAssertEqual(shown, ["Tomorrow · Wed 28 Oct"], "Not next Friday")
+  }
+
   func testGetWeatherPastTheForecastShowsNoCard() async throws {
     let cards = LockedBox<[WeatherCardModel]>()
     let result = await weatherTool(cards: cards).execute(name: "get_weather", arguments: .object([

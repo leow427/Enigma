@@ -17,10 +17,11 @@ enum ScannedPages {
   /// Every page's text in order, with the words of `pictures` (page indexes) read from their images, or nil
   /// if the PDF has no words at all. `onPage` hears the number of each picture and can stop before it.
   static func text(_ data: Data, pages: [String], pictures: [Int], reader: any ScreenOCRReading,
-                   onPage: @Sendable (Int) async throws -> Void) async throws -> String? {
+                   onPage: @Sendable (Int) async throws -> Void) async throws -> DocumentText? {
     guard let document = PDFDocument(data: data) else { throw PDFText.damaged }
     var pages = pages
     var hasWords = pages.contains(where: PDFText.hasWords)
+    var wordless = Set<Int>(), unread: [String] = []
     for (number, index) in pictures.enumerated() {
       try Task.checkCancellation()
       try await onPage(number + 1)
@@ -31,9 +32,14 @@ enum ScannedPages {
         hasWords = true
       } else {
         pages[index] = words == nil ? "[Page \(index + 1) couldn’t be read]" : "[Page \(index + 1): no words found]"
+        wordless.insert(index)
+        if words == nil { unread.append("\(index + 1)") }
       }
     }
-    return hasWords ? pages.joined(separator: "\n") : nil
+    guard hasWords else { return nil }
+    let missing = "words on page\(unread.count == 1 ? "" : "s") " + unread.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    return DocumentText(text: pages.joined(separator: "\n"), leftOut: unread.isEmpty ? [] : [missing],
+                        ownWords: pages.indices.filter { !wordless.contains($0) }.map { pages[$0] }.joined(separator: "\n"))
   }
 
   /// The typed text of a PDF with more pictures than the limit, which says what is missing.
@@ -78,20 +84,20 @@ enum ScannedPages {
 /// What a task has read from scans, in memory only, so that each page is read once.
 struct ScannedTextCache {
   /// `text` is nil for one without words.
-  private var scans: [(path: String, hash: Data, text: String?)] = []
+  private var scans: [(path: String, hash: Data, text: DocumentText?)] = []
   static let scanLimit = 16
   static let sizeLimit = 16 * 1_024 * 1_024
 
   /// Nil if these contents haven't been read. A file that changed since is forgotten.
-  mutating func text(path: String, hash: Data) -> String?? {
+  mutating func text(path: String, hash: Data) -> DocumentText?? {
     scans.removeAll { $0.path == path && $0.hash != hash }
     return scans.first { $0.path == path }.map(\.text)
   }
 
-  mutating func keep(_ text: String?, path: String, hash: Data) {
+  mutating func keep(_ text: DocumentText?, path: String, hash: Data) {
     scans.removeAll { $0.path == path }
     scans.append((path, hash, text))
-    while scans.count > 1, scans.count > Self.scanLimit || scans.reduce(0, { $0 + ($1.text?.utf8.count ?? 0) }) > Self.sizeLimit {
+    while scans.count > 1, scans.count > Self.scanLimit || scans.reduce(0, { $0 + ($1.text?.text.utf8.count ?? 0) }) > Self.sizeLimit {
       scans.removeFirst()
     }
   }

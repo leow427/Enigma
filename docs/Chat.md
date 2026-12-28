@@ -145,6 +145,8 @@ closes an open menu or, with none open, hides the window.
   with the message isn't part of the new draft, so that can be queued. If the
   send then fails, or you stop it, what you typed stays and the message waits
   whole under **Restore draft**.
+- The message field has the keyboard when Enigma opens, when you come back from Settings or the bug report form,
+  and when a message editor closes. While a model is installed, deleted or checked it takes what you type, and **Send** comes back once that's done.
 - Queued messages sit under the running reply, after the chat, and a new one
   keeps a reader at the bottom following. When one sends, the chat brings it
   to the bottom as for any sent message. A chat whose only question was
@@ -244,7 +246,7 @@ says so ("Regenerate reply and remove later messages"):
 ### Editing a message
 
 Hover a message you sent and click the pencil (**Edit message**) at its left to
-change its text in place. The pencil shows only while you point at the message or
+change its text in place, going on from its end. The pencil shows only while you point at the message or
 Tab to it. Editing is how you go back in a chat: there's no
 separate Rewind. Shift-Return starts a new line, as in the composer. **Send**,
 or Return, replaces that message and everything
@@ -783,7 +785,7 @@ Streamed fragments are coalesced into a save every 500 ms.
 A chat's first message, later accepted messages, and attachment changes on a
 chat with messages save right away; Stop, completion, failure and the app
 becoming inactive flush pending changes. Quitting waits for them
-(`saveBeforeQuit`), so a normal quit keeps the reply so far. A temporary chat is filtered out of
+(`saveBeforeQuit`), so a normal quit keeps the reply so far, or the question alone if its reply hadn't begun. A temporary chat is filtered out of
 every snapshot. While a reply is regenerated, or a message edited, the chat is
 saved as it was until the new reply's first token (`PendingResend.saved`).
 

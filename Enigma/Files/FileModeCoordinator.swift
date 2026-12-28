@@ -211,6 +211,14 @@ final class FileModeCoordinator: ObservableObject {
     return change.count > 0
   }
 
+  /// Ends a task whose new files nothing will show, and takes them away again.
+  func discard(workspace: WorkspaceService) async {
+    await finish(workspace: workspace)
+    // From the task itself: a temporary chat's record is already deleted.
+    let made = await workspace.changeSet()
+    if (try? await workspace.undo(made)) != nil { changes.removeAll { $0.id == made.id } }
+  }
+
   func revoke() {
     asking.close()
     guard let workspace = activity.workspace else { return }
