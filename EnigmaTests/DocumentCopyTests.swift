@@ -193,10 +193,13 @@ final class DocumentCopyTests: XCTestCase {
   /// "This" is the one file attached.
   func testOneAttachedFileIsTheOneAQuestionMeans() async throws {
     let folders = try Folders(self)
-    let one = try WorkspaceSelection(attachments: [.select(folders.outside.appending(path: "keep.txt"))])
-    XCTAssertTrue(AgentFileTools.instructions(for: one).contains("means that file"))
-    let folder = try WorkspaceSelection(attachments: [.select(folders.project)])
-    XCTAssertEqual(AgentFileTools.instructions(for: folder), AgentFileTools.instructions)
+    let chat = await SaveTestChat(folders, self, steps: [.text("Theirs."), .text("Again.")])
+    let file = folders.outside.appending(path: "keep.txt")
+    try await chat.sendFiles([file], prompt: "What does it say?")
+    try await chat.sendFiles([file], prompt: "And this?")
+    let asked = await chat.inference.requests.last?.messages.filter { $0.role == "user" }.compactMap(\.content) ?? []
+    XCTAssertEqual(asked, ["What does it say?", "And this?\n\n[Attached to this message: \"keep.txt\". Open it with read_file.]"])
+    XCTAssertEqual(chat.model.messages.first?.content, "What does it say?", "The chat shows only what was typed")
   }
 
   /// "Keep File" is an answer, not a failure.

@@ -94,13 +94,18 @@ struct AgentFileTools: Sendable {
   /// The instructions, with what follows from what is attached.
   static func instructions(for selection: WorkspaceSelection) -> String {
     var lines = [instructions]
-    if selection.attachments.count == 1, !selection.attachments[0].isDirectory {
-      lines.append("One file is attached, so \"this\", \"it\" or \"the file\" in the user's message means that file. Open it with read_file instead of asking which one.")
-    }
     if !selection.attachments.contains(where: \.isDirectory) {
       lines.append("No folder is attached. For create_file, path is only a file name: Enigma saves the file in the user's folder for saved files.")
     }
     return lines.joined(separator: "\n")
+  }
+
+  /// Said with the question when one file is attached: asked "What does it say?", a small model doesn't
+  /// look for the file further up, and asks which one.
+  static func attachedLine(_ selection: WorkspaceSelection) -> String? {
+    guard selection.attachments.count == 1, !selection.attachments[0].isDirectory,
+          let name = try? JSONEncoder(.sortedKeys).encode(selection.mountName(at: 0)) else { return nil }
+    return "\n\n[Attached to this message: \(String(decoding: name, as: UTF8.self)). Open it with read_file.]"
   }
 
   static func definitions(access: FileAccessLevel, pageLimit: Int = localPageLimit) -> [AgentToolDefinition] {
@@ -407,6 +412,9 @@ struct LocalFileAgent: Sendable {
     let level = tools.workspace.accessLevel
     var history = [AgentInferenceMessage(role: "system", content: Self.systemPrompt(tools.workspace))]
       + messages.map { AgentInferenceMessage(role: $0.role.rawValue, content: $0.content) }
+    if let line = AgentFileTools.attachedLine(tools.workspace.selection), let question = history.lastIndex(where: { $0.role == "user" }) {
+      history[question].content? += line
+    }
     // `prepare` put the guidance on the message itself.
     if ThinkCommand.enabled(in: messages) { history[0].extendedThinking = true }
     let definitions = AgentFileTools.definitions(access: level)
