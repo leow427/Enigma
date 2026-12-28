@@ -29,7 +29,8 @@ extension Notification.Name {
   static let sidebarToggleRequested = Notification.Name("aiSpotlight.sidebarToggleRequested")
   static let fileModeRequested = Notification.Name("aiSpotlight.fileModeRequested")
   static let settingsRequested = Notification.Name("aiSpotlight.settingsRequested")
-  /// Help, Settings → About or the menu-bar menu asked for the bug report form (F12).
+  /// Help, Settings → About or the menu-bar menu asked for the bug report form (F12). The object is the
+  /// `CrashReport` to put in it, after a crash (R5).
   static let bugReportRequested = Notification.Name("enigma.bugReportRequested")
   static let settingsDestinationRequested = Notification.Name("enigma.settingsDestinationRequested")
   static let newChatRequested = Notification.Name("aiSpotlight.newChatRequested")

@@ -106,20 +106,12 @@ keyboard:
 - [ ] Reach a free Gemini limit: Enigma moves to the next model and says so. The
   tests cover it with a stand-in for Google.
 
-#### R5. Find out when Enigma crashes
+#### R5. ✅ Done: find out when Enigma crashes
 
-Today a crash is known only if the person writes in, and the event log says no
-more than that the last run didn't quit normally.
-
-- After a crash, the next launch offers to send a report through the existing
-  form (`BugReportView`), showing all of it first. Nothing is sent without a
-  click.
-- A report has the crash's code addresses, the version, the Mac and macOS. It
-  never has chats, file names or anything typed.
-- Use what macOS provides (MetricKit, or its own crash files) rather than a new
-  service. `release.sh` already keeps the symbols needed to read one.
-- **Owner to decide:** ask after each crash, or a setting to always send.
-  Recommended: ask each time.
+> **Solved:** after a crash, the next launch offers a report in the bug report form, with all of it
+> shown first. Nothing is sent without a click, and one crash is offered once. It's made from macOS's own
+> crash file and holds only code addresses, the version, the Mac and macOS. It asks each time: there is
+> no setting to always send. See [Bug reports](docs/Bug-Reports.md).
 
 #### R6. Update Sparkle
 
@@ -169,11 +161,33 @@ change files. Then meet it, or turn that ability off for the model
 On-device search reads DuckDuckGo's and Google News's pages, which may change or
 block it at any time, and their terms may not allow it.
 
-- Try it with each site blocked. The person should learn that search is limited
-  and what to do, such as adding a Brave key.
-- Read both sites' terms and decide whether to keep them for 1.0.
+- ✅ Try it with each site blocked. The person should learn that search is limited
+  and what to do, such as adding a Brave key. (Done: see "When search is limited"
+  in `docs/Web-Search.md`.)
+- Read both sites' terms (done, below) and decide whether to keep them for 1.0.
 - Open-Meteo's free service is for non-commercial use, so charging for Enigma
   would need another plan or service.
+
+**What the terms say** (read 2026-12-28; a summary by someone who isn't a lawyer):
+
+| Service | What it says | Where |
+| --- | --- | --- |
+| DuckDuckGo | Nothing either way about automated searches. It doesn't allow showing part of its service inside another one, and asks apps not to embed its results, because the rights are largely Bing's. It can cut anyone off at any time. Enigma asks its page for browsers without JavaScript, with Safari's headers. | [Terms](https://duckduckgo.com/terms) (7 January 2025), [acceptable use](https://duckduckgo.com/acceptable-use), [partnerships](https://duckduckgo.com/duckduckgo-help-pages/company/partnerships) |
+| Google News | Automated access must follow `robots.txt`, which doesn't allow the news feed. The feed's own notice allows it only in a personal feed reader, for non-commercial use. | [Terms](https://policies.google.com/terms) (30 July 2026), [robots.txt](https://news.google.com/robots.txt), and the notice inside the feed |
+| Open-Meteo | Apps may use it, free for non-commercial use: no ads, no subscription. Under 10,000 requests a day from one address. It wants a link beside the data (CC BY 4.0), and a credit for GeoNames, which finds the places. | [Terms](https://open-meteo.com/en/terms), [licence](https://open-meteo.com/en/licence), [pricing](https://open-meteo.com/en/pricing) |
+
+**Recommended:**
+
+1. **Drop Google News before 1.0.** Its terms are the clearest against this use, and
+   it only adds headlines to news questions.
+2. **Ask DuckDuckGo for permission.** Until it says yes, don't build 1.0 around it: the
+   terms don't plainly forbid what Enigma does, but they point against it. The safest
+   default is a service that sells or allows this use, such as Brave with a key.
+3. **Keep Open-Meteo while Enigma is free**, and get a paid plan or another service
+   before charging for anything. It's listed with its link as the reply's source, and
+   GeoNames is credited in the app's notices, so the credits are in place.
+
+**Owner to decide:** whether DuckDuckGo and Google News stay in 1.0.
 
 #### R11. Say that Enigma is in English
 
@@ -1126,30 +1140,21 @@ group, after General.
 - No `/calendar` command: every catalogue model can choose tools (owner,
   2026-12-24).
 
-### F44. Read Word, Excel, PowerPoint and scanned PDFs
+### F44. Read Excel and PowerPoint files
 
-- File Mode reads UTF-8 text, RTF and PDFs with selectable text. A Word, Excel or
-  PowerPoint file is refused (`WorkspaceDocument.text`), and a scanned PDF only
-  says it's "probably a scan" (`WorkspaceService.pdfText`). These are what many
-  students and office workers would attach first.
+- **Done:** File Mode reads Word files (`.docx`) and scanned PDFs; see
+  [What it can read](docs/File-Mode.md#what-it-can-read). Excel and PowerPoint
+  remain: today they say what to export instead (`WorkspaceDocument.exportAdvice`).
 - **Read only.** Changing one could lose its formatting, so a request to edit
-  offers a new file instead (F39 already makes Word and PDF files).
-- **Word** (`.docx`): AppKit reads it (`NSAttributedString`'s Office Open XML
-  type). Never load anything the document links to.
+  offers a new file instead, as for Word.
 - **Excel** (`.xlsx`): sheet names and cells in rows, with the saved results of
   formulas. **PowerPoint** (`.pptx`): the text and notes of each slide, in order.
-  Both are zipped XML, which macOS has no public reader for, so this needs a
-  small one of our own or a dependency (ask the owner first). Limit the unpacked
-  size, so a small file can't fill memory.
-- **Scanned PDFs:** read each page with the Vision text recognition `/screen`
-  uses (`ScreenOCRService`), on this Mac. The first use can be slow, so show
-  progress by page, allow Stop, and set a page limit well under today's 200.
-- Raise the 2 MiB limit for these files, as PDFs already have 20 MiB.
-- The older `.doc`, `.xls` and `.ppt`, and Pages, Numbers and Keynote, keep a
-  clear message that says what to export instead.
-- Word and scanned PDFs can ship first; Excel and PowerPoint take more work.
-- Update `docs/File-Mode.md`'s limitations, and add small sample files as test
-  fixtures.
+  Both are zipped XML. `ZipFile` already unpacks them safely with a limit; their
+  XML needs a small reader of our own or a dependency (ask the owner first).
+- Give them the 20 MiB limit Word files and PDFs have.
+- The older `.doc`, `.xls` and `.ppt`, and Pages, Numbers and Keynote, keep their
+  message that says what to export instead.
+- Update `docs/File-Mode.md`, and add small sample files as test fixtures.
 
 ### F40. ✅ Done: Chat text in three sizes
 

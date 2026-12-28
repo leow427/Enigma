@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Report a Bug (F12): a short form sent straight from Enigma, anonymously unless the user adds their
 /// email. If sending fails it can become an email in the user's mail app instead. Opened from the
-/// ladybug, Help, Settings → About, and the menu-bar menu.
+/// ladybug, Help, Settings → About, and the menu-bar menu. After a crash it shows all of that report,
+/// and nothing to switch on (R5).
 struct BugReportView: View {
   @ObservedObject var chat: ChatViewModel
   let diagnostics: BugReport.Diagnostics
@@ -32,6 +33,7 @@ struct BugReportView: View {
   /// Who gets the report and what is in it, as the switches stand.
   /// `byEmail` is from the person's own address, which the developer sees.
   static func place(_ report: BugReport, hasChat: Bool, byEmail: Bool = false) -> String {
+    if report.crash != nil { return crashPlace(report, byEmail: byEmail) }
     let sendsChat = report.includesConversation && hasChat
     let extra = switch (report.includesLogs, sendsChat) {
     case (false, false): "Logs and this chat are off."
@@ -42,6 +44,13 @@ struct BugReportView: View {
     let isAnonymous = report.replyTo == nil && !byEmail
     let words = isAnonymous ? "your words" : "your words, your email address"
     return "Goes to Enigma's developer: \(words), and which Mac, version and models you use. \(extra)"
+      + (isAnonymous ? " It's anonymous unless you add your email." : "")
+  }
+  private static func crashPlace(_ report: BugReport, byEmail: Bool) -> String {
+    let isAnonymous = report.replyTo == nil && !byEmail
+    let hasWords = !report.whatHappened.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return "Goes to Enigma's developer: \(hasWords ? "your words, " : "")\(isAnonymous ? "" : "your email address, ")"
+      + "where Enigma's code stopped, its version, and your Mac's model and macOS version."
       + (isAnonymous ? " It's anonymous unless you add your email." : "")
   }
   static let sentNote = "Sent. Thank you for the report."
@@ -77,7 +86,7 @@ struct BugReportView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("Report a bug")
+      Text(report.crash == nil ? "Report a bug" : "Report a crash")
         .font(EnigmaTypography.ui(20, weight: .semibold))
         .tracking(-0.3)
         .foregroundStyle(palette.textPrimary.color)
@@ -90,7 +99,7 @@ struct BugReportView: View {
         .padding(.top, 6)
         .padding(.bottom, 12)
       ScrollView {
-        form
+        Group { if report.crash == nil { form } else { crashForm } }
           .padding(.horizontal, 28)
           .padding(.bottom, 16)
       }
@@ -143,17 +152,40 @@ struct BugReportView: View {
       }
       EnigmaHairline()
       EnigmaDisclosure("What will be sent") {
-        Text(verbatim: preview)
-          .font(EnigmaTypography.mono(11.5))
-          .foregroundStyle(palette.textSecondary.color)
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(10)
-          .background(palette.surface.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-          .enigmaEdge(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        previewBox
       }
       .padding(.top, 10)
     }
+  }
+
+  /// Everything that goes is always in view, as the person didn't write it.
+  private var crashForm: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      EnigmaTextField("What were you doing? (optional)", text: $report.whatHappened, accessibilityLabel: "What were you doing",
+                      minHeight: 54)
+      EnigmaTextField("Your email, if you’d like a reply (optional)", text: $report.contactEmail,
+                      accessibilityLabel: "Contact email")
+      Text("What will be sent")
+        .font(EnigmaTypography.ui(13, weight: .medium))
+        .foregroundStyle(palette.textPrimary.color)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.top, 8)
+      previewBox
+        // All of it is one plain text to VoiceOver.
+        .accessibilityRepresentation { Text(verbatim: preview) }
+    }
+  }
+
+  private var previewBox: some View {
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    return Text(verbatim: preview)
+      .font(EnigmaTypography.mono(11.5))
+      .foregroundStyle(palette.textSecondary.color)
+      .textSelection(.enabled)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(10)
+      .background(palette.surface.color, in: shape)
+      .enigmaEdge(shape)
   }
 
   private var preview: String {

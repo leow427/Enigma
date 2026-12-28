@@ -22,6 +22,39 @@ enum WorkspaceDocument {
     return text
   }
 
+  static func isPDF(path: String) -> Bool { path.lowercased().hasSuffix(".pdf") }
+  static func isWord(path: String) -> Bool { path.lowercased().hasSuffix(".docx") }
+
+  /// PDFs and Word files hold pictures too, and are only read.
+  static func readLimit(path: String) -> Int {
+    isPDF(path: path) || isWord(path: path) ? WorkspaceAccess.pdfLimit : WorkspaceAccess.fileLimit
+  }
+
+  /// What to do with a document File Mode can't read, or nil for any other file (F44).
+  static func exportAdvice(path: String) -> FileModeError? {
+    switch (path as NSString).pathExtension.lowercased() {
+    case "doc": .operation("File Mode can’t read Word’s older format. Open it in Word or Pages and save it as .docx or PDF.")
+    case "xls", "xlsx": .operation("File Mode can’t read Excel files. Export it as CSV or PDF.")
+    case "numbers": .operation("File Mode can’t read Numbers files. Export it as CSV or PDF.")
+    case "ppt", "pptx": .operation("File Mode can’t read PowerPoint files. Export it as PDF.")
+    case "key": .operation("File Mode can’t read Keynote files. Export it as PDF.")
+    case "pages": .operation("File Mode can’t read Pages files. Export it as Word or PDF.")
+    default: nil
+    }
+  }
+
+  /// Why this document can't be edited, or nil if its name isn't one of an Office, iWork or PDF file.
+  static func editRefusal(path: String) -> FileModeError? {
+    if isWord(path: path) {
+      return .notEditable("No file was changed. A Word file can be read but not edited, because that could lose its formatting. Offer to make a new Word file with create_file instead.")
+    }
+    if isPDF(path: path) {
+      return .notEditable("No file was changed. A PDF can be read but not edited. Offer to make a new file with create_file instead, such as a .pdf, .docx or .rtf.")
+    }
+    guard exportAdvice(path: path) != nil else { return nil }
+    return .notEditable("No file was changed. Enigma can’t edit Office or iWork files. Offer to make a new file with create_file instead, such as a .docx, .pdf, .rtf or .csv.")
+  }
+
   /// Where a new file at this path really goes: a type Enigma can't make, or one that runs when
   /// opened, becomes Markdown (F39). A name without an extension, such as `.prettierignore`, stays as
   /// asked: projects have many (owner, 2026-12-23).
@@ -45,9 +78,9 @@ enum WorkspaceDocument {
 
   /// Refuses a document's format before anything asks for its text, which can't be read.
   static func checkEditable(path: String, data: Data) throws {
-    guard isRTF(path: path, data: data) || !isStructured(path: path) || path.lowercased().hasSuffix(".key") else {
-      throw FileModeError.unsupportedNewFile
-    }
+    guard !isRTF(path: path, data: data), isStructured(path: path) else { return }
+    if path.lowercased().hasSuffix(".key"), !data.contains(0) { return }
+    throw editRefusal(path: path) ?? .unsupportedNewFile
   }
 
   static func edit(path: String, data: Data, oldText: String? = nil, content: String, strictPatch: Bool = false) throws -> Data {

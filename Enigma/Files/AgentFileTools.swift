@@ -26,6 +26,8 @@ struct AgentToolResult: Sendable, Equatable {
   var requiresCloudConsent = false
   var terminal = false
   var canRecoverCompletion = false
+  /// An edit of a document that can only be read. There is nothing to correct, so the reply may offer a new file (F44).
+  var isReadOnlyDocument = false
   /// Outside File Mode, how this result ends the request; set only with `terminal`.
   var stop: AgentToolStop? = nil
   var codex: CodexValue {
@@ -41,12 +43,21 @@ struct AgentFileTools: Sendable {
   var pageLimit = localPageLimit
   /// What the model calls `apply_patch`: Codex needs another name for it (`CodexFileMode.patchTool`).
   var patchTool = "apply_patch"
+  /// Hears which page of a scan is being read (F44).
+  var onActivity: AssistantActivitySink = { _ in }
   static let localPageLimit = 2_000
   static let cloudPageLimit = 16_000
 
   init(workspace: WorkspaceService, confirm: @escaping @Sendable (WorkspaceConfirmation) async -> Bool = { _ in false }) {
     self.workspace = workspace
     self.confirm = confirm
+  }
+
+  /// The same tools, telling this reply what they do.
+  func reporting(to onActivity: @escaping AssistantActivitySink) -> Self {
+    var tools = self
+    tools.onActivity = onActivity
+    return tools
   }
 
   static let instructions = """
@@ -56,6 +67,7 @@ struct AgentFileTools: Sendable {
   Do not request shell commands, execute project code, read unrelated locations, or upload an entire project.
   Use apply_patch with a unique old_text match for targeted edits. Parent directories must already exist.
   RTF tools read and edit visible text, never raw RTF markup. Prefer apply_patch to retain surrounding formatting.
+  Word (.docx) and PDF files, scans included, can be read but not edited: offer a new file instead.
   Delete only when the user's task explicitly requires it; deletion also needs the user's confirmation.
   Explain what changed in plain language. If a tool reports Read Only, explain that the current workspace grant does not allow changes and propose the edit.
   Local safe-write files can be edited directly. The host classifies protected edits and requests Codex permission when available;
@@ -84,9 +96,9 @@ struct AgentFileTools: Sendable {
     var tools = [
       AgentToolDefinition(name: "list_files", description: "List one directory. has_more means some entries are missing; narrow the path for large projects.",
         properties: ["path": string, "limit": integer], required: []),
-      AgentToolDefinition(name: "read_file", description: "Read a text excerpt. Use query to locate specific text; offset continues reading. Returns at most \(pageLimit) characters; includes total_characters and has_more.",
+      AgentToolDefinition(name: "read_file", description: "Read a text excerpt, also from Word files, PDFs and scans. Use query to locate specific text; offset continues reading. Returns at most \(pageLimit) characters; includes total_characters and has_more.",
         properties: ["path": string, "offset": integer, "limit": excerptLimit, "query": string], required: ["path"]),
-      AgentToolDefinition(name: "search_files", description: "Search names and UTF-8/RTF/PDF text in an attached project. Bounded to 100 matches, 2000 entries, 500 per directory and 4 MiB; truncated means it stopped early, so narrow the path.",
+      AgentToolDefinition(name: "search_files", description: "Search names and UTF-8/RTF/PDF/Word text in an attached project. Bounded to 100 matches, 2000 entries, 500 per directory and 4 MiB; truncated means it stopped early, so narrow the path.",
         properties: ["query": string, "path": string, "names_only": boolean], required: ["query"]),
       AgentToolDefinition(name: "get_file_metadata", description: "Get file type, size and modification time without reading contents.",
         properties: ["path": string], required: ["path"]),
@@ -137,7 +149,7 @@ struct AgentFileTools: Sendable {
         let offset = arguments["offset"].integer ?? 0
         guard (1...pageLimit).contains(arguments["limit"].integer ?? pageLimit) else { throw FileModeError.invalidArguments }
         output = try await workspace.readExcerpt(path, offset: offset, limit: arguments["limit"].integer ?? pageLimit,
-          query: arguments["query"].string)
+          query: arguments["query"].string, onActivity: onActivity)
       case "search_files":
         let result = try await workspace.searchFiles(arguments["query"].string!, path: path,
           namesOnly: arguments["names_only"].bool ?? false)
@@ -145,6 +157,8 @@ struct AgentFileTools: Sendable {
           "truncated": .bool(result.isTruncated)]
         if result.secretFilesSkipped > 0 { fields["skipped_files_that_may_hold_secrets"] = .number(Double(result.secretFilesSkipped)) }
         if result.tooLarge > 0 { fields["skipped_files_over_2_mib"] = .number(Double(result.tooLarge)) }
+        if result.scansSkipped > 0 { fields["skipped_scanned_pdfs"] = .number(Double(result.scansSkipped)) }
+        if result.scansPartlySearched > 0 { fields["pdfs_with_scanned_pages_not_searched"] = .number(Double(result.scansPartlySearched)) }
         if result.notDownloaded > 0 { fields["skipped_files_only_in_icloud"] = .number(Double(result.notDownloaded)) }
         output = .object(fields)
       case "get_file_metadata": output = try await workspace.metadata(path)
@@ -205,7 +219,8 @@ struct AgentFileTools: Sendable {
         // A file that can't be read is refused, and the task goes on without it.
         terminal: Self.readingTools.contains(name) ? failure == .inactive : !Self.isRecoverable(failure),
         canRecoverCompletion: Self.isNameMismatch(failure)
-          || [.invalidArguments, .patchNotFound, .patchUnobserved, .patchBoundary, .partlyRead].contains(failure))
+          || [.invalidArguments, .patchNotFound, .patchUnobserved, .patchBoundary, .partlyRead].contains(failure),
+        isReadOnlyDocument: Self.isNotEditable(failure))
     }
   }
 
@@ -213,12 +228,17 @@ struct AgentFileTools: Sendable {
 
   /// Whether the model can correct a failed edit itself. Nothing was changed.
   private static func isRecoverable(_ error: FileModeError) -> Bool {
-    isNameMismatch(error) || [.invalidArguments, .patchNotFound, .patchAmbiguous, .patchUnobserved, .patchBoundary, .fileNotFound, .readOnly,
+    isNameMismatch(error) || isNotEditable(error) || [.invalidArguments, .patchNotFound, .patchAmbiguous, .patchUnobserved, .patchBoundary, .fileNotFound, .readOnly,
             .partlyRead, .notDownloaded, .unsupportedNewFile].contains(error)
   }
 
   private static func isNameMismatch(_ error: FileModeError) -> Bool {
     if case .nameMismatch = error { return true }
+    return false
+  }
+
+  private static func isNotEditable(_ error: FileModeError) -> Bool {
+    if case .notEditable = error { return true }
     return false
   }
 
@@ -429,7 +449,7 @@ struct LocalFileAgent: Sendable {
             }
           }
         }
-        else { unresolvedWrites.insert(path == "*" ? path : key); canRecoverCompletion = result.canRecoverCompletion }
+        else if !result.isReadOnlyDocument { unresolvedWrites.insert(path == "*" ? path : key); canRecoverCompletion = result.canRecoverCompletion }
       }
       // Reads that fail aren't mistakes to correct; the step limit and the repeat check bound them.
       if !result.success, arguments == nil || !AgentFileTools.readingTools.contains(call.function.name) {

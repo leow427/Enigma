@@ -871,6 +871,7 @@ final class ChatViewModel: ObservableObject {
     files.consumeSelection(for: fileTools.workspace)
     append(ChatMessage(id: responseID, role: .assistant, content: ""), to: sessionID)
     activeRequest?.task = Task { [weak self, fileInference, fileCodex, files] in
+      let fileTools = fileTools.reporting { [weak self] in await self?.receiveActivity($0, requestID: active.id) }
       var failure: Error?
       do {
         try Task.checkCancellation()
@@ -1373,6 +1374,7 @@ final class ChatViewModel: ObservableObject {
                                       location: location,
                                       offersPlacesAndWeather: plan.offersPlacesAndWeather && !locationDeclined))
     }
+    let onLimited: SearchLimitsSink = { [weak self] in await self?.noteLimits($0, requestID: requestID) }
     if plan.parts.contains(.search(.enigma)) {
       parts.append(WebSearchTool(
         search: { [weak self] query, recency, maximumTokens in
@@ -1390,7 +1392,7 @@ final class ChatViewModel: ObservableObject {
         },
         onSources: { [weak self] sources in
           await self?.addNativeSources(sources, messageID: responseID, sessionID: sessionID, requestID: requestID)
-        }))
+        }, onLimited: onLimited))
     }
     if plan.offeredParts.contains(.places) || plan.offeredParts.contains(.weather) {
       // Location never goes to a provider's search: these tools look it up on the Mac (spec §6.2).
@@ -1411,14 +1413,14 @@ final class ChatViewModel: ObservableObject {
                                      mayQuery: { await mayLookUp(.placesAfterMessages(place: $0)) }, onSources: onSources,
                                      onPlaces: { @MainActor [weak self] places in
                                        self?.addReplyPlaces(places, messageID: responseID, requestID: requestID)
-                                     }, onSent: onSent))
+                                     }, onSent: onSent, onLimited: onLimited))
       }
       if plan.offeredParts.contains(.weather) {
         parts.append(WeatherTool(weather: weatherLookup, geocoder: weatherGeocoder, location: location, units: { .current },
                                  mayQuery: { await mayLookUp(.weatherAfterMessages(place: $0)) }, onSources: onSources,
                                  onCard: { @MainActor [weak self] card in
                                    self?.addWeatherCards([card], messageID: responseID, requestID: requestID)
-                                 }, onSent: onSent))
+                                 }, onSent: onSent, onLimited: onLimited))
       }
     }
     if plan.parts.contains(.messages),
@@ -1683,7 +1685,8 @@ final class ChatViewModel: ObservableObject {
     request.proposals?.edit = nil
     request.proposals?.endsWithTranslation = false
     request.phase = .preparing
-    request.activity = AssistantActivity(id: requestID, keeping: request.activity.searches, line: request.activity.line)
+    request.activity = AssistantActivity(id: requestID, keeping: request.activity.searches, line: request.activity.line,
+                                         limits: request.activity.limits)
     activeRequest = request
     receiveActivity(.phase(.thinking), requestID: requestID)
   }
@@ -2780,6 +2783,7 @@ final class ChatViewModel: ObservableObject {
         await self?.receiveActivity(.phase(.readingSources), requestID: requestID)
       }
       if case .sent(let search) = event { await self?.noteSent(search, requestID: requestID) }
+      if case .searchLimited(let limits) = event { await self?.noteLimits(limits, requestID: requestID) }
     }
     var results: [WebSearchResult]
     // Brave answers web searches only: places and weather stay on Apple Maps and Open-Meteo (D138).
@@ -2819,6 +2823,14 @@ final class ChatViewModel: ObservableObject {
   /// One of Enigma's own searches, for the list under the reply. Without a network none has gone.
   private func noteSent(_ search: SentSearch, requestID: UUID) {
     if !isOffline() { receiveActivity(.sent(search), requestID: requestID) }
+  }
+
+  /// A search that couldn't use a site (R10), for the line above the reply.
+  private func noteLimits(_ limits: SearchLimits, requestID: UUID) {
+    var limits = limits
+    limits.hasBraveKey = usesBraveSearch
+    limits.isOffline = isOffline()
+    receiveActivity(.searchLimited(limits), requestID: requestID)
   }
 
   private func receiveActivity(_ event: AssistantActivityEvent, requestID: UUID) {
@@ -2896,7 +2908,7 @@ final class ChatViewModel: ObservableObject {
   private func markMoveSaid() {
     let store = CloudPreferencesStore()
     guard pendingResend == nil, let route = activeRequest?.route, let line = store.moveNotice(for: route),
-          activity?.notice == line else { return }
+          activity?.line?.text == line else { return }
     store.takeMoveNotice(for: route)
   }
 
@@ -3039,7 +3051,7 @@ final class ChatViewModel: ObservableObject {
     return .init(route: activeRequest?.route, modelName: activeRequest?.modelDisplayName,
                  isInChat: reply != nil || pendingResend != nil,
                  hasText: reply?.content.allSatisfy(\.isWhitespace) == false, activity: activity,
-                 mayHaveLeft: activeRequest?.mayHaveLeft ?? true)
+                 mayHaveLeft: activeRequest?.mayHaveLeft ?? true, hasBraveKey: usesBraveSearch)
   }
 
   /// Which message a failure now would be about.
