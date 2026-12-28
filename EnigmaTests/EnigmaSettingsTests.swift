@@ -391,7 +391,8 @@ final class EnigmaSettingsTests: XCTestCase {
   @MainActor
   func testAppearanceStartModeAndSwitchesChangeTheirSettings() async throws {
     let fixture = try await Fixture(test: self)
-    let host = Host(fixture.settings(.general).enigmaTheme(.paper), test: self)
+    // The sidebar switch is below the fold of a window at its usual height.
+    let host = Host(fixture.settings(.general, size: Self.tall).enigmaTheme(.paper), size: Self.tall, test: self)
     try await waitForUI("the appearance control", in: host.view) { host.shows("Appearance: Dark") }
     try host.press("Appearance: Dark")
     try await waitForUI("Ink saved", in: host.view) { fixture.appearance.appearance == .ink }

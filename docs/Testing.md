@@ -275,7 +275,7 @@ after `test`, which takes over the screen.
 The screenshot tests live in the `EnigmaMainWindowTests`, `EnigmaConversationTests`,
 `EnigmaSettingsTests`, `SettingsSnapshotTests`, `EnigmaWelcomeTests`,
 `EnigmaCharacterTests`, `EnigmaIconTests`, `ComposerIntentChipsTests`,
-`BugReportTests`, `WeatherCardTests` and `SaveSnapshotTests` classes. The pictures
+`BugReportTests`, `WeatherCardTests`, `ChatTextSizeTests` and `SaveSnapshotTests` classes. The pictures
 the feature pages use are in `docs/images/` and the `f14` and `f36` folders of
 `docs/design/ui-revamp/screenshots/`; replace them when the visible UI changes
 materially. See

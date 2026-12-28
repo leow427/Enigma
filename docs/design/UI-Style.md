@@ -92,7 +92,7 @@ Fonts come from `EnigmaTypography`.
 | Role | Font | Notes |
 | --- | --- | --- |
 | Chrome, labels, buttons, headings | System (SF Pro), `EnigmaTypography.ui` | Headings are semibold with slightly negative tracking. No italics. |
-| Assistant replies, and the question on a card the character asks from | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing; a question is 16.5 pt medium, or 18.5 pt semibold at the top of Settings → Models. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
+| Assistant replies, and the question on a card the character asks from | New York, `EnigmaTypography.reply` | About 15 pt with roomy line spacing, or 13 or 18 pt when Text size is Small or Large (`ChatTextSize`, which scales messages, code and tables with it); a question is 16.5 pt medium, or 18.5 pt semibold at the top of Settings → Models. The serif marks who is speaking. The one exception is the What's new? sheet, whose release notes use the reply renderer, `ChatMarkdownView`. |
 | Commands, metadata, hints, stats | SF Mono, `EnigmaTypography.mono` | 11 to 12 pt, in `textTertiary` or `accentText`. |
 
 SF Symbols use the shared symbol tokens (`EnigmaTypography.symbol` and its
