@@ -18,20 +18,8 @@ struct SystemHostResolver: HostResolver {
     self.lookUp = lookUp
   }
 
-  /// `getaddrinfo` can't be cancelled, so a cancelled caller is answered at once and the lookup's
-  /// late result is dropped.
   func addresses(for host: String) async throws -> [String] {
-    let answer = OneAnswer<[String]>()
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        answer.set(continuation)
-        DispatchQueue.global(qos: .userInitiated).async { [lookUp] in
-          answer.resume(with: Result { try lookUp(host) })
-        }
-      }
-    } onCancel: {
-      answer.resume(with: .failure(CancellationError()))
-    }
+    try await OneAnswer.of { [lookUp] in try lookUp(host) }
   }
 
   static func getAddresses(_ host: String) throws -> [String] {
@@ -468,6 +456,20 @@ struct PageReader: Sendable {
 
 /// Resumes a continuation once, from whichever comes first: the answer, or a cancellation.
 final class OneAnswer<Value: Sendable>: @unchecked Sendable {
+  /// Blocking work that can't be cancelled, such as `getaddrinfo` or PDFKit's. A cancelled caller is answered at
+  /// once, and the late result is dropped.
+  static func of(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+    let answer = OneAnswer()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        answer.set(continuation)
+        DispatchQueue.global(qos: .userInitiated).async { answer.resume(with: Result { try work() }) }
+      }
+    } onCancel: {
+      answer.resume(with: .failure(CancellationError()))
+    }
+  }
+
   private let lock = NSLock()
   private var continuation: CheckedContinuation<Value, any Error>?
   private var early: Result<Value, any Error>?

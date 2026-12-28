@@ -38,6 +38,7 @@ enum LinkedPageFailure: Error, Equatable, Sendable {
   case localNetwork
   case notReadable
   case pdfTooLarge
+  case pdfTooSlow
   /// File Mode's own words about the PDF.
   case pdf(String)
 
@@ -58,6 +59,7 @@ enum LinkedPageFailure: Error, Equatable, Sendable {
     case .localNetwork: "it's on this Mac or its own network, and Enigma opens only public pages"
     case .notReadable: "its text couldn't be made out"
     case .pdfTooLarge: "the PDF is over 20 MB"
+    case .pdfTooSlow: "the PDF takes too long to read"
     case .pdf(let message): message.prefix(1).lowercased() + message.dropFirst().trimmingSuffix(".")
     }
   }
@@ -81,12 +83,19 @@ struct LinkedPageReader: Sendable {
   private let extractor: any ArticleExtracting
   /// Redirects, the download and picking out the text, together.
   private let limit: Duration
+  /// PDFKit can't be stopped, and a PDF can be made to keep it busy. It then goes on in the background.
+  private let pdfLimit: Duration
+  private let pdfPages: @Sendable (Data) throws -> (title: String?, pages: [String])
 
-  init(client: any SearchHTTPClient, networkGuard: NetworkGuard, extractor: any ArticleExtracting, limit: Duration = .seconds(60)) {
+  /// `pdfPages` is there for tests.
+  init(client: any SearchHTTPClient, networkGuard: NetworkGuard, extractor: any ArticleExtracting, limit: Duration = .seconds(60),
+       pdfLimit: Duration = .seconds(30), pdfPages: @escaping @Sendable (Data) throws -> (title: String?, pages: [String]) = PDFText.pages) {
     // The blocked sites are for search: this one the person chose.
     self.client = PageReader(client: client, networkGuard: networkGuard, isBlocked: { _ in false })
     self.extractor = extractor
     self.limit = limit
+    self.pdfLimit = pdfLimit
+    self.pdfPages = pdfPages
   }
 
   /// Offline in the test host, so no test reaches a page by accident.
@@ -118,7 +127,7 @@ struct LinkedPageReader: Sendable {
     let type = response.headers["content-type"]
     if URLSessionSearchHTTPClient.isPDF(type, url: finalURL) || response.body.starts(with: Data("%PDF-".utf8)) {
       guard !response.truncated else { throw LinkedPageFailure.pdfTooLarge }
-      return try Self.pdf(response.body, at: url, for: question)
+      return try await pdf(response.body, at: url, for: question)
     }
     let isSentToSignIn = Self.isSignIn(finalURL) && PastedLinks.key(finalURL) != PastedLinks.key(url)
     if isSentToSignIn, Self.namesAWayBack(finalURL) { throw LinkedPageFailure.needsSignIn }
@@ -211,10 +220,16 @@ struct LinkedPageReader: Sendable {
     }
   }
 
-  private static func pdf(_ data: Data, at url: URL, for question: LinkQuestion) throws -> LinkedPage {
+  private func pdf(_ data: Data, at url: URL, for question: LinkQuestion) async throws -> LinkedPage {
     let title: String?, pages: [String]
-    do { (title, pages) = try PDFText.pages(data) } catch { throw LinkedPageFailure.pdf(error.localizedDescription) }
-    try Task.checkCancellation()
+    do {
+      (title, pages) = try await LookupTimeLimit.run(pdfLimit, timeoutError: LinkedPageFailure.pdfTooSlow) { [pdfPages] in
+        try await OneAnswer.of { try pdfPages(data) }
+      }
+    } catch {
+      try Task.checkCancellation()
+      throw error as? LinkedPageFailure ?? .pdf(error.localizedDescription)
+    }
     var blocks: [ArticleBlock] = []
     for (index, page) in pages.enumerated() {
       let text = PassageRanker.paragraphBlocks(page)

@@ -1,9 +1,10 @@
 import AppKit
 import PDFKit
 import XCTest
+import zlib
 @testable import Enigma
 
-/// The zip reader and the clean package AppKit gets (F44). These need neither files nor the app.
+/// The zip reader and the text of a Word file (F44). These need neither files nor the app.
 final class WordTextTests: XCTestCase {
   func testAZipGivesBackWhatWasPacked() throws {
     let file = try ZipFile(ZipFile.packed([("a.txt", Data("one".utf8)), ("Folder/B.txt", Data())]))
@@ -19,6 +20,21 @@ final class WordTextTests: XCTestCase {
     var allowance = 10
     _ = try file.contents("a", allowance: &allowance)
     XCTAssertThrowsError(try file.contents("b", allowance: &allowance)) { XCTAssertEqual($0 as? ZipFile.Problem, .tooLarge) }
+  }
+
+  /// What a damaged part unpacks counts too. Otherwise a file with hundreds of them keeps this Mac busy.
+  func testDamagedPartsUseUpTheLimitToo() throws {
+    let words = Data(repeating: 0x61, count: 100_000), packed = try (words as NSData).compressed(using: .zlib) as Data
+    var data = ZipFile.packed([("a", packed), ("b", packed.dropLast(4)), ("c", packed)])
+    // Said to be packed, under the packed bytes' own checksum: they unpack, and then don't match.
+    for entry in data.ranges(of: Data([0x50, 0x4B, 0x01, 0x02])) { data[entry.lowerBound + 10] = 8 }
+    let file = try ZipFile(data)
+    var allowance = 250_000
+    XCTAssertThrowsError(try file.contents("a", allowance: &allowance)) { XCTAssertEqual($0 as? ZipFile.Problem, .damaged) }
+    XCTAssertEqual(allowance, 150_000)
+    XCTAssertThrowsError(try file.contents("b", allowance: &allowance), "Cut off") { XCTAssertEqual($0 as? ZipFile.Problem, .damaged) }
+    XCTAssertLessThan(allowance, 100_000)
+    XCTAssertThrowsError(try file.contents("c", allowance: &allowance)) { XCTAssertEqual($0 as? ZipFile.Problem, .tooLarge) }
   }
 
   func testAZipThatLiesIsRefused() throws {
@@ -67,16 +83,76 @@ final class WordTextTests: XCTestCase {
     }
   }
 
-  func testAppKitGetsOnlyTheDocumentItself() throws {
+  func testOnlyTheDocumentsOwnWordsAreRead() throws {
     let link = #"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="http://example.com/a.png" TargetMode="External"/>"#
     let data = Self.word(#"<w:p><w:r><w:t>Words</w:t></w:r></w:p>"#, extra: [("word/_rels/document.xml.rels", "<Relationships>\(link)</Relationships>"),
-      ("word/media/image1.png", "picture"), ("word/embeddings/oleObject1.bin", "object"), ("word/styles.xml", "<w:styles/>")])
-    let package = try WordText.cleanPackage(data).data
-    XCTAssertEqual(package.ranges(of: Data([0x50, 0x4B, 0x01, 0x02])).count, 3, "Its types, its one relationship and the document")
-    for word in ["External", "example.com", "image1", "oleObject", "styles", "document.xml.rels"] {
-      XCTAssertNil(package.range(of: Data(word.utf8)), word)
+      ("word/media/image1.png", "picture"), ("word/embeddings/oleObject1.bin", "object"), ("word/styles.xml", "<w:styles><w:t>Style</w:t></w:styles>")])
+    let read = try WordText.text(data)
+    XCTAssertEqual(read.text, "Words\n")
+    XCTAssertEqual(read.leftOut, [])
+  }
+
+  /// A paragraph or a table cell is a line. Each of these is what a person sees in Word, without its layout.
+  func testWhatEachPartOfADocumentGives() throws {
+    func run(_ text: String) -> String { "<w:r><w:t xml:space=\"preserve\">\(text)</w:t></w:r>" }
+    func cell(_ text: String) -> String { "<w:tc><w:tcPr/><w:p>\(run(text))</w:p></w:tc>" }
+    let box = "<w:txbxContent><w:p>\(run("Boxed"))</w:p></w:txbxContent>"
+    let cases: [(String, String, String)] = [
+      ("paragraphs", "<w:p>\(run("One"))</w:p><w:p/><w:p>\(run(" two "))\(run("three"))</w:p>", "One\n\n two three\n"),
+      ("another prefix", "<x:p><x:r><x:t>One</x:t></x:r></x:p>", "One\n"),
+      ("tabs and breaks", "<w:p><w:pPr><w:tabs><w:tab w:pos=\"720\"/></w:tabs></w:pPr><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:br/><w:t>c</w:t><w:br w:type=\"page\"/><w:t>d</w:t></w:r></w:p>", "a\tb\nc\nd\n"),
+      ("hyphens", "<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:softHyphen/><w:t>s</w:t></w:r></w:p>", "co-ops\n"),
+      ("a table", "<w:tbl><w:tr>\(cell("1"))\(cell("2"))</w:tr><w:tr>\(cell("3"))\(cell("4"))</w:tr></w:tbl><w:p>\(run("After"))</w:p>", "1\n2\n3\n4\nAfter\n"),
+      ("tracked changes", "<w:p><w:del><w:r><w:delText>gone</w:delText><w:tab/></w:r></w:del><w:ins>\(run("new"))</w:ins><w:moveFrom>\(run("moved"))</w:moveFrom></w:p>", "new\n"),
+      ("a field and a link", "<w:p><w:r><w:instrText>PAGE</w:instrText></w:r>\(run("4 "))<w:hyperlink>\(run("link"))</w:hyperlink></w:p>", "4 link\n"),
+      ("a text box, given in two ways", "<w:p>\(run("Before"))<w:r><mc:AlternateContent><mc:Choice>\(box)</mc:Choice><mc:Fallback>\(box)</mc:Fallback></mc:AlternateContent></w:r>\(run("after"))</w:p>", "Before\nBoxed\nafter\n"),
+      ("an emoji, which Word gives as a symbol and as itself", "<w:p>\(run("Done "))<w:r><mc:AlternateContent><mc:Choice Requires=\"w16se\"><w16se:symEx w16se:font=\"Segoe UI Emoji\" w16se:char=\"1F60A\"/></mc:Choice><mc:Fallback><w:t>😊</w:t></mc:Fallback></mc:AlternateContent></w:r>\(run(" ok"))</w:p>", "Done 😊 ok\n"),
+      ("a text box only in the second way", "<w:p><w:r><mc:AlternateContent><mc:Choice/><mc:Fallback>\(box)</mc:Fallback></mc:AlternateContent></w:r></w:p>", "Boxed\n\n"),
+      ("an equation", "<w:p>\(run("x is "))<m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p>", "x is \n"),
+      ("what stands for a character", "<w:p>\(run("a &amp; &lt;b&gt; &quot;c&apos; &#233; &#x9375; <![CDATA[<d> &amp;]]><!-- <w:t>no</w:t> --><?no <w:t>?>"))</w:p>", "a & <b> \"c' é 鍵 <d> &amp;\n"),
+      ("a sign for a tag's end in a value", "<w:p w:a=\"/>\" w:b='\"/>'>\(run("One"))</w:p>", "One\n"),
+      ("a line separator and a picture's place", "<w:p>\(run("a\u{2028}b\u{FFFC}c"))</w:p>", "a\nbc\n"),
+    ]
+    for (name, body, expected) in cases { XCTAssertEqual(try WordText.text(Self.word(body)).text, expected, name) }
+    for body in ["<w:p><w:r></w:p></w:r>", "<w:p><w:r><w:t>a &nbsp; b</w:t></w:r></w:p>", "<w:p><w:r><w:t>&#xD800;</w:t></w:r></w:p>", "</w:p>",
+                 "<w:p><w:r><w:t>a&#0;b</w:t></w:r></w:p>", "<w:p><w:r><w:t>a&#x1B;b</w:t></w:r></w:p>",
+                 "<w:p", "<w:p a=\"></w:p>", "<!-- ", "<![CDATA[", "<", "</", "<>", "&"] {
+      XCTAssertThrowsError(try WordText.text(Self.word(body + (body == "&" ? "<w:t>&</w:t>" : ""))), body) { XCTAssertEqual($0 as? FileModeError, WordText.damaged, body) }
     }
-    XCTAssertTrue(try WordText.text(data).text.contains("Words"))
+    for document in ["<html><p><t>Words</t></p></html>", "<document><t>Words</t></document><document/>", "<document><t>Words</t></document>more"] {
+      XCTAssertThrowsError(try WordText.text(Self.word(document: Data(document.utf8))), document) { XCTAssertEqual($0 as? FileModeError, WordText.damaged) }
+    }
+  }
+
+  /// Files made to be slow. AppKit crashed on the first list level or never finished, and took 7 s for the cells;
+  /// `XMLParser` took minutes for the attributes.
+  func testNoShapeOfFileIsSlow() throws {
+    let levels = ["1073741824", "2147483647", "99999999", "&#50;147483647", "-1"].map {
+      "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"\($0)\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>" }
+    let cells = String(repeating: "<w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>", count: 16_000)
+    let attributes = (0..<100_000).map { "a\($0)=\"\" " }.joined(), names = (0..<20_000).map { "xmlns:a\($0)=\"u\" " }.joined()
+    let cases = [("list levels", levels.joined(), 5), ("a row of cells", "<w:tbl><w:tr>\(cells)</w:tr></w:tbl>", 16_000),
+                 ("attributes", "<w:p \(attributes)><w:t>x</w:t></w:p>", 1),
+                 ("prefixes", "<w:p \(names)>\(String(repeating: "<a0:r/>", count: 100_000))<w:t>x</w:t></w:p>", 1),
+                 ("depth", String(repeating: "<w:p>", count: 50_000) + "<w:t>x</w:t>" + String(repeating: "</w:p>", count: 50_000), 1)]
+    for (name, body, count) in cases {
+      let started = ContinuousClock.now
+      XCTAssertEqual(try WordText.text(Self.word(body)).text.count { $0 == "x" }, count, name)
+      XCTAssertLessThan(started.duration(to: .now), .seconds(5), name)
+    }
+    let links = Data("<Relationships \(attributes)/>".utf8)
+    XCTAssertThrowsError(try WordText.text(ZipFile.packed([("_rels/.rels", links)]))) { XCTAssertEqual($0 as? FileModeError, WordText.damaged) }
+  }
+
+  func testStopEndsAWordFile() async {
+    let data = Self.word("<w:p><w:r><w:t>Words</w:t></w:r></w:p>")
+    let reading = Task { () -> Bool in
+      while !Task.isCancelled { await Task.yield() }
+      do { _ = try WordText.text(data); return false } catch { return error is CancellationError }
+    }
+    reading.cancel()
+    let stopped = await reading.value
+    XCTAssertTrue(stopped)
   }
 
   func testADocumentTypeOrEntityIsRefusedInAnyEncoding() throws {
@@ -102,6 +178,7 @@ final class WordTextTests: XCTestCase {
     let body = "<w:p><w:r><w:t>Words</w:t></w:r></w:p>"
     let separators = "<w:footnotes><w:footnote><w:p><w:r><w:separator/><w:t xml:space=\"preserve\"> </w:t></w:r></w:p></w:footnote></w:footnotes>"
     XCTAssertEqual(try WordText.text(Self.word(body, extra: [("word/footnotes.xml", separators)])).leftOut, [])
+    XCTAssertEqual(try WordText.text(Self.word(body, extra: [("word/header1.xml", "<w:hdr><w:p><w:r><w:t>&#32;</w:t></w:r></w:p><!-- <w:t>no</w:t> --></w:hdr>")])).leftOut, [])
     XCTAssertEqual(try WordText.text(Self.word(body, extra: [("word/footnotes.xml", separators), ("word/endnotes.xml", "<w:t>See p. 4</w:t>"),
       ("word/comments.xml", "<w:t xml:space=\"preserve\"> Really?</w:t>")])).leftOut, ["endnotes", "comments"])
   }
@@ -156,6 +233,28 @@ final class WordTextTests: XCTestCase {
   private static func word(document: Data, path: String = "word/document.xml", extra: [(String, String)] = []) -> Data {
     let main = #"<Relationships><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/\#(path)"/></Relationships>"#
     return ZipFile.packed([("_rels/.rels", Data(main.utf8)), (path, document)] + extra.map { ($0.0, Data($0.1.utf8)) })
+  }
+}
+
+extension ZipFile {
+  /// A new zip of these files, uncompressed.
+  static func packed(_ files: [(name: String, data: Data)]) -> Data {
+    var file = Data(), directory = Data()
+    for (name, data) in files {
+      let name = Data(name.utf8)
+      let shared = field(20, 2) + field(0x0800, 2) + field(0, 2) + field(0, 2) + field(0x0021, 2) + field(Int(data.withUnsafeBytes { crc32_z(0, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }), 4)
+        + field(data.count, 4) + field(data.count, 4) + field(name.count, 2) + field(0, 2)
+      directory += field(0x0201_4B50, 4) + field(20, 2) + shared + field(0, 2) + field(0, 2) + field(0, 2) + field(0, 4)
+        + field(file.count, 4) + name
+      file += field(0x0403_4B50, 4) + shared + name + data
+    }
+    let start = file.count
+    return file + directory + field(0x0605_4B50, 4) + field(0, 2) + field(0, 2) + field(files.count, 2) + field(files.count, 2)
+      + field(directory.count, 4) + field(start, 4) + field(0, 2)
+  }
+
+  private static func field(_ value: Int, _ count: Int) -> Data {
+    Data((0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) })
   }
 }
 
