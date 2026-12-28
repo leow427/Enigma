@@ -65,6 +65,9 @@ enum WebSearchPolicy {
     return collapsed.trimmingCharacters(in: [" "])
   }
 
+  /// "without searching the web", "don't look it up", "stay offline".
+  static func asksToStayOffline(_ prompt: String) -> Bool { matches(optOut, questionText(prompt)) }
+
   static func isOfflineOrTransformation(_ text: String) -> Bool {
     matches(optOut, text) || matches(transformation, text) || matches(localTask, text)
   }

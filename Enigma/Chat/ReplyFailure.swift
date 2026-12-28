@@ -134,7 +134,7 @@ struct ReplyFailure: Equatable, Sendable {
     case is ChatContextError, ScreenRequestError.cloudUploadNotAllowed, ScreenRequestError.textOnlyModel,
          WebSearchError.missingAPIKey, WebSearchError.invalidAPIKey, WebSearchError.noResults, WebSearchError.emptyQuery, WebSearchError.contextTooSmall,
          WebSearchError.rateLimited, WebSearchError.braveRateLimited, CodexError.notInstalled,
-         is LocationError, AgentToolError.stepLimit,
+         is LocationError, is LinkedPageError, AgentToolError.stepLimit,
          FileModeError.readOnly, FileModeError.tooLarge, FileModeError.contextExhausted, FileModeError.tooManyAttachments,
          FileModeError.notDownloaded, FileModeError.unsupportedText, FileModeError.unsupportedNewFile,
          FileModeError.protectedWriteRequiresCloud: true

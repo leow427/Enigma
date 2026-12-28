@@ -362,7 +362,7 @@ extension OpenAIResponsesClient: ToolCallingChatProvider {
         input += assembler.replayItems
         return turn
       }, deliver: { results in
-        searches.delivered(results.indices.filter { results[$0].0.name == WebSearchTool.name }.map { input.count + $0 })
+        searches.delivered(results.indices.filter { ToolStepBudget.shrinkable.contains(results[$0].0.name) }.map { input.count + $0 })
         input += results.map { call, result in
           ["type": "function_call_output", "call_id": call.id, "output": result.text]
         }
@@ -473,7 +473,7 @@ extension AnthropicMessagesClient: ToolCallingChatProvider {
         messages.append(["role": "assistant", "content": assembler.assistantContent])
         return turn
       }, deliver: { results in
-        searches.delivered(results.indices.filter { results[$0].0.name == WebSearchTool.name }.map { (messages.count, $0) })
+        searches.delivered(results.indices.filter { ToolStepBudget.shrinkable.contains(results[$0].0.name) }.map { (messages.count, $0) })
         messages.append(["role": "user", "content": results.map { call, result in
           ["type": "tool_result", "tool_use_id": call.id, "content": result.text, "is_error": !result.success] as [String: Any]
         }])
@@ -558,7 +558,7 @@ extension GeminiContentClient: ToolCallingChatProvider {
         if let content = assembler.modelContent { contents.append(content) }
         return turn
       }, deliver: { results in
-        searches.delivered(results.indices.filter { results[$0].0.name == WebSearchTool.name }
+        searches.delivered(results.indices.filter { ToolStepBudget.shrinkable.contains(results[$0].0.name) }
           .map { (contents.count, $0, results[$0].1.text) })
         contents.append(["role": "user", "parts": results.map { call, result -> [String: Any] in
           var response: [String: Any] = ["name": call.name, "response": ["result": CloudToolLoop.parsedResult(result)]]

@@ -24,10 +24,13 @@ final class URLSessionSearchHTTPClient: SearchHTTPClient {
   static let live = URLSessionSearchHTTPClient()
 
   private let session: URLSession
+  /// The largest PDF it reads, in place of the byte limit; nil turns every PDF away, as search does.
+  private let pdfBytes: Int?
   /// The settings the session runs with, for tests.
   var configuration: URLSessionConfiguration { session.configuration }
 
-  init(configuration: URLSessionConfiguration = .ephemeral) {
+  init(configuration: URLSessionConfiguration = .ephemeral, pdfBytes: Int? = nil) {
+    self.pdfBytes = pdfBytes
     let configuration = configuration.copy() as! URLSessionConfiguration
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false
@@ -58,8 +61,17 @@ final class URLSessionSearchHTTPClient: SearchHTTPClient {
     return type.hasPrefix("text/") || type.contains("json") || type.contains("xml")
   }
 
+  /// A PDF by its type, or by its name where a site calls every download just bytes.
+  static func isPDF(_ contentType: String?, url: URL?) -> Bool {
+    switch PageReader.mediaType(contentType) {
+    case "application/pdf", "application/x-pdf": true
+    case "application/octet-stream", "binary/octet-stream", "application/download": url?.pathExtension.lowercased() == "pdf"
+    default: false
+    }
+  }
+
   func send(_ request: URLRequest, maximumBytes: Int) async throws -> SearchHTTPResponse {
-    let transfer = Transfer(maximumBytes: maximumBytes)
+    let transfer = Transfer(maximumBytes: maximumBytes, pdfBytes: pdfBytes)
     let task = session.dataTask(with: request)
     task.delegate = transfer
     return try await withTaskCancellationHandler {
@@ -76,8 +88,9 @@ final class URLSessionSearchHTTPClient: SearchHTTPClient {
 /// One request: refuses redirects like the session's own delegate, and stops at the headers when
 /// the body won't be read (an error, a redirect, an image) and at the byte limit otherwise.
 private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-  private let maximumBytes: Int
+  private let pdfBytes: Int?
   // URLSession calls one at a time, on its delegate queue.
+  private var maximumBytes: Int
   private var response: HTTPURLResponse?
   private var body = Data()
   private var truncated = false
@@ -89,7 +102,10 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
   private var continuation: CheckedContinuation<SearchHTTPResponse, any Error>?
   private var result: Result<SearchHTTPResponse, any Error>?
 
-  init(maximumBytes: Int) { self.maximumBytes = maximumBytes }
+  init(maximumBytes: Int, pdfBytes: Int?) {
+    self.maximumBytes = maximumBytes
+    self.pdfBytes = pdfBytes
+  }
 
   func start(_ continuation: CheckedContinuation<SearchHTTPResponse, any Error>) {
     let early = lock.withLock {
@@ -107,11 +123,13 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                   completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
     self.response = response as? HTTPURLResponse
-    guard let http = self.response, (200..<300).contains(http.statusCode),
-          URLSessionSearchHTTPClient.isReadable(http.value(forHTTPHeaderField: "Content-Type")) else {
+    let type = self.response?.value(forHTTPHeaderField: "Content-Type")
+    let isPDF = pdfBytes != nil && URLSessionSearchHTTPClient.isPDF(type, url: response.url)
+    guard let http = self.response, (200..<300).contains(http.statusCode), isPDF || URLSessionSearchHTTPClient.isReadable(type) else {
       stopped = self.response != nil
       return completionHandler(.cancel)
     }
+    if isPDF, let pdfBytes { maximumBytes = pdfBytes }
     body.reserveCapacity(min(max(Int(clamping: http.expectedContentLength), 0), maximumBytes))
     completionHandler(.allow)
   }

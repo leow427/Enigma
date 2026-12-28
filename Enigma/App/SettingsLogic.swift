@@ -342,7 +342,7 @@ struct SettingsRoutes: Equatable {
     let own = CloudProviderID.nativeWebSearchProviders.first { $0.shortName == answers.cloud }?.shortName
     let sites = usesBrave ? "go to Brave, with your own key." : "go to DuckDuckGo and Wikipedia, to Wikidata for facts, and to Google News for headlines."
     let words = own.map { "\($0) uses its own search when it can. Otherwise your search words \(sites)" } ?? "Your search words \(sites)"
-    let note = "\(words) Weather comes from Open-Meteo and places from Apple Maps."
+    let note = "\(words) Weather comes from Open-Meteo and places from Apple Maps. A link you paste is opened from this Mac, without signing in, whatever this is set to."
     let to = answers.mode == .cloud ? own ?? "search sites" : "search sites"
     guard searchesAutomatically else {
       return .init(way: .asks, to: to, stop: "only if asked", note: "Only when you type /search or /maps. \(note)")

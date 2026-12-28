@@ -12,6 +12,9 @@ see [On models that choose their own tools](#on-models-that-choose-their-own-too
 On ChatGPT and Claude Code those models search the web with their provider's own
 search instead; see [Cloud models' own search](#cloud-models-own-search).
 
+A question with a link in it is answered from that page instead of a search; see
+[Links you paste](#links-you-paste).
+
 ## Set up
 
 None. Search works from the first launch, in Local, Cloud and Auto.
@@ -299,6 +302,45 @@ lookup and weather check in that chat; there is no **Always**.
 
 **Always** covers every later chat, until you remove it in **Settings → Privacy**; the card says so.
 
+## Links you paste
+
+Paste a link into a question, such as `Summarize https://example.com/report`, and
+Enigma opens that page on this Mac, reads its text and gives it to the model that
+answers. It works in Local, Cloud and Auto, with **Search without being asked** on or
+off. While it's read, the reply's status says **Reading example.com…**, and the page is
+listed as the reply's source. A link alone starts no web search; type `/search` as
+well for both.
+
+**Only your own links open.** Enigma looks for the address in the messages you wrote in
+this chat. A link from a reply, a web page, a file, Messages or attached selected text is
+refused, so nothing in them can make a model open an address of its choosing. A model may
+write your link a little differently, with `http` for `https` or without `www.`. The
+address that opens is always the one you wrote, never the model's.
+
+| Model | How it reads the link |
+| --- | --- |
+| Models that choose their own tools | They call `read_page` with one of your links, also later in the chat. A model on this Mac has to open the link before it answers, except where the link is only part of something to write or fix. |
+| Other models, and any model with a screenshot attached | Enigma reads up to 3 links before the model starts, as it does for search results. The link has to start with `https://`, `http://` or `www.`. Links in code, in a long paste (2,000 characters besides the links) or in a question that says not to search the web are left alone. |
+
+**Long pages.** The model gets as much of the page as there's room for: up to 32,000
+tokens on cloud models, 12,000 on ChatGPT and Claude Code, 16,000 for local models that
+use tools, and never more than half of the room left in the conversation. Several links
+in one question share it. When a page doesn't fit, a summary gets it from the start and a
+question gets the passages closest to it, in the page's order. The line above the reply
+then says **Only part of example.com was read**, and the model is told to say so too. A
+page there was no room for at all gets a line as well.
+
+**PDFs** are read with File Mode's limits: 20 MB, 200 pages, no password, and text that
+can be selected.
+
+**When a page can't be read,** the line above the reply says why, and suggests pasting the
+text or opening the page and typing `/screen`. The reasons are a sign-in or subscription, a
+site that turns Enigma away or checks for people, a page that's empty until its scripts
+run, something that isn't a page or a PDF, a missing page, a site that doesn't answer
+within a minute, plain `http`, and an address on this Mac or your own network. The model is told not to answer as if it had read
+the page. With a model that doesn't choose its own tools, a question that needs the page stops there
+and keeps your draft.
+
 ## What was searched for
 
 A reply's open **Sources** list starts with the searches it sent, in order, as they left your Mac:
@@ -452,10 +494,11 @@ and the answer.
 | Wikidata | The entity name the query rewrite wrote, or the title of the Wikipedia article the search found; Enigma's user agent; your IP address | Web searches about a named thing |
 | Google News | The first keyword query, the language and region codes, Enigma's user agent, your IP address. No cookies and no location: a search that carries your city skips Google News. No article link is followed, only a redirect to the same feed for your region. Nothing once you've blocked Google News | News and recency questions |
 | Result sites, up to 6 at a time; more when a read fails or the "enough?" check reads again | One GET each, over HTTPS, following up to 5 redirects, with no cookies, `Referer`, images, scripts or other subresources | Every web search |
+| The site of a link you paste, and any it redirects to (up to 5) | One GET over HTTPS, as for a result site: your IP address and Safari's user agent, with no cookies and no sign-in, so it sees a visitor who isn't signed in | A question with a link, whatever the search settings are |
 | Open-Meteo | Coordinates rounded to about 1 km, or a named place to geocode | Weather questions |
 | Apple (MapKit) | The place query and your approximate area or the named area; your coordinates rounded to about 1 km, to find your city; map tiles for the card's region | Places questions, and any nearby question |
 | Brave, only while a key is saved | The query and, for nearby questions, your city only; how recent the pages should be; your Mac's region and language, where Brave lists them; your key; your IP address | Web searches only; a second time without the date limit when fewer than 3 results that recent are found |
-| The model's provider, on cloud routes | The excerpts, places list or forecast; for a nearby question, your exact location and places' distances measured from it | Every search a cloud model makes |
+| The model's provider, on cloud routes | The excerpts, the page you linked, places list or forecast; for a nearby question, your exact location and places' distances measured from it | Every search a cloud model makes |
 
 - **The query.** Normally it's your current question, trimmed to 50 words and
   400 characters. Slash commands such as `/think`, `/edit` and `/translate` are
@@ -508,6 +551,9 @@ and the answer.
   block-everything rule page reading uses. A saved Brave key is kept in the
   Keychain as its own item, separate from model-provider keys, never in
   preferences or chat history.
+- **Pages you link to:** their text is given to the model for that reply and then
+  forgotten. The chat keeps only the page's title and your link, as its source, and
+  nothing about the page is logged. Blocked sites are for search: a link you paste to one still opens.
 - **Logs:** Console entries (category `search`) carry a site's name, status and
   size, never a query or a URL.
 
@@ -695,7 +741,13 @@ The files:
   earlier messages; use `/search` with a complete question.
 - AI-written pages can't be reliably detected; the spam lists catch only known
   sites.
-- PDFs aren't read.
+- A search doesn't read PDFs. A PDF you link to is read; see [Links you paste](#links-you-paste).
+- A linked page is read as a visitor who isn't signed in sees it, without its scripts.
+  Links on it aren't followed, and what's outside its main text, such as a table of links or
+  comments, may be left out.
+- Links aren't read in a message with files attached. With a screenshot, and on models
+  that don't choose their own tools, a link is read only for the message it's in: paste
+  it again to ask more about the page.
 - Pages that need scripts to show their text fall back to the search site's
   snippet.
 - Hidden text is judged from the page alone, since its separate stylesheets and
@@ -772,6 +824,8 @@ The files:
   checks, downloads and the local-address guard, extraction and passages.
 - `SearchRoutingTests`, `PlacesAndWeatherTests` and `PlacesAndWeatherToolTests`:
   the three routes, Apple Maps and Open-Meteo, and the two tools.
+- `LinkedPageTests` and `Acceptance/ReadLinkAcceptanceTests`: links you paste: which
+  ones open, what's kept of a long page, PDFs and pages that can't be read.
 - `MapCardTests`: the card's pins, opening Maps and the session-only places.
 - `WeatherCardTests`: the weather card from fixture forecasts, its days, `get_weather`'s
   dates, the card in the chat, Reduce Motion and the costumes.

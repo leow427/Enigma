@@ -9,6 +9,10 @@ enum AssistantActivityEvent: Sendable, Equatable {
   case notice(String)
   /// The provider ended the reply early, with this line about it.
   case cutOff(String)
+  /// The site of a linked page being read (F42).
+  case readingPage(String)
+  /// What a linked page couldn't give, for the line above the reply.
+  case pageNote(String)
   /// The free pool answered on a model other than the chosen one (F34): its display name.
   case answeredBy(String)
   /// A tool gave the model what it asked for. One that was refused or failed says nothing.
@@ -33,6 +37,8 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case findingPlaces, checkingWeather
     /// `save_file` (F39).
     case savingFile
+    /// `read_page`, or a link read before a model without tools answers (F42).
+    case readingPage
     case completed, cancelled, failed
 
     var label: String {
@@ -47,6 +53,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       case .findingPlaces: "Finding places…"
       case .checkingWeather: "Checking the weather…"
       case .savingFile: "Saving file…"
+      case .readingPage: "Reading the page…"
       case .awaitingApproval: "Waiting for your approval…"
       case .reconnecting: "Reconnecting…"
       case .summarizing: "Summarizing earlier messages…"
@@ -71,6 +78,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     case running(Phase)
     /// Reading this many sources, once they have arrived.
     case reading(Int)
+    case readingPage(String)
     case ended(Phase, during: Phase)
     /// A saved reply, which keeps its sources but not the steps that found them.
     case saved
@@ -83,6 +91,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     switch stage {
     case .running(let phase), .ended(let phase, _): phase
     case .reading: .readingSources
+    case .readingPage: .readingPage
     case .saved: .completed
     }
   }
@@ -134,6 +143,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
   var status: String {
     if phase == .completed, let toolsUsed { return toolsUsed }
     if case .reading(let count) = stage { return "Reading sources (\(count))…" }
+    if case .readingPage(let site) = stage { return "Reading \(site)…" }
     if phase.isTerminal && !sources.isEmpty { return "\(phase.label) · \(sourceSummary)" }
     return phase.label
   }
@@ -145,6 +155,12 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
     if case .notice(let text) = event { line = ReplyNotice(text: text, kind: .fromReply); return }
     // The line above a reply may already say why another model answers.
     if case .cutOff(let text) = event { line = ReplyNotice(text: notice.map { $0 + " " + text } ?? text, kind: .fromReply); return }
+    if case .pageNote(let text) = event {
+      // A page read again, as when a reply starts over, says it once.
+      guard notice?.contains(text) != true else { return }
+      line = ReplyNotice(text: notice.map { $0 + " " + text } ?? text, kind: .fromReply)
+      return
+    }
     if case .answeredBy(let model) = event { answeredBy = model; return }
     if case .used(let step) = event { if !used.contains(step) { used.append(step) }; return }
     guard !phase.isTerminal else { return }
@@ -153,6 +169,9 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       guard phase != next else { return }
       stage = next.isTerminal ? .ended(next, during: currentStep) : .running(next)
       if !steps.contains(next) { steps.append(next) }
+    case .readingPage(let site):
+      apply(.phase(.readingPage))
+      stage = .readingPage(site)
     case .sourcesDiscovered(let found):
       for source in found where source.isSafeWebLink && (selectedSourceIDs?.contains(source.id) ?? true) {
         if let index = sources.firstIndex(where: { $0.id == source.id }) { sources[index] = source }
@@ -166,7 +185,7 @@ struct AssistantActivity: Sendable, Equatable, Identifiable {
       sources = []
       selectedSourceIDs = Set(selected.filter(\.isSafeWebLink).map(\.id))
       apply(.sourcesDiscovered(selected))
-    case .notice, .cutOff, .answeredBy, .used, .sent: break
+    case .notice, .cutOff, .pageNote, .answeredBy, .used, .sent: break
     }
   }
 
