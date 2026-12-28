@@ -99,11 +99,11 @@ struct LinkedPageReader: Sendable {
 
   /// Throws a `LinkedPageFailure`, or a `CancellationError` when the request was stopped.
   func read(_ url: URL, for question: LinkQuestion) async throws -> LinkedPage {
-    let page = try await LookupTimeLimit.run(limit, timeoutError: LinkedPageFailure.unreachable) {
+    let opened = try await LookupTimeLimit.run(limit, timeoutError: LinkedPageFailure.unreachable) {
       try await page(at: url, for: question)
     }
     try Task.checkCancellation()
-    return page
+    return opened
   }
 
   private func page(at url: URL, for question: LinkQuestion) async throws -> LinkedPage {
